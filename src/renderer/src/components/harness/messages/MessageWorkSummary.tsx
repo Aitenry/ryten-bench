@@ -80,19 +80,16 @@ function shortPath(path: string): string {
 /** Diameter / stroke of the added-vs-removed ring */
 const RING_SIZE = 18
 const RING_STROKE = 3
-const RING_EDGE = `calc(100% - ${RING_STROKE}px)`
 
 /**
- * Donut mask for the diff ring: transparent inside, opaque for the 3px rim.
+ * Diff ring: a **full base circle** plus a single overlay arc.
  *
- * The ring is drawn by **one** conic-gradient instead of two dashed SVG circles. Two strokes each
- * end with their own cap, and at 18px the two caps leave a sub-pixel gap that reads as a crooked
- * joint (the user-reported "red and green ends don't line up"). A conic gradient changes color at
- * a single angle, so both colors share the exact same radial boundary.
+ * Two independent arcs left a sub-pixel gap where both stroke caps met (the "red and green ends
+ * don't line up" report). A conic-gradient removed that gap but drew the 18px rim through a CSS
+ * mask, which rasterized into jagged edges at 1x. Here the base color is continuous underneath,
+ * so the overlay's end always lands on its own color instead of showing a dark seam, and Chrome
+ * antialiases the SVG stroke at any DPI.
  */
-const RING_MASK = `radial-gradient(farthest-side, transparent ${RING_EDGE}, #000 ${RING_EDGE})`
-
-/** Added/removed ratio ring (pure CSS; the whole ring is one paint, no segment caps) */
 const DiffRing: React.FC<{
   added: number
   removed: number
@@ -102,29 +99,45 @@ const DiffRing: React.FC<{
 }> = ({ added, removed, addColor, delColor, label }) => {
   const total = added + removed
   if (total <= 0) return null
-  const split = `${((added / total) * 100).toFixed(2)}%`
-  const background =
-    added <= 0
-      ? `conic-gradient(${delColor} 0 100%)`
-      : removed <= 0
-        ? `conic-gradient(${addColor} 0 100%)`
-        : `conic-gradient(${addColor} 0 ${split}, ${delColor} ${split} 100%)`
+  const center = RING_SIZE / 2
+  const radius = (RING_SIZE - RING_STROKE) / 2
+  const baseColor = added > 0 ? addColor : delColor
   return (
-    <span
+    <svg
+      width={RING_SIZE}
+      height={RING_SIZE}
+      viewBox={`0 0 ${RING_SIZE} ${RING_SIZE}`}
       role="img"
       aria-label={label}
-      title={label}
-      style={{
-        width: RING_SIZE,
-        height: RING_SIZE,
-        borderRadius: '50%',
-        flex: '0 0 auto',
-        display: 'block',
-        background,
-        WebkitMask: RING_MASK,
-        mask: RING_MASK
-      }}
-    />
+      shapeRendering="geometricPrecision"
+      style={{ flex: '0 0 auto', display: 'block', overflow: 'visible' }}
+    >
+      <title>{label}</title>
+      {/* Continuous base: no cap is exposed at the overlay's end (12 o'clock). */}
+      <circle
+        cx={center}
+        cy={center}
+        r={radius}
+        fill="none"
+        stroke={baseColor}
+        strokeWidth={RING_STROKE}
+      />
+      {/* Removed share, painted over the base from the additions' end back to 12 o'clock. */}
+      {added > 0 && removed > 0 && (
+        <circle
+          cx={center}
+          cy={center}
+          r={radius}
+          fill="none"
+          stroke={delColor}
+          strokeWidth={RING_STROKE}
+          pathLength={100}
+          strokeDasharray={`${((removed / total) * 100).toFixed(2)} 100`}
+          strokeDashoffset={`${(-(added / total) * 100).toFixed(2)}`}
+          transform={`rotate(-90 ${center} ${center})`}
+        />
+      )}
+    </svg>
   )
 }
 
