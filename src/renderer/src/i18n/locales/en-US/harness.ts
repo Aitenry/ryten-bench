@@ -679,11 +679,12 @@ export const harnessEnUS: typeof harnessZhCN = {
       }
     },
     collab: {
-      agentsCount: '{{count}} subagents',
       tasksCount: '{{count}} tasks',
       summarySeparator: ' · ',
       sectionAgents: 'Subagents',
       sectionTasks: 'Tasks',
+      runningCount: '{{count}} running',
+      totalCount: '{{count}} total',
       runningSummary: '{{count}} running',
       tasksCompletedRatio: '{{completed}}/{{total}} done',
       taskStatusInProgress: 'In progress',

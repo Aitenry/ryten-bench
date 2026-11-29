@@ -99,20 +99,6 @@
   padding: var(--ed-body-pad-top, 32px) 18px 32px;
 }
 
-/* Spinner shown while saving */
-.spin-anim {
-  animation: tiptap-spin 1s linear infinite;
-}
-
-@keyframes tiptap-spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 .tiptap-editor {
   outline: none;
   min-height: 60vh;

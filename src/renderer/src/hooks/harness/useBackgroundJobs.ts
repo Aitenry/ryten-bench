@@ -4,11 +4,6 @@ import { useTranslation } from '@renderer/i18n'
 
 import type { JobOutputView, JobSnapshot } from '../../../../shared/harness/types'
 import { harnessApi } from '../../api/harness'
-import {
-  backgroundJobsFixtureJobs,
-  backgroundJobsFixtureOutput,
-  isBackgroundJobsFixtureEnabled
-} from '@renderer/dev/backgroundJobsFixtures'
 
 /**
  * Data source for the top bar's "background jobs" (jobs executed with run_in_background=true).
@@ -19,11 +14,6 @@ import {
  * - keep only command jobs (`kind !== 'subagent'`) — background subagents have their own entry;
  * - manual stop goes through `harness-job-kill`; on success the main process broadcasts the list;
  * - peeking at output snapshots does not consume the model's `job_output` cursor.
- *
- * In development the list/output can be replaced by fixtures (see
- * `@renderer/dev/backgroundJobsFixtures`) so the tray can be reviewed without first starting real
- * background commands. The fixture branch is compiled in but inert in production
- * (`import.meta.env.DEV` guard) and supports a local stop.
  *
  * Why a version number: switching topics or opening the tray triggers a manual list fetch, while a
  * broadcast can arrive at any time. A late list snapshot could overwrite a job the broadcast just
@@ -40,26 +30,17 @@ export interface UseBackgroundJobsResult {
 /** Command jobs (background subagents are not displayed again here) */
 const isCommandJob = (job: JobSnapshot): boolean => job.kind !== 'subagent'
 
-/** Resolved once at module load: the dev fixture switch does not change while the app is running */
-const FIXTURE_ENABLED = isBackgroundJobsFixtureEnabled()
-
-/** Exposed so the header can start with the tray open while reviewing fixtures */
-export const BACKGROUND_JOBS_FIXTURE_ENABLED = FIXTURE_ENABLED
-
 export function useBackgroundJobs(currentTopicId: number | null): UseBackgroundJobsResult {
   const api = harnessApi
   const { message } = App.useApp()
   const { t } = useTranslation()
-  const [jobs, setJobs] = useState<JobSnapshot[]>(() =>
-    FIXTURE_ENABLED ? backgroundJobsFixtureJobs() : []
-  )
+  const [jobs, setJobs] = useState<JobSnapshot[]>([])
   const topicRef = useRef(currentTopicId)
   topicRef.current = currentTopicId
   /** Broadcast/topic-switch version: a late fetch result must not override a newer broadcast */
   const versionRef = useRef(0)
 
   const refresh = useCallback(async (): Promise<void> => {
-    if (FIXTURE_ENABLED) return
     if (currentTopicId == null) {
       setJobs([])
       return
@@ -78,10 +59,6 @@ export function useBackgroundJobs(currentTopicId: number | null): UseBackgroundJ
 
   // Fetch the list + subscribe to change broadcasts (start / stopping / settlement all push)
   useEffect(() => {
-    if (FIXTURE_ENABLED) {
-      setJobs(backgroundJobsFixtureJobs())
-      return
-    }
     versionRef.current += 1
     setJobs([])
     void refresh()
@@ -97,23 +74,6 @@ export function useBackgroundJobs(currentTopicId: number | null): UseBackgroundJ
 
   const stopJob = useCallback(
     async (job: JobSnapshot): Promise<boolean> => {
-      if (FIXTURE_ENABLED) {
-        // Local stop: stopping → killed, so the spinner / disabled button / frozen duration can
-        // all be reviewed without a real process
-        setJobs((prev) =>
-          prev.map((item): JobSnapshot =>
-            item.id === job.id ? { ...item, status: 'stopping' } : item
-          )
-        )
-        window.setTimeout(() => {
-          setJobs((prev) =>
-            prev.map((item): JobSnapshot =>
-              item.id === job.id ? { ...item, status: 'killed', finishedAt: Date.now() } : item
-            )
-          )
-        }, 900)
-        return true
-      }
       if (currentTopicId == null) return false
       try {
         const result = await api.harness.killJob(currentTopicId, job.id)
@@ -140,7 +100,6 @@ export function useBackgroundJobs(currentTopicId: number | null): UseBackgroundJ
 
   const peekOutput = useCallback(
     (jobId: string): Promise<JobOutputView> => {
-      if (FIXTURE_ENABLED) return Promise.resolve(backgroundJobsFixtureOutput(jobId))
       if (currentTopicId == null) {
         return Promise.resolve({ text: '', truncated: false })
       }

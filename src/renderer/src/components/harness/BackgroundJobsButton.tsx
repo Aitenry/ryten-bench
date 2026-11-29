@@ -1,9 +1,10 @@
 import React from 'react'
 import { Button, theme } from 'antd'
-import { RiLoader4Line, RiTerminalBoxLine } from '@remixicon/react'
+import { RiTerminalBoxLine } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
 
 import type { JobSnapshot } from '../../../../shared/harness/types'
+import TopBarEntryContent from './TopBarEntryContent'
 
 /**
  * "Background jobs" entry in the top bar (execute run_in_background=true).
@@ -49,20 +50,15 @@ const BackgroundJobsButton: React.FC<BackgroundJobsButtonProps> = ({ jobs, open,
       aria-expanded={open}
       title={t('harness.backgroundJobs.title')}
       onClick={onToggle}
-      icon={
-        activeCount > 0 ? (
-          <RiLoader4Line
-            size={15}
-            className="animate-spin"
-            style={{ color: token.colorPrimary }}
-          />
-        ) : (
-          <RiTerminalBoxLine size={15} style={{ color: token.colorTextSecondary }} />
-        )
-      }
-      style={{ height: 28, padding: '0 10px', borderRadius: 8 }}
+      style={{ height: 28, padding: '0 10px 0 4px', borderRadius: 8, flexShrink: 0 }}
     >
-      <span style={{ color: token.colorTextSecondary, fontSize: 12 }}>{summary}</span>
+      <TopBarEntryContent
+        open={open}
+        icon={<RiTerminalBoxLine size={15} style={{ color: token.colorTextSecondary }} />}
+        spinning={activeCount > 0}
+        title={t('harness.backgroundJobs.title')}
+        summary={summary}
+      />
     </Button>
   )
 }

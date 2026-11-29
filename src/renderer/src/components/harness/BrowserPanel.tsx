@@ -11,6 +11,7 @@ import {
   RiArrowUpSLine
 } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
+import SpinningIcon from '@renderer/components/SpinningIcon'
 
 /**
  * In-app browser panel (docked on the right, Chrome-style tabs + tab search).
@@ -503,7 +504,9 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({
                 }}
               >
                 {tab.loading ? (
-                  <RiRefreshLine size={12} className="animate-spin" />
+                  <SpinningIcon size={12}>
+                    <RiRefreshLine size={12} />
+                  </SpinningIcon>
                 ) : (
                   <RiGlobalLine size={12} />
                 )}

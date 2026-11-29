@@ -690,11 +690,12 @@ export const harnessZhCN = {
      * shared tasks below.
      */
     collab: {
-      agentsCount: '{{count}} 子代理',
       tasksCount: '{{count}} 任务',
       summarySeparator: ' · ',
       sectionAgents: '子代理',
       sectionTasks: '任务',
+      runningCount: '{{count}} 个运行中',
+      totalCount: '共 {{count}} 个',
       runningSummary: '{{count}} 个运行中',
       tasksCompletedRatio: '{{completed}}/{{total}} 已完成',
       taskStatusInProgress: '进行中',

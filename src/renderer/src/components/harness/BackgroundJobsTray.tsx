@@ -1,12 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { theme } from 'antd'
-import { RiArrowRightSLine, RiLoader4Line, RiTerminalBoxLine } from '@remixicon/react'
+import { RiArrowRightSLine, RiTerminalBoxLine } from '@remixicon/react'
 import dayjs from 'dayjs'
 import type { TFunction } from 'i18next'
 import { useTranslation } from '@renderer/i18n'
 import { useTheme } from '@renderer/hooks/useTheme'
 
 import type { JobOutputView, JobSnapshot } from '../../../../shared/harness/types'
+import Spinner from './Spinner'
 
 /**
  * Inline background job tray (below the top bar, no separate window).
@@ -421,7 +422,7 @@ const BackgroundJobsTray: React.FC<BackgroundJobsTrayProps> = ({ jobs, onStop, p
                     }}
                   >
                     {job.status === 'stopping' ? (
-                      <RiLoader4Line size={13} className="animate-spin" />
+                      <Spinner size={13} />
                     ) : (
                       <span className="harness-bg-stop-square" />
                     )}

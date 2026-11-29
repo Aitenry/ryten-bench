@@ -11,6 +11,7 @@ import type {
 } from '../../../../shared/harness/types'
 import { harnessApi } from '../../api/harness'
 import { HARNESS_MENU_MAX_HEIGHT, HARNESS_MENU_WIDTH } from './menuSizing'
+import TopBarEntryContent from './TopBarEntryContent'
 
 /**
  * "Collaboration" entry in the top bar — merges "background subagents" and the "shared task board"
@@ -198,13 +199,27 @@ const CollabButton: React.FC<CollabButtonProps> = ({
     [tasks]
   )
 
-  // Entry summary: hide the whole block when both are empty (no space taken in the top bar)
-  const summaryText = useMemo(() => {
-    const parts: string[] = []
-    if (agents.length > 0) parts.push(t('harness.collab.agentsCount', { count: agents.length }))
-    if (tasks.length > 0) parts.push(t('harness.collab.tasksCount', { count: tasks.length }))
-    return parts.join(t('harness.collab.summarySeparator'))
-  }, [agents.length, tasks.length, t])
+  // Entry label/summary shown on the top-bar button. The title mirrors "后台任务" and the
+  // summary uses the same running/total pattern, with the task count appended when present.
+  const collabEntry = useMemo(() => {
+    if (agents.length === 0) {
+      return {
+        title: t('harness.collab.sectionTasks'),
+        summary: t('harness.collab.totalCount', { count: tasks.length })
+      }
+    }
+    const agentSummary =
+      runningAgents > 0
+        ? t('harness.collab.runningCount', { count: runningAgents })
+        : t('harness.collab.totalCount', { count: agents.length })
+    const summary =
+      tasks.length > 0
+        ? `${agentSummary}${t('harness.collab.summarySeparator')}${t('harness.collab.tasksCount', {
+            count: tasks.length
+          })}`
+        : agentSummary
+    return { title: t('harness.collab.sectionAgents'), summary }
+  }, [agents.length, tasks.length, runningAgents, t])
 
   const hasAny = agents.length > 0 || tasks.length > 0
   if (!hasAny) return null
@@ -530,15 +545,20 @@ const CollabButton: React.FC<CollabButtonProps> = ({
         data-collab-button="1"
         data-open={open ? '1' : '0'}
         aria-expanded={open}
-        icon={<RiTeamLine size={15} style={{ color: token.colorTextSecondary }} />}
-        style={{ height: 28, padding: '0 10px', borderRadius: 8 }}
+        style={{ height: 28, padding: '0 10px 0 4px', borderRadius: 8, flexShrink: 0 }}
         onClick={() => {
           const next = !open
           onOpenChange(next)
           if (next) void refresh()
         }}
       >
-        <span style={{ fontSize: 12, color: token.colorTextSecondary }}>{summaryText}</span>
+        <TopBarEntryContent
+          open={open}
+          icon={<RiTeamLine size={15} style={{ color: token.colorTextSecondary }} />}
+          spinning={runningAgents > 0}
+          title={collabEntry.title}
+          summary={collabEntry.summary}
+        />
       </Button>
       {open ? (
         /* Custom panel (replaces the antd Popover) so both top-bar menus can hug the same right

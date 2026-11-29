@@ -28,6 +28,7 @@ import { usePlugins, usePluginRoutes } from '@renderer/plugin-host/PluginHostCon
 import { setWindowTitleSource } from '@renderer/window-title'
 import { rememberLoginReturn } from '@renderer/utils/login-return'
 import { useTranslation } from '@renderer/i18n'
+import SpinningIcon from '@renderer/components/SpinningIcon'
 import { useLattice } from '@renderer/lattice/useLattice'
 import { LatticeUserAvatar } from '@renderer/lattice/UserAvatar'
 import { formatSyncTime } from '@renderer/lattice/format'
@@ -305,7 +306,9 @@ const ShellUserArea: React.FC = () => {
                 >
                   {syncing ? (
                     <>
-                      <RiLoader4Line size={9} className="animate-spin" />
+                      <SpinningIcon size={9}>
+                        <RiLoader4Line size={9} />
+                      </SpinningIcon>
                       {t('sync.syncing')}
                     </>
                   ) : (
@@ -327,7 +330,9 @@ const ShellUserArea: React.FC = () => {
           >
             <span className="shell-avatar shell-avatar-guest">
               {connecting ? (
-                <RiLoader4Line size={13} className="animate-spin" />
+                <SpinningIcon size={13}>
+                  <RiLoader4Line size={13} />
+                </SpinningIcon>
               ) : (
                 <RiUserLine size={14} />
               )}

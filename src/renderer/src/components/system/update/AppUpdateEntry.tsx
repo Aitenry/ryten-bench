@@ -6,6 +6,7 @@ import logo from '@renderer/assets/logo.png'
 import { useTranslation } from '@renderer/i18n'
 import { useAppUpdate } from '@renderer/hooks/useAppUpdate'
 import { useTheme } from '@renderer/hooks/useTheme'
+import SpinningIcon from '@renderer/components/SpinningIcon'
 import type { AppUpdateStage } from '@shared/update/types'
 
 interface AppUpdateEntryProps {
@@ -269,7 +270,9 @@ const AppUpdateEntry: React.FC<AppUpdateEntryProps> = ({ currentVersion }) => {
           onClick={() => setModalOpen(true)}
         >
           {stage === 'restarting' ? (
-            <RiLoader4Line size={13} className="app-update-spin" aria-hidden />
+            <SpinningIcon size={13}>
+              <RiLoader4Line size={13} aria-hidden />
+            </SpinningIcon>
           ) : (
             <RiRestartLine size={13} aria-hidden />
           )}
