@@ -17,6 +17,8 @@
  * `../renderer/types.ts`.
  */
 
+import type { ContextBreakdownView } from './context-breakdown'
+
 /* ── Main process row types (topic / dialogue / usage / workspace) ── */
 export type {
   HarnessTopicRow,
@@ -149,6 +151,10 @@ export interface TurnUsageView {
   inputTokens: number
   outputTokens: number
   totalTokens: number
+  /** Context size of the **latest** model call (prompt + output); updates after every call */
+  contextTokens?: number | null
+  /** Approximate composition of that latest call; null when the call reported no usage */
+  context?: ContextBreakdownView | null
 }
 
 /* ── Mnemon three-layer memory (IPC return shapes read by the memory settings page) ── */

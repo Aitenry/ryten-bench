@@ -490,6 +490,7 @@ export const harnessEnUS: typeof harnessZhCN = {
       toolOpenFile: 'Open file',
       deliveredFiles: 'Delivered files',
       workEditedFiles: 'Edited {{count}} file(s)',
+      workDiffTip: '{{added}} lines added / {{removed}} removed · {{percent}}% added',
       workShowAll: 'Show all ({{count}} more)',
       workCollapse: 'Collapse',
       workOpen: 'Open',
@@ -604,6 +605,12 @@ export const harnessEnUS: typeof harnessZhCN = {
       tokens: '{{value}} tok',
       cacheHit: 'Cache hit {{percent}}%',
       contextAria: 'Context used {{percent}}% (current model window {{window}} tok)',
+      contextDetails: 'Context details',
+      contextUsed: 'Context used {{percent}}%',
+      contextSystem: 'System prompt',
+      contextTools: 'Tool definitions',
+      contextMessages: 'Conversation messages',
+      contextOutput: 'Output',
       turnLive: 'This turn: {{calls}} calls · {{value}} tok',
       turnLiveHint:
         'Live total for this turn (updated after each model call). The session total takes over once it ends.'

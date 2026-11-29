@@ -2604,6 +2604,7 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
               topicId={currentTopicId}
               contextWindow={modelContextWindow}
               streaming={isLoading}
+              isDarkMode={isDarkMode}
             />
           </>
         )}

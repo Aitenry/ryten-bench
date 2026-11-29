@@ -131,7 +131,14 @@ import {
 } from '../../services/harness/memory-scope'
 import { getActiveWorkspaceId } from '../../database/workspace-context'
 import { getDefaultProvider } from '../../database/mapper/provider'
-import { sumUsage, type ModelUsageRecord } from '../../runtime/harness/usage'
+import {
+  contextTokensOf,
+  outputTokensOf,
+  promptTokensOf,
+  sumUsage,
+  type ModelUsageRecord
+} from '../../runtime/harness/usage'
+import { allocateContextBreakdown } from '../../../shared/harness/context-breakdown'
 import {
   startRendererMemorySampling,
   stopRendererMemorySampling
@@ -599,7 +606,14 @@ async function persistTurnUsage(params: {
       total_tokens: totals.totalTokens,
       calls: totals.calls,
       usage_metadata: JSON.stringify(
-        records.map((r) => ({ model: r.model, subagent: r.subagent ?? false, usage: r.usage }))
+        records.map((r) => ({
+          model: r.model,
+          subagent: r.subagent ?? false,
+          usage: r.usage,
+          // Character weights for the context-composition popover. Optional: older rows and
+          // providers that report no usage simply omit it.
+          context: r.context
+        }))
       )
     })
     logger.info(
@@ -1088,13 +1102,28 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
     (records) => {
       const totals = sumUsage(records)
       if (!totals.hasTokens) return
+      // The ring/popover describe the **current** context, so send the latest call's context
+      // (prompt + output) and its composition, not the turn's accumulated totals.
+      const last = records[records.length - 1]
+      const lastUsage = last?.usage
+      const contextTokens = lastUsage ? contextTokensOf(lastUsage) : null
+      const context =
+        lastUsage && last?.context
+          ? allocateContextBreakdown(
+              promptTokensOf(lastUsage),
+              outputTokensOf(lastUsage),
+              last.context
+            )
+          : null
       safeSend(event.sender, HARNESS_EVENTS.turnUsage, {
         topicId,
         turnId,
         calls: totals.calls,
         inputTokens: totals.inputTokens,
         outputTokens: totals.outputTokens,
-        totalTokens: totals.totalTokens
+        totalTokens: totals.totalTokens,
+        contextTokens,
+        context
       })
     }
   )

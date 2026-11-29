@@ -484,6 +484,8 @@ export const harnessZhCN = {
       deliveredFiles: '交付文件',
       /** Under-reply summary card: which files this answer touched ("已编辑 4 个文件") */
       workEditedFiles: '已编辑 {{count}} 个文件',
+      /** Diff ring tooltip / aria-label: absolute line counts plus the additions' share */
+      workDiffTip: '新增 {{added}} 行 / 删除 {{removed}} 行 · 新增占 {{percent}}%',
       workShowAll: '展开全部（还有 {{count}} 个）',
       workCollapse: '收起',
       workOpen: '打开',
@@ -598,6 +600,12 @@ export const harnessZhCN = {
       tokens: '{{value}} tok',
       cacheHit: '缓存命中 {{percent}}%',
       contextAria: '上下文占用 {{percent}}%（当前模型窗口 {{window}} token）',
+      contextDetails: '上下文详情',
+      contextUsed: '上下文已用 {{percent}}%',
+      contextSystem: '系统提示词',
+      contextTools: '工具定义',
+      contextMessages: '对话消息',
+      contextOutput: '本轮输出',
       turnLive: '本轮 {{calls}} 次调用 · {{value}} tok',
       turnLiveHint: '本轮实时累计（每次模型调用结束更新），结束后显示会话总计'
     },
