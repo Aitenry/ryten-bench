@@ -99,7 +99,8 @@ export const zhCNShell = {
     later: '稍后',
     restart: '立即重启',
     restartingModalTitle: '正在重启…',
-    restartingBody: '正在安装更新，应用即将重新打开，请稍候。',
+    restartingBody:
+      '正在启动安装程序，应用即将关闭。若出现系统权限确认，请允许；安装完成后会自动重新打开。',
     newVersionFallback: '新版本'
   },
   startup: {

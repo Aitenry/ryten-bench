@@ -23,7 +23,36 @@ import { initAccountProfile } from './profiles/runtime'
 // running process. The lock key is userData, so dev (ryten-bench-dev) and packaged
 // (ryten-bench) are independent and may each run one instance; two processes must never share
 // a single data directory.
-const gotTheLock = app.requestSingleInstanceLock()
+const isUpdateRelaunch = process.argv.includes('--updated')
+
+/**
+ * The updater's installer launches the new build with `--updated`. In assisted-installer flows the
+ * installer can start it a moment before the old process has fully released the singleton lock;
+ * quitting immediately at that point makes the update look like it "installed but never restarted".
+ * For an update relaunch only, wait for the lock for a few seconds instead of exiting.
+ */
+function acquireSingleInstanceLock(): boolean {
+  if (app.requestSingleInstanceLock()) return true
+  if (!isUpdateRelaunch) return false
+
+  const deadline = Date.now() + 15_000
+  const sleeper = new Int32Array(new SharedArrayBuffer(4))
+  while (Date.now() < deadline) {
+    try {
+      Atomics.wait(sleeper, 0, 0, 250)
+    } catch {
+      // Atomics.wait can be unavailable in unusual main-process environments: busy-wait briefly.
+      const end = Date.now() + 250
+      while (Date.now() < end) {
+        // deliberate short block: this runs before any app services start
+      }
+    }
+    if (app.requestSingleInstanceLock()) return true
+  }
+  return false
+}
+
+const gotTheLock = acquireSingleInstanceLock()
 if (!gotTheLock) {
   // Must end immediately via app.exit: app.quit() only queues the exit and this module's
   // whenReady chain still runs once -- PGlite has no cross-process lock, so two processes opening
@@ -134,6 +163,7 @@ app
     // Log the environment name and userData location first, so a problem immediately shows which
     // data set is being read and written.
     const environment = currentEnvironment()
+    logger.info(`[Startup] argv=${JSON.stringify(process.argv)}`)
     logger.info(
       `[Environment] ${environment.name} | appName=${environment.appName} | ` +
         `userData=${currentUserDataDir()}`

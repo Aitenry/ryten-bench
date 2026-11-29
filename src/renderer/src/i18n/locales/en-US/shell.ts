@@ -96,7 +96,8 @@ export const enUSShell: typeof zhCNShell = {
     later: 'Later',
     restart: 'Restart now',
     restartingModalTitle: 'Restarting…',
-    restartingBody: 'Installing the update. The app will reopen shortly.',
+    restartingBody:
+      'Starting the installer. The app will close shortly; approve the system permission prompt if it appears, and it will reopen automatically when installation finishes.',
     newVersionFallback: 'the new version'
   },
   startup: {
