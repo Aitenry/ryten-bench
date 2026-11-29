@@ -170,6 +170,14 @@ export const HARNESS_EVENTS = {
   approvalAsked: 'harness:harness-approval-asked',
   /** Whether a topic is currently waiting on the user (sidebar yellow dot): true while a question / approval is pending, false once settled */
   topicPending: 'harness:harness-topic-pending',
+  /**
+   * A conversation was created **outside this renderer's own send flow** (a scheduled task with a
+   * "new conversation on every run" target). The sidebar only re-reads its list on explicit events,
+   * so without this push the new conversation stayed invisible for the whole run and popped in only
+   * when the turn finished (production 2026-11-29: the user watched a scheduled run and saw neither
+   * the new conversation nor its stream, then both appeared at once at the end).
+   */
+  topicCreated: 'harness:harness-topic-created',
   permissionUpdated: 'harness:harness-permission-updated',
   todosUpdated: 'harness:harness-todos-updated',
   /**
@@ -255,6 +263,9 @@ async function resolveScheduledTarget(task: ScheduledTask): Promise<{
     memoryScope || null
   )
   if (!topicId) return null
+  // The sidebar must be able to show (and the user to open) this run's conversation while it is
+  // still streaming, not only once the run has finished.
+  broadcastTopicCreated(topicId, task.targetWorkspaceId, (task.title || task.prompt).slice(0, 50))
   if (memoryScope === 'chat') {
     try {
       await ensureChatTopicDir(topicId)
@@ -1663,6 +1674,26 @@ function broadcastTopicPending(topicId: number): void {
   for (const win of BrowserWindow.getAllWindows()) {
     if (!win.isDestroyed())
       safeSend(win.webContents, HARNESS_EVENTS.topicPending, { topicId, pending })
+  }
+}
+
+/**
+ * Announce a conversation created by the main process itself (scheduled "new conversation per run").
+ *
+ * The renderer's sidebar is event-driven; a conversation created inside a scheduled turn has no
+ * renderer-side `startTurn` to refresh the list, so the row (and the ability to open the live
+ * stream) used to appear only after the turn's `done` event. Broadcasting at creation time lets the
+ * sidebar show it immediately while the run is still streaming.
+ */
+function broadcastTopicCreated(topicId: number, workspaceId: number | null, title: string): void {
+  if (!Number.isFinite(topicId) || topicId <= 0) return
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed())
+      safeSend(win.webContents, HARNESS_EVENTS.topicCreated, {
+        topicId,
+        workspaceId: workspaceId ?? null,
+        title
+      })
   }
 }
 

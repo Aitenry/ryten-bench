@@ -383,6 +383,24 @@ export function createMainWindow(): void {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: false,
       /**
+       * Never throttle the main renderer.
+       *
+       * Background (production 2026-11-29): the chat stream is applied by a **timer-based** chunk
+       * coalescer (renderer `useHarnessHandlers` flushes queued chunks with `setTimeout`, ≤300ms
+       * apart). Chromium throttles timers in a hidden page to 1/s — and to 1/min once the page has
+       * been hidden for five minutes (intensive wake-up throttling). The app lives in the system
+       * tray (`closeToTray`), so a scheduled task running while the window is closed to the tray,
+       * minimized or fully occluded, or a user who switches to another window while a reply is
+       * generating, sees "generating…" with no output and then the whole reply at once: the queued
+       * batches only get a timer tick when the page becomes visible again. The sidebar's
+       * "new conversation" refresh is likewise a React update that only paints on the next tick.
+       *
+       * This is a streaming chat UI: it must keep consuming and committing IPC chunks while
+       * backgrounded (it costs one lightweight commit per ≤300ms only while a turn is running), so
+       * disable the throttle for the main window. The window is hidden to the tray, not suspended.
+       */
+      backgroundThrottling: false,
+      /**
        * Theme handoff for the first frame: preload reads these before any page script runs and
        * seeds ThemeProvider, so the startup splash no longer starts light and then flips to dark.
        */

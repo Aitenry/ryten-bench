@@ -722,6 +722,16 @@ export const harnessApi = {
       on('harness:harness-topic-pending', (data) =>
         callback(data as { topicId: number; pending: boolean })
       ),
+    /**
+     * A conversation was created by the main process (scheduled "new conversation per run").
+     * The sidebar re-reads its list so the row exists while the run is still streaming.
+     */
+    onTopicCreated: (
+      callback: (data: { topicId: number; workspaceId: number | null; title: string }) => void
+    ): (() => void) =>
+      on('harness:harness-topic-created', (data) =>
+        callback(data as { topicId: number; workspaceId: number | null; title: string })
+      ),
 
     /* ── Sandbox permissions (mode selector + dangerous-operation approval modal) ── */
     /** Current mode and new-session default (fetched once when switching topics) */

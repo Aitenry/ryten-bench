@@ -630,6 +630,20 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
     return () => window.removeEventListener('workspace-changed', onWorkspaceChanged)
   }, [refreshTopics])
 
+  /**
+   * The main process creates conversations on its own for scheduled "new conversation per run"
+   * tasks. Without this push the sidebar had no reason to re-read its list, so the conversation
+   * stayed invisible for the entire run and appeared only when the turn's `done` event triggered a
+   * refresh — exactly the "no new conversation, then suddenly one appears at the end" report
+   * (production 2026-11-29 02:39). Refresh immediately; the user can then open it and watch the
+   * stream live.
+   */
+  useEffect(() => {
+    return harnessApi.harness.onTopicCreated(() => {
+      refreshTopics().then()
+    })
+  }, [refreshTopics])
+
   // Clean up all stream listeners on unmount
   useEffect(() => {
     const chunkCleanups = chunkCleanupsRef.current
@@ -700,11 +714,18 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
       // semantics unchanged).
       let pendingChunks: StreamChunk[] = []
       let flushTimer: ReturnType<typeof setTimeout> | null = null
+      let flushScheduledAt = 0
       let flushIntervalMs = CHUNK_FLUSH_BASE_INTERVAL_MS
 
       /** Drain the backlog: apply chunks one by one in order, with a single session-cache write + one React commit */
       const applyPendingChunks = (): void => {
-        flushTimer = null
+        // Always cancel the scheduled tick first: a visibility flush / done drain can run before
+        // the timer fires, and leaving the old handle alive would lose track of it (the next
+        // scheduleFlush then creates a second timer).
+        if (flushTimer != null) {
+          clearTimeout(flushTimer)
+          flushTimer = null
+        }
         if (pendingChunks.length === 0) return
         /**
          * The cache can disappear **mid-turn** (topic switch, a queued-send rollback, another
@@ -778,6 +799,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
       /** Schedule a drain timer if none is pending */
       const scheduleFlush = (): void => {
         if (flushTimer != null || pendingChunks.length === 0) return
+        flushScheduledAt = performance.now()
         flushTimer = setTimeout(applyPendingChunks, flushIntervalMs)
       }
 
@@ -789,11 +811,40 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
         // No "session cache present?" check here: the cache is rebuilt from the live list inside
         // applyPendingChunks, so a cache that was dropped mid-turn cannot swallow the stream.
         pendingChunks.push(chunk)
+        /**
+         * Timer-independent progress.
+         *
+         * Batching normally rides on a `setTimeout`, but a backgrounded page throttles timers (1/s,
+         * and 1/min after five minutes of intensive throttling) — and a locked/suspended session can
+         * stall them entirely. If the pending tick is far overdue, the platform is not going to run
+         * it on time: commit synchronously instead. While visible this never triggers (the timer
+         * fires well before the 4× threshold), so the batching/OOM behaviour is unchanged; when
+         * backgrounded it bounds the DOM's lag to a few hundred ms instead of the whole turn.
+         */
+        if (
+          flushTimer != null &&
+          performance.now() - flushScheduledAt > flushIntervalMs * 4
+        ) {
+          applyPendingChunks()
+          return
+        }
         scheduleFlush()
       })
+      /**
+       * Safety net for a backgrounded window: even with `backgroundThrottling: false` (main window)
+       * a platform can suspend timer callbacks (system suspend, session lock). The moment the page
+       * becomes visible again, drain whatever arrived in the meantime BEFORE the next paint, so the
+       * user never returns to a stale "generating…" card that only catches up seconds later.
+       */
+      const onVisibility = (): void => {
+        if (!document.hidden) applyPendingChunks()
+      }
+      document.addEventListener('visibilitychange', onVisibility)
+
       // Drain the backlog before unregistering (done/error/topic deletion paths) so the last piece of content is not lost
       chunkCleanupsRef.current.set(topicId, () => {
         applyPendingChunks()
+        document.removeEventListener('visibilitychange', onVisibility)
         chunkCleanup()
       })
 
