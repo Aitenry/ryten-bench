@@ -113,6 +113,14 @@ interface Api {
     onChanged: (callback: () => void) => () => void
   }
   systemSettings: {
+    /**
+     * Theme resolved in the main process before window creation (synchronous seed for the first
+     * paint; `getAll()` below is async and only used to reconcile the rest of the settings).
+     */
+    initialTheme: {
+      mode: 'light' | 'dark' | 'auto'
+      effective: 'light' | 'dark'
+    }
     getAll: () => Promise<SystemSettings>
     update: (updates: Partial<SystemSettings>) => Promise<boolean>
   }
