@@ -21,6 +21,7 @@ out
 /.trae/
 
 # Local-only content (docs, tooling, storage)
+/.env*.local
 /docs/
 /paper-extracted.txt
 /paper.pdf

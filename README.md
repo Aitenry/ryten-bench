@@ -137,8 +137,9 @@ from the hub or from a local package, and both paths end in the same host instal
 - **Background commands** — `execute` takes a `run_in_background` option for long-running
   processes (dev servers, watchers): the tool returns a job id immediately instead of blocking the
   turn, the model keeps working and reads output incrementally with `job_output` / stops it with
-  `job_kill`, and an inline top-bar tray lists every background command with collapsible per-task
-  output and a stop control while the task is running.
+  `job_kill`, and a floating tray under the top bar lists every background command with collapsible
+  per-task output and a stop control while the task is running; because it floats, opening it never
+  shrinks the conversation area.
 - **Persistent terminal** — `terminal_open` / `terminal_send` / `terminal_read` / `terminal_close` /
   `terminal_list` keep one shell session alive across calls, so `cd`, environment variables and
   virtualenvs persist (unlike one-shot `execute`). The session layer appends a per-command completion
