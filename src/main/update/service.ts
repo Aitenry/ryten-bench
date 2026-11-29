@@ -3,6 +3,7 @@ import { createReadStream } from 'original-fs'
 import { app, BrowserWindow } from 'electron'
 import logger from 'electron-log'
 import { autoUpdater, type ProgressInfo, type UpdateInfo } from 'electron-updater'
+import { markQuitting } from '../lifecycle'
 import { safeSend } from '../safe-send'
 import {
   APP_UPDATE_CHANNELS,
@@ -138,6 +139,16 @@ class UpdateService {
   async download(): Promise<boolean> {
     if (this.state.stage !== 'available') return false
 
+    /**
+     * A same-version rebuild cannot use electron-updater's differential downloader: it builds the
+     * "old blockmap" URL by replacing the new version with the old one, which is the **same string**
+     * here. It therefore downloads the new blockmap as if it described the old installer, fails the
+     * reconstructed sha512, falls back to a full download, and the progress jumps 100% → 12% in
+     * between. Force a clean full download for content updates.
+     */
+    autoUpdater.disableDifferentialDownload = this.state.contentUpdate === true
+    autoUpdater.disableWebInstaller = true
+
     this.updateState({
       stage: 'downloading',
       progress: 0,
@@ -169,6 +180,9 @@ class UpdateService {
     this.updateState({ stage: 'restarting', error: undefined })
     setTimeout(() => {
       try {
+        logger.info('[Update] Restart requested; handing off to the installer')
+        // The window-close interceptor normally hides to tray; tell it a real quit is underway.
+        markQuitting()
         autoUpdater.quitAndInstall(true, true)
       } catch (error) {
         logger.warn('[Update] quitAndInstall failed:', error)
@@ -296,7 +310,13 @@ class UpdateService {
     })
 
     autoUpdater.on('download-progress', (info: ProgressInfo) => {
-      const progress = Math.max(0, Math.min(100, Math.round(info.percent)))
+      // A late event after update-downloaded must not drag the UI back from "ready".
+      if (this.state.stage !== 'downloading') return
+      // Suppress the transient 100% that electron-updater emits at the end of an internal
+      // download phase; the real "done" signal is update-downloaded. This avoids the visible
+      // 0% → 100% → 12% flash (e.g. when a differential attempt falls back to a full download).
+      if (info.percent >= 100) return
+      const progress = Math.max(0, Math.min(99, Math.round(info.percent)))
       this.updateState({ stage: 'downloading', progress, error: undefined })
     })
 
