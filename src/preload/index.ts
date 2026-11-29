@@ -4,6 +4,7 @@ import type { LlmProviderInput, LlmProviderConfig } from '../main/database/mappe
 import type { SystemSettings } from '../main/types/settings'
 import type { PluginListEntry } from '../shared/plugin/types'
 import { PLUGIN_CHANNEL_RE } from '../shared/plugin/protocol'
+import { normalizeThemeMode, resolveThemeMode, type EffectiveTheme } from '../shared/theme'
 import { LATTICE_IPC } from '../main/lattice/types'
 import { APP_UPDATE_CHANNELS, type AppUpdateState } from '../shared/update/types'
 import type {
@@ -45,6 +46,44 @@ import type {
  * third-party plugins (which only have `window.api.plugin`) cannot reach them.
  */
 const SYSTEM_CHANNEL_RE = /^(harness|notes):[a-z0-9-]+$/
+
+/**
+ * Initial theme handoff from the main process.
+ *
+ * `createMainWindow()` resolves the saved theme (see `shared/theme.ts`) **before** the window is
+ * created and passes it through `webPreferences.additionalArguments`. Preload runs before any page
+ * script, so the very first render (the startup splash included) already has the right palette.
+ *
+ * Reading it here instead of the first `getAll()` round-trip matters twice over: that call is
+ * async and also waits for database initialization, which is exactly why the splash used to
+ * appear in the daytime/light theme and then switch to dark.
+ */
+function readRendererArg(name: string): string | undefined {
+  const prefix = `--${name}=`
+  const arg = process.argv.find((value) => value.startsWith(prefix))
+  return arg ? arg.slice(prefix.length) : undefined
+}
+
+const initialThemeMode = normalizeThemeMode(readRendererArg('ryten-theme-mode'))
+const argTheme = readRendererArg('ryten-theme')
+const initialTheme: EffectiveTheme =
+  argTheme === 'light' || argTheme === 'dark' ? argTheme : resolveThemeMode(initialThemeMode)
+
+/**
+ * Apply the theme class before the document paints. Without this the first HTML frame used the
+ * light default (`.dark` was added from a React effect) even when the saved theme was dark.
+ */
+function applyInitialThemeClass(): void {
+  const root = document.documentElement
+  if (!root) return
+  root.classList.toggle('dark', initialTheme === 'dark')
+}
+applyInitialThemeClass()
+if (document.readyState === 'loading') {
+  // The <html> element may not exist yet at preload evaluation time; keep the fallback cheap and
+  // idempotent (React's ThemeProvider re-applies the same class from its own state).
+  document.addEventListener('DOMContentLoaded', applyInitialThemeClass, { once: true })
+}
 
 /**
  * Cache of the enabled-plugin channel allowlist (authoritative registry in the main process,
@@ -181,6 +220,17 @@ const api = {
     }
   },
   systemSettings: {
+    /**
+     * Theme resolved by the main process before the window was created.
+     *
+     * Synchronous by design: ThemeProvider seeds `themeMode` / `effectiveTheme` from it so the
+     * first render (startup splash) already follows the saved setting instead of the
+     * "auto at this hour" default that is later replaced by the async `getAll()` result.
+     */
+    initialTheme: {
+      mode: initialThemeMode,
+      effective: initialTheme
+    },
     getAll: () => ipcRenderer.invoke('system-settings-get-all') as Promise<SystemSettings>,
     update: (updates: Partial<SystemSettings>) =>
       ipcRenderer.invoke('system-settings-update', updates) as Promise<boolean>

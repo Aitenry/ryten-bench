@@ -3,6 +3,7 @@ import { ConfigProvider, theme } from 'antd'
 import zhCN from 'antd/locale/zh_CN'
 import enUS from 'antd/locale/en_US'
 import type { ThemeMode } from '@renderer/types/settings'
+import { normalizeThemeMode, resolveThemeMode, type EffectiveTheme } from '@shared/theme'
 import { useLanguage } from '../hooks/useLanguage'
 import { ThemeContext, type ThemeContextType } from './ThemeContextCore'
 
@@ -44,30 +45,45 @@ const NEUTRAL_PRIMARY_BUTTON_LIGHT = {
 } as const
 
 /**
- * Pick light or dark theme based on the current hour.
- * 6:00–18:00 is daytime → light; the rest of the day is night → dark.
+ * Seed for the very first render (startup splash included).
+ *
+ * The main process resolves the saved theme before creating the window and preload exposes it
+ * synchronously, so there is no "light first, then dark" frame. Falling back to the time-based
+ * auto rule only covers environments without the preload bridge.
  */
-const getTimeBasedTheme = (): 'light' | 'dark' => {
-  const hour = new Date().getHours()
-  return hour >= 6 && hour < 18 ? 'light' : 'dark'
+const getInitialTheme = (): { mode: ThemeMode; effective: EffectiveTheme } => {
+  try {
+    const seeded = window.api?.systemSettings?.initialTheme
+    if (seeded) {
+      return {
+        mode: normalizeThemeMode(seeded.mode),
+        effective: seeded.effective === 'dark' ? 'dark' : 'light'
+      }
+    }
+  } catch {
+    // Bridge unavailable: use the defaults below
+  }
+  return { mode: 'auto', effective: resolveThemeMode('auto') }
 }
 
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { language } = useLanguage()
-  const [themeMode, setThemeModeState] = useState<ThemeMode>('auto')
-  const [effectiveTheme, setEffectiveTheme] = useState<'light' | 'dark'>(getTimeBasedTheme())
+  const [initialTheme] = useState(getInitialTheme)
+  const [themeMode, setThemeModeState] = useState<ThemeMode>(initialTheme.mode)
+  const [effectiveTheme, setEffectiveTheme] = useState<EffectiveTheme>(initialTheme.effective)
 
-  // Load the theme preference from system settings on mount (async, doesn't block first paint)
+  // Reconcile with the persisted settings on mount (async; the first paint already used the
+  // preload seed above, so this must not be the only source of truth)
   useEffect(() => {
     const loadTheme = async (): Promise<void> => {
       try {
         const settings = await window.api.systemSettings.getAll()
         const savedTheme = settings.theme as ThemeMode | undefined
-        const mode = savedTheme || 'auto'
+        const mode = normalizeThemeMode(savedTheme)
         setThemeModeState(mode)
-        setEffectiveTheme(mode === 'auto' ? getTimeBasedTheme() : mode)
+        setEffectiveTheme(resolveThemeMode(mode))
       } catch {
-        // Fall back to the defaults when loading fails
+        // Fall back to the seeded/default theme when loading fails
       }
     }
     loadTheme()
@@ -76,9 +92,9 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // Auto mode: refresh the effective theme once per minute based on the time
   useEffect(() => {
     if (themeMode !== 'auto') return
-    setEffectiveTheme(getTimeBasedTheme())
+    setEffectiveTheme(resolveThemeMode('auto'))
     const interval = setInterval(() => {
-      setEffectiveTheme(getTimeBasedTheme())
+      setEffectiveTheme(resolveThemeMode('auto'))
     }, 60_000)
     return () => clearInterval(interval)
   }, [themeMode])
@@ -104,7 +120,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
    * milliseconds, which looks even worse (user 2026-11-19: "it's getting worse the more you edit").
    */
   const setThemeMode = useCallback(async (mode: ThemeMode): Promise<void> => {
-    const next = mode === 'auto' ? getTimeBasedTheme() : mode
+    const next = resolveThemeMode(mode)
     setThemeModeState(mode)
     setEffectiveTheme(next)
     try {

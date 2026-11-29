@@ -5,6 +5,8 @@ import icon from '../../../resources/logo.png?asset'
 import logger from 'electron-log'
 import { safeSend } from '../safe-send'
 import { getMainWindow, markMainWindowReady, setMainWindow } from './window-manager'
+import { settingsStore } from '../context'
+import { normalizeThemeMode, resolveThemeMode } from '../../shared/theme'
 import { isCloseToTrayEnabled, isTrayAvailable, syncTrayState } from '../tray'
 import { isQuittingNow, markQuitting } from '../lifecycle'
 import { listContributions } from '../plugins/contributions'
@@ -321,8 +323,25 @@ function registerWindowControlIpcOnce(): void {
 export function createMainWindow(): void {
   const isWindows = process.platform === 'win32'
   const isMac = process.platform === 'darwin'
-  /** Title bar background color (first-frame fallback; also used by hiddenInset on macOS) */
-  const TITLEBAR_BG = '#1b1b1d'
+
+  /**
+   * Resolve the saved theme **before** the window exists.
+   *
+   * Previously the renderer started from `getTimeBasedTheme()` (light during the day) and only
+   * learned the user's saved preference from the async `system-settings-get-all` call — which also
+   * waits for the database — so the startup splash painted light first and then flipped to dark.
+   * The value is handed to preload through `additionalArguments` (available before any page
+   * script) and used for the window background / native frame here, so the first frame is already
+   * correct.
+   */
+  const savedThemeMode = normalizeThemeMode(settingsStore.get('theme'))
+  const initialTheme = resolveThemeMode(savedThemeMode)
+  /** Window backdrop before the renderer paints (light used to be the dark title-bar color) */
+  const WINDOW_BG = initialTheme === 'dark' ? '#1b1b1d' : '#f5f5f5'
+  // Native title bar / DWM border: set before the window is created, so the system frame does not
+  // render a dark border for one frame in light mode (the renderer syncs it again after mount).
+  nativeTheme.themeSource = initialTheme
+
   /** Window title (name shown on the left of the native title bar; the renderer updates it to `xxx - RytenBench`) */
   const APP_TITLE = 'RytenBench'
 
@@ -346,23 +365,31 @@ export function createMainWindow(): void {
       ? {
           frame: true,
           title: APP_TITLE,
-          backgroundColor: TITLEBAR_BG
+          backgroundColor: WINDOW_BG
         }
       : isMac
         ? {
             titleBarStyle: 'hiddenInset' as const,
             trafficLightPosition: { x: 16, y: 17 },
-            backgroundColor: TITLEBAR_BG
+            backgroundColor: WINDOW_BG
           }
         : {
             frame: true,
-            backgroundColor: TITLEBAR_BG
+            backgroundColor: WINDOW_BG
           }),
     autoHideMenuBar: true,
     ...{ icon },
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: false,
+      /**
+       * Theme handoff for the first frame: preload reads these before any page script runs and
+       * seeds ThemeProvider, so the startup splash no longer starts light and then flips to dark.
+       */
+      additionalArguments: [
+        `--ryten-theme=${initialTheme}`,
+        `--ryten-theme-mode=${savedThemeMode}`
+      ],
       /**
        * The in-app browser panel uses `<webview>` for real web pages (not an iframe, which
        * X-Frame-Options would block). webviewTag must be enabled explicitly; guest page security
