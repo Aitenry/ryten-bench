@@ -925,22 +925,76 @@ body.home-resizing * {
 }
 
 /**
- * Top bar "background jobs" inline tray (design confirmed 2026-11-26):
- * row header hover / stop button hover / breathing running-status dot — colors are controlled by
- * tokens inside the component; only a small set of theme-agnostic interaction feedback lives here
- * (the same convention as TaskProgressCard's 0.07 gray background).
+ * Top-bar entries that sit side by side ("1 子代理" / background jobs).
+ *
+ * They must read as one pair (user request 2026-11-29: the subagent entry should look exactly
+ * like the background-jobs entry), so geometry, hover and the open/active chrome live here
+ * instead of in each component; only the icons and counts differ.
  */
-.harness-bg-toggle {
-  background: transparent;
+.shell-topbar .ant-btn.harness-topbar-entry {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid rgba(128, 128, 128, 0.22);
+  border-radius: 8px;
+  background: rgba(128, 128, 128, 0.06);
+  font-family: inherit;
   transition:
     background 0.15s ease,
     border-color 0.15s ease;
 }
 
-.harness-bg-toggle:hover {
+.shell-topbar .ant-btn.harness-topbar-entry:not(:disabled):hover {
+  border-color: rgba(128, 128, 128, 0.32);
+  background: rgba(128, 128, 128, 0.1);
+}
+
+/* Open state (tray / popover visible): same subtle raised look for both entries */
+.shell-topbar .ant-btn.harness-topbar-entry[data-open='1'] {
+  border-color: rgba(128, 128, 128, 0.36);
+  background: rgba(128, 128, 128, 0.12);
+}
+
+.shell-topbar .ant-btn.harness-topbar-entry:disabled {
+  border-color: rgba(128, 128, 128, 0.12);
+  background: transparent;
+  opacity: 0.55;
+}
+
+/**
+ * Collaboration menu rows (top bar "子代理" menu): one-line cards with the content on the left
+ * and status / usage / enter button on the right (design confirmed 2026-11-29).
+ */
+.collab-menu-row {
+  border: 1px solid rgba(128, 128, 128, 0.14);
+  background: rgba(128, 128, 128, 0.05);
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.collab-menu-row:hover {
+  border-color: rgba(128, 128, 128, 0.24);
   background: rgba(128, 128, 128, 0.09);
 }
 
+.collab-menu-row[data-active='1'] {
+  border-color: rgba(22, 119, 255, 0.45);
+  background: rgba(22, 119, 255, 0.08);
+}
+
+.collab-menu-row:focus-visible {
+  outline: 2px solid rgba(22, 119, 255, 0.65);
+  outline-offset: 1px;
+}
+
+/**
+ * Top bar "background jobs" inline tray (design confirmed 2026-11-26):
+ * row header hover / stop button hover / breathing running-status dot — colors are controlled by
+ * tokens inside the component; only a small set of theme-agnostic interaction feedback lives here
+ * (the same convention as TaskProgressCard's 0.07 gray background).
+ */
 .harness-bg-task-head {
   transition: background 0.15s ease;
 }
@@ -1010,7 +1064,7 @@ body.home-resizing * {
   animation: harness-bg-pulse 1.6s ease-in-out infinite;
 }
 
-.harness-bg-toggle:focus-visible,
+.harness-topbar-entry:focus-visible,
 .harness-bg-task-head:focus-visible,
 .harness-bg-stop:focus-visible,
 .harness-bg-follow:focus-visible {

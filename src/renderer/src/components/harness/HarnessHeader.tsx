@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { Button, theme } from 'antd'
 import {
   RiAiAgentLine,
@@ -11,7 +11,11 @@ import { useTranslation } from '@renderer/i18n'
 import BackgroundJobsButton from './BackgroundJobsButton'
 import BackgroundJobsTray from './BackgroundJobsTray'
 import CollabButton from './CollabButton'
-import { useBackgroundJobs } from '../../hooks/harness/useBackgroundJobs'
+import { HARNESS_MENU_WIDTH } from './menuSizing'
+import {
+  useBackgroundJobs,
+  BACKGROUND_JOBS_FIXTURE_ENABLED
+} from '../../hooks/harness/useBackgroundJobs'
 import type { SubagentSessionRow } from '../../../../shared/harness/types'
 import type { TFunction } from 'i18next'
 
@@ -80,6 +84,13 @@ interface HarnessHeaderProps {
  * Later that same day, per the design confirmed by the user, it changed to an "inline top tray":
  * clicking the button expands job rows below the title bar, each row with collapsible output on
  * the left and a stop action on the right, no longer using Popover / Modal.
+ *
+ * 2026-11-29: the tray is now a **floating overlay** anchored under the top bar (user request:
+ * it must not take space away from the conversation). It paints above the message area, has its
+ * own elevated surface, and the header/top bar keeps its normal height, so the messages below
+ * are not pushed down. The jobs entry itself moved out of the left cluster to sit right after the
+ * subagent/collab entry, and the panel is pinned to the right at the collab popover's 396px width
+ * instead of spanning the whole conversation (user request: "放在子代理后面，宽度和菜单一样").
  */
 const HarnessHeader: React.FC<HarnessHeaderProps> = ({
   startOpen,
@@ -94,11 +105,44 @@ const HarnessHeader: React.FC<HarnessHeaderProps> = ({
   const { t } = useTranslation()
   const { token } = theme.useToken()
   const { jobs, refresh, stopJob, peekOutput } = useBackgroundJobs(currentTopicId)
-  const [jobsOpen, setJobsOpen] = useState(false)
+  // Start expanded when the dev fixtures are on, so `pnpm dev` lands directly on the tray under
+  // review (a normal build always starts collapsed; the button still toggles it)
+  const [jobsOpen, setJobsOpen] = useState(BACKGROUND_JOBS_FIXTURE_ENABLED)
+  /** The two top-bar menus are mutually exclusive; their open state lives here (controlled) */
+  const [collabOpen, setCollabOpen] = useState(false)
+  /** Jobs panel element: outside-click detection (same behaviour as the collaboration menu) */
+  const jobsPanelRef = useRef<HTMLDivElement | null>(null)
 
-  // Switching topics: collapse the tray (jobs are isolated per topicId, so old jobs must not show on a new topic)
+  // Clicking blank space (or pressing Esc) dismisses the jobs tray; clicks inside the panel and
+  // on its trigger button are ignored so the tray can still be used normally.
+  useEffect(() => {
+    if (!jobsOpen) return
+    const handlePointerDown = (event: MouseEvent): void => {
+      const target = event.target as HTMLElement | null
+      if (!target) return
+      if (
+        jobsPanelRef.current?.contains(target) ||
+        target.closest('[data-background-jobs-button]')
+      ) {
+        return
+      }
+      setJobsOpen(false)
+    }
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setJobsOpen(false)
+    }
+    document.addEventListener('mousedown', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [jobsOpen])
+
+  // Switching topics: collapse both menus (agents/tasks/jobs are isolated per topicId)
   useEffect(() => {
     setJobsOpen(false)
+    setCollabOpen(false)
   }, [currentTopicId])
 
   // All jobs were cleared (e.g. the topic was deleted): the tray must not remain as an empty shell
@@ -109,11 +153,21 @@ const HarnessHeader: React.FC<HarnessHeaderProps> = ({
   const toggleJobs = (): void => {
     const next = !jobsOpen
     setJobsOpen(next)
-    if (next) void refresh()
+    if (next) {
+      // Mutual exclusion: opening the jobs tray closes the collaboration menu
+      setCollabOpen(false)
+      void refresh()
+    }
+  }
+
+  const handleCollabOpenChange = (next: boolean): void => {
+    setCollabOpen(next)
+    // Mutual exclusion: opening the collaboration menu closes the jobs tray
+    if (next) setJobsOpen(false)
   }
 
   return (
-    <>
+    <div style={{ position: 'relative', flexShrink: 0, zIndex: 40 }}>
       <div
         className="shell-topbar justify-between px-3"
         style={{ borderBottom: `1px solid ${colorBorderSecondary}` }}
@@ -201,21 +255,20 @@ const HarnessHeader: React.FC<HarnessHeaderProps> = ({
                   {headerSubagentStatusText(t, subagentBreadcrumb)}
                 </span>
               </span>
-              <span
-                aria-hidden="true"
-                style={{ width: 1, height: 16, background: colorBorderSecondary, flexShrink: 0 }}
-              />
             </>
           ) : null}
-          <BackgroundJobsButton jobs={jobs} open={jobsOpen} onToggle={toggleJobs} />
         </div>
         <div className="flex items-center gap-2.5">
-          {/* Merged "Collaborate" entry: background subagents + shared task board (option A, chosen by the user on 2026-11-26) */}
+          {/* "Background jobs" sits right after the subagent/collab entry (user request
+              2026-11-29: move it out of the left cluster, next to 子代理) */}
           <CollabButton
             currentTopicId={currentTopicId}
             onSelectAgent={onSelectSubagent}
             activeAgentId={activeSubagentId}
+            open={collabOpen}
+            onOpenChange={handleCollabOpenChange}
           />
+          <BackgroundJobsButton jobs={jobs} open={jobsOpen} onToggle={toggleJobs} />
           <Button
             type="text"
             size="small"
@@ -224,17 +277,36 @@ const HarnessHeader: React.FC<HarnessHeaderProps> = ({
             icon={startOpen ? <RiLayoutRightFill size={16} /> : <RiLayoutRightLine size={16} />}
             onClick={onToggleStart}
           />
+          {jobsOpen && jobs.length > 0 ? (
+            /* Floating overlay: pinned to the far right of the top bar (same right edge and
+               responsive width as the collaboration menu), never in the flex flow — opening it
+               cannot shrink or push the message area. */
+            <div
+              ref={jobsPanelRef}
+              data-background-jobs-floating="1"
+              style={{
+                position: 'absolute',
+                /* Positioned against the header wrapper (full conversation width): 20px from the
+                   right edge so the conversation scrollbar does not visually glue to the panel;
+                   still reads as "hugging the right side" with a visible gap (user request). */
+                top: 'calc(100% + 8px)',
+                right: 20,
+                width: HARNESS_MENU_WIDTH,
+                maxWidth: 'calc(100% - 40px)',
+                zIndex: 41
+              }}
+            >
+              <BackgroundJobsTray
+                key={currentTopicId ?? 'none'}
+                jobs={jobs}
+                onStop={stopJob}
+                peekOutput={peekOutput}
+              />
+            </div>
+          ) : null}
         </div>
       </div>
-      {jobsOpen && jobs.length > 0 ? (
-        <BackgroundJobsTray
-          key={currentTopicId ?? 'none'}
-          jobs={jobs}
-          onStop={stopJob}
-          peekOutput={peekOutput}
-        />
-      ) : null}
-    </>
+    </div>
   )
 }
 

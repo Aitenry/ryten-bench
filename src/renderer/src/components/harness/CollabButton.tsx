@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Button, Popover, theme } from 'antd'
+import { Button, theme } from 'antd'
 import { RiArrowRightSLine, RiTeamLine } from '@remixicon/react'
 import type { TFunction } from 'i18next'
 import { useTranslation } from '@renderer/i18n'
@@ -10,6 +10,7 @@ import type {
   TeamTaskView
 } from '../../../../shared/harness/types'
 import { harnessApi } from '../../api/harness'
+import { HARNESS_MENU_MAX_HEIGHT, HARNESS_MENU_WIDTH } from './menuSizing'
 
 /**
  * "Collaboration" entry in the top bar — merges "background subagents" and the "shared task board"
@@ -35,6 +36,12 @@ interface CollabButtonProps {
   onSelectAgent?: (agent: SubagentSessionRow) => void
   /** Subagent currently being viewed (highlighted in the list) */
   activeAgentId?: string | null
+  /**
+   * Open state is owned by HarnessHeader (controlled): the collaboration menu and the background
+   * jobs tray are mutually exclusive — opening one must close the other (user request 2026-11-29).
+   */
+  open: boolean
+  onOpenChange: (open: boolean) => void
 }
 
 /** Subagent status: text / color (same scheme as the old top-bar entry, minus the colored pills) */
@@ -57,12 +64,33 @@ const taskDotColor = (task: TeamTaskView): string => {
   return '#d4a72c'
 }
 
-/** Owner avatar: first character of the name (gold is reserved for lead) */
-function ownerInitial(ownerName: string): string {
-  const name = ownerName.trim()
-  if (!name) return '?'
-  const match = name.match(/[\u4e00-\u9fa5A-Za-z0-9]/)
-  return (match?.[0] ?? name[0]).toUpperCase()
+/** Task status label + color (right side of a task row, same palette as the dot) */
+const taskStatusMeta = (t: TFunction, task: TeamTaskView): { text: string; color: string } => {
+  if (task.status === 'in_progress') {
+    return { text: t('harness.collab.taskStatusInProgress'), color: '#4096ff' }
+  }
+  if (task.status === 'completed') {
+    return { text: t('harness.collab.taskStatusCompleted'), color: '#73d13d' }
+  }
+  return { text: t('harness.collab.taskStatusPending'), color: '#d4a72c' }
+}
+
+/**
+ * Session labels are stored as "name：task" (zh) / "name: task" (en). Rows show the name and
+ * the task brief as separate segments so the name never gets lost inside a long label. The
+ * prefix of the stored label is the displayed name (it may be a renamed agent), so split there
+ * instead of relying on `agent.name`.
+ */
+function splitAgentLabel(agent: SubagentSessionRow): { name: string; brief: string } {
+  const zhIndex = agent.label.indexOf('：')
+  if (zhIndex > 0) {
+    return { name: agent.label.slice(0, zhIndex), brief: agent.label.slice(zhIndex + 1) }
+  }
+  const enIndex = agent.label.indexOf(': ')
+  if (enIndex > 0) {
+    return { name: agent.label.slice(0, enIndex), brief: agent.label.slice(enIndex + 2) }
+  }
+  return { name: agent.label, brief: '' }
 }
 
 /** Compact token count: raw below 1000, otherwise k with one decimal */
@@ -75,13 +103,16 @@ function formatTokenCount(tokens: number): string {
 const CollabButton: React.FC<CollabButtonProps> = ({
   currentTopicId,
   onSelectAgent,
-  activeAgentId
+  activeAgentId,
+  open,
+  onOpenChange
 }) => {
   const { token } = theme.useToken()
   const { t } = useTranslation()
   const [agents, setAgents] = useState<SubagentSessionRow[]>([])
   const [board, setBoard] = useState<TeamBoardSnapshot | null>(null)
-  const [open, setOpen] = useState(false)
+  /** Panel element: outside-click detection (the custom panel replaces antd's Popover) */
+  const panelRef = useRef<HTMLDivElement | null>(null)
   /** Fetch request generation: a slow old request must not overwrite newer requests/pushes */
   const refreshSeqRef = useRef(0)
   /** Time of the latest agents push: a fetch started before it has stale results */
@@ -130,31 +161,42 @@ const CollabButton: React.FC<CollabButtonProps> = ({
     }
   }, [currentTopicId, refresh])
 
-  // Topic switch: collapse the list (both agents and task board are isolated per topicId)
+  // Topic switches also collapse the list, but the state lives in HarnessHeader now (controlled),
+  // which resets both this menu and the jobs tray on topic change.
+
+  // Custom panel instead of antd Popover (so it can hug the top bar's right edge): close it when
+  // clicking outside, or on Escape — the same affordances the Popover gave us.
   useEffect(() => {
-    setOpen(false)
-  }, [currentTopicId])
+    if (!open) return
+    const handlePointerDown = (event: MouseEvent): void => {
+      const target = event.target as HTMLElement | null
+      if (!target) return
+      if (panelRef.current?.contains(target) || target.closest('[data-collab-button]')) return
+      onOpenChange(false)
+    }
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') onOpenChange(false)
+    }
+    document.addEventListener('mousedown', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [open, onOpenChange])
 
   const tasks = useMemo(() => board?.tasks ?? [], [board])
   const tasksById = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks])
-  /** Task status summary shown at the top of the panel (task section header) */
-  const taskCounts = useMemo(
-    () => ({
-      running: tasks.filter((task) => task.status === 'in_progress').length,
-      pending: tasks.filter((task) => task.status === 'pending').length,
-      completed: tasks.filter((task) => task.status === 'completed').length
-    }),
+  /** Running subagents shown in the section header, e.g. "1 个运行中" */
+  const runningAgents = useMemo(
+    () => agents.filter((agent) => agent.status === 'running').length,
+    [agents]
+  )
+  /** Completed ratio shown in the task section header, e.g. "1/3 已完成" */
+  const completedTasks = useMemo(
+    () => tasks.filter((task) => task.status === 'completed').length,
     [tasks]
   )
-  /** Number of tasks each subagent currently owns (owner is the background session id; unclaimed tasks are excluded) */
-  const agentTaskCounts = useMemo(() => {
-    const counts = new Map<string, number>()
-    for (const task of tasks) {
-      if (!task.ownerId || task.ownerId === 'lead') continue
-      counts.set(task.ownerId, (counts.get(task.ownerId) ?? 0) + 1)
-    }
-    return counts
-  }, [tasks])
 
   // Entry summary: hide the whole block when both are empty (no space taken in the top bar)
   const summaryText = useMemo(() => {
@@ -167,112 +209,185 @@ const CollabButton: React.FC<CollabButtonProps> = ({
   const hasAny = agents.length > 0 || tasks.length > 0
   if (!hasAny) return null
 
-  const rowBaseStyle: React.CSSProperties = {
-    display: 'flex',
-    alignItems: 'center',
-    gap: 9,
-    width: '100%',
-    height: 34,
-    padding: '0 14px',
-    border: 'none',
-    textAlign: 'left'
+  /** Compact relative time for task rows ("刚刚" / "12 分钟前" / "3 小时前" / "2 天前") */
+  const relativeTime = (at: number): string => {
+    const diff = Math.max(0, Date.now() - at)
+    if (diff < 60_000) return t('harness.collab.timeJustNow')
+    if (diff < 3_600_000) {
+      return t('harness.collab.timeMinutesAgo', { count: Math.floor(diff / 60_000) })
+    }
+    if (diff < 86_400_000) {
+      return t('harness.collab.timeHoursAgo', { count: Math.floor(diff / 3_600_000) })
+    }
+    return t('harness.collab.timeDaysAgo', { count: Math.floor(diff / 86_400_000) })
   }
 
-  const sectionHeader = (label: string, right: React.ReactNode): React.ReactNode => (
-    <div className="flex items-center justify-between" style={{ padding: '10px 14px 4px' }}>
-      <span
-        style={{
-          fontSize: 10.5,
-          fontWeight: 600,
-          letterSpacing: '0.06em',
-          color: token.colorTextTertiary
-        }}
-      >
-        {label}
+  /** One-line card shell: left content, right status/usage/enter button, everything centred. */
+  const rowStyle: React.CSSProperties = {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
+    width: '100%',
+    height: 42,
+    padding: '0 10px',
+    borderRadius: 8,
+    fontFamily: 'inherit',
+    textAlign: 'left',
+    color: 'inherit'
+  }
+  const labelStyle: React.CSSProperties = {
+    flex: 1,
+    minWidth: 0,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+    fontSize: 12
+  }
+  const rightStyle: React.CSSProperties = {
+    flex: '0 0 auto',
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8
+  }
+  const sepStyle: React.CSSProperties = {
+    margin: '0 5px',
+    color: token.colorTextTertiary
+  }
+
+  const sectionHeader = (label: string, count: number, right: string): React.ReactNode => (
+    <div
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        padding: '10px 6px 6px'
+      }}
+    >
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+        <span
+          style={{
+            fontSize: 10.5,
+            fontWeight: 600,
+            letterSpacing: '0.1em',
+            color: token.colorTextTertiary
+          }}
+        >
+          {label}
+        </span>
+        <span
+          style={{
+            minWidth: 16,
+            height: 16,
+            padding: '0 5px',
+            borderRadius: 8,
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            background: token.colorFillTertiary,
+            border: `1px solid ${token.colorBorderSecondary}`,
+            color: token.colorTextSecondary,
+            fontSize: 9.5,
+            lineHeight: 1,
+            fontVariantNumeric: 'tabular-nums'
+          }}
+        >
+          {count}
+        </span>
       </span>
-      <span style={{ fontSize: 10.5, color: token.colorTextTertiary }}>{right}</span>
+      {right ? <span style={{ fontSize: 10, color: token.colorTextTertiary }}>{right}</span> : null}
     </div>
   )
 
+  const chevron = (
+    <RiArrowRightSLine
+      size={14}
+      style={{ color: token.colorTextTertiary, flexShrink: 0 }}
+    />
+  )
+
   const listContent = (
-    <div className="w-[396px] max-w-[92vw] py-1" data-collab-popover="1">
+    <div data-collab-popover="1" style={{ padding: '0 8px 8px' }}>
       {agents.length > 0 ? (
         <>
-          {sectionHeader(t('harness.collab.sectionAgents'), agents.length)}
-          {agents.map((agent) => {
-            const meta = agentStatus(t, agent)
-            const active = activeAgentId === agent.id
-            return (
-              <button
-                key={agent.id}
-                type="button"
-                data-collab-agent-row={agent.id}
-                data-collab-agent-active={active ? '1' : '0'}
-                onClick={() => {
-                  setOpen(false)
-                  onSelectAgent?.(agent)
-                }}
-                className="w-full"
-                style={{
-                  ...rowBaseStyle,
-                  background: active ? token.colorFillTertiary : 'transparent',
-                  cursor: onSelectAgent ? 'pointer' : 'default',
-                  color: token.colorText
-                }}
-                onMouseEnter={(event) => {
-                  if (active || !onSelectAgent) return
-                  event.currentTarget.style.background = token.colorFillQuaternary
-                }}
-                onMouseLeave={(event) => {
-                  if (active) return
-                  event.currentTarget.style.background = 'transparent'
-                }}
-              >
-                <span
-                  aria-hidden="true"
-                  style={{
-                    width: 5,
-                    height: 5,
-                    flex: '0 0 5px',
-                    borderRadius: '50%',
-                    background: meta.color
+          {sectionHeader(
+            t('harness.collab.sectionAgents'),
+            agents.length,
+            runningAgents > 0
+              ? t('harness.collab.runningSummary', { count: runningAgents })
+              : ''
+          )}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {agents.map((agent) => {
+              const meta = agentStatus(t, agent)
+              const active = activeAgentId === agent.id
+              const { name, brief } = splitAgentLabel(agent)
+              return (
+                <button
+                  key={agent.id}
+                  type="button"
+                  className="collab-menu-row"
+                  data-collab-agent-row={agent.id}
+                  data-collab-agent-active={active ? '1' : '0'}
+                  data-active={active ? '1' : '0'}
+                  title={agent.label}
+                  onClick={() => {
+                    onOpenChange(false)
+                    onSelectAgent?.(agent)
                   }}
-                />
-                <span
-                  className="flex-1 min-w-0 truncate"
-                  style={{ fontSize: 13, color: token.colorText }}
+                  style={{ ...rowStyle, cursor: onSelectAgent ? 'pointer' : 'default' }}
                 >
-                  {agent.label}
-                </span>
-                {agentTaskCounts.get(agent.id) ? (
-                  <span style={{ fontSize: 10.5, color: token.colorTextTertiary, flexShrink: 0 }}>
-                    {t('harness.collab.agentTaskCount', { count: agentTaskCounts.get(agent.id) })}
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      width: 6,
+                      height: 6,
+                      flex: '0 0 6px',
+                      borderRadius: '50%',
+                      background: meta.color
+                    }}
+                  />
+                  <span style={{ ...labelStyle, color: token.colorText }}>
+                    {name}
+                    {brief ? (
+                      <>
+                        <span style={sepStyle}>·</span>
+                        <span style={{ color: token.colorTextSecondary, fontSize: 11.5 }}>
+                          {brief}
+                        </span>
+                      </>
+                    ) : null}
                   </span>
-                ) : null}
-                {agent.hasUsage ? (
-                  <span style={{ fontSize: 10.5, color: token.colorTextTertiary, flexShrink: 0 }}>
-                    {t('harness.collab.agentUsage', {
-                      tokens: formatTokenCount(agent.totalTokens)
-                    })}
+                  <span style={rightStyle}>
+                    <span style={{ fontSize: 10.5, color: meta.color, whiteSpace: 'nowrap' }}>
+                      {meta.text}
+                    </span>
+                    {agent.hasUsage ? (
+                      <span
+                        style={{
+                          fontSize: 10,
+                          color: token.colorTextTertiary,
+                          whiteSpace: 'nowrap',
+                          fontVariantNumeric: 'tabular-nums'
+                        }}
+                      >
+                        {t('harness.collab.agentUsage', {
+                          tokens: formatTokenCount(agent.totalTokens)
+                        })}
+                      </span>
+                    ) : null}
+                    {onSelectAgent ? chevron : null}
                   </span>
-                ) : null}
-                <span style={{ fontSize: 10.5, color: meta.color, flexShrink: 0 }}>
-                  {meta.text}
-                </span>
-                <RiArrowRightSLine
-                  size={14}
-                  style={{ color: token.colorTextTertiary, flexShrink: 0 }}
-                />
-              </button>
-            )
-          })}
+                </button>
+              )
+            })}
+          </div>
         </>
       ) : null}
 
       {agents.length > 0 && tasks.length > 0 ? (
         <div
           aria-hidden="true"
-          style={{ height: 1, background: token.colorBorderSecondary, margin: '6px 0' }}
+          style={{ height: 1, background: token.colorBorderSecondary, margin: '8px 2px' }}
         />
       ) : null}
 
@@ -280,161 +395,181 @@ const CollabButton: React.FC<CollabButtonProps> = ({
         <>
           {sectionHeader(
             t('harness.collab.sectionTasks'),
-            <span>
-              {t('harness.collab.taskProgress', {
-                running: taskCounts.running,
-                pending: taskCounts.pending,
-                completed: taskCounts.completed
-              })}
-            </span>
+            tasks.length,
+            t('harness.collab.tasksCompletedRatio', {
+              completed: completedTasks,
+              total: tasks.length
+            })
           )}
-          {tasks.map((task) => {
-            const dot = taskDotColor(task)
-            const completed = task.status === 'completed'
-            const ownerName = task.ownerName || task.ownerId || ''
-            const owner = ownerName ? ownerName : t('harness.team.unowned')
-            const lead = task.ownerId === 'lead'
-            // When the owner is a subagent conversation the row can jump to it (v1: only background continuable sessions)
-            const ownerAgent = task.ownerId
-              ? agents.find((agent) => agent.id === task.ownerId)
-              : undefined
-            const blockerSubject = task.blockers
-              .map((id) => tasksById.get(id)?.subject ?? id)
-              .join('、')
-            const title = [
-              task.subject,
-              task.description,
-              t('harness.team.owner', { name: owner }),
-              !task.ready ? t('harness.team.blockedBy', { tasks: blockerSubject }) : '',
-              ownerAgent ? t('harness.collab.taskOpenOwner') : ''
-            ]
-              .filter(Boolean)
-              .join('\n')
-            return (
-              <div
-                key={task.id}
-                role={ownerAgent ? 'button' : undefined}
-                tabIndex={ownerAgent ? 0 : undefined}
-                data-collab-task-row={task.id}
-                data-collab-task-status={task.status}
-                title={title}
-                onClick={
-                  ownerAgent
-                    ? () => {
-                        setOpen(false)
-                        onSelectAgent?.(ownerAgent)
-                      }
-                    : undefined
-                }
-                onKeyDown={
-                  ownerAgent
-                    ? (event) => {
-                        if (event.key === 'Enter' || event.key === ' ') {
-                          event.preventDefault()
-                          setOpen(false)
-                          onSelectAgent?.(ownerAgent)
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {tasks.map((task) => {
+              const dot = taskDotColor(task)
+              const meta = taskStatusMeta(t, task)
+              const completed = task.status === 'completed'
+              const ownerName = task.ownerName || task.ownerId || ''
+              // When the owner is a subagent conversation the row can jump to it (v1: only background continuable sessions)
+              const ownerAgent = task.ownerId
+                ? agents.find((agent) => agent.id === task.ownerId)
+                : undefined
+              const blockerSubject = task.blockers
+                .map((id) => tasksById.get(id)?.subject ?? id)
+                .join('、')
+              const blockedText = !task.ready
+                ? t('harness.team.blockedBy', { tasks: blockerSubject })
+                : ''
+              const leftSecondary = blockedText || ownerName
+              const rightMeta = task.ownerId
+                ? relativeTime(task.updatedAt)
+                : t('harness.team.unowned')
+              const title = [
+                task.subject,
+                task.description,
+                t('harness.team.owner', {
+                  name: ownerName || t('harness.team.unowned')
+                }),
+                blockedText,
+                ownerAgent ? t('harness.collab.taskOpenOwner') : ''
+              ]
+                .filter(Boolean)
+                .join('\n')
+              const clickable = Boolean(ownerAgent && onSelectAgent)
+              return (
+                <div
+                  key={task.id}
+                  role={clickable ? 'button' : undefined}
+                  tabIndex={clickable ? 0 : undefined}
+                  className="collab-menu-row"
+                  data-collab-task-row={task.id}
+                  data-collab-task-status={task.status}
+                  title={title}
+                  onClick={
+                    clickable
+                      ? () => {
+                          onOpenChange(false)
+                          if (ownerAgent) onSelectAgent?.(ownerAgent)
                         }
-                      }
-                    : undefined
-                }
-                style={{
-                  ...rowBaseStyle,
-                  color: token.colorText,
-                  cursor: ownerAgent ? 'pointer' : 'default'
-                }}
-              >
-                <span
-                  aria-hidden="true"
-                  style={{
-                    width: 5,
-                    height: 5,
-                    flex: '0 0 5px',
-                    borderRadius: '50%',
-                    background: dot
-                  }}
-                />
-                <span
-                  className="flex-1 min-w-0 truncate"
-                  style={{
-                    fontSize: 13,
-                    color: completed ? token.colorTextTertiary : token.colorText,
-                    textDecoration: completed ? 'line-through' : undefined
-                  }}
+                      : undefined
+                  }
+                  onKeyDown={
+                    clickable
+                      ? (event) => {
+                          if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault()
+                            onOpenChange(false)
+                            if (ownerAgent) onSelectAgent?.(ownerAgent)
+                          }
+                        }
+                      : undefined
+                  }
+                  style={{ ...rowStyle, cursor: clickable ? 'pointer' : 'default' }}
                 >
-                  {task.subject}
-                </span>
-                {!task.ready ? (
                   <span
-                    className="shrink-0 truncate"
-                    style={{ fontSize: 10, color: '#d4a72c', maxWidth: 110 }}
+                    aria-hidden="true"
+                    style={{
+                      width: 6,
+                      height: 6,
+                      flex: '0 0 6px',
+                      borderRadius: '50%',
+                      background: dot
+                    }}
+                  />
+                  <span
+                    style={{
+                      ...labelStyle,
+                      color: completed ? token.colorTextTertiary : token.colorText,
+                      textDecoration: completed ? 'line-through' : undefined
+                    }}
                   >
-                    {t('harness.team.blockedBy', { tasks: blockerSubject })}
+                    {task.subject}
+                    {leftSecondary ? (
+                      <>
+                        <span style={sepStyle}>·</span>
+                        <span
+                          style={{
+                            fontSize: 11,
+                            color: blockedText ? '#d4a72c' : token.colorTextSecondary
+                          }}
+                        >
+                          {leftSecondary}
+                        </span>
+                      </>
+                    ) : null}
                   </span>
-                ) : null}
-                <span
-                  className="shrink-0 inline-flex items-center gap-1"
-                  style={{ fontSize: 10.5, color: token.colorTextTertiary }}
-                >
-                  {ownerName ? (
-                    <>
-                      <span
-                        aria-hidden="true"
-                        style={{
-                          width: 15,
-                          height: 15,
-                          flex: '0 0 15px',
-                          borderRadius: '50%',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          fontSize: 8.5,
-                          fontWeight: 600,
-                          color: lead ? '#d8c48a' : token.colorTextSecondary,
-                          background: lead ? 'rgba(212, 167, 44, 0.18)' : token.colorFillSecondary
-                        }}
-                      >
-                        {ownerInitial(owner)}
-                      </span>
-                      <span
-                        className="truncate"
-                        style={{ maxWidth: 68, fontSize: 10.5, color: token.colorTextTertiary }}
-                      >
-                        {owner}
-                      </span>
-                    </>
-                  ) : (
-                    <span>{t('harness.team.unowned')}</span>
-                  )}
-                </span>
-              </div>
-            )
-          })}
+                  <span style={rightStyle}>
+                    <span style={{ fontSize: 10.5, color: meta.color, whiteSpace: 'nowrap' }}>
+                      {meta.text}
+                    </span>
+                    <span
+                      style={{
+                        fontSize: 10,
+                        color: token.colorTextTertiary,
+                        whiteSpace: 'nowrap',
+                        fontVariantNumeric: 'tabular-nums'
+                      }}
+                    >
+                      {rightMeta}
+                    </span>
+                    {clickable ? chevron : <span style={{ width: 13, flex: '0 0 13px' }} />}
+                  </span>
+                </div>
+              )
+            })}
+          </div>
         </>
       ) : null}
     </div>
   )
 
   return (
-    <Popover
-      content={listContent}
-      trigger="click"
-      placement="bottomRight"
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next)
-        if (next) void refresh()
-      }}
-    >
+    <>
       <Button
         type="text"
         size="small"
         disabled={currentTopicId == null}
+        className="harness-topbar-entry"
         data-collab-button="1"
-        icon={<RiTeamLine size={16} style={{ color: token.colorTextSecondary }} />}
+        data-open={open ? '1' : '0'}
+        aria-expanded={open}
+        icon={<RiTeamLine size={15} style={{ color: token.colorTextSecondary }} />}
+        style={{ height: 28, padding: '0 10px', borderRadius: 8 }}
+        onClick={() => {
+          const next = !open
+          onOpenChange(next)
+          if (next) void refresh()
+        }}
       >
         <span style={{ fontSize: 12, color: token.colorTextSecondary }}>{summaryText}</span>
       </Button>
-    </Popover>
+      {open ? (
+        /* Custom panel (replaces the antd Popover) so both top-bar menus can hug the same right
+           edge; HarnessHeader owns the open state and closes the jobs tray when this opens. */
+        <div
+          ref={panelRef}
+          data-collab-panel="1"
+          className="harness-scrollbar"
+          style={{
+            position: 'absolute',
+            /* Same right inset as the jobs tray: 20px from the conversation's right edge, leaving
+               a visible gap next to the conversation scrollbar instead of touching it */
+            top: 'calc(100% + 8px)',
+            right: 20,
+            /* Responsive: shared with the jobs menu (396px compact default, grows with the page
+               up to 620px, capped by the conversation width); the height follows the page. */
+            width: HARNESS_MENU_WIDTH,
+            maxWidth: 'calc(100% - 40px)',
+            maxHeight: HARNESS_MENU_MAX_HEIGHT,
+            zIndex: 41,
+            overflowY: 'auto',
+            border: `1px solid ${token.colorBorderSecondary}`,
+            borderRadius: 10,
+            background: token.colorBgElevated,
+            boxShadow: token.boxShadowSecondary
+          }}
+        >
+          {listContent}
+        </div>
+      ) : null}
+    </>
   )
 }
 

@@ -17,8 +17,14 @@ import type { JobOutputView, JobSnapshot } from '../../../../shared/harness/type
  * - Output expands in place under the job row (single-open: opening one collapses the others),
  *   never in a modal;
  * - Once finished the stop button disappears but its column width is kept, so status/duration do
- *   not shift;
- * - The tray pushes the message area down instead of covering the conversation.
+ *   not shift.
+ *
+ * 2026-11-29 (user request):
+ * - The tray **floats above the conversation** instead of pushing the message area down; it is
+ *   positioned by HarnessHeader and owns only its elevated surface (border + shadow);
+ * - The "输出" heading and the framed console box are gone: the terminal now bleeds to the card
+ *   edges, and the auto-follow hint is a floating "back to bottom" pill that only appears after
+ *   the user scrolls up.
  */
 interface BackgroundJobsTrayProps {
   jobs: JobSnapshot[]
@@ -35,6 +41,27 @@ interface OutputState {
 
 /** Monospace typeface for commands/output (same set as the tool detail view) */
 const MONO_FONT = "'JetBrains Mono', 'Cascadia Code', Consolas, 'Courier New', monospace"
+
+/**
+ * Tray sizing (user request 2026-11-29): the floating panel is exactly as tall as **six job
+ * rows**, so six commands are visible and anything more scrolls. The expanded terminal is
+ * capped to the space left inside that same box (panel height - row header - padding/borders),
+ * so opening a job cannot make the panel taller: the output just gets its own scrollbar.
+ *
+ * The numbers mirror the inline styles below (row height 40, gap 7, panel padding 8, 1px panel
+ * border, 1px card border); Tailwind's preflight makes these border-box measurements.
+ */
+const ROW_HEIGHT = 40
+const ROW_GAP = 7
+const TRAY_PADDING = 8
+const VISIBLE_ROWS = 6
+/** 6 rows + 5 gaps + vertical padding + the panel's top/bottom border */
+const TRAY_MAX_HEIGHT =
+  ROW_HEIGHT * VISIBLE_ROWS + ROW_GAP * (VISIBLE_ROWS - 1) + TRAY_PADDING * 2 + 2
+/** Expanded output viewport: panel box - row header - padding - panel border - card border */
+const OUTPUT_MAX_HEIGHT = TRAY_MAX_HEIGHT - ROW_HEIGHT - TRAY_PADDING * 2 - 4
+/** Truncation note sits below the output and must not push the card past the panel height */
+const OUTPUT_NOTE_HEIGHT = 24
 
 /** Whether a job is still alive (while stopping the stop button turns into a spinner and is disabled) */
 const isActive = (job: JobSnapshot): boolean =>
@@ -216,11 +243,14 @@ const BackgroundJobsTray: React.FC<BackgroundJobsTrayProps> = ({ jobs, onStop, p
       style={{
         display: 'flex',
         flexDirection: 'column',
-        gap: 7,
-        flexShrink: 0,
-        maxHeight: 'min(52vh, 540px)',
+        gap: ROW_GAP,
+        maxHeight: TRAY_MAX_HEIGHT,
         overflowY: 'auto',
-        padding: '7px 12px 12px'
+        padding: TRAY_PADDING,
+        border: `1px solid ${token.colorBorderSecondary}`,
+        borderRadius: 10,
+        background: token.colorBgElevated,
+        boxShadow: token.boxShadowSecondary
       }}
     >
       {sortedJobs.map((job) => {
@@ -244,6 +274,10 @@ const BackgroundJobsTray: React.FC<BackgroundJobsTrayProps> = ({ jobs, onStop, p
           <article
             key={job.id}
             style={{
+              /* Never shrink: when the expanded output exceeds the tray height, the column must
+                 scroll instead of compressing the other rows (squashed rows push their 40px
+                 header out of view, so the row no longer looks vertically centred). */
+              flex: '0 0 auto',
               overflow: 'hidden',
               border: `1px solid ${expanded ? token.colorBorder : token.colorBorderSecondary}`,
               borderRadius: 8,
@@ -271,7 +305,7 @@ const BackgroundJobsTray: React.FC<BackgroundJobsTrayProps> = ({ jobs, onStop, p
                 display: 'flex',
                 alignItems: 'center',
                 gap: 9,
-                height: 40,
+                height: ROW_HEIGHT,
                 padding: '0 8px',
                 cursor: 'pointer'
               }}
@@ -397,60 +431,24 @@ const BackgroundJobsTray: React.FC<BackgroundJobsTrayProps> = ({ jobs, onStop, p
             </div>
 
             {expanded ? (
-              <div
-                style={{
-                  borderTop: `1px solid ${token.colorBorderSecondary}`,
-                  padding: '0 10px 10px 60px',
-                  background: token.colorBgContainer
-                }}
-              >
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '7px 2px 0',
-                    color: token.colorTextTertiary,
-                    fontSize: 10.5
-                  }}
-                >
-                  <span>
-                    {t('harness.backgroundJobs.output')}
-                    {output?.truncated ? (
-                      <span style={{ marginLeft: 6 }}>
-                        {t('harness.backgroundJobs.outputTruncated')}
-                      </span>
-                    ) : null}
-                  </span>
-                  {active ? (
-                    following ? (
-                      <span>{t('harness.backgroundJobs.autoFollow')} ↓</span>
-                    ) : (
-                      <button
-                        type="button"
-                        className="harness-bg-follow"
-                        onClick={scrollToBottom}
-                        style={{ color: token.colorPrimary, fontSize: 10.5 }}
-                      >
-                        {t('harness.backgroundJobs.backToBottom')} ↓
-                      </button>
-                    )
-                  ) : null}
-                </div>
-
+              /* No "输出" heading and no framed console: the terminal bleeds to the card edges
+                 so the output uses the whole surface (user request 2026-11-29). */
+              <div style={{ position: 'relative' }}>
                 <pre
                   ref={outputRef}
                   data-background-job-output={job.id}
                   onScroll={handleOutputScroll}
                   className="harness-scrollbar"
                   style={{
-                    maxHeight: 182,
-                    margin: '5px 0 0',
-                    padding: '9px 11px',
+                    maxHeight: output?.truncated
+                      ? OUTPUT_MAX_HEIGHT - OUTPUT_NOTE_HEIGHT
+                      : OUTPUT_MAX_HEIGHT,
+                    margin: 0,
+                    padding: '8px 12px 10px',
                     overflowY: 'auto',
-                    border: `1px solid ${token.colorBorderSecondary}`,
-                    borderRadius: 6,
-                    background: token.colorBgContainer,
+                    border: 'none',
+                    borderRadius: 0,
+                    background: 'transparent',
                     color: token.colorText,
                     fontFamily: MONO_FONT,
                     fontSize: 11.5,
@@ -465,6 +463,45 @@ const BackgroundJobsTray: React.FC<BackgroundJobsTrayProps> = ({ jobs, onStop, p
                       ? t('harness.backgroundJobs.loadingOutput')
                       : t('harness.backgroundJobs.noOutput'))}
                 </pre>
+
+                {output?.truncated ? (
+                  <div
+                    style={{
+                      padding: '0 12px 8px',
+                      color: token.colorTextTertiary,
+                      fontSize: 10.5
+                    }}
+                  >
+                    {t('harness.backgroundJobs.outputTruncated')}
+                  </div>
+                ) : null}
+
+                {active && !following ? (
+                  <button
+                    type="button"
+                    className="harness-bg-follow"
+                    onClick={scrollToBottom}
+                    style={{
+                      position: 'absolute',
+                      right: 10,
+                      bottom: 8,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 3,
+                      height: 22,
+                      padding: '0 9px',
+                      border: `1px solid ${token.colorBorderSecondary}`,
+                      borderRadius: 11,
+                      background: token.colorBgElevated,
+                      color: token.colorPrimary,
+                      fontSize: 10.5,
+                      boxShadow: token.boxShadowTertiary,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {t('harness.backgroundJobs.backToBottom')} ↓
+                  </button>
+                ) : null}
               </div>
             ) : null}
           </article>
