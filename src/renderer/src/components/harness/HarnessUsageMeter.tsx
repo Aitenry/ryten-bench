@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { theme } from 'antd'
+import { Popover, theme } from 'antd'
 import { useTranslation } from '@renderer/i18n'
 import { harnessApi } from '../../api/harness'
 import type { TurnUsageView } from '../../../../shared/harness/types'
+import ContextUsagePanel from './ContextUsagePanel'
 import {
   buildUsageSummary,
   formatCompactTokens,
@@ -105,12 +106,15 @@ interface HarnessUsageMeterProps {
   /** Generating: show the live turn accumulation; when it ends (false) fall back to the stored
    * summary */
   streaming: boolean
+  /** Theme used by the popover's composition colors */
+  isDarkMode: boolean
 }
 
 const HarnessUsageMeter: React.FC<HarnessUsageMeterProps> = ({
   topicId,
   contextWindow,
-  streaming
+  streaming,
+  isDarkMode
 }) => {
   const { token } = theme.useToken()
   const { t } = useTranslation()
@@ -120,6 +124,8 @@ const HarnessUsageMeter: React.FC<HarnessUsageMeterProps> = ({
   /** Live accumulation for this turn (pushed by the main process when each model call ends); null =
    * nothing to show for this turn yet */
   const [turnUsage, setTurnUsage] = useState<TurnUsageView | null>(null)
+  /** Context detail popover: controlled so the trigger can expose aria-expanded */
+  const [contextOpen, setContextOpen] = useState(false)
   /**
    * Topic whose summary has already been fetched (or confirmed empty).
    *
@@ -129,6 +135,11 @@ const HarnessUsageMeter: React.FC<HarnessUsageMeterProps> = ({
    * running in the background, even though its earlier turns already had usage.
    */
   const fetchedTopicRef = useRef<number | null>(null)
+
+  // The detail belongs to one topic/conversation; close it when the context changes underneath.
+  useEffect(() => {
+    setContextOpen(false)
+  }, [topicId])
 
   useEffect(() => {
     if (topicId === null) {
@@ -147,6 +158,9 @@ const HarnessUsageMeter: React.FC<HarnessUsageMeterProps> = ({
         fetchedTopicRef.current = topicId
         const summary = buildUsageSummary(rows)
         setSnapshot(summary ? { topicId, summary } : null)
+        // The persisted numbers now carry the same context. Drop the live snapshot only after
+        // this refresh lands, so the ring does not jump back to the previous turn for a frame.
+        if (!streaming) setTurnUsage(null)
       })
       .catch((err) => {
         // Stay silent when the channel is unavailable (plugin disabled, etc.): one missing footer
@@ -169,11 +183,8 @@ const HarnessUsageMeter: React.FC<HarnessUsageMeterProps> = ({
     })
   }, [topicId])
 
-  // Turn finished: the live numbers are discarded and the effect below re-reads the summary from
-  // the database (persisted before stream-done)
-  useEffect(() => {
-    if (!streaming) setTurnUsage(null)
-  }, [streaming])
+  // Turn finished: the live numbers stay as a bridge until the summary refresh above lands; the
+  // fetch's `.then` clears them. This avoids the ring flashing the previous turn's value.
 
   // The old snapshot stops counting after a topic switch (draw nothing until new numbers arrive: an
   // empty bar beats another conversation's usage)
@@ -181,6 +192,8 @@ const HarnessUsageMeter: React.FC<HarnessUsageMeterProps> = ({
   /** Show live numbers only while generating; switch back to the conversation summary as soon as
    * the stream stops */
   const live = streaming && turnUsage && turnUsage.topicId === topicId ? turnUsage : null
+  /** Latest live context, kept through the brief stream-end → summary-refresh gap */
+  const heldLive = turnUsage && turnUsage.topicId === topicId ? turnUsage : null
   if (!live && !summary) return null
 
   /** Cache hit rate rounded to a whole percentage; some protocols report cache fields above 100%,
@@ -189,9 +202,15 @@ const HarnessUsageMeter: React.FC<HarnessUsageMeterProps> = ({
     summary && summary.cacheHitRate !== null
       ? Math.min(100, Math.max(0, Math.round(summary.cacheHitRate * 100)))
       : null
+  // While generating, the latest model call replaces the persisted summary as the source of the
+  // ring and the detail panel, so both update after every call instead of waiting for the stream.
+  const contextTokens =
+    live?.contextTokens ?? heldLive?.contextTokens ?? summary?.contextTokens ?? null
+  const contextBreakdown =
+    live?.context ?? heldLive?.context ?? summary?.contextBreakdown ?? null
   const contextPercent =
-    summary && contextWindow !== null && contextWindow > 0 && summary.contextTokens !== null
-      ? Math.min(100, Math.max(0, Math.round((summary.contextTokens / contextWindow) * 100)))
+    contextTokens !== null && contextWindow !== null && contextWindow > 0
+      ? Math.min(100, Math.max(0, Math.round((contextTokens / contextWindow) * 100)))
       : null
 
   return (
@@ -227,28 +246,53 @@ const HarnessUsageMeter: React.FC<HarnessUsageMeterProps> = ({
               <span>{t('harness.usageMeter.cacheHit', { percent: cachePercent })}</span>
             </>
           )}
-          {contextPercent !== null && contextWindow !== null && (
-            <span
-              title={t('harness.usageMeter.contextAria', {
-                percent: contextPercent,
-                window: formatCompactTokens(contextWindow)
-              })}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginLeft: 2 }}
-            >
-              {/* Track uses colorBorder, progress uses colorText: both are opaque enough to be
-                  visible, so "how much is used" reads in light and dark themes alike. The former
-                  colorFillTertiary (≈4%) almost disappeared on white, leaving a short arc that
-                  looked like a stray comma. */}
-              <ContextRing
-                percent={contextPercent}
-                color={token.colorText}
-                track={token.colorBorder}
-              />
-              <span>{contextPercent}%</span>
-            </span>
-          )}
         </>
       ) : null}
+      {contextPercent !== null && contextWindow !== null && (
+        <Popover
+          open={contextOpen}
+          onOpenChange={setContextOpen}
+          trigger="click"
+          placement="topRight"
+          arrow={false}
+          content={
+            <ContextUsagePanel
+              percent={contextPercent}
+              usedTokens={contextTokens ?? 0}
+              windowTokens={contextWindow}
+              breakdown={contextBreakdown}
+              isDarkMode={isDarkMode}
+            />
+          }
+          styles={{
+            container: { padding: 0 },
+            content: { padding: 0, background: 'transparent', boxShadow: 'none' }
+          }}
+        >
+          <button
+            type="button"
+            className="ryt-usage-trigger"
+            aria-haspopup="dialog"
+            aria-expanded={contextOpen}
+            aria-label={t('harness.usageMeter.contextAria', {
+              percent: contextPercent,
+              window: formatCompactTokens(contextWindow)
+            })}
+            title={t('harness.usageMeter.contextDetails')}
+          >
+            {/* Track uses colorBorder, progress uses colorText: both are opaque enough to be
+                visible, so "how much is used" reads in light and dark themes alike. The former
+                colorFillTertiary (≈4%) almost disappeared on white, leaving a short arc that
+                looked like a stray comma. */}
+            <ContextRing
+              percent={contextPercent}
+              color={token.colorText}
+              track={token.colorBorder}
+            />
+            <span>{contextPercent}%</span>
+          </button>
+        </Popover>
+      )}
     </div>
   )
 }

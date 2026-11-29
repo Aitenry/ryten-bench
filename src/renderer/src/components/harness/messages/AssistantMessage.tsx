@@ -2581,7 +2581,9 @@ const AssistantMessage: React.FC<AssistantMessageProps> = React.memo(
           {renderBlocks()}
           {/* What this reply changed / delivered: stays outside the task fold, so it survives
               folding and does not unmount with the tool cards (see MessageWorkSummary). */}
-          {!message.loading && <MessageWorkSummary blocks={mergedBlocks} />}
+          {!message.loading && (
+            <MessageWorkSummary blocks={mergedBlocks} isDarkMode={isDarkMode} />
+          )}
           {/* Streaming silence hint: the body is already on screen but no new chunk arrived past the
               threshold (the model is still generating large arguments etc.).
               It carries its own wall clock, so a tick does not re-render the whole message. */}

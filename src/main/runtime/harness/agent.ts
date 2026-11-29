@@ -29,6 +29,7 @@ import { RepeatGuard, repeatGuardMessage } from './repeat-guard'
 // Standalone streaming-record conversion module (directly testable from scripts): imported here and re-exported for compatibility
 import { pushMessageRecords, pushRecord, type StreamMessageLike } from './stream-records'
 import { extractUsageMetadata, type ModelUsageRecord } from './usage'
+import { messagesChars, toolDefinitionChars } from './context-chars'
 import { mainFormat } from '../../i18n'
 import { getAgentToolTexts } from '../../i18n/tool-results-agent'
 import { getFsToolTexts } from '../../i18n/tool-results-fs'
@@ -485,6 +486,9 @@ export function buildAgentGraph(options: BuildGraphOptions): CompiledAgentGraph 
   const queue = options.queue
   const subagentCtx = options.subagentCtx
   const spill = options.spill
+  // Static halves of the context breakdown: one per graph, not once per model call.
+  const systemChars = systemPrompt.length
+  const toolChars = toolDefinitionChars(tools)
 
   // Mutable model binding: after automatic retries are exhausted the user can switch models in
   // the ask dialog, and the new model continues with the same tools bound
@@ -543,7 +547,14 @@ export function buildAgentGraph(options: BuildGraphOptions): CompiledAgentGraph 
       options.usageSink.push({
         usage,
         model: resolveModelName(modelWithTools),
-        subagent: Boolean(subagentCtx)
+        subagent: Boolean(subagentCtx),
+        // Character weights, not tokens: the renderer divides the provider's real prompt token
+        // total by these shares and marks every derived number as approximate.
+        context: {
+          systemChars,
+          toolChars,
+          messageChars: messagesChars(contextMessages)
+        }
       })
     }
     // Injected interjections must be written back into graph state, otherwise they are visible

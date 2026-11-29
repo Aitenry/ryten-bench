@@ -10,6 +10,8 @@
  *    JSON array.
  */
 
+import type { ContextChars } from './context-chars'
+
 /** Usage record for a single model call */
 export interface ModelUsageRecord {
   /** Raw usage_metadata object (input/output/total tokens plus provider-specific details) */
@@ -18,6 +20,12 @@ export interface ModelUsageRecord {
   model?: string
   /** Whether it comes from a subagent (subagent graphs share callModel with the main graph) */
   subagent?: boolean
+  /**
+   * Character weights of what composed this call's prompt. Persisted with the raw usage entry so
+   * the renderer can split the real prompt tokens into system / tools / conversation for the
+   * context popover. Absent on old rows.
+   */
+  context?: ContextChars
 }
 
 /** Accumulated result for a full turn */
@@ -123,6 +131,30 @@ function cacheWriteOf(usage: Record<string, unknown>): number {
 }
 
 /**
+ * Prompt tokens of one model call (input + cache read/write where the provider reports them on
+ * top of input). This is the part the context breakdown splits; `contextTokensOf` adds output.
+ */
+export function promptTokensOf(usage: Record<string, unknown>): number {
+  const input =
+    pickNumber(usage, ['input_tokens', 'prompt_tokens', 'promptTokens', 'inputTokens']) ?? 0
+  const promptDetails = objectOf(usage.prompt_tokens_details)
+  const cacheIsSubsetOfInput =
+    (promptDetails ? pickNumber(promptDetails, ['cached_tokens', 'cache_read']) : null) !== null ||
+    pickNumber(usage, ['prompt_cache_hit_tokens']) !== null
+  const extra = cacheIsSubsetOfInput ? 0 : cacheReadOf(usage) + cacheWriteOf(usage)
+  return Math.max(0, input + extra)
+}
+
+/** Output tokens of one model call (providers name the field differently) */
+export function outputTokensOf(usage: Record<string, unknown>): number {
+  return Math.max(
+    0,
+    pickNumber(usage, ['output_tokens', 'completion_tokens', 'completionTokens', 'outputTokens']) ??
+      0
+  )
+}
+
+/**
  * Context size of a single model call (tokens) = that call's prompt + that call's output.
  *
  * Uses the same accounting as `entryContextTokens` in the renderer's `utils/harness/usage.ts`:
@@ -134,17 +166,7 @@ function cacheWriteOf(usage: Record<string, unknown>): number {
  * schemas, and injected memory — the actual occupancy the model sees.
  */
 export function contextTokensOf(usage: Record<string, unknown>): number {
-  const input =
-    pickNumber(usage, ['input_tokens', 'prompt_tokens', 'promptTokens', 'inputTokens']) ?? 0
-  const output =
-    pickNumber(usage, ['output_tokens', 'completion_tokens', 'completionTokens', 'outputTokens']) ??
-    0
-  const promptDetails = objectOf(usage.prompt_tokens_details)
-  const cacheIsSubsetOfInput =
-    (promptDetails ? pickNumber(promptDetails, ['cached_tokens', 'cache_read']) : null) !== null ||
-    pickNumber(usage, ['prompt_cache_hit_tokens']) !== null
-  const extra = cacheIsSubsetOfInput ? 0 : cacheReadOf(usage) + cacheWriteOf(usage)
-  return Math.max(0, input + extra + output)
+  return promptTokensOf(usage) + outputTokensOf(usage)
 }
 
 /** Minimal row shape that provides a usage_metadata column (database rows satisfy it naturally) */

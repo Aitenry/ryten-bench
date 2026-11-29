@@ -77,7 +77,61 @@ function shortPath(path: string): string {
   return `…/${segments.join('/')}`
 }
 
-const MessageWorkSummary: React.FC<{ blocks: MessageBlock[] }> = ({ blocks }) => {
+/** Diameter / stroke of the added-vs-removed ring */
+const RING_SIZE = 18
+const RING_STROKE = 3
+const RING_EDGE = `calc(100% - ${RING_STROKE}px)`
+
+/**
+ * Donut mask for the diff ring: transparent inside, opaque for the 3px rim.
+ *
+ * The ring is drawn by **one** conic-gradient instead of two dashed SVG circles. Two strokes each
+ * end with their own cap, and at 18px the two caps leave a sub-pixel gap that reads as a crooked
+ * joint (the user-reported "red and green ends don't line up"). A conic gradient changes color at
+ * a single angle, so both colors share the exact same radial boundary.
+ */
+const RING_MASK = `radial-gradient(farthest-side, transparent ${RING_EDGE}, #000 ${RING_EDGE})`
+
+/** Added/removed ratio ring (pure CSS; the whole ring is one paint, no segment caps) */
+const DiffRing: React.FC<{
+  added: number
+  removed: number
+  addColor: string
+  delColor: string
+  label: string
+}> = ({ added, removed, addColor, delColor, label }) => {
+  const total = added + removed
+  if (total <= 0) return null
+  const split = `${((added / total) * 100).toFixed(2)}%`
+  const background =
+    added <= 0
+      ? `conic-gradient(${delColor} 0 100%)`
+      : removed <= 0
+        ? `conic-gradient(${addColor} 0 100%)`
+        : `conic-gradient(${addColor} 0 ${split}, ${delColor} ${split} 100%)`
+  return (
+    <span
+      role="img"
+      aria-label={label}
+      title={label}
+      style={{
+        width: RING_SIZE,
+        height: RING_SIZE,
+        borderRadius: '50%',
+        flex: '0 0 auto',
+        display: 'block',
+        background,
+        WebkitMask: RING_MASK,
+        mask: RING_MASK
+      }}
+    />
+  )
+}
+
+const MessageWorkSummary: React.FC<{ blocks: MessageBlock[]; isDarkMode: boolean }> = ({
+  blocks,
+  isDarkMode
+}) => {
   const { t } = useTranslation()
   const { token } = theme.useToken()
   const bridge = useWorkspaceBridge()
@@ -139,8 +193,16 @@ const MessageWorkSummary: React.FC<{ blocks: MessageBlock[] }> = ({ blocks }) =>
 
   const totalAdded = changedFiles.reduce((sum, file) => sum + file.added, 0)
   const totalRemoved = changedFiles.reduce((sum, file) => sum + file.removed, 0)
-  const hasStats = totalAdded + totalRemoved > 0
-  const addShare = hasStats ? Math.max(6, Math.round((totalAdded / (totalAdded + totalRemoved)) * 100)) : 0
+  const totalChanges = totalAdded + totalRemoved
+  const hasStats = totalChanges > 0
+  const addColor = isDarkMode ? '#56d364' : '#2da44e'
+  const delColor = isDarkMode ? '#ff7b72' : '#e5534b'
+  const addPercent = hasStats ? Math.round((totalAdded / totalChanges) * 100) : 0
+  const diffLabel = t('harness.assistantMessage.workDiffTip', {
+    added: String(totalAdded),
+    removed: String(totalRemoved),
+    percent: String(addPercent)
+  })
   const visibleFiles = expanded ? changedFiles : changedFiles.slice(0, COLLAPSED_ROWS)
   const hiddenCount = changedFiles.length - visibleFiles.length
 
@@ -165,15 +227,16 @@ const MessageWorkSummary: React.FC<{ blocks: MessageBlock[] }> = ({ blocks }) =>
             style={{
               display: 'flex',
               alignItems: 'center',
-              gap: 11,
-              padding: '12px 14px',
+              gap: 10,
+              height: 50,
+              padding: '0 14px',
               borderBottom: `1px solid ${token.colorBorderSecondary}`
             }}
           >
             <div
               style={{
-                width: 32,
-                height: 32,
+                width: 30,
+                height: 30,
                 borderRadius: 9,
                 flex: '0 0 auto',
                 display: 'flex',
@@ -184,43 +247,57 @@ const MessageWorkSummary: React.FC<{ blocks: MessageBlock[] }> = ({ blocks }) =>
                 border: `1px solid ${token.colorPrimaryBorder}`
               }}
             >
-              <RiCodeSSlashLine size={17} />
+              <RiCodeSSlashLine size={16} />
             </div>
-            <div style={{ minWidth: 0 }}>
-              <div style={{ fontSize: 13.5, fontWeight: 650, color: token.colorText }}>
-                {t('harness.assistantMessage.workEditedFiles', {
-                  count: String(changedFiles.length)
-                })}
-              </div>
-              {hasStats && (
-                <div
+            <div
+              style={{
+                minWidth: 0,
+                flex: '0 1 auto',
+                fontSize: 13.5,
+                fontWeight: 650,
+                lineHeight: '18px',
+                color: token.colorText,
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis'
+              }}
+            >
+              {t('harness.assistantMessage.workEditedFiles', {
+                count: String(changedFiles.length)
+              })}
+            </div>
+            {hasStats && (
+              <div
+                style={{
+                  marginLeft: 'auto',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 9,
+                  flex: '0 0 auto'
+                }}
+              >
+                <span
                   style={{
-                    marginTop: 3,
                     display: 'flex',
                     alignItems: 'center',
-                    gap: 7,
+                    gap: 8,
+                    fontFamily: 'ui-monospace, Consolas, monospace',
                     fontSize: 11.5,
                     fontVariantNumeric: 'tabular-nums'
                   }}
                 >
-                  <span style={{ color: '#3fb950' }}>+{totalAdded}</span>
-                  <span style={{ color: '#f85149' }}>−{totalRemoved}</span>
-                  <span
-                    style={{
-                      width: 46,
-                      height: 3,
-                      borderRadius: 2,
-                      overflow: 'hidden',
-                      display: 'flex',
-                      background: token.colorFillSecondary
-                    }}
-                  >
-                    <i style={{ width: `${addShare}%`, background: '#3fb950' }} />
-                    <i style={{ flex: '1 1 auto', background: '#f85149' }} />
-                  </span>
-                </div>
-              )}
-            </div>
+                  <span style={{ color: addColor }}>+{totalAdded}</span>
+                  <span style={{ color: delColor }}>−{totalRemoved}</span>
+                </span>
+                <DiffRing
+                  added={totalAdded}
+                  removed={totalRemoved}
+                  addColor={addColor}
+                  delColor={delColor}
+                  label={diffLabel}
+                />
+              </div>
+            )}
           </div>
 
           {visibleFiles.map((file) => (
@@ -239,8 +316,8 @@ const MessageWorkSummary: React.FC<{ blocks: MessageBlock[] }> = ({ blocks }) =>
                 {shortPath(file.path)}
               </span>
               <span className="ryt-work-row__stat">
-                <span style={{ color: '#3fb950' }}>+{file.added}</span>
-                <span style={{ color: '#f85149' }}>−{file.removed}</span>
+                <span style={{ color: addColor }}>+{file.added}</span>
+                <span style={{ color: delColor }}>−{file.removed}</span>
               </span>
               <span className="ryt-work-chev" style={{ color: token.colorTextTertiary }}>
                 <RiArrowRightSLine size={13} />

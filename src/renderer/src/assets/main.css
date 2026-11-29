@@ -144,6 +144,9 @@ body {
   flex: 0 0 auto;
   display: flex;
   gap: 10px;
+  /* The extra 4px lands the stats' right edge on the header's +N/−N rail:
+   * row padding 14 + chevron 13 + gap 10 + 4 = header ring 18 + gap 9 + padding 14. */
+  margin-right: 4px;
   font-family: ui-monospace, Consolas, monospace;
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
@@ -170,6 +173,30 @@ body {
   gap: 6px;
   height: 32px;
   justify-content: flex-start;
+}
+
+/* Context ring + percent in the composer footer: a button so it can open the detail popover */
+.ryt-usage-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 2px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.ryt-usage-trigger:hover,
+.ryt-usage-trigger:focus-visible {
+  background: rgba(127, 127, 127, 0.12);
+  outline: none;
 }
 
 .ryt-work-open:hover {
