@@ -12,10 +12,7 @@ import BackgroundJobsButton from './BackgroundJobsButton'
 import BackgroundJobsTray from './BackgroundJobsTray'
 import CollabButton from './CollabButton'
 import { HARNESS_MENU_WIDTH } from './menuSizing'
-import {
-  useBackgroundJobs,
-  BACKGROUND_JOBS_FIXTURE_ENABLED
-} from '../../hooks/harness/useBackgroundJobs'
+import { useBackgroundJobs } from '../../hooks/harness/useBackgroundJobs'
 import type { SubagentSessionRow } from '../../../../shared/harness/types'
 import type { TFunction } from 'i18next'
 
@@ -105,9 +102,8 @@ const HarnessHeader: React.FC<HarnessHeaderProps> = ({
   const { t } = useTranslation()
   const { token } = theme.useToken()
   const { jobs, refresh, stopJob, peekOutput } = useBackgroundJobs(currentTopicId)
-  // Start expanded when the dev fixtures are on, so `pnpm dev` lands directly on the tray under
-  // review (a normal build always starts collapsed; the button still toggles it)
-  const [jobsOpen, setJobsOpen] = useState(BACKGROUND_JOBS_FIXTURE_ENABLED)
+  // Collapsed by default; the top-bar button toggles the tray.
+  const [jobsOpen, setJobsOpen] = useState(false)
   /** The two top-bar menus are mutually exclusive; their open state lives here (controlled) */
   const [collabOpen, setCollabOpen] = useState(false)
   /** Jobs panel element: outside-click detection (same behaviour as the collaboration menu) */

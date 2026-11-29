@@ -15,6 +15,7 @@ import DocPropertiesModal from './DocPropertiesModal'
 import { getTagsArray } from '@renderer/utils/document'
 import { useMessage } from '@renderer/hooks/useMessage'
 import { useTranslation } from '@renderer/i18n'
+import SpinningIcon from '@renderer/components/SpinningIcon'
 import { notesApi } from '../../api/notes'
 import { subscribeDocChanged } from '../../events/doc-changed'
 import dayjs from 'dayjs'
@@ -359,7 +360,9 @@ const DocEditorPane: React.FC<DocEditorPaneProps> = ({
       case 'saving':
         return (
           <>
-            <RiLoader2Line size={13} className="spin-anim" style={{ color: token.colorPrimary }} />
+            <SpinningIcon size={13} style={{ color: token.colorPrimary }}>
+              <RiLoader2Line size={13} />
+            </SpinningIcon>
             <span style={{ color: token.colorTextSecondary }}>{t('notes.editor.saving')}</span>
           </>
         )

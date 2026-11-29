@@ -8,6 +8,7 @@ import {
 } from '@remixicon/react'
 import { useNotification } from '@renderer/hooks/useNotification'
 import { useTranslation } from '@renderer/i18n'
+import SpinningIcon from '@renderer/components/SpinningIcon'
 import type { NotificationItem } from '@renderer/types/notification'
 
 /**
@@ -213,7 +214,9 @@ const NotificationList: React.FC<NotificationListProps> = ({ onClose }) => {
                   {isDone ? (
                     <RiCheckboxCircleLine size={16} />
                   ) : isBuilding ? (
-                    <RiLoader4Line size={16} className="animate-spin" />
+                    <SpinningIcon size={16}>
+                      <RiLoader4Line size={16} />
+                    </SpinningIcon>
                   ) : (
                     <RiNotification3Line size={15} />
                   )}

@@ -950,10 +950,12 @@ body.home-resizing * {
   background: rgba(128, 128, 128, 0.1);
 }
 
-/* Open state (tray / popover visible): same subtle raised look for both entries */
+/* Open state (tray / popover visible): same blue ring for both entries */
 .shell-topbar .ant-btn.harness-topbar-entry[data-open='1'] {
-  border-color: rgba(128, 128, 128, 0.36);
-  background: rgba(128, 128, 128, 0.12);
+  border-color: rgba(22, 119, 255, 0.65);
+  background: rgba(22, 119, 255, 0.08);
+  outline: 2px solid rgba(22, 119, 255, 0.5);
+  outline-offset: 1px;
 }
 
 .shell-topbar .ant-btn.harness-topbar-entry:disabled {
@@ -1283,9 +1285,6 @@ body.home-resizing * {
   to {
     transform: rotate(360deg);
   }
-}
-.app-update-spin {
-  animation: app-update-spin 1s linear infinite;
 }
 
 /* ======== App update restart prompt (hand-built dialog, no antd Modal) ========

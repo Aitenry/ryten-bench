@@ -2,6 +2,7 @@ import React, { useMemo } from 'react'
 import { Modal, theme } from 'antd'
 import { RiLoader4Line, RiUploadCloud2Line } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
+import SpinningIcon from '@renderer/components/SpinningIcon'
 import { useLattice } from './useLattice'
 import { formatBytes } from './format'
 
@@ -86,7 +87,9 @@ const UploadProgressModal: React.FC<{ open: boolean }> = ({ open }) => {
               color: token.colorPrimary
             }}
           >
-            <RiLoader4Line size={17} className="animate-spin" />
+            <SpinningIcon size={17}>
+              <RiLoader4Line size={17} />
+            </SpinningIcon>
           </span>
           <div style={{ minWidth: 0 }}>
             <div style={{ fontSize: 12.5, fontWeight: 600, color: token.colorText }}>

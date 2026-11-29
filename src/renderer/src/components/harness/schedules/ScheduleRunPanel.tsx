@@ -22,6 +22,7 @@ import {
   RiTimeLine
 } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
+import SpinningIcon from '@renderer/components/SpinningIcon'
 import { harnessApi, type ScheduleRunView, type ScheduleView } from '../../../api/harness'
 import OpenWithButton from '../OpenWithButton'
 import { formatDateTime } from '../../../utils/schedules/format'
@@ -528,7 +529,9 @@ const ScheduleRunPanel: React.FC<Props> = ({
               }}
             >
               {rerunning ? (
-                <RiLoader4Line size={13} className="animate-spin" />
+                <SpinningIcon size={13}>
+                  <RiLoader4Line size={13} />
+                </SpinningIcon>
               ) : (
                 <RiRestartLine size={13} />
               )}

@@ -1,4 +1,5 @@
 import React from 'react'
+import SpinningIcon from '@renderer/components/SpinningIcon'
 
 interface ShinyTextProps {
   children: React.ReactNode
@@ -90,9 +91,9 @@ const ShinyIcon: React.FC<ShinyIconProps> = ({
   style
 }) => {
   if (disabled) {
-    return (
-      <Icon size={size} className={`${className}${spin ? ' animate-spin' : ''}`} style={style} />
-    )
+    const rendered = <Icon size={size} className={className} style={style} />
+    // Spin the fixed-size wrapper, never the inline SVG itself (SVG rotation uses its own origin)
+    return spin ? <SpinningIcon size={size}>{rendered}</SpinningIcon> : rendered
   }
   return (
     <span
