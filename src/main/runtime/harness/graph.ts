@@ -2,7 +2,12 @@ import type { BaseMessage } from '../../ai/messages'
 import { AIMessage } from '../../ai/messages'
 import { GraphRecursionError } from '../../ai/graph'
 import logger from 'electron-log'
-import { pushMessageRecords, type CompiledAgentGraph, type StreamMessageLike } from './agent'
+import {
+  createMessageRecordSeenState,
+  pushMessageRecords,
+  type CompiledAgentGraph,
+  type StreamMessageLike
+} from './agent'
 import type {
   MessageRecord,
   RuntimeRecord,
@@ -168,7 +173,7 @@ export function startGraphStream(
   options: GraphRunOptions,
   queue: RecordQueue
 ): RuntimeStream {
-  const seenIndexes = new Set<number>()
+  const seen = createMessageRecordSeenState()
   const streamResult: RuntimeStream = {
     messages: queue.iterateMessages(),
     toolCalls: queue.iterateToolCalls(),
@@ -193,7 +198,7 @@ export function startGraphStream(
         // Drop chunks bubbling up from subagent subgraphs (their content is already streamed
         // separately as sub_* records)
         if (isSubgraphChunk(payload[1])) continue
-        pushMessageRecords(payload[0], queue, seenIndexes)
+        pushMessageRecords(payload[0], queue, seen)
       }
       queue.close()
     } catch (err) {

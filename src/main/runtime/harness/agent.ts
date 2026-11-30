@@ -27,14 +27,19 @@ import { invokeWithModelRecovery } from './model-recovery'
 // Loop guard: detects only whether the same arguments keep producing the same result; no cumulative count that would penalize iterative workflows
 import { RepeatGuard, repeatGuardMessage } from './repeat-guard'
 // Standalone streaming-record conversion module (directly testable from scripts): imported here and re-exported for compatibility
-import { pushMessageRecords, pushRecord, type StreamMessageLike } from './stream-records'
+import {
+  createMessageRecordSeenState,
+  pushMessageRecords,
+  pushRecord,
+  type StreamMessageLike
+} from './stream-records'
 import { extractUsageMetadata, type ModelUsageRecord } from './usage'
 import { messagesChars, toolDefinitionChars } from './context-chars'
 import { mainFormat } from '../../i18n'
 import { getAgentToolTexts } from '../../i18n/tool-results-agent'
 import { getFsToolTexts } from '../../i18n/tool-results-fs'
 
-export { pushMessageRecords, pushRecord }
+export { createMessageRecordSeenState, pushMessageRecords, pushRecord }
 
 /** Get the current model name (ChatModel implementations expose different fields; try each, and leave it empty for the caller to fill in) */
 function resolveModelName(model: BaseChatModel): string | undefined {

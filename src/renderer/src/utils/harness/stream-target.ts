@@ -25,13 +25,25 @@ import type { Message } from '../../types/harness/types'
 export function applySettledDialogue(
   messages: Message[],
   targetId: string,
-  row: { id: number; content: string; blocks: string | null }
+  row: { id: number; content: string; blocks: string | null },
+  /**
+   * Optional block normalizer applied to the persisted blocks before mounting them (the caller
+   * passes `closeInProgressToolBlocks`: a row written by an aborted turn may still hold a card in
+   * preparing/executing). Kept as a callback so this module stays dependency-free and unit-testable
+   * in plain Node.
+   */
+  normalizeBlocks?: (blocks: Message['blocks']) => Message['blocks']
 ): Message[] {
   let blocks: Message['blocks'] = []
   if (row.blocks) {
     try {
       const parsed: unknown = JSON.parse(row.blocks)
-      if (Array.isArray(parsed)) blocks = parsed as Message['blocks']
+      if (Array.isArray(parsed)) {
+        const loaded = parsed as Message['blocks']
+        // A row persisted by an aborted turn may still carry a card in preparing/executing; the
+        // turn is over (this path only runs for a settled row), so close those cards.
+        blocks = normalizeBlocks ? normalizeBlocks(loaded) : loaded
+      }
     } catch {
       blocks = []
     }

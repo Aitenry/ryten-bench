@@ -30,6 +30,7 @@ import type {
   QueuedMessageView,
   StreamChunk
 } from '../../../../shared/harness/types'
+import { closeInProgressToolBlocks } from '../../../../shared/harness/tool-closeout'
 import type { Attachment, HarnessToolInfo, Message } from '../../types/harness/types'
 import type { LlmProviderConfig } from '../../../../main/database/mapper/provider'
 import { harnessApi, type AgentSelectionView } from '../../api/harness'
@@ -873,7 +874,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
           console.warn(
             `[Stream] Recovered settled dialogue ${row.id} for topic ${turnTopicId} from the database (live stream was lost)`
           )
-          setMessages((prev) => applySettledDialogue(prev, targetId, row))
+          setMessages((prev) => applySettledDialogue(prev, targetId, row, closeInProgressToolBlocks))
         } catch (error) {
           console.warn('[Stream] Failed to recover the settled turn from the database:', error)
         }
@@ -970,8 +971,12 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
                   // As a fallback on finish, remove the "retrying" transitional block (the success
                   // path already removed it on the first data chunk; this covers aborts / exhausted
                   // retries where no data arrived) — **filter before computing answer bounds**,
-                  // otherwise renderer-only transitional blocks offset the "last N blocks" count
-                  const settledBlocks = msg.blocks.filter((b) => b.type !== 'retrying')
+                  // otherwise renderer-only transitional blocks offset the "last N blocks" count.
+                  // Then close cards whose `completed` event was lost: the turn is over, so no
+                  // tool can still be running (2026-11-30: plugin_publish stayed "执行中…").
+                  const settledBlocks = closeInProgressToolBlocks(
+                    msg.blocks.filter((b) => b.type !== 'retrying')
+                  )
                   return {
                     ...msg,
                     loading: false,
@@ -1099,7 +1104,15 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
       sessionsRef.current.delete(topicId)
 
       if (currentTopicIdRef.current === topicId) {
-        setMessages((prev) => prev.map((msg) => (msg.loading ? { ...msg, loading: false } : msg)))
+        // No tool can still be running once the turn is gone: a lost completion event left the
+        // card spinning ("执行中…") otherwise (see closeInProgressToolBlocks).
+        setMessages((prev) =>
+          prev.map((msg) =>
+            msg.loading
+              ? { ...msg, loading: false, blocks: closeInProgressToolBlocks(msg.blocks) }
+              : msg
+          )
+        )
       }
       refreshTopics().then()
 
@@ -1113,7 +1126,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
             console.warn(
               `[Stream] Recovered settled dialogue ${row.id} for topic ${topicId} from the database (turn ended without a done event)`
             )
-            setMessages((prev) => applySettledDialogue(prev, targetId, row))
+            setMessages((prev) => applySettledDialogue(prev, targetId, row, closeInProgressToolBlocks))
             return
           }
           // Nothing was persisted for this turn: an empty answer card would just spin forever
@@ -1537,7 +1550,11 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
         id: String(d.id),
         role: d.role,
         content: d.content,
-        blocks: d.blocks ? JSON.parse(d.blocks) : [],
+        // Persisted blocks may still hold a tool card left in preparing/executing by an aborted
+        // turn: history always renders a finished turn, so close those cards on load.
+        blocks: d.blocks
+          ? closeInProgressToolBlocks(JSON.parse(d.blocks) as Message['blocks'])
+          : [],
         // The created_at column is nullable (DEFAULT NOW()); fall back to the current time when missing
         timestamp: d.created_at ? new Date(d.created_at).getTime() : Date.now(),
         loading: false
@@ -1773,7 +1790,11 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
         id: String(d.id),
         role: d.role,
         content: d.content,
-        blocks: d.blocks ? JSON.parse(d.blocks) : [],
+        // Persisted blocks may still hold a tool card left in preparing/executing by an aborted
+        // turn: history always renders a finished turn, so close those cards on load.
+        blocks: d.blocks
+          ? closeInProgressToolBlocks(JSON.parse(d.blocks) as Message['blocks'])
+          : [],
         // The created_at column is nullable (DEFAULT NOW()); fall back to the current time when missing
         timestamp: d.created_at ? new Date(d.created_at).getTime() : Date.now(),
         loading: false

@@ -1,11 +1,7 @@
 import type { MessageBlock, StreamChunk, ToolCall } from '../../../../shared/harness/types'
 import type { Message } from '../../types/harness/types'
-import {
-  computeTextDelta,
-  findPlaceholderPreparingTool,
-  isSameToolCall,
-  pushBlock
-} from './harnessHelpers'
+import { isSameToolCall, mergeToolCall } from '../../../../shared/harness/tool-merge'
+import { computeTextDelta, pushBlock } from './harnessHelpers'
 
 /**
  * Apply one streaming chunk to the assistant message with the given id and return a shallow copy
@@ -175,98 +171,17 @@ export function applyChunkToMessages(
 
     if (chunk.tool) {
       if (chunk.tool.name !== 'task') {
-        if (chunk.tool.status === 'completed') {
-          for (let i = updatedBlocks.length - 1; i >= 0; i--) {
-            const b = updatedBlocks[i]
-            if (
-              b.type === 'tool' &&
-              b.tool &&
-              b.tool.status !== 'completed' &&
-              isSameToolCall(b.tool, chunk.tool)
-            ) {
-              updatedBlocks[i] = {
-                type: 'tool',
-                tool: {
-                  ...b.tool,
-                  output: chunk.tool.output,
-                  status: chunk.tool.status,
-                  card: chunk.tool.card
-                }
-              }
-              break
-            }
-          }
-        } else if (chunk.tool.status === 'preparing') {
-          const exists = updatedBlocks.some(
-            (b) => b.type === 'tool' && isSameToolCall(b.tool as ToolCall, chunk.tool as ToolCall)
-          )
-          if (!exists) {
-            const blockTool = {
-              name: chunk.tool.name,
-              input: {},
-              output: '',
-              status: 'preparing' as const,
-              id: chunk.tool.id
-            }
-            pushBlock(updatedBlocks, { type: 'tool', tool: blockTool })
-          }
-        } else {
-          let merged = false
-          for (let i = updatedBlocks.length - 1; i >= 0; i--) {
-            const b = updatedBlocks[i]
-            if (
-              b.type === 'tool' &&
-              b.tool?.status === 'preparing' &&
-              isSameToolCall(b.tool, chunk.tool)
-            ) {
-              updatedBlocks[i] = {
-                type: 'tool',
-                tool: {
-                  name: chunk.tool.name,
-                  input: chunk.tool.input,
-                  output: '',
-                  status: 'executing',
-                  id: b.tool.id ?? chunk.tool.id
-                }
-              }
-              merged = true
-              break
-            }
-          }
-          // Defensive: some providers' first tool block carries no tool name (registered under the
-          // placeholder name 'tool') — when no preparing block matches by name, merge into the
-          // nearest placeholder block and rename it to the real tool name, so the ghost
-          // "tool · building args…" block does not coexist with the real tool block
-          if (!merged) {
-            const placeholderIdx = findPlaceholderPreparingTool(updatedBlocks)
-            if (placeholderIdx >= 0) {
-              const b = updatedBlocks[placeholderIdx]
-              if (b.type === 'tool' && b.tool) {
-                updatedBlocks[placeholderIdx] = {
-                  type: 'tool',
-                  tool: {
-                    name: chunk.tool.name,
-                    input: chunk.tool.input,
-                    output: '',
-                    status: 'executing',
-                    id: b.tool.id ?? chunk.tool.id
-                  }
-                }
-                merged = true
-              }
-            }
-          }
-          if (!merged) {
-            const blockTool = {
-              name: chunk.tool.name,
-              input: chunk.tool.input,
-              output: chunk.tool.output,
-              status: (chunk.tool.status || 'executing') as ToolCall['status'],
-              id: chunk.tool.id
-            }
-            pushBlock(updatedBlocks, { type: 'tool', tool: blockTool })
-          }
-        }
+        // Phase machine lives in shared/harness/tool-merge.ts: completion is idempotent and is
+        // never dropped, duplicate/late events cannot revive or duplicate a card, and repeated
+        // same-name calls are matched by call id (user report 2026-11-30: plugin_publish stayed
+        // "执行中…" although the tool had returned).
+        const status =
+          chunk.tool.status === 'completed'
+            ? ('completed' as const)
+            : chunk.tool.status === 'preparing'
+              ? ('preparing' as const)
+              : ('executing' as const)
+        updatedBlocks = mergeToolCall(updatedBlocks, chunk.tool as ToolCall, status)
       }
     }
 
@@ -439,101 +354,15 @@ export function applyChunkToMessages(
 
         if (sa.tool) {
           if (sa.tool.name !== 'task') {
-            if (sa.tool.status === 'completed') {
-              for (let i = block.children.length - 1; i >= 0; i--) {
-                const c = block.children[i]
-                if (
-                  c.type === 'tool' &&
-                  c.tool &&
-                  c.tool.status !== 'completed' &&
-                  isSameToolCall(c.tool, sa.tool)
-                ) {
-                  block.children[i] = {
-                    type: 'tool',
-                    tool: {
-                      ...c.tool,
-                      output: sa.tool.output,
-                      status: sa.tool.status,
-                      card: sa.tool.card
-                    }
-                  }
-                  break
-                }
-              }
-            } else if (sa.tool.status === 'preparing') {
-              const exists = block.children.some(
-                (c) => c.type === 'tool' && isSameToolCall(c.tool as ToolCall, sa.tool as ToolCall)
-              )
-              if (!exists) {
-                pushBlock(block.children, {
-                  type: 'tool',
-                  tool: {
-                    name: sa.tool.name,
-                    input: {},
-                    output: '',
-                    status: 'preparing',
-                    id: sa.tool.id
-                  }
-                })
-              }
-            } else {
-              let merged = false
-              for (let i = block.children.length - 1; i >= 0; i--) {
-                const c = block.children[i]
-                if (
-                  c.type === 'tool' &&
-                  c.tool?.status === 'preparing' &&
-                  isSameToolCall(c.tool, sa.tool)
-                ) {
-                  block.children[i] = {
-                    type: 'tool',
-                    tool: {
-                      name: sa.tool.name,
-                      input: sa.tool.input,
-                      output: '',
-                      status: 'executing',
-                      id: c.tool.id ?? sa.tool.id
-                    }
-                  }
-                  merged = true
-                  break
-                }
-              }
-              // Defensive: some providers' first tool block carries no tool name (registered under
-              // the placeholder name 'tool') — when no preparing block matches by name, merge into
-              // the nearest placeholder block and rename it to the real tool name
-              if (!merged) {
-                const placeholderIdx = findPlaceholderPreparingTool(block.children)
-                if (placeholderIdx >= 0) {
-                  const c = block.children[placeholderIdx]
-                  if (c.type === 'tool' && c.tool) {
-                    block.children[placeholderIdx] = {
-                      type: 'tool',
-                      tool: {
-                        name: sa.tool.name,
-                        input: sa.tool.input,
-                        output: '',
-                        status: 'executing',
-                        id: c.tool.id ?? sa.tool.id
-                      }
-                    }
-                    merged = true
-                  }
-                }
-              }
-              if (!merged) {
-                pushBlock(block.children, {
-                  type: 'tool',
-                  tool: {
-                    name: sa.tool.name,
-                    input: sa.tool.input,
-                    output: sa.tool.output,
-                    status: (sa.tool.status || 'executing') as ToolCall['status'],
-                    id: sa.tool.id
-                  }
-                })
-              }
-            }
+            // Nested sub-agent tools use the same phase machine as the top level (completion is
+            // idempotent and never dropped).
+            const status =
+              sa.tool.status === 'completed'
+                ? ('completed' as const)
+                : sa.tool.status === 'preparing'
+                  ? ('preparing' as const)
+                  : ('executing' as const)
+            block.children = mergeToolCall(block.children, sa.tool, status)
           }
         }
       }
