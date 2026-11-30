@@ -47,8 +47,12 @@ export interface PluginManifest {
   /**
    * Capability declarations (plugin.json).
    *
-   * `notifications` is enforced today: `ctx.notifications.show(...)` throws unless the manifest
-   * declares it (see `main/plugins/context.ts`). Other entries are declarations for now.
+   * Enforced today (each guards a `ctx` capability and throws a readable error when missing):
+   * - `notifications`: `ctx.notifications.show(...)`
+   * - `clipboard-read`: `ctx.clipboard.readText/readImage/hasImage`
+   * - `clipboard-write`: `ctx.clipboard.writeText/writeImage/clear`
+   *
+   * Other entries are declarations for now.
    */
   permissions?: string[]
 }

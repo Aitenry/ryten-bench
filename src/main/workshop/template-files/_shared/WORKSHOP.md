@@ -146,6 +146,31 @@ export function install(ctx) {
   没有声明该权限时调用会抛错（这是第一个真正生效的插件权限）；通知同样遵守用户在
   「设置 → 通用 → 系统通知」里的总开关/分类开关/「仅在我离开时提醒」。插件不能冒充宿主
   通知：标题会自动带上插件名，分类固定为插件通知；
+
+- **系统剪贴板**：用 `ctx.clipboard`，不要用 `electron.clipboard` / 渲染层的
+  `navigator.clipboard`。声明 `"permissions": ["clipboard-read", "clipboard-write"]` 后：
+
+  ```ts
+  const text = await ctx.clipboard.readText()
+  await ctx.clipboard.writeText('纯文本', { html: '<b>富文本</b>' })  // html 可选，粘贴到富文本编辑器保留格式
+
+  const image = await ctx.clipboard.readImage()   // { mime: 'image/png', bytes } | null
+  if (image) await ctx.clipboard.writeImage({ mime: image.mime, bytes: image.bytes })
+  // 也可以 writeImage({ dataUrl })；宿主会把 jpeg/webp 等统一转成 PNG（异步剪贴板在 Windows 只可靠支持 PNG）
+  ```
+
+  为什么必须走这个接口（都是实测结论，2026-11-30）：
+  - **Electron 44 把主进程剪贴板换成了异步 MIME API**（`read`/`write` + `ClipboardItem` +
+    `Blob`，`has`/`readText`/`writeText`/`clear`）；旧的 `readImage` / `writeImage` /
+    `readBuffer` / `availableFormats` **已被删除**。按旧 API 写的插件会以为「宿主桥把剪贴板阉割了」，
+    然后所有图片路径静默失败。宿主在这里把新 API 包成稳定接口，Electron 升级不再改插件代码。
+  - **渲染层 `navigator.clipboard.write*` 由宿主的页面权限策略把关**：只允许
+    `clipboard-sanitized-write` 在 Electron 44 里不够——写路径实际询问 `clipboard-read`
+    权限；主窗口已放开（App 内复制可用），但插件不该依赖页面权限（窗口焦点、权限变化都会影响）。
+    另外 Chromium 异步剪贴板写图片**只接受 `image/png`**（jpeg/webp 会抛
+    `Type image/jpeg not supported on write`），所以图片一律用 `ctx.clipboard.writeImage`
+    让宿主统一规范化成 PNG。剪贴板读写一律回主进程用 `ctx.clipboard`。
+  - 没有声明对应权限时调用会抛错并提示补 `permissions`；读剪贴板属于敏感能力，不要滥用。
 - **`install(ctx)` 在同一进程里可能被调用不止一次**：停用后重新启用、以及
   `plugin_publish install` **升级**已安装的插件时，宿主会先 teardown 旧模块、摘掉它的
   `require` 缓存，再用磁盘上的新代码重新 `install`（主进程与渲染层一起换新，用户

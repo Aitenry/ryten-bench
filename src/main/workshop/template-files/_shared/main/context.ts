@@ -14,4 +14,20 @@ export interface MainPluginContext {
   effect(register: () => void | (() => void)): void
   /** Attach a multi-value contribution (e.g. contribute tools to the AI assistant: HARNESS_TOOL_CONTRIBUTION) */
   contribute<T>(key: string, value: T): void
+  /** OS notification capability (requires permissions: ["notifications"]) */
+  readonly notifications: {
+    show(input: { title: string; body: string; topicId?: number; dedupeKey?: string; silent?: boolean }): Promise<void>
+  }
+  /**
+   * OS clipboard capability (main process; the renderer clipboard is gated by host permissions).
+   * Requires permissions: ["clipboard-read"] / ["clipboard-write"].
+   */
+  readonly clipboard: {
+    readText(): Promise<string>
+    writeText(text: string, options?: { html?: string }): Promise<void>
+    readImage(): Promise<{ mime: string; bytes: Uint8Array } | null>
+    writeImage(input: { mime?: string; bytes?: Uint8Array; dataUrl?: string }): Promise<void>
+    hasImage(): Promise<boolean>
+    clear(): Promise<void>
+  }
 }

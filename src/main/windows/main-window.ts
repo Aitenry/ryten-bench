@@ -1,4 +1,13 @@
-import { app, BrowserWindow, ipcMain, nativeTheme, screen, session, shell } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  ipcMain,
+  nativeTheme,
+  screen,
+  session,
+  shell,
+  type Session
+} from 'electron'
 import { join } from 'path'
 import { is } from '@electron-toolkit/utils'
 import icon from '../../../resources/logo.png?asset'
@@ -73,16 +82,33 @@ function runRendererMemoryDumpHooks(reason: string, exitCode: number): void {
 const BROWSER_PARTITION = 'persist:ryten-browser'
 
 /**
- * Page permissions that may be requested (everything else is denied).
+ * Page permissions that may be requested by the **main window** (the app UI + plugin renderer
+ * modules), everything else is denied.
  *
  * Why an explicit decision is required: with **no** `setPermissionRequestHandler` installed,
  * Electron approves permission requests by default — guest pages could get the camera/microphone/
  * geolocation/notifications directly, and a persistent partition (`persist:`) keeps grants across
- * sessions. Only basic browser capabilities that do not affect privacy are allowed here:
- * fullscreen playback, pointer lock and clipboard write; camera/microphone/location/notifications/
- * MIDI/screen capture and the rest are all denied.
+ * sessions. Only basic capabilities that do not expose private device data are allowed here.
+ *
+ * `clipboard-read` is in this set for the main window only (not for the in-app browser partition):
+ * Electron 44's asynchronous renderer clipboard (`navigator.clipboard.write/writeText`) is gated by
+ * the **clipboard-read** permission — allowing only `clipboard-sanitized-write` makes every
+ * renderer-side copy fail with "Write permission denied" (measured 2026-11-30, Electron 44.1.1).
+ * The main window only hosts app pages and plugin renderer modules; arbitrary websites are confined
+ * to the separate browser partition below, which keeps clipboard reads denied.
  */
 const ALLOWED_PAGE_PERMISSIONS: ReadonlySet<string> = new Set([
+  'fullscreen',
+  'pointerLock',
+  'clipboard-sanitized-write',
+  'clipboard-read'
+])
+
+/**
+ * In-app browser (`<webview>`) permissions: same baseline minus clipboard reads — an arbitrary
+ * website must not be able to read the user's clipboard.
+ */
+const ALLOWED_BROWSER_PAGE_PERMISSIONS: ReadonlySet<string> = new Set([
   'fullscreen',
   'pointerLock',
   'clipboard-sanitized-write'
@@ -90,20 +116,21 @@ const ALLOWED_PAGE_PERMISSIONS: ReadonlySet<string> = new Set([
 
 let sessionPermissionsConfigured = false
 
-/** Install the same permission policy on the main window and built-in browser sessions (once globally) */
+/** Install the permission policy on the main window session and the built-in browser session (once globally) */
 function configureSessionPermissions(win: BrowserWindow): void {
   if (sessionPermissionsConfigured) return
   sessionPermissionsConfigured = true
-  const sessions = [win.webContents.session, session.fromPartition(BROWSER_PARTITION)]
-  for (const target of sessions) {
+  const sessions: Array<{ session: Session; allowed: ReadonlySet<string> }> = [
+    { session: win.webContents.session, allowed: ALLOWED_PAGE_PERMISSIONS },
+    { session: session.fromPartition(BROWSER_PARTITION), allowed: ALLOWED_BROWSER_PAGE_PERMISSIONS }
+  ]
+  for (const { session: target, allowed } of sessions) {
     target.setPermissionRequestHandler((_webContents, permission, callback) => {
-      const allowed = ALLOWED_PAGE_PERMISSIONS.has(permission)
-      if (!allowed) logger.warn(`[Security] Denied page permission request: ${permission}`)
-      callback(allowed)
+      const granted = allowed.has(permission)
+      if (!granted) logger.warn(`[Security] Denied page permission request: ${permission}`)
+      callback(granted)
     })
-    target.setPermissionCheckHandler((_webContents, permission) =>
-      ALLOWED_PAGE_PERMISSIONS.has(permission)
-    )
+    target.setPermissionCheckHandler((_webContents, permission) => allowed.has(permission))
   }
 }
 

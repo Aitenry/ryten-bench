@@ -5,6 +5,8 @@ import { withPluginScope } from './plugin-guard'
 import { notifyPlugin } from '../notifications/notify-events'
 import type { PluginManifest } from '../../shared/plugin/types'
 import type { PluginNotificationInput } from '../../shared/notifications'
+import { createPluginClipboard } from './clipboard-service'
+import type { PluginClipboardApi } from '../../shared/plugin/clipboard'
 
 /**
  * Main-process plugin context (a lightweight counterpart of the renderer `plugin-host/context.ts`).
@@ -138,6 +140,19 @@ export interface MainPluginContext {
   readonly notifications: {
     show(input: PluginNotificationInput): Promise<void>
   }
+
+  /**
+   * Abstract **system-level capability**: read/write the OS clipboard from the main process.
+   *
+   * Use this instead of `electron.clipboard` (Electron 44 replaced its synchronous API with an
+   * async MIME API, so the old image methods simply do not exist) and instead of renderer
+   * `navigator.clipboard` (page permissions / focus gate it). Text supports an optional HTML
+   * flavour; images are normalized to PNG by the host.
+   *
+   * Permissions (`plugin.json.permissions`): `clipboard-read` for readText/readImage/hasImage,
+   * `clipboard-write` for writeText/writeImage/clear. Missing permission = readable error.
+   */
+  readonly clipboard: PluginClipboardApi
 }
 
 export class MainPluginContextImpl implements MainPluginContext {
@@ -146,6 +161,9 @@ export class MainPluginContextImpl implements MainPluginContext {
   readonly notifications: {
     show(input: PluginNotificationInput): Promise<void>
   }
+
+  /** Clipboard capability (see the interface docs): permission-gated abstract host service */
+  readonly clipboard: PluginClipboardApi
 
   private readonly effects: Array<() => void> = []
   private readonly ownedChannels = new Set<string>()
@@ -162,6 +180,7 @@ export class MainPluginContextImpl implements MainPluginContext {
     this.notifications = {
       show: (input) => this.showNotification(input)
     }
+    this.clipboard = createPluginClipboard(id, this.manifest?.permissions)
   }
 
   /** Channels currently owned (IPC handlers + event channels; used for logging/whitelist push) */
