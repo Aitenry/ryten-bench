@@ -161,6 +161,12 @@ export interface TraySettings {
   closeToTray: boolean
 }
 
+/**
+ * OS notification settings (shape and defaults live in `shared/notifications.ts` so the main
+ * policy, the renderer settings page and the plugin API share one contract).
+ */
+export type NotificationSettings = import('../../shared/notifications').NotificationPreferences
+
 export interface SystemSettings {
   ip?: Record<string, unknown>
   lock: Lock
@@ -174,6 +180,8 @@ export interface SystemSettings {
   language?: AppLanguage
   /** System tray settings */
   tray?: TraySettings
+  /** OS notifications (permission/question/plan/complete/plugin) */
+  notifications?: NotificationSettings
   /** Cached weather data */
   weatherData?: Record<string, unknown>
   /** Automatic weather refresh interval in minutes, default 60 */

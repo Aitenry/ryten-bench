@@ -102,6 +102,7 @@ export function registerSettingsIpc(): void {
         theme: all.theme,
         language: all.language,
         tray: all.tray,
+        notifications: all.notifications,
         weatherRefreshInterval: all.weatherRefreshInterval,
         weatherLastFetched: all.weatherLastFetched,
         weatherData: all.weatherData
@@ -127,6 +128,7 @@ export function registerSettingsIpc(): void {
         'theme',
         'language',
         'tray',
+        'notifications',
         'weatherRefreshInterval',
         'weatherLastFetched',
         'weatherData'

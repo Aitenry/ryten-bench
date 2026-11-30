@@ -14,6 +14,7 @@ import {
   type EscalationError,
   type PermissionMode
 } from './permission'
+import { notifyApprovalAsked } from '../../notifications/notify-events'
 
 /**
  * PermissionGate — the single checkpoint for "should this tool call run".
@@ -416,6 +417,9 @@ export class PermissionGate {
       this.pending.set(requestId, record)
       try {
         this.onApprovalAsked(record.view)
+        // The approval suspends the turn with no timeout: if the user is not looking at the window,
+        // an OS notification is the only way they learn something waits for them (fire-and-forget).
+        void notifyApprovalAsked(record.view)
       } catch {
         // Broadcast failed (window destroyed / serialization error): clean up and fail closed
         this.pending.delete(requestId)

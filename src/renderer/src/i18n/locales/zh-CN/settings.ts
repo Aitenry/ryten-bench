@@ -113,6 +113,23 @@ export const zhCNSettings = {
       rowDescription:
         '开启后关闭窗口将隐藏到系统托盘继续运行，可随时从托盘图标恢复或退出；关闭后关闭窗口将直接退出应用'
     },
+    notifications: {
+      sectionTitle: '系统通知',
+      sectionDescription:
+        '当你最小化、切到别的窗口或不在电脑前时，用操作系统通知提醒需要处理的事情（授权、提问、计划审批、任务完成）',
+      enableTitle: '启用系统通知',
+      enableDescription: '关闭后应用不会再发任何操作系统通知（插件也不能发）',
+      onlyWhenInactiveTitle: '仅在我离开时提醒',
+      onlyWhenInactiveDescription: '窗口在前台且已聚焦时不发通知，避免重复打扰',
+      kinds: {
+        permission: '需要授权',
+        question: '需要我回复问题',
+        'plan-review': '计划等待批准',
+        'turn-complete': '任务完成',
+        'schedule-complete': '定时任务完成',
+        plugin: '插件通知'
+      }
+    },
     lock: {
       sectionTitle: '锁屏设置',
       sectionDescription: '按 Esc 立即锁屏；每次启动、最小化都会锁定，系统空闲时按下方时长自动锁定',

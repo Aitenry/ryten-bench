@@ -44,7 +44,12 @@ export interface PluginManifest {
   routes?: { path: string; skeleton?: string }[]
   /** Sidebar menu metadata (absent means no menu item appears) */
   menu?: { key: string; labelKey: string; icon: string; order?: number }
-  /** Capability declaration allowlist (this version declares them and validates main-process channels; enforcement is a later enhancement) */
+  /**
+   * Capability declarations (plugin.json).
+   *
+   * `notifications` is enforced today: `ctx.notifications.show(...)` throws unless the manifest
+   * declares it (see `main/plugins/context.ts`). Other entries are declarations for now.
+   */
   permissions?: string[]
 }
 

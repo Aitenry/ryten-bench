@@ -24,6 +24,7 @@ import type {
   ScheduleRunStep,
   ScheduleRunUsage
 } from './schedule-types'
+import { notifyScheduleComplete } from '../../notifications/notify-events'
 
 /** One trigger request */
 export interface ScheduledTurnRequest {
@@ -190,6 +191,14 @@ export class ScheduleRunner {
         // re-trigger or stop triggering, so it must be logged
         logger.warn(`[Schedule] Failed to record run for task #${task.id}:`, err)
       }
+      // Scheduled runs are headless: there is no renderer event to tell the user the task finished,
+      // so the OS notification is the only completion signal (fire-and-forget).
+      void notifyScheduleComplete({
+        title: task.title,
+        status,
+        reason: run.detail ?? undefined,
+        topicId: run.topicId ?? undefined
+      })
       executed += 1
     }
     return executed

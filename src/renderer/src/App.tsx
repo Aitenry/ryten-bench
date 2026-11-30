@@ -15,6 +15,7 @@ import { fetchPluginCss } from '@renderer/plugin-host/plugin-css'
 import { HarnessProvider } from '@renderer/contexts/harness/HarnessContext'
 import BuildProgressProvider from '@renderer/providers/notes/BuildProgressProvider'
 import SystemEffects from '@renderer/components/system/SystemEffects'
+import { NotificationOpenTopicBridge } from '@renderer/components/system/NotificationOpenTopicBridge'
 import { LatticeProvider } from '@renderer/lattice/LatticeContext'
 
 // Shell-resident providers (the app skeleton layer outside the plugin system).
@@ -234,8 +235,11 @@ const App: React.FC = () => {
               <CoreProviders>
                 <SystemProvidersShell>
                   <SystemEffects />
+                  {/* OS-notification click → open the session (works from any page) */}
+                  <NotificationOpenTopicBridge />
                   <AppContent />
-                  {/* The settings dialog sits outside the plugin provider chain: enabling/disabling plugins does not rebuild it (see SettingsHost.tsx) */}                  <SettingsHost />
+                  {/* The settings dialog sits outside the plugin provider chain: enabling/disabling plugins does not rebuild it (see SettingsHost.tsx) */}
+                  <SettingsHost />
                 </SystemProvidersShell>
               </CoreProviders>
             </PluginStateBridge>
