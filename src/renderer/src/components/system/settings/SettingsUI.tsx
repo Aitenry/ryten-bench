@@ -119,7 +119,11 @@ export const SettingsSection: React.FC<{
               fontSize: 14,
               fontWeight: 600,
               letterSpacing: '-0.005em',
-              color: token.colorText
+              color: token.colorText,
+              // Never let a long section description squeeze the title into a wrap ("系统通\n知"):
+              // the title keeps its natural width, the description takes the remaining space.
+              flexShrink: 0,
+              whiteSpace: 'nowrap'
             }}
           >
             {title}
