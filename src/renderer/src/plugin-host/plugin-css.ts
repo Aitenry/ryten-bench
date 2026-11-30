@@ -23,21 +23,29 @@ import { sanitizePluginCss } from '@shared/plugin/css-safety'
  *   `style-src plugin:`);
  * - **Silently skips** when the bundle has no `plugin.css` (old bundles, or plugins styled purely
  *   in JS), leaving only a debug log. This relies on the protocol handler reporting a missing file
- *   as an honest **404** (fixed 2026-09-26: it used to make net.fetch throw
- *   `ERR_FILE_NOT_FOUND`, so the `res.ok` check here was never reached and the main process logged
- *   a bogus warn with a stack on every run — noisy logs on every enable when an optional asset was
- *   missing);
- * - Re-injecting the same id removes the old node first (idempotent); after disable nothing is left
- *   behind in `document`.
+ *   as an honest **404**;
  * - **Sanitized by the host guard before injection** (`@shared/plugin/css-safety`): `html` /
  *   `body` / `#root` / `*` / host shell class names are all dropped, and `:root` may only contain
  *   variables. A single `body { display:none }` can blank the whole app — styles are the easiest
  *   path for a plugin to affect the host, so they must be blocked at the entry point.
- *   Dropped rules produce a warn (with the original selector text) and are named in the acceptance
- *   report.
+ *
+ * Reinstall (user report 2026-11-30: "every reinstall flashes the page"): the old implementation
+ * removed the stylesheet **before** fetching the new one, so the plugin's UI rendered unstyled for
+ * the whole fetch. Fetch+sanitize is now separate from applying, and applying swaps the
+ * `<style>`'s text in place: a warm reload never has an empty stylesheet window.
  */
 
 const STYLE_ATTR = 'data-plugin-css'
+
+/** Fetch + sanitize result for one plugin (DOM-free, so a reload can prepare before touching live state) */
+export interface PluginCssBundle {
+  /** Sanitized CSS text (non-empty) */
+  css: string
+  /** Global rules the sanitizer dropped (reported by the acceptance log) */
+  dropped: string[]
+  /** `@import` rules removed by the sanitizer */
+  imports: string[]
+}
 
 /** Get the style node already injected for this plugin */
 function existingStyle(id: string): HTMLStyleElement | null {
@@ -45,21 +53,24 @@ function existingStyle(id: string): HTMLStyleElement | null {
 }
 
 /**
- * Inject a plugin's styles (no-op when there is no plugin.css).
+ * Fetch and sanitize a plugin's stylesheet **without touching the DOM** (no-op / null when the
+ * bundle has no plugin.css). This is the "prepare" half of a warm reload: the new styles are ready
+ * before the old plugin is unregistered.
  *
  * Failures are not thrown: missing styles should only mean "the UI looks off", and must not make
  * plugin loading fail (which would mean a blank screen).
  */
-export async function installPluginCss(id: string): Promise<boolean> {
-  removePluginCss(id)
+export async function fetchPluginCss(id: string): Promise<PluginCssBundle | null> {
   try {
-    const res = await fetch(pluginUrl(id, 'plugin.css'))
+    // Cache-bust: the package files are replaced in place on reinstall and `plugin://` responses
+    // carry no cache headers, so a plain re-fetch could be served from the HTTP cache.
+    const res = await fetch(`${pluginUrl(id, 'plugin.css')}?v=${Date.now()}`)
     if (!res.ok) {
       console.debug(`[plugin:${id}] No plugin.css (HTTP ${res.status}), skipping style injection`)
-      return false
+      return null
     }
     const css = await res.text()
-    if (css.trim() === '') return false
+    if (css.trim() === '') return null
     let audit: ReturnType<typeof sanitizePluginCss>
     try {
       audit = sanitizePluginCss(css)
@@ -67,32 +78,83 @@ export async function installPluginCss(id: string): Promise<boolean> {
       // If the sanitizer itself throws, **prefer not injecting** over putting unsanitized global
       // CSS into the host document
       console.warn(`[plugin:${id}] plugin.css sanitization failed, skipping style injection:`, err)
-      return false
+      return null
     }
     if (audit.dropped.length > 0 || audit.imports.length > 0) {
       const dropped = audit.dropped.slice(0, 6).join(' | ')
       console.warn(
         `[plugin:${id}] Dropped ${audit.dropped.length} global rules in plugin.css that would affect the host` +
-          (audit.imports.length > 0 ? `, plus ${audit.imports.length} @import rules removed` : '') +
+          (audit.imports.length > 0
+            ? `, plus ${audit.imports.length} @import rules removed`
+            : '') +
           (dropped ? `: ${dropped}${audit.dropped.length > 6 ? ' ...' : ''}` : '')
       )
     }
     if (audit.css.trim() === '') {
-      console.warn(`[plugin:${id}] plugin.css is empty after sanitization (all global rules), no styles injected`)
-      return false
+      console.warn(
+        `[plugin:${id}] plugin.css is empty after sanitization (all global rules), no styles injected`
+      )
+      return null
     }
-    const style = document.createElement('style')
-    style.setAttribute(STYLE_ATTR, id)
-    style.textContent = audit.css
-    document.head.appendChild(style)
-    console.info(
-      `[plugin:${id}] Injected plugin styles plugin.css (${(audit.css.length / 1024).toFixed(1)}KB)`
-    )
-    return true
+    return { css: audit.css, dropped: audit.dropped, imports: audit.imports }
   } catch (err) {
-    console.warn(`[plugin:${id}] Failed to inject plugin.css (ignored, does not affect plugin functionality):`, err)
+    console.warn(
+      `[plugin:${id}] Failed to load plugin.css (ignored, does not affect plugin functionality):`,
+      err
+    )
+    return null
+  }
+}
+
+/**
+ * Apply a prepared stylesheet **atomically**: an existing `<style>` node keeps its identity and
+ * only its text changes (one style recalc, no frame without the plugin's rules); `null` removes it
+ * (disable/uninstall).
+ */
+export function applyPluginCss(id: string, css: string | null): void {
+  const existing = existingStyle(id)
+  if (!css || css.trim() === '') {
+    existing?.remove()
+    return
+  }
+  if (existing) {
+    existing.textContent = css
+    return
+  }
+  const style = document.createElement('style')
+  style.setAttribute(STYLE_ATTR, id)
+  style.textContent = css
+  document.head.appendChild(style)
+}
+
+/** Current stylesheet text of a plugin (used to restore the previous styles when a reload fails) */
+export function pluginCssText(id: string): string | null {
+  return existingStyle(id)?.textContent ?? null
+}
+
+/**
+ * Inject a plugin's styles (no-op when there is no plugin.css). Kept for the normal enable path;
+ * reinstall goes through fetchPluginCss + applyPluginCss so the old styles stay live until the new
+ * ones are ready.
+ */
+export async function installPluginCss(id: string): Promise<boolean> {
+  const prepared = await fetchPluginCss(id)
+  if (!prepared) {
+    applyPluginCss(id, null)
     return false
   }
+  const hadStyles = existingStyle(id) != null
+  applyPluginCss(id, prepared.css)
+  if (!hadStyles) {
+    console.info(
+      `[plugin:${id}] Injected plugin styles plugin.css (${(prepared.css.length / 1024).toFixed(1)}KB)`
+    )
+  } else {
+    console.info(
+      `[plugin:${id}] Updated plugin styles plugin.css (${(prepared.css.length / 1024).toFixed(1)}KB)`
+    )
+  }
+  return true
 }
 
 /** Remove a plugin's styles (disable/uninstall; idempotent) */

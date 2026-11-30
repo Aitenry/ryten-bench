@@ -3,7 +3,12 @@ import { PluginError, PLUGIN_ERROR } from '@shared/plugin/errors'
 import type { PluginDescriptor, PluginManifest, PluginState } from '@shared/plugin/types'
 import { HOST_KEYS } from './keys'
 import { PluginContext } from './context'
-import { installPluginCss, removePluginCss } from './plugin-css'
+import {
+  applyPluginCss,
+  installPluginCss,
+  pluginCssText,
+  removePluginCss
+} from './plugin-css'
 import type {
   AppProviderRegistration,
   BottomBarItemRegistration,
@@ -226,9 +231,40 @@ export class PluginHost {
     return () => this.listeners.delete(listener)
   }
 
+  /**
+   * Batching for **warm plugin reloads** (user report 2026-11-30: every reinstall flashed the
+   * page). A reload is ~10 registry mutations (unregister, re-register, enable …), and each used to
+   * bump the version separately — React committed ~10 intermediate states, including "the plugin is
+   * gone": menus/routes/providers dropped, then the current route fell through to the redirect, and
+   * the plugin's UI was unmounted. While a batch is open, mutations only mark it dirty; the single
+   * bump at the end renders **only the final state**, so the old UI stays on screen until the new
+   * one is ready.
+   */
+  private batchDepth = 0
+  private batchDirty = false
+
   private bump(): void {
+    if (this.batchDepth > 0) {
+      this.batchDirty = true
+      return
+    }
     this.version += 1
     for (const listener of [...this.listeners]) listener()
+  }
+
+  /** Run `fn` with intermediate bumps suppressed (one bump at the end when anything changed) */
+  async batch<T>(fn: () => Promise<T> | T): Promise<T> {
+    this.batchDepth += 1
+    try {
+      return await fn()
+    } finally {
+      this.batchDepth -= 1
+      if (this.batchDepth === 0 && this.batchDirty) {
+        this.batchDirty = false
+        this.version += 1
+        for (const listener of [...this.listeners]) listener()
+      }
+    }
   }
 
   // ---------- Service access ----------
@@ -501,8 +537,18 @@ export class PluginHost {
     )
   }
 
-  async enable(id: string): Promise<void> {
-    if (this.enabled.has(id)) return
+  /**
+   * Install the plugin context (shared by `enable` and the warm reload).
+   *
+   * `preparedCss`: when provided, the stylesheet was already fetched+sanitized before the caller
+   * touched live state and is applied **in the same task** as the registrations; `undefined` =
+   * fetch it here (normal first enable). Without this split, a reinstall removed the old stylesheet
+   * before fetching the new one and the plugin UI rendered unstyled (page flash).
+   */
+  private async installContext(
+    id: string,
+    preparedCss?: { css: string | null }
+  ): Promise<void> {
     const plugin = this.findPlugin(id)
     const missing = this.checkDeps(plugin)
     if (missing.length > 0) {
@@ -520,13 +566,17 @@ export class PluginHost {
       // Inject the plugin's own stylesheet into the DOM first: otherwise the plugin's first frame
       // renders once without styles (see plugin-css.ts: the host's Tailwind cannot see external
       // plugin sources installed at runtime)
-      await installPluginCss(id)
+      if (preparedCss) applyPluginCss(id, preparedCss.css)
+      else await installPluginCss(id)
       const dispose = await plugin.install(ctx)
       ctx.attachInstallDispose(dispose)
       this.enabled.add(id)
       this.states.set(id, 'active')
       this.errors.delete(id)
     } catch (err) {
+      // Roll back every registration of this attempt, not only the effects a plugin remembered to
+      // wrap in ctx.effect: a failed install must not leave half of its menus/routes behind.
+      this.removeAllRegistrations(id)
       removePluginCss(id)
       await ctx.dispose().catch(() => undefined)
       this.ctxs.delete(id)
@@ -537,6 +587,93 @@ export class PluginHost {
       throw err
     }
     this.bump()
+  }
+
+  /** Remove every registry entry of one plugin (no bump of its own: callers batch) */
+  private removeAllRegistrations(id: string): void {
+    const noop = (): void => {}
+    this.routeRegistry.removeAll(id, noop)
+    this.menuRegistry.removeAll(id, noop)
+    this.settingsRegistry.removeAll(id, noop)
+    this.providerRegistry.removeAll(id, noop)
+    this.globalRegistry.removeAll(id, noop)
+    this.bottomBarRegistry.removeAll(id, noop)
+  }
+
+  async enable(id: string): Promise<void> {
+    if (this.enabled.has(id)) return
+    await this.installContext(id)
+  }
+
+  /**
+   * Warm-reload one plugin's renderer module after the package on disk changed (reinstall/upgrade).
+   *
+   * Why not `forgetPlugin` + `addExternal` + `applyEnabled` (the old reload path, user report
+   * 2026-11-30 "every reinstall flashes the page"): that path unregisters the plugin first, so React
+   * commits ~10 intermediate states — menus/routes/providers disappear, the current plugin route
+   * falls through to the `*` redirect (hash changes to /harness), the plugin's CSS is removed and
+   * re-fetched, and only then does the new module appear. Here the caller has already loaded the new
+   * module (and fetched its CSS), the unload+install happens inside one `batch`, and the version
+   * bump at the end renders only the final state: the old UI stays on screen until the new one is
+   * fully registered. On failure the previous module is restored (the on-disk files are already the
+   * new version, but the old renderer bundle is still in memory), so a broken build costs no flash.
+   */
+  async swapExternal(plugin: Plugin, options: { css?: string | null } = {}): Promise<void> {
+    const id = plugin.manifest.id
+    const previous = this.plugins.find((p) => p.manifest.id === id)
+    if (!previous) {
+      this.registerPlugin(plugin)
+      return
+    }
+    const wasEnabled = this.enabled.has(id)
+    const previousCss = pluginCssText(id)
+    await this.batch(async () => {
+      // 1) Unload the old registration (and any plugin that depends on keys it provides) without
+      //    bumping the version: the frozen UI keeps rendering the old state.
+      const affected = this.withdrawalOrder(id)
+      const dependentCss = new Map<string, string | null>()
+      const reinstall: string[] = []
+      for (const pid of affected) {
+        if (pid !== id && this.plugins.some((p) => p.manifest.id === pid)) {
+          dependentCss.set(pid, pluginCssText(pid))
+          if (this.ctxs.has(pid)) reinstall.push(pid)
+        }
+        this.states.set(pid, 'unloading')
+        this.removeAllRegistrations(pid)
+        this.declarations.delete(pid)
+        await this.ctxs.get(pid)?.dispose().catch(() => undefined)
+        this.removeAllProvides(pid)
+        this.ctxs.delete(pid)
+        this.enabled.delete(pid)
+        this.states.set(pid, 'inactive')
+      }
+      // 2) Swap the module object (same id, new install function).
+      this.plugins = this.plugins.map((p) => (p.manifest.id === id ? plugin : p))
+      // 3) Install the new module and re-install the dependents that were active before.
+      if (wasEnabled) {
+        try {
+          await this.installContext(id, options.css !== undefined ? { css: options.css } : undefined)
+        } catch (err) {
+          this.plugins = this.plugins.map((p) => (p.manifest.id === id ? previous : p))
+          applyPluginCss(id, previousCss)
+          try {
+            await this.installContext(id, { css: previousCss })
+          } catch (restoreErr) {
+            console.error(`[plugin-host] Failed to restore the previous build of ${id}:`, restoreErr)
+          }
+          throw err
+        }
+      } else if (options.css !== undefined) {
+        applyPluginCss(id, options.css)
+      }
+      for (const pid of reinstall) {
+        try {
+          await this.installContext(pid, { css: dependentCss.get(pid) ?? null })
+        } catch (err) {
+          console.error(`[plugin-host] Failed to re-install dependent plugin ${pid}:`, err)
+        }
+      }
+    })
   }
 
   async disable(id: string): Promise<void> {
@@ -553,12 +690,7 @@ export class PluginHost {
       this.states.set(pid, 'unloading')
       this.bump()
       // 1) Remove registry entries first (menus/routes/settings pages disappear immediately)
-      this.routeRegistry.removeAll(pid, () => this.bump())
-      this.menuRegistry.removeAll(pid, () => this.bump())
-      this.settingsRegistry.removeAll(pid, () => this.bump())
-      this.providerRegistry.removeAll(pid, () => this.bump())
-      this.globalRegistry.removeAll(pid, () => this.bump())
-      this.bottomBarRegistry.removeAll(pid, () => this.bump())
+      this.removeAllRegistrations(pid)
       // 1.5) Clear declarations too: otherwise the first-frame declaration restores the menu after
       // "disable plugin" (lingering until the next launch)
       this.declarations.delete(pid)

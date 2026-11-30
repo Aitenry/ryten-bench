@@ -1,7 +1,6 @@
-﻿import React, { Suspense, lazy } from 'react'
+import React, { Suspense, lazy, useEffect, useState } from 'react'
 import { Routes, Route, Navigate } from 'react-router-dom'
 import RouteSkeleton from './RouteSkeleton'
-import { lazyViewFor } from './lazyViewCache'
 import { usePluginRoutes } from '@renderer/plugin-host/PluginHostContext'
 import { PluginBoundary } from '@renderer/plugin-host/PluginBoundary'
 import PluginRepository from '@renderer/pages/PluginRepository'
@@ -21,37 +20,89 @@ const NotesView = lazy(() => import('@renderer/pages/Notes'))
 const MoreView = lazy(() => import('@renderer/pages/More'))
 const SchedulesView = lazy(() => import('@renderer/pages/Schedules'))
 
+/**
+ * One plugin route's view host.
+ *
+ * **Why it manages its own loading instead of `<Suspense><lazy/></Suspense>`** (user report
+ * 2026-11-30: every plugin reinstall flashed the page): a reinstall gives the route a new `load`
+ * function, `lazyViewFor(load)` yields a new lazy component, and React unmounts the page and shows
+ * the skeleton until the chunk resolves — even though the old component was perfectly usable.
+ * This host loads the new module itself and keeps rendering the **previous component** until it is
+ * ready, then swaps in place: the route no longer drops to a skeleton (or to the `*` redirect) on
+ * reload, and the page's scroll/selection state survives until the actual new content replaces it.
+ *
+ * The element type of `PluginRouteView` (and its `key={path}`) never changes, so React never
+ * remounts the host itself.
+ */
 const PluginRouteView: React.FC<{ route: RegisteredRoute }> = ({ route }) => {
-  // The lazy instance must come from the module-level cache (see lazyViewCache.ts): creating
-  // lazy during render traps "navigating to a not-yet-loaded route" in an endless Suspense
-  // retry loop, leaving the view stuck on the previous page.
-  const View = route.load ? lazyViewFor(route.load) : null
-  if (View) {
-    // The boundary goes **outside** Suspense: when the chunk fails to load (file deleted /
-    // incomplete bundle) the promise rejects, and Suspense does not catch errors — only an
-    // error boundary can turn the blank screen into a readable card with a disable button.
+  const loader = route.load
+  const [loaded, setLoaded] = useState<{
+    loader: NonNullable<RegisteredRoute['load']>
+    Component: React.ComponentType
+  } | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!loader) {
+      setLoaded(null)
+      setLoadError(null)
+      return
+    }
+    let cancelled = false
+    setLoadError(null)
+    void loader()
+      .then((mod) => {
+        if (cancelled) return
+        const Component = mod?.default
+        if (typeof Component !== 'function' && typeof Component !== 'object') {
+          throw new Error(`路由 ${route.path} 的懒加载模块没有导出组件（load() 应返回 { default: Component }）`)
+        }
+        // Same loader = same build: keep the currently displayed component (no remount).
+        setLoaded((prev) =>
+          prev?.loader === loader ? prev : { loader, Component: Component as React.ComponentType }
+        )
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return
+        const message = err instanceof Error ? err.message : String(err)
+        console.error(`[plugins] Failed to load route ${route.path}:`, err)
+        // Keep showing the previous component when there is one: a failed hot reload must not blank
+        // the page the user is on.
+        setLoaded((prev) => {
+          if (!prev) setLoadError(message)
+          return prev
+        })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [loader, route.path])
+
+  if (route.Component) {
+    const Eager = route.Component
     return (
       <PluginBoundary pluginId={route.pluginId} surface="route">
-        <Suspense fallback={<RouteSkeleton variant={route.skeleton ?? 'generic'} />}>
-          <View />
-        </Suspense>
+        <Eager />
       </PluginBoundary>
     )
   }
-  const Eager = route.Component
-  // The branch with neither load nor Component has two sources:
-  // 1) the plugin's real registration provided no component (an anomaly);
-  // 2) a placeholder route from **first-frame declarative pre-registration** (the host registers
-  //    it from the manifest's `routes` metadata, and once the plugin's render module loads the
-  //    real registration overrides it by path — see declare() in plugin-host/host.ts).
-  // Case 2 is the normal path; render a skeleton instead of a blank area so it hands over
-  // cleanly to the real route.
-  if (!Eager) return <RouteSkeleton variant={route.skeleton ?? 'generic'} />
-  return (
-    <PluginBoundary pluginId={route.pluginId} surface="route">
-      <Eager />
-    </PluginBoundary>
-  )
+  if (loaded) {
+    const View = loaded.Component
+    return (
+      <PluginBoundary pluginId={route.pluginId} surface="route">
+        <View />
+      </PluginBoundary>
+    )
+  }
+  if (loadError) {
+    return (
+      <div className="p-6 text-sm" style={{ color: 'var(--colorTextSecondary)' }}>
+        插件页面加载失败：{loadError}
+      </div>
+    )
+  }
+  // First mount (nothing to preserve yet): the manifest skeleton, same as before.
+  return <RouteSkeleton variant={route.skeleton ?? 'generic'} />
 }
 
 const MainRoutes: React.FC = () => {
