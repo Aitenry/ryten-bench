@@ -244,9 +244,13 @@ export type ReasoningParamFamily =
 
 /**
  * Protocol → reasoning-effort adapter family.
- * Unlisted protocols (including custom OpenAI-compatible endpoints) are always 'none': it is
- * better for the setting to have no effect than to send a field the other side may not
- * recognise and trigger a 400 (same principle as thinking mode).
+ *
+ * Protocols **not** listed here have no dedicated request builder, so the main process calls them
+ * through the OpenAI-compatible builder (see provider/service.ts): they accept the generic
+ * `reasoning_effort` field and therefore use the 'reasoning-effort' family. Protocols that must
+ * never receive it (their own non-OpenAI request shape: Mistral, Bedrock, Cloudflare) are listed
+ * explicitly as 'none'. A gateway that rejects the field still gets the one-shot minimal-body
+ * retry in providers/openai.ts.
  */
 export const REASONING_FAMILY_BY_PROVIDER: Readonly<Record<string, ReasoningParamFamily>> = {
   openai: 'reasoning-effort',
@@ -265,17 +269,34 @@ export const REASONING_FAMILY_BY_PROVIDER: Readonly<Record<string, ReasoningPara
   'google-genai': 'google-level',
   'google-vertexai': 'google-level',
   vertexai: 'google-level',
-  ollama: 'ollama-think'
+  ollama: 'ollama-think',
+  // Dedicated builders whose request body is not the OpenAI chat-completions shape: the tier stays
+  // recorded only instead of being put into a body the upstream cannot read.
+  mistral: 'none',
+  mistralai: 'none',
+  aws: 'none',
+  bedrock: 'none',
+  'aws-bedrock': 'none',
+  cloudflare: 'none'
 }
 
-/** Resolve the reasoning-effort adapter family for a protocol (custom endpoints follow their compatible protocol; input is case-insensitive) */
+/**
+ * Resolve the reasoning-effort adapter family for a protocol (custom endpoints follow their
+ * compatible protocol, unknown protocols follow the OpenAI-compatible builder; input is
+ * case-insensitive).
+ *
+ * Custom endpoints: the Anthropic-compatible one keeps `output_config.effort`; the
+ * OpenAI-compatible one sends the generic `reasoning_effort` field every OpenAI-compatible gateway
+ * understands (the same field the OpenAI family uses).
+ */
 export function resolveReasoningFamily(
   provider: string,
   anthropicFormat = false
 ): ReasoningParamFamily {
   const key = (provider ?? '').toLowerCase()
-  if (key === 'custom') return anthropicFormat ? 'anthropic-effort' : 'none'
-  return REASONING_FAMILY_BY_PROVIDER[key] ?? 'none'
+  if (!key) return 'none'
+  if (key === 'custom') return anthropicFormat ? 'anthropic-effort' : 'reasoning-effort'
+  return REASONING_FAMILY_BY_PROVIDER[key] ?? 'reasoning-effort'
 }
 
 /** Whether this protocol actually sends the reasoning effort (shared by the settings hint and main-process injection) */

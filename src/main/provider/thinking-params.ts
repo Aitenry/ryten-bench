@@ -28,6 +28,10 @@
  * - Anthropic: `output_config.effort` (none goes through thinking.type = disabled)
  * - Gemini / Vertex: `thinkingConfig.thinkingLevel` (none goes through thinkingBudget = 0)
  * - Ollama: `think` (none = false, low/medium/high pass the tier directly, other tiers = true)
+ * - Custom OpenAI-compatible endpoints and unknown protocol ids (both go through the
+ *   OpenAI-compatible builder): `reasoning_effort` only (the compatible protocol has no thinking
+ *   on/off field, so no toggle is invented; the gateway may reject the field, in which case
+ *   providers/openai.ts retries once with a minimal body)
  * - unadapted protocols only record it without sending it (the settings UI shows a "recorded only"
  *   hint)
  *
