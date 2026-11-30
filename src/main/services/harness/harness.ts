@@ -25,6 +25,7 @@ import {
   type MemoryScope
 } from './memory-scope'
 import { summarizeDialoguesWithRecovery } from '../../runtime/harness/compaction'
+import { consumeTopicOverflow, markTopicOverflow } from '../../runtime/harness/context-overflow'
 import { readVirtualTextFile } from '../../runtime/harness/fs-backend'
 import { todoStore } from '../../runtime/harness/todo'
 import { mainFormat } from '../../i18n'
@@ -273,6 +274,7 @@ class HarnessService {
       return { messages: [] }
     }
 
+    let forceCompaction = false
     try {
       const [dialogues, measuredContextTokens] = await Promise.all([
         this.loadHistory(topicId),
@@ -288,6 +290,9 @@ class HarnessService {
         return { messages: [] }
       }
 
+      // Consume the overflow marker only now: if compaction below fails, the catch re-marks the
+      // topic so the next turn tries again instead of silently leaving the history over budget.
+      forceCompaction = consumeTopicOverflow(topicId)
       const context = await convertDialoguesToMessages(historyDialogues, {
         // Summary compaction: when pressure is reached, compact the oldest dialogues into a
         // checkpoint (persisted and reused, incrementally merged); the compaction model request
@@ -296,6 +301,12 @@ class HarnessService {
         // character truncation. The checkpoint is stored in the topic_compactions table.
         // Pressure prefers real tokens (previous turn's actual context ÷ window ≥ 79%) and falls
         // back to the character measure only when unavailable.
+        //
+        // A provider/gateway may reject a request for exceeding its own budget even when the
+        // provider-token pressure is low (its accounting can be byte-based and include a reserve).
+        // That turn was kept alive by the in-memory emergency trim, which marks the topic; the
+        // next turn consumes the mark and forces one checkpoint so the database history shrinks too.
+        forceCompaction,
         maxChars: contextBudget,
         measuredContextTokens,
         contextWindowTokens: contextWindow,
@@ -340,8 +351,15 @@ class HarnessService {
       )
       return { messages: context.messages, compaction: context.compaction }
     } catch (err) {
-      logger.error('Failed to load harness history:', err)
-      return { messages: [] }
+      // Never answer with an empty history: that silently makes the model forget the whole
+      // conversation (and the user sees no error). Surface the failure instead; the turn is now
+      // persisted with an error block, so nothing is lost without a trace.
+      logger.error(
+        `[Harness] Failed to load history context for topic ${topicId}; refusing to drop it silently:`,
+        err
+      )
+      if (forceCompaction) markTopicOverflow(topicId)
+      throw err
     }
   }
 

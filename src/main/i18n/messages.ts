@@ -252,6 +252,8 @@ export const zhCN = {
     auth: '模型鉴权失败{{status}}，已停止重试：请检查该供应商的 API Key',
     notFound: '模型不存在或接口地址有误{{status}}，已停止重试',
     rejected: '模型服务拒绝了该请求{{status}}，已停止重试',
+    contextOverflow:
+      '上下文超出模型服务允许的预算{{status}}，压缩后仍失败：请新建会话，或减少附件/图片后重试',
     timeout:
       '模型响应超时{{status}}（等待 {{seconds}} 秒仍未返回），重试 {{count}} 次仍失败：模型可能未加载或响应过慢',
     rateLimit: '模型服务限流或额度不足{{status}}，重试 {{count}} 次仍失败：请检查额度或稍后再试',
@@ -513,6 +515,8 @@ export const enUS: typeof zhCN = {
     auth: 'Model authentication failed{{status}} — retrying stopped. Check this provider\u2019s API key',
     notFound: 'Model not found or wrong endpoint{{status}} — retrying stopped',
     rejected: 'The model service rejected the request{{status}} — retrying stopped',
+    contextOverflow:
+      'The context exceeds the budget this model service accepts{{status}} and still fails after compaction. Start a new session, or remove attachments/images and retry',
     timeout:
       'The model timed out{{status}} (no response after {{seconds}}s) — still failing after {{count}} retries. The model may not be loaded or may be too slow',
     rateLimit:

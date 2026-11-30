@@ -15,6 +15,10 @@ import { harnessApi } from '../../api/harness'
  * - the goal bar is then highlighted and its status reads "editing"; with no goal a "new goal"
  *   hint row is shown instead;
  * - pressing Enter in the input saves the objective and immediately starts a round.
+ *
+ * The compose controls (the Enter/Esc hint and the rounds limit) belong to this card, not to the
+ * chat input: they are goal settings, and keeping them inside the input card made it taller and
+ * mixed goal controls with message controls (user request 2026-11-30: "输入框里面的圈中的内容移到上面").
  */
 interface InlineGoalCardProps {
   currentTopicId: number | null
@@ -24,6 +28,9 @@ interface InlineGoalCardProps {
   disabled?: boolean
   /** Edit click: hand the current objective text to the main input */
   onRequestEdit: (objective: string) => void
+  /** Rounds limit while composing (null = backend default); only rendered in compose mode */
+  roundsLimit?: number | null
+  onRoundsLimitChange?: (rounds: number | null) => void
 }
 
 const phaseLabelKeys = {
@@ -37,7 +44,9 @@ const InlineGoalCard: React.FC<InlineGoalCardProps> = ({
   currentTopicId,
   selected = false,
   disabled = false,
-  onRequestEdit
+  onRequestEdit,
+  roundsLimit = null,
+  onRoundsLimitChange
 }) => {
   const { token } = theme.useToken()
   const { message } = App.useApp()
@@ -64,6 +73,27 @@ const InlineGoalCard: React.FC<InlineGoalCardProps> = ({
       unsubscribe()
     }
   }, [currentTopicId])
+
+  /**
+   * Rounds limit as a text draft ('' = backend default).
+   *
+   * A plain controlled input instead of the antd `InputNumber`: the widget inside the goal bar has
+   * to look like the rest of the bar (a 20px pill with a 10.5px number), while InputNumber brings
+   * its own 24px box and stepper buttons that read as a form control from another screen
+   * (user feedback 2026-11-30: "上限轮次的输入框，看起来格格不入…不用组件了"). Keeping the draft as a
+   * string also lets "1" be typed before "12" without clamping in between; blur/Enter commits.
+   */
+  const [roundsDraft, setRoundsDraft] = useState(roundsLimit == null ? '' : String(roundsLimit))
+  useEffect(() => {
+    setRoundsDraft(roundsLimit == null ? '' : String(roundsLimit))
+  }, [roundsLimit])
+
+  const commitRounds = useCallback((): void => {
+    const digits = roundsDraft.replace(/[^\d]/g, '')
+    const next = digits === '' ? null : Math.min(9999, Math.max(1, Number(digits)))
+    setRoundsDraft(next == null ? '' : String(next))
+    if (next !== roundsLimit) onRoundsLimitChange?.(next)
+  }, [onRoundsLimitChange, roundsDraft, roundsLimit])
 
   const runGoalAction = useCallback(
     async (action: 'pause' | 'resume' | 'complete' | 'clear'): Promise<void> => {
@@ -107,6 +137,54 @@ const InlineGoalCard: React.FC<InlineGoalCardProps> = ({
     return items
   })()
 
+  /**
+   * Compose-only controls (keyboard hint + rounds limit) shown **inline in the goal bar**, on the
+   * same line as the goal itself. They belong to the goal, not to the chat input where they used to
+   * live (user request 2026-11-30: "输入框里面的圈中的内容移到上面" / "一行显示").
+   *
+   * The rounds field is a plain input inside a 20px pill so it reads as part of the bar; see the
+   * `roundsDraft` comment above for why it is not an antd InputNumber.
+   */
+  const composeControls = selected ? (
+    <span className="inline-goal-compose" style={{ color: token.colorTextTertiary }}>
+      <span className="inline-goal-compose-hint">{t('harness.goalInline.composeHint')}</span>
+      <span className="inline-goal-rounds-field">
+        <span className="inline-goal-rounds-label">{t('harness.goalInline.roundsLimit')}</span>
+        <span className="inline-goal-rounds-input">
+          <input
+            type="text"
+            inputMode="numeric"
+            autoComplete="off"
+            spellCheck={false}
+            maxLength={4}
+            aria-label={t('harness.goalInline.roundsLimit')}
+            placeholder={t('harness.goalInline.roundsLimitDefault')}
+            value={roundsDraft}
+            onChange={(event) =>
+              setRoundsDraft(event.target.value.replace(/[^\d]/g, '').slice(0, 4))
+            }
+            onBlur={commitRounds}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault()
+                commitRounds()
+                // Enter in the composer starts the goal: hand the caret back so the next Enter
+                // executes instead of editing the number again
+                document
+                  .querySelector<HTMLElement>('.harness-input-editor [contenteditable="true"]')
+                  ?.focus()
+              } else if (event.key === 'Escape') {
+                event.preventDefault()
+                setRoundsDraft(roundsLimit == null ? '' : String(roundsLimit))
+                event.currentTarget.blur()
+              }
+            }}
+          />
+        </span>
+      </span>
+    </span>
+  ) : null
+
   // A blank session has no topic and therefore no goal yet. While the goal input is selected we
   // still show the "new goal" row: /goal must be usable before the first message creates the
   // topic (the topic is created when the goal is submitted).
@@ -115,11 +193,11 @@ const InlineGoalCard: React.FC<InlineGoalCardProps> = ({
     return (
       <div
         className="inline-goal-empty-target"
-        style={{ borderColor: token.colorPrimaryBorder, background: token.colorPrimaryBg }}
+        style={{ borderColor: token.colorBorder, background: token.colorFillQuaternary }}
       >
         <span
           className="inline-goal-tag"
-          style={{ color: token.colorPrimary, background: token.colorPrimaryBg }}
+          style={{ color: token.colorTextSecondary, background: token.colorFillSecondary }}
         >
           <RiFlag2Line size={13} />
           {t('harness.goalInline.newTarget')}
@@ -127,6 +205,7 @@ const InlineGoalCard: React.FC<InlineGoalCardProps> = ({
         <span className="inline-goal-text" style={{ color: token.colorTextSecondary }}>
           {t('harness.goalInline.newTargetHint')}
         </span>
+        {composeControls}
         <style>{goalStyles}</style>
       </div>
     )
@@ -138,12 +217,14 @@ const InlineGoalCard: React.FC<InlineGoalCardProps> = ({
   // and prefill the input for a new one.
   if (goal.phase === 'complete' && !selected) return null
 
+  /**
+   * Status tones stay monochrome: the app's chrome is neutral (its primary button is white/black on
+   * purpose, see ThemeContext), so the goal bar uses text/fill emphasis instead of the antd blue,
+   * which read as a foreign accent (user feedback 2026-11-30: "这些蓝色样式和整体主题不符合").
+   * Only a warning stays colored — blocked is a real semantic state.
+   */
   const phaseColor =
-    goal.phase === 'active'
-      ? token.colorPrimary
-      : goal.phase === 'blocked'
-        ? token.colorWarning
-        : token.colorTextTertiary
+    goal.phase === 'blocked' ? token.colorWarning : token.colorTextSecondary
   const blockedTitle = goal.blockedReason
     ? t('harness.goalBar.blocked', {
         code: goal.blockedReason.code,
@@ -153,16 +234,15 @@ const InlineGoalCard: React.FC<InlineGoalCardProps> = ({
 
   return (
     <div
-      className={`inline-goal${selected ? ' is-selected' : ''}${disabled ? ' is-disabled' : ''}`}
+      className={`inline-goal${disabled ? ' is-disabled' : ''}`}
       style={{
-        borderColor: selected ? token.colorPrimaryBorder : token.colorBorderSecondary,
-        background: token.colorFillQuaternary,
-        boxShadow: selected ? `0 0 0 3px ${token.colorPrimaryBg}` : undefined
+        borderColor: selected ? token.colorTextQuaternary : token.colorBorderSecondary,
+        background: selected ? token.colorFillTertiary : token.colorFillQuaternary
       }}
     >
       <span
         className="inline-goal-tag"
-        style={{ color: token.colorPrimary, background: token.colorPrimaryBg }}
+        style={{ color: token.colorTextSecondary, background: token.colorFillSecondary }}
       >
         <RiFlag2Line size={13} />
         {t('harness.goalInline.tag')}
@@ -182,7 +262,7 @@ const InlineGoalCard: React.FC<InlineGoalCardProps> = ({
         {selected ? (
           <span
             className="inline-goal-status"
-            style={{ color: token.colorPrimary, borderColor: token.colorPrimaryBorder }}
+            style={{ color: token.colorTextSecondary, borderColor: token.colorBorderSecondary }}
           >
             {t('harness.goalInline.editing')}
           </span>
@@ -192,7 +272,7 @@ const InlineGoalCard: React.FC<InlineGoalCardProps> = ({
               <span
                 className="inline-goal-status"
                 style={{
-                  color: goal.phase === 'blocked' ? token.colorWarning : phaseColor,
+                  color: phaseColor,
                   borderColor: phaseColor
                 }}
               >
@@ -235,6 +315,7 @@ const InlineGoalCard: React.FC<InlineGoalCardProps> = ({
             </Dropdown>
           </>
         )}
+        {composeControls}
       </span>
       <style>{goalStyles}</style>
     </div>
@@ -251,9 +332,18 @@ const goalStyles = `
 .inline-goal-icon { width: 24px; height: 24px; border: 0; border-radius: 7px; background: transparent; display: grid; place-items: center; cursor: pointer; padding: 0; }
 .inline-goal-icon:hover { background: rgba(127,127,127,.14); }
 .inline-goal.is-disabled { opacity: .55; pointer-events: none; }
-.inline-goal.is-selected { border-color: rgba(96,165,250,.62) !important; background: linear-gradient(180deg, rgba(77,141,255,.085), rgba(77,141,255,.018)); box-shadow: 0 0 0 3px rgba(77,141,255,.08); }
 .inline-goal-empty-target { display: flex; align-items: center; gap: 9px; margin-bottom: 8px; min-height: 38px; padding: 0 9px 0 10px; border: 1px dashed; border-radius: 12px; }
 .inline-goal-empty-hint { margin-left: auto; font-size: 10.5px; white-space: nowrap; }
+.inline-goal-compose { display: inline-flex; align-items: center; gap: 9px; flex: 0 0 auto; margin-left: auto; white-space: nowrap; font-size: 10px; }
+.inline-goal-side .inline-goal-compose { margin-left: 2px; }
+.inline-goal-compose-hint { white-space: nowrap; }
+.inline-goal-rounds-field { display: inline-flex; align-items: center; gap: 6px; font-size: 10px; flex: 0 0 auto; }
+.inline-goal-rounds-label { white-space: nowrap; opacity: .85; }
+.inline-goal-rounds-input { display: inline-flex; align-items: center; justify-content: center; height: 20px; padding: 0 5px; border: 1px solid rgba(127,127,127,.32); border-radius: 6px; background: rgba(127,127,127,.06); transition: border-color .15s ease, background .15s ease; }
+.inline-goal-rounds-input:hover { border-color: rgba(127,127,127,.55); }
+.inline-goal-rounds-input:focus-within { border-color: rgba(127,127,127,.72); background: rgba(127,127,127,.14); }
+.inline-goal-rounds-input input { width: 52px; padding: 0; border: 0; outline: 0; background: transparent; color: inherit; font: inherit; font-size: 10.5px; line-height: 1; text-align: center; font-variant-numeric: tabular-nums; }
+.inline-goal-rounds-input input::placeholder { color: inherit; opacity: .6; }
 `
 
 export default InlineGoalCard

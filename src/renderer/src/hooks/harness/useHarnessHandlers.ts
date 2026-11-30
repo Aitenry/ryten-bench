@@ -977,6 +977,10 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
                   const settledBlocks = closeInProgressToolBlocks(
                     msg.blocks.filter((b) => b.type !== 'retrying')
                   )
+                  // The error block is renderer-only state (the main process appends it while
+                  // persisting): exclude it from the answer-boundary count so a failure notice does
+                  // not get treated as part of the final answer.
+                  const answerBlocks = settledBlocks.filter((b) => b.type !== 'error')
                   return {
                     ...msg,
                     loading: false,
@@ -995,7 +999,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
                     answer:
                       turnFinal?.answerBlocks === undefined
                         ? msg.answer
-                        : (answerTailIndices(settledBlocks, turnFinal.answerBlocks) ?? undefined),
+                        : (answerTailIndices(answerBlocks, turnFinal.answerBlocks) ?? undefined),
                     dialogueId:
                       segmentIds.get(msg.id) ??
                       (i === lastLoading
@@ -1032,26 +1036,34 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
 
           console.error(`[Stream] Error for topic ${topicId}: ${errMsg}`)
 
-          // Replace the cached AI message with the error text (the active segment may be a continuation after a steering split)
+          // Append an error block instead of replacing the content: everything already streamed
+          // (text, reasoning, completed tool cards) is real work and stays visible. Replacing the
+          // bubble with the provider's error text was what made a long turn look like it had been
+          // wiped.
           const activeId = assistantIdByTopicRef.current.get(topicId) ?? aiMessageId
+          const appendErrorBlock = (msg: Message): Message =>
+            msg.id === activeId
+              ? {
+                  ...msg,
+                  loading: false,
+                  blocks: msg.blocks.some(
+                    (block) => block.type === 'error' && block.error === errMsg
+                  )
+                    ? msg.blocks
+                    : [...msg.blocks, { type: 'error', error: errMsg }]
+                }
+              : msg
           const session = sessionsRef.current.get(topicId)
           if (session) {
-            const updatedMessages = session.messages.map((msg) =>
-              msg.id === activeId ? { ...msg, content: errMsg, blocks: [], loading: false } : msg
-            )
             sessionsRef.current.set(topicId, {
               ...session,
-              messages: updatedMessages
+              messages: session.messages.map(appendErrorBlock)
             })
           }
 
           // If this topic is currently displayed, update React state in sync
           if (currentTopicIdRef.current === topicId) {
-            setMessages((prev) =>
-              prev.map((msg) =>
-                msg.id === activeId ? { ...msg, content: errMsg, blocks: [], loading: false } : msg
-              )
-            )
+            setMessages((prev) => prev.map(appendErrorBlock))
           }
         }
       )

@@ -219,20 +219,13 @@ export async function* runStream(
     await Promise.allSettled([msgProducer, toolProducer, subAgentProducer])
 
     // Forward graph execution failures (reached only when the model node's in-place retry / fallback
-    // model have both failed):
-    // - zero output: emit the failure text directly;
-    // - some output already emitted: emit the streamError marker; the IPC layer forwards the error
-    //   event and skips persistence
+    // model have both failed). Always a streamError, never assistant content: the failure text used
+    // to be persisted as a normal answer, which put a provider error into the model's own history
+    // and made the turn look "settled" even though nothing was produced. The IPC layer keeps
+    // whatever output did arrive and persists it together with an error block.
     if (run.error && !signal?.aborted) {
-      if (emittedCount === 0) {
-        logger.error('[Harness] Runtime failed with no output:', run.error)
-        yield {
-          content: mainFormat(mainMessages().error.responseFailed, { reason: run.error.message })
-        }
-      } else {
-        logger.error('[Harness] Runtime failed after partial output:', run.error)
-        yield { streamError: { message: run.error.message } }
-      }
+      logger.error('[Harness] Runtime failed; forwarding the error:', run.error)
+      yield { streamError: { message: run.error.message } }
     } else if (emittedCount === 0 && !signal?.aborted) {
       logger.warn('[Harness] Runtime produced no output (no error info)')
       const m = mainMessages().error
@@ -244,8 +237,12 @@ export async function* runStream(
     deps.onUsage?.(runtime.usage)
   } catch (error) {
     logger.error('Error in sendMessageStream:', error)
+    // A failure before/while assembling the context is still a failed turn: report it as a
+    // streamError (persisted with an error block), not as a normal assistant answer.
     yield {
-      content: mainFormat(mainMessages().error.responseFailed, { reason: String(error) })
+      streamError: {
+        message: mainFormat(mainMessages().error.responseFailed, { reason: String(error) })
+      }
     }
   }
 }

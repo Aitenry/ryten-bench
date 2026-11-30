@@ -29,6 +29,8 @@ import {
   type ContextPressure
 } from '../../runtime/harness/context-pressure'
 import { planObservationMask } from '../../runtime/harness/observation-mask'
+import { isContextOverflowMessage } from '../../runtime/harness/context-overflow'
+import { splitTailByBudget } from '../../runtime/harness/retain-split'
 import {
   dialogueBudgetChars,
   planReplayImages,
@@ -122,6 +124,12 @@ export const DEFAULT_HISTORY_BUDGET = 20_000
 
 /** Maximum number of split retries when a summary request exceeds the window (prompt too long) */
 const MAX_PTL_RETRIES = 3
+/**
+ * Retain ratio for a forced compaction (the gateway already rejected the request): keep only the
+ * newest 10% as-is, so the checkpoint removes a large part of the offending history instead of
+ * leaving the context almost as big as before.
+ */
+const FORCED_RETAIN_RATIO = 0.1
 /** After this many consecutive compaction failures, stop auto-compaction (circuit breaker) to avoid burning tokens every turn */
 const MAX_CONSECUTIVE_COMPACTION_FAILURES = 3
 /** Post-compaction re-injection: restore at most this many recently read/modified files */
@@ -177,6 +185,15 @@ export interface HistoryConvertOptions {
   measuredContextTokens?: number | null
   /** Current model context window (tokens); converted together with measuredContextTokens to pressure; missing either falls back to the character measure */
   contextWindowTokens?: number | null
+  /**
+   * Force one checkpoint compaction regardless of the measured pressure.
+   *
+   * Set by the turn after a provider/gateway rejected a request for exceeding its context budget
+   * (the previous turn's in-memory emergency trim kept that turn alive, but the database history is
+   * still over budget). Without it the next request would be rejected again, because the gateway's
+   * own accounting can be far above the provider tokens the pressure decision sees.
+   */
+  forceCompaction?: boolean
   /** For post-compaction re-injection: read a file by virtual path (returns error on failure; absent = do not restore files) */
   readFile?: (virtualPath: string) => { content: string } | { error: string }
   /** For post-compaction re-injection: current short state such as todos/plan (may be empty; absent = no injection) */
@@ -279,25 +296,30 @@ export async function convertDialoguesToMessages(
     measuredContextTokens: options?.measuredContextTokens,
     contextWindowTokens: options?.contextWindowTokens
   })
+  const forced = options?.forceCompaction === true
+  const triggered = pressure.triggered || forced
   logger.info(
     `[History] Context pressure topic=${options?.topicId ?? 'none'} ` +
       (pressure.tokenBased
         ? `tokens=${options?.measuredContextTokens}/${options?.contextWindowTokens} = ${(pressure.ratio * 100).toFixed(1)}%`
         : `chars=${totalChars}/${maxChars} = ${(pressure.ratio * 100).toFixed(1)}%`) +
-      ` (threshold ${(pressure.threshold * 100).toFixed(0)}%, triggered=${pressure.triggered})`
+      ` (threshold ${(pressure.threshold * 100).toFixed(0)}%, triggered=${triggered}` +
+      `${forced && !pressure.triggered ? ', forced by a previous context-overflow rejection' : ''})`
   )
 
   // Summary compaction path: pressure reached and a summarizer is available
-  if (options?.summarizer && options.topicId != null && pressure.triggered) {
-    if (compactionCircuitOpen(options.topicId)) {
+  if (options?.summarizer && options.topicId != null && triggered) {
+    if (!forced && compactionCircuitOpen(options.topicId)) {
       // Circuit open after consecutive failures: skip automatic compaction (fall back to the
-      // character truncation below) and wait for one success or a manual trigger to recover
+      // character truncation below) and wait for one success or a manual trigger to recover.
+      // A forced run (previous turn overflowed) still tries once: doing nothing guarantees the
+      // next request is rejected again.
       logger.warn(
         `[History] Skipping auto compaction topic=${options.topicId}: circuit open after ${MAX_CONSECUTIVE_COMPACTION_FAILURES} consecutive failures`
       )
     } else {
       try {
-        const result = await compactWithSummarizer(replayable, maxChars, options, pressure)
+        const result = await compactWithSummarizer(replayable, maxChars, options, pressure, forced)
         if (result) {
           noteCompactionSuccess(options.topicId)
           return result
@@ -346,14 +368,7 @@ function splitByBudget(
   dialogues: HistoryDialogue[],
   budget: number
 ): { old: HistoryDialogue[]; recent: HistoryDialogue[] } {
-  let retainStart = dialogues.length
-  let retainChars = 0
-  for (let i = dialogues.length - 1; i >= 0; i--) {
-    retainChars += dialogueChars(dialogues[i])
-    retainStart = i
-    if (retainChars >= budget) break
-  }
-  return { old: dialogues.slice(0, retainStart), recent: dialogues.slice(retainStart) }
+  return splitTailByBudget(dialogues, dialogueChars, budget)
 }
 
 /**
@@ -403,10 +418,14 @@ async function compactWithSummarizer(
   dialogues: HistoryDialogue[],
   maxChars: number,
   options: HistoryConvertOptions,
-  pressure: ContextPressure
+  pressure: ContextPressure,
+  forced = false
 ): Promise<HistoryContext | null> {
   const topicId = options.topicId!
-  const retainBudget = Math.max(1, Math.floor(maxChars * RETAIN_RATIO))
+  const retainBudget = Math.max(
+    1,
+    Math.floor(maxChars * (forced ? FORCED_RETAIN_RATIO : RETAIN_RATIO))
+  )
   /**
    * Transcript limit for one summary call: no more than half the character budget (the budget is
    * the window converted at 1 char ≈ 1 token), capped by COMPACTION_CHUNK_CHARS.
@@ -459,7 +478,7 @@ async function compactWithSummarizer(
   // reused context is just as large as now and the next turn is still over the threshold, so it
   // spins (no LLM call, no shrink) and compaction never happens. In that case the incremental
   // merge must run to actually fold the oldest stretch into the summary.
-  if (!pressure.tokenBased && prior.summary.length + pendingChars <= maxChars) {
+  if (!forced && !pressure.tokenBased && prior.summary.length + pendingChars <= maxChars) {
     logger.info(
       `[History] Reusing existing compaction summary topicId=${topicId} (boundary ${prior.boundaryId}, uncompacted ${pending.length} messages / ${pendingChars} chars, summary + uncompacted ${prior.summary.length + pendingChars} <= ${maxChars})`
     )
@@ -469,7 +488,7 @@ async function compactWithSummarizer(
     // carry an extra 25K chars of old files)
     return { messages, truncated: false, compacted: true }
   }
-  if (pressure.tokenBased && prior.summary.length + pendingChars <= maxChars) {
+  if (!forced && pressure.tokenBased && prior.summary.length + pendingChars <= maxChars) {
     logger.info(
       `[History] Skip checkpoint reuse topicId=${topicId}: ${formatPressure(pressure)} >= ${(TOKEN_PRESSURE_RATIO * 100).toFixed(0)}% of the model window (chars would allow reuse), merging oldest pending messages instead`
     )
@@ -477,15 +496,24 @@ async function compactWithSummarizer(
 
   // Full again: incrementally merge the oldest part of the uncompacted stretch (beyond the
   // retention budget) into the existing summary
-  const { old, recent } = splitByBudget(pending, retainBudget)
+  const split = splitByBudget(pending, retainBudget)
+  let { old, recent } = split
   if (old.length === 0) {
-    // Edge case: a single dialogue exceeds the retention budget, so keeping the entire
-    // uncompacted stretch also exceeds the total budget — a full re-summary would be needed (a
-    // transcript including the existing summary would be distorted; incremental semantics are
-    // closest: merge the whole stretch), but old being empty means retainBudget covers all of
-    // pending, so nothing is compacted and it is carried as-is (the premise that the budget check
-    // passed does not hold), falling back conservatively to the regular path.
-    return null
+    // Edge case: the retention budget covers the whole uncompacted stretch (a forced run keeps only
+    // 10%, so this is rare). A forced run must still shrink something: fold everything except the
+    // newest dialogue into the checkpoint.
+    if (forced && pending.length > 1) {
+      old = pending.slice(0, -1)
+      recent = [pending[pending.length - 1]]
+    } else {
+      // A single dialogue exceeds the retention budget, so keeping the entire uncompacted stretch
+      // also exceeds the total budget — a full re-summary would be needed (a transcript including
+      // the existing summary would be distorted; incremental semantics are closest: merge the whole
+      // stretch), but old being empty means retainBudget covers all of pending, so nothing is
+      // compacted and it is carried as-is (the premise that the budget check passed does not hold),
+      // falling back conservatively to the regular path.
+      return null
+    }
   }
   options.onCompactionStart?.()
   if (options.signal?.aborted) return null
@@ -517,8 +545,11 @@ function formatPressure(pressure: ContextPressure): string {
 /** Whether a summary request was rejected for "context too long (prompt too long)" (wording differs per provider; catch them all) */
 function isPromptTooLongError(err: unknown): boolean {
   const message = err instanceof Error ? err.message : String(err)
-  return /context (length|window)|maximum context|too many tokens|prompt is too long|context_length_exceeded|CONTEXT_WINDOW_EXCEEDED|reduce the length|request too large|413/i.test(
-    message
+  return (
+    isContextOverflowMessage(message) ||
+    /context (length|window)|maximum context|too many tokens|prompt is too long|context_length_exceeded|CONTEXT_WINDOW_EXCEEDED|reduce the length|request too large|413/i.test(
+      message
+    )
   )
 }
 
@@ -774,6 +805,10 @@ function appendDialogueMessages(
       messages.push(new HumanMessage({ content: userMessageContent(d, replayImages.has(d.id)) }))
       continue
     }
+    // An interrupted turn that produced no text and no completed tool call only carries the error
+    // notice (display-only). Replaying an empty assistant message makes some providers reject the
+    // request ("content must not be empty"), so it is not part of the model context.
+    if (p.toolBlocks.length === 0 && p.content.trim() === '') continue
     if (p.blocks === null) {
       messages.push(new AIMessage(d.content))
       continue

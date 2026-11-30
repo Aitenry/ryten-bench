@@ -1,6 +1,6 @@
 import React, { useMemo, useState, useCallback, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
-import { App, Button, Input, InputNumber, Modal, Popover, Switch, Tooltip, theme } from 'antd'
+import { App, Button, Input, Modal, Popover, Switch, Tooltip, theme } from 'antd'
 import type { InputRef } from 'antd'
 import {
   RiArrowUpLine,
@@ -45,6 +45,8 @@ import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
 import FileRef from './FileRefNode'
 import HarnessUsageMeter from './HarnessUsageMeter'
 import HarnessSlashMenu from './HarnessSlashMenu'
+import HarnessFileMentionMenu from './HarnessFileMentionMenu'
+import { parseMentionQuery, rankWorkspaceFiles } from '../../utils/harness/file-mention'
 import ToolSourceTag from './ToolSourceTag'
 import {
   filterSlashCommands,
@@ -52,7 +54,8 @@ import {
   type HarnessSlashCommandId
 } from './slashCommands'
 import { useTranslation } from '@renderer/i18n'
-import mascot from '@renderer/assets/mascot.png'
+import mascotBase from '@renderer/assets/mascot-base.png'
+import mascotMarks from '@renderer/assets/mascot-marks.png'
 
 import {
   defaultReasoningEffort,
@@ -62,7 +65,11 @@ import {
 import ProviderMark from '@renderer/components/provider/provider-mark'
 import type { Attachment, HarnessToolInfo } from '../../types/harness/types'
 import type { PermissionMode } from '../../../../shared/harness/types'
-import { harnessApi, type AgentSelectionView } from '../../api/harness'
+import {
+  harnessApi,
+  type AgentSelectionView,
+  type WorkspaceFileIndexEntry
+} from '../../api/harness'
 import {
   MCP_TOOL_GROUP,
   canonicalToolName,
@@ -95,6 +102,14 @@ const providerIconMap: Record<string, React.ComponentType<{ style?: React.CSSPro
 // fixed-height caret is drawn. It matches the body/placeholder font size (14px) so that with empty
 // content it has the same height and position as the placeholder text. Tweak this value to adjust.
 const CARET_HEIGHT = 14
+
+/**
+ * Lifetime of the welcome mascot's duck-behind-the-card animation (ms).
+ *
+ * The exit keyframes run for 340ms (`.harness-welcome-mascot.is-leaving` in main.css); the element
+ * stays mounted for that long so the motion can finish before React removes it.
+ */
+const MASCOT_FADE_MS = 340
 
 /**
  * Query length limit (in characters) for the `/` command palette.
@@ -224,9 +239,10 @@ interface HarnessInputProps {
   /**
    * Whether to show the assistant mascot at the top-right of the input.
    *
-   * Only shown in a blank session (welcome page): the mascot is absolutely positioned and sticks
-   * out above the input card, so with conversation content it overlaps messages / reasoning
-   * (reported 2026-11-23). The page therefore passes this based on `messages.length === 0`.
+   * Welcome-page decoration: it stays while the user types (typing animates its red strokes), and
+   * only ducks away when something occupies the composer slot above the input (goal / plan / task /
+   * queue card, `/` or `@` palette) since that content covers it — see `showWelcomeMascot` in
+   * pages/Harness.tsx.
    */
   showMascot?: boolean
   /**
@@ -253,13 +269,15 @@ interface HarnessInputProps {
   placeholder?: string
   /** Goal compose mode: the input card is highlighted and shows a mode label (content still lives in the editor) */
   goalCompose?: boolean
-  /** Max rounds for a goal (null = backend default 256; editable only in goal compose mode) */
-  goalRoundsLimit?: number | null
-  onGoalRoundsLimitChange?: (rounds: number | null) => void
   /** Lock the input while plan review is pending (cannot send or edit) */
   locked?: boolean
-  /** Slash command "goal": the page opens the goal editor above the input */
-  onGoalCommand?: () => void
+  /**
+   * Slash command "goal": the page opens the goal editor above the input.
+   *
+   * `draft` is what was written after the `/goal` prefix. The page keeps it in the composer instead
+   * of replacing it with an empty goal (reported 2026-11-30: "目标会清空之前输入的内容").
+   */
+  onGoalCommand?: (draft: string) => void
   /** Slash command "plan": the page toggles plan mode above the input */
   onPlanCommand?: () => void
   /**
@@ -271,6 +289,13 @@ interface HarnessInputProps {
    * panel is not detached from the input.
    */
   slashMenuHost?: HTMLElement | null
+  /**
+   * Absolute path of the active workspace; enables the `@` file reference picker.
+   *
+   * Empty/undefined (no workspace configured) simply keeps `@` as plain text. The picker asks the
+   * main process for a bounded file index once per path (`workspace.listFiles`) and caches it.
+   */
+  workspacePath?: string
   /**
    * Session-level run selection (tools / skills / MCP): owned by the page and sent with agentConfig.
    * Changes are reported back via onAgentSelectionChange; for an existing session the input
@@ -310,14 +335,55 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
   onGoalCommand,
   onPlanCommand,
   slashMenuHost = null,
+  workspacePath = '',
   placeholder,
   goalCompose = false,
-  goalRoundsLimit = null,
-  onGoalRoundsLimitChange,
   locked = false,
   onAgentSelectionChange = () => {}
 }) => {
   const [isDragOver, setIsDragOver] = useState(false)
+  /**
+   * Welcome mascot presence: `mounted` keeps the element in the DOM through its exit fade; while
+   * `showMascot` is true the element carries `is-entering`, whose keyframe animation runs when the
+   * element is inserted (a transition would have no hidden first frame to animate from).
+   */
+  const [mascotMounted, setMascotMounted] = useState(showMascot)
+  useEffect(() => {
+    if (showMascot) {
+      setMascotMounted(true)
+      return
+    }
+    const timer = window.setTimeout(() => setMascotMounted(false), MASCOT_FADE_MS)
+    return () => window.clearTimeout(timer)
+  }, [showMascot])
+  /** The two red accent strokes above the head (own layer): bounce on typing, not the whole fox */
+  const mascotMarksRef = useRef<HTMLImageElement | null>(null)
+  /** Alternate the tilt of the reaction so fast typing does not look like a single repeated loop */
+  const mascotMarksTiltRef = useRef(1)
+  /** Previous composer text: only a *growing* draft is typing (programmatic clears must not twitch) */
+  const previousMascotInputRef = useRef(inputValue)
+  useEffect(() => {
+    const previous = previousMascotInputRef.current
+    previousMascotInputRef.current = inputValue
+    if (inputValue.length <= previous.length) return
+    if (!mascotMounted || !showMascot) return
+    const marks = mascotMarksRef.current
+    if (!marks) return
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    const tilt = mascotMarksTiltRef.current
+    mascotMarksTiltRef.current = -tilt
+    marks.getAnimations().forEach((animation) => animation.cancel())
+    marks.animate(
+      [
+        { transform: 'none' },
+        /* Pop up and tilt, then a small counter-bounce — an "!" that reacts to the keystroke */
+        { transform: `translateY(-4px) scale(1.28) rotate(${tilt * 8}deg)`, offset: 0.35 },
+        { transform: `translateY(1px) scale(0.97) rotate(${-tilt * 2}deg)`, offset: 0.7 },
+        { transform: 'none' }
+      ],
+      { duration: 320, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+    )
+  }, [inputValue, mascotMounted, showMascot])
   // Custom caret element (the native caret is hidden, see updateCaret)
   const caretRef = useRef<HTMLSpanElement | null>(null)
   const { message } = App.useApp()
@@ -950,11 +1016,171 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
 
   /** Previous query: reset the highlight to the first row when the query changes */
   const previousSlashQueryRef = useRef('')
+  /**
+   * Value `pickSlashCommand` wrote into the composer: the run of the effect below that this write
+   * triggers is ours, not the user typing — the editor may still hold the old `/goal…` text and
+   * would otherwise reopen the palette right after picking a row (seen with a draft behind the
+   * caret, 2026-11-30).
+   */
+  const slashPickedTargetRef = useRef<string | null>(null)
+
+  // ── `@` file reference picker ─────────────────────────────────────────────────────────────
+  // Opened by typing `@` **anywhere** in the input (previously a file could only be referenced by
+  // dragging it in — user request 2026-11-30). Files are filtered against a bounded workspace index
+  // loaded once per workspace path.
+  const [fileMenuOpen, setFileMenuOpen] = useState(false)
+  const [fileQuery, setFileQuery] = useState('')
+  const [fileIndex, setFileIndex] = useState(0)
+  const [fileEntries, setFileEntries] = useState<WorkspaceFileIndexEntry[] | null>(null)
+  const [fileLoading, setFileLoading] = useState(false)
+  const fileMenuRef = useRef<HTMLDivElement | null>(null)
+  /** The editor is created once: the key handler reads the latest list/query through this ref */
+  const fileStateRef = useRef<{
+    open: boolean
+    index: number
+    query: string
+    rows: WorkspaceFileIndexEntry[]
+  }>({ open: false, index: 0, query: '', rows: [] })
+  /** After Esc / an outside click, do not reopen until the caret leaves this mention token */
+  const fileDismissedRef = useRef(false)
+  /** Previous mention query: reset the highlight when the filter changes */
+  const previousFileQueryRef = useRef('')
+  /** File index cached per workspace path (one main-process walk per workspace) */
+  const fileCacheRef = useRef<Map<string, WorkspaceFileIndexEntry[]>>(new Map())
+  /** Assigned once `pickFileMention` exists (it needs `insertFileRef`, defined further down) */
+  const pickFileMentionRef = useRef<(entry: WorkspaceFileIndexEntry) => void>(() => {})
+  /** Assigned once `enterFileMentionDirectory` exists (Tab on a folder) */
+  const enterFileMentionDirectoryRef = useRef<(entry: WorkspaceFileIndexEntry) => void>(() => {})
+
+  const fileRows = useMemo(
+    () => rankWorkspaceFiles(fileEntries ?? [], fileQuery),
+    [fileEntries, fileQuery]
+  )
+  fileStateRef.current = {
+    open: fileMenuOpen,
+    index: fileIndex,
+    query: fileQuery,
+    rows: fileRows
+  }
+
+  /**
+   * Re-evaluate the mention under the caret.
+   *
+   * Called on text changes and on caret moves: the token is "text from the input start to the
+   * caret", so moving the caret out of it must close the picker (otherwise Enter would reference a
+   * file for text the caret is no longer in).
+   */
+  const syncFileMention = useCallback((): void => {
+    if (simpleMode) {
+      setFileMenuOpen(false)
+      return
+    }
+    const ed = editorRef.current
+    if (!ed || ed.isDestroyed) {
+      setFileMenuOpen(false)
+      return
+    }
+    let before = ''
+    try {
+      before = ed.state.doc.textBetween(0, ed.state.selection.from, '\n')
+    } catch {
+      setFileMenuOpen(false)
+      return
+    }
+    const query = parseMentionQuery(before)
+    if (query === null) {
+      setFileMenuOpen(false)
+      fileDismissedRef.current = false
+      previousFileQueryRef.current = ''
+      return
+    }
+    if (fileDismissedRef.current) return
+    if (previousFileQueryRef.current !== query) {
+      previousFileQueryRef.current = query
+      setFileIndex(0)
+    }
+    // Both palettes share the same host: only one can be open
+    setSlashOpen(false)
+    setFileQuery(query)
+    setFileMenuOpen(true)
+  }, [simpleMode])
+  const syncFileMentionRef = useRef(syncFileMention)
+  syncFileMentionRef.current = syncFileMention
+
+  // Text changed (typing / paste / programmatic clear)
+  useEffect(() => {
+    syncFileMention()
+  }, [inputValue, syncFileMention])
+
+  // A different workspace: drop the previous index so the next open loads the right one
+  useEffect(() => {
+    setFileEntries(workspacePath ? fileCacheRef.current.get(workspacePath) ?? null : null)
+  }, [workspacePath])
+
+  // Load the bounded index lazily, the first time the picker opens for this workspace.
+  // The workspace path prop can still be empty right after a mode switch: the IPC resolves the
+  // active workspace in the main process, so the request works and its `root` becomes the cache key.
+  useEffect(() => {
+    if (!fileMenuOpen) return
+    const cached = workspacePath ? fileCacheRef.current.get(workspacePath) : undefined
+    if (cached) {
+      setFileEntries(cached)
+      setFileLoading(false)
+      return
+    }
+    let cancelled = false
+    setFileLoading(true)
+    void harnessApi.workspace
+      .listFiles()
+      .then((result) => {
+        if (cancelled) return
+        const key = result.root || workspacePath
+        if (key) fileCacheRef.current.set(key, result.entries)
+        if (workspacePath && key !== workspacePath) {
+          fileCacheRef.current.set(workspacePath, result.entries)
+        }
+        setFileEntries(result.entries)
+      })
+      .catch(() => {
+        if (!cancelled) setFileEntries([])
+      })
+      .finally(() => {
+        if (!cancelled) setFileLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [fileMenuOpen, workspacePath])
+
+  // Click outside the panel and the composer: close, and do not reopen until the token changes
+  useEffect(() => {
+    if (!fileMenuOpen) return
+    const onPointerDown = (event: PointerEvent): void => {
+      const target = event.target
+      if (!(target instanceof Node)) return
+      if (fileMenuRef.current?.contains(target)) return
+      if (composerRef.current?.contains(target)) return
+      setFileMenuOpen(false)
+      fileDismissedRef.current = true
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    return () => document.removeEventListener('pointerdown', onPointerDown, true)
+  }, [fileMenuOpen])
 
   useEffect(() => {
     if (simpleMode) {
       setSlashOpen(false)
       return
+    }
+    if (slashPickedTargetRef.current !== null) {
+      const target = slashPickedTargetRef.current
+      slashPickedTargetRef.current = null
+      if (inputValue === target) {
+        setSlashOpen(false)
+        return
+      }
+      // The page replaced the value again (goal compose prefilled a saved objective): fall through
+      // and evaluate the new state normally
     }
     // The editor's first inline node must be **text starting with `/`**: a file-reference chip's
     // serialized path also starts with `/` (`/uploads/...`), so looking only at inputValue would
@@ -963,7 +1189,22 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
     const firstInline = ed?.state.doc.firstChild?.firstChild
     const startsWithSlashText =
       !!firstInline && firstInline.isText && (firstInline.text ?? '').startsWith('/')
-    const query = startsWithSlashText ? parseSlashQuery(inputValue) : null
+    /**
+     * The query is the text from the start of the input up to the **caret**, not the whole input.
+     *
+     * With a draft after the caret (put the caret at the start of an existing line and type `/`),
+     * the rest of the line used to be read as the command: it contains spaces, so `parseSlashQuery`
+     * rejected it and the palette never opened (reported 2026-11-30: "后面有文字的时候，我在开头
+     * 输入 / 都不行"). Only what was actually typed before the caret can be a command.
+     */
+    const textBeforeCaret =
+      ed && startsWithSlashText
+        ? ed.state.doc.textBetween(0, ed.state.selection.from, '\n')
+        : null
+    const query =
+      textBeforeCaret != null && !textBeforeCaret.includes('\n')
+        ? parseSlashQuery(textBeforeCaret)
+        : null
     if (query === null) {
       setSlashOpen(false)
       setSlashDismissed(false)
@@ -975,6 +1216,8 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
       previousSlashQueryRef.current = query
       setSlashIndex(0)
     }
+    // Both palettes share the same host: only one can be open
+    setFileMenuOpen(false)
     setSlashQuery(query)
     setSlashOpen(true)
   }, [inputValue, simpleMode, slashDismissed])
@@ -998,6 +1241,10 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
    * Pick a command: consume the `/` plus the query first (the palette is not a normal message),
    * then run the action.
    *
+   * Only the prefix before the caret is consumed: `/plan` typed in front of a draft must keep that
+   * draft (the palette itself never contains it), otherwise the command would silently delete text
+   * the user had already written.
+   *
    * Goal and plan have both moved to the inline area above the input: this only hands the action to
    * the page, and the input no longer owns a goal dialog or a plan badge.
    */
@@ -1008,11 +1255,26 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
       setSlashQuery('')
       setSlashIndex(0)
       previousSlashQueryRef.current = ''
-      onInputChangeRef.current('')
+      const ed = editorRef.current
+      let rest = ''
+      if (ed && !ed.isDestroyed) {
+        try {
+          const { state } = ed
+          rest = state.doc.textBetween(state.selection.from, state.doc.content.size, '\n')
+        } catch {
+          // Editor tearing down: nothing after the caret to preserve
+          rest = ''
+        }
+      }
+      const nextValue = rest.replace(/^[ \t\u3000]+/, '')
+      // The write below must not be mistaken for typing: the editor still holds `/goal…` for this
+      // render, and the palette would reopen (see slashPickedTargetRef)
+      slashPickedTargetRef.current = nextValue
+      onInputChangeRef.current(nextValue)
       // Goal / plan work in a blank session too: the page materializes the topic on demand, so
       // do not block the command here just because no topic exists yet.
       if (id === 'goal') {
-        onGoalCommand?.()
+        onGoalCommand?.(nextValue)
         return
       }
       onPlanCommand?.()
@@ -1040,6 +1302,40 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
         // Enter sends (Shift+Enter inserts a line break via HardBreak); do not intercept during IME composition
         handleKeyDown: (view, event) => {
           if (event.isComposing || event.keyCode === 229) return false
+          // While the `@` file picker is open it owns the navigation keys: ↑/↓ move the highlight,
+          // Enter / Tab insert the referenced file, Esc closes. Enter must not send the message
+          // while a row is highlighted.
+          if (fileStateRef.current.open) {
+            const rows = fileStateRef.current.rows
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+              event.preventDefault()
+              if (rows.length > 0) {
+                const delta = event.key === 'ArrowDown' ? 1 : -1
+                setFileIndex((fileStateRef.current.index + delta + rows.length) % rows.length)
+              }
+              return true
+            }
+            if ((event.key === 'Enter' || event.key === 'Tab') && rows.length > 0) {
+              event.preventDefault()
+              const row = rows[Math.min(fileStateRef.current.index, rows.length - 1)]
+              if (row) {
+                // Tab walks the folder tree level by level (`@src/` → its children); Enter
+                // references whatever is highlighted, including a folder
+                if (event.key === 'Tab' && row.isDirectory) {
+                  enterFileMentionDirectoryRef.current(row)
+                } else {
+                  pickFileMentionRef.current(row)
+                }
+              }
+              return true
+            }
+            if (event.key === 'Escape') {
+              event.preventDefault()
+              setFileMenuOpen(false)
+              fileDismissedRef.current = true
+              return true
+            }
+          }
           // While the `/` palette is open, handle keys first: ↑/↓ move the highlight, Enter / Tab
           // picks, Esc closes. Picking runs a command action rather than sending a message — the
           // palette is not plain text.
@@ -1185,6 +1481,23 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
           historyIndexRef.current = -1
         }
         onInputChangeRef.current(text)
+      },
+      onSelectionUpdate: ({ editor: current }) => {
+        // The `@` token is defined the same way ("text from the input start to the caret"), so a
+        // caret move must re-evaluate it: leaving the token closes the picker, entering one opens it.
+        syncFileMentionRef.current()
+        // The `/` query is defined as "text from the input start to the caret". Moving the caret out
+        // of that prefix (e.g. to the end of a long draft) leaves no command behind, so close the
+        // palette — otherwise Enter would still pick a row for text the user is no longer editing.
+        if (!slashRef.current.open) return
+        const textBefore = current.state.doc.textBetween(
+          0,
+          current.state.selection.from,
+          '\n'
+        )
+        if (textBefore.includes('\n') || parseSlashQuery(textBefore) === null) {
+          setSlashOpen(false)
+        }
       }
       // deps=[]: the editor is created only once. @tiptap/react v3's useEditor re-schedules a 1ms
       // delayed destroy timer (scheduleDestroy) on every render; if two renders are more than 1ms
@@ -1297,6 +1610,44 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
       return null
     }
 
+    /**
+     * Caret right after a hard break (Shift+Enter).
+     *
+     * Chromium returns no rect for a collapsed range at the start of the line a `<br>` opened, and
+     * walking back from there lands on the end of the **previous** line — so the caret appeared to
+     * stay on the old line until the first character was typed (reported 2026-11-30). The node after
+     * the break is the first thing on the caret's line (for an empty line that is ProseMirror's
+     * trailing `<br>`, which does carry a line box), so measure that instead.
+     */
+    const measureLineAfterBreak = (
+      r: Range
+    ): { top: number; left: number; height: number } | null => {
+      const node = r.startContainer
+      const offset = r.startOffset
+      let previous: Node | null = null
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        previous = node.childNodes[offset - 1] ?? null
+      } else if (node.nodeType === Node.TEXT_NODE && offset === 0) {
+        previous = node.previousSibling
+      }
+      if (!(previous instanceof HTMLElement) || previous.tagName !== 'BR') return null
+
+      const next =
+        node.nodeType === Node.ELEMENT_NODE ? (node.childNodes[offset] ?? null) : node.nextSibling
+
+      let lineRect: DOMRect | null = null
+      if (next && next.nodeType === Node.TEXT_NODE) {
+        const tr = document.createRange()
+        tr.setStart(next, 0)
+        tr.collapse(true)
+        lineRect = tr.getBoundingClientRect()
+      } else if (next instanceof HTMLElement) {
+        lineRect = next.getBoundingClientRect()
+      }
+      if (!lineRect || lineRect.height <= 0) return null
+      return { top: lineRect.top, left: lineRect.left, height: lineRect.height }
+    }
+
     let top: number
     let left: number
     const rect = range.getBoundingClientRect()
@@ -1312,15 +1663,25 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
       }
       left = rect.left - wrapRect.left
     } else {
-      // rect invalid (right next to an atom): use the right edge of the previous measurable element (the chip)
-      const prev = measurePrev(range)
-      if (prev) {
-        top = prev.top - wrapRect.top + (prev.height - CARET_HEIGHT) / 2
-        left = prev.right - wrapRect.left
+      const afterBreak = measureLineAfterBreak(range)
+      if (afterBreak) {
+        // The line the hard break opened: its top is the caret's line (not the line above it)
+        top = afterBreak.top - wrapRect.top
+        if (afterBreak.height > CARET_HEIGHT) {
+          top += (afterBreak.height - CARET_HEIGHT) / 2
+        }
+        left = afterBreak.left - wrapRect.left
       } else {
-        const p = caretAtContentStart()
-        top = p.top
-        left = p.left
+        // rect invalid (right next to an atom): use the right edge of the previous measurable element (the chip)
+        const prev = measurePrev(range)
+        if (prev) {
+          top = prev.top - wrapRect.top + (prev.height - CARET_HEIGHT) / 2
+          left = prev.right - wrapRect.left
+        } else {
+          const p = caretAtContentStart()
+          top = p.top
+          left = p.left
+        }
       }
     }
     caret.style.display = 'block'
@@ -1410,21 +1771,51 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
     return () => dom.removeEventListener('scroll', updateCaret)
   }, [editor, updateCaret, getViewDom])
 
-  // ── Insert a file-reference chip at the caret ──
+  /**
+   * Insert a file-reference chip with a single transaction.
+   *
+   * One dispatch matters here: inserting the atom through `insertContent` reported success while
+   * the document only kept the surrounding text (the following space write then left a dangling
+   * space instead of a chip). A direct `replaceWith` + space + selection is deterministic, and the
+   * parent's value sync sees exactly one new text state — no intermediate value that could be
+   * restored over the chip.
+   *
+   * `range` replaces the `@query` token in one step (mention pick); without it the chip goes in at
+   * the caret (drag & drop).
+   */
   const insertFileRef = useCallback(
-    (path: string) => {
+    (
+      path: string,
+      labelOverride?: string,
+      isDirectory?: boolean,
+      range?: { from: number; to: number }
+    ): void => {
       const ed = editorRef.current
-      if (!ed) return
+      if (!ed || ed.isDestroyed) return
+      // Windows paths use `\`: split on both separators so the chip label is the file name, never
+      // the whole absolute path (drag & drop passes a raw OS path).
+      const cleanPath = path.replace(/[\\/]+$/, '')
+      const label = labelOverride || cleanPath.split(/[\\/]/).filter(Boolean).pop() || path
+      const { from, to } = range ?? {
+        from: ed.state.selection.from,
+        to: ed.state.selection.from
+      }
+      if (from < 0 || to < from || to > ed.state.doc.content.size) return
+      const node = ed.schema.nodes.fileRef.create({
+        path,
+        label,
+        isDirectory: isDirectory ?? null
+      })
+      const tr = ed.state.tr.replaceWith(from, to, node)
+      const afterChip = from + node.nodeSize
+      // A trailing space separates the chip from what follows and lets typing continue naturally
+      tr.insert(afterChip, ed.schema.text(' '))
+      tr.setSelection(TextSelection.near(tr.doc.resolve(afterChip + 1)))
+      ed.view.dispatch(tr)
       ed.commands.focus()
-      const cleanPath = path.replace(/\/+$/, '')
-      const label = cleanPath.split('/').filter(Boolean).pop() || path
-      const pos = ed.state.selection.from
-      ed.commands.insertContent({ type: 'fileRef', attrs: { path, label } })
-      // Explicitly place the caret after the chip (an inline atom has nodeSize 1)
-      ed.commands.setTextSelection(pos + 1)
       // Refresh the custom caret: the chip is rendered asynchronously by a React NodeView, so
-      // reading the rect immediately after insertion yields the placeholder width (0) and puts the
-      // caret too far left; wait for rendering to finish (double rAF) before refreshing.
+      // reading the rect immediately after insertion yields the placeholder width (0); wait for
+      // rendering to finish (double rAF) before refreshing.
       updateCaret()
       requestAnimationFrame(() => {
         updateCaret()
@@ -1433,6 +1824,63 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
     },
     [updateCaret]
   )
+
+  /**
+   * Replace the `@query` token with a chip for the picked workspace entry.
+   *
+   * The mention can sit anywhere in the draft, so the token range is derived from the caret
+   * (`query.length + 1` includes the `@`). The token is measured live: a keystroke may still be in
+   * flight when Enter lands.
+   */
+  const pickFileMention = useCallback(
+    (entry: WorkspaceFileIndexEntry): void => {
+      const ed = editorRef.current
+      setFileMenuOpen(false)
+      fileDismissedRef.current = false
+      previousFileQueryRef.current = ''
+      if (!ed || ed.isDestroyed) return
+      const { from } = ed.state.selection
+      const liveQuery = parseMentionQuery(ed.state.doc.textBetween(0, from, '\n'))
+      const query = liveQuery ?? fileStateRef.current.query
+      const start = Math.max(0, from - query.length - 1)
+      insertFileRef(
+        entry.path,
+        entry.isDirectory ? `${entry.name}/` : entry.name,
+        entry.isDirectory,
+        { from: start, to: from }
+      )
+    },
+    [insertFileRef]
+  )
+  pickFileMentionRef.current = pickFileMention
+
+  /**
+   * Tab on a folder: rewrite the mention to `@<folder relPath>/` and keep the picker open.
+   *
+   * This is what makes the picker walkable level by level (user request 2026-11-30: "目录文件，
+   * 按层级进行 tab 进入目录"): the query's trailing `/` switches the ranking to "direct children of
+   * that folder", so each Tab goes one level deeper and Backspace goes one level back to search.
+   * The text after the caret is untouched.
+   */
+  const enterFileMentionDirectory = useCallback(
+    (entry: WorkspaceFileIndexEntry): void => {
+      const ed = editorRef.current
+      if (!ed || ed.isDestroyed) return
+      const { from } = ed.state.selection
+      const liveQuery = parseMentionQuery(ed.state.doc.textBetween(0, from, '\n'))
+      const query = liveQuery ?? fileStateRef.current.query
+      const start = Math.max(0, from - query.length - 1)
+      const next = `@${entry.relPath}/`
+      const tr = ed.state.tr.insertText(next, start, from)
+      tr.setSelection(TextSelection.near(tr.doc.resolve(start + next.length)))
+      ed.view.dispatch(tr)
+      ed.commands.focus()
+      updateCaret()
+      requestAnimationFrame(updateCaret)
+    },
+    [updateCaret]
+  )
+  enterFileMentionDirectoryRef.current = enterFileMentionDirectory
 
   // ── Drag and drop handling ──
   const handleDragOver = useCallback((e: React.DragEvent) => {
@@ -1494,15 +1942,21 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
    */
   const primaryDisabled = locked || (!primaryStops && !hasContent)
 
-  // Chip theme colors are injected into the FileRef NodeView via CSS variables
+  // Chip theme colors are injected into the FileRef NodeView via CSS variables.
+  // Neutral on purpose: the app's chrome is monochrome, and the former blue chip (#93c5fd on
+  // #1a2744) was the same foreign accent the goal card had (user feedback 2026-11-30).
   const chipCssVars = useMemo(
     () =>
       ({
-        '--file-chip-bg': isDarkMode ? '#1a2744' : '#eff6ff',
-        '--file-chip-color': isDarkMode ? '#93c5fd' : '#1d4ed8',
-        '--file-chip-border': isDarkMode ? '#1e3a5f' : '#bfdbfe'
+        '--file-chip-bg': token.colorFillSecondary,
+        '--file-chip-bg-hover': token.colorFill,
+        '--file-chip-color': token.colorText,
+        '--file-chip-muted': token.colorTextTertiary,
+        '--file-chip-border': token.colorBorder,
+        '--file-chip-border-hover': token.colorTextQuaternary,
+        '--file-chip-ring': token.colorTextQuaternary
       }) as React.CSSProperties,
-    [isDarkMode]
+    [token]
   )
 
   // ── Model / reasoning effort panel ───────────────────────────────────────────────────────
@@ -2019,6 +2473,26 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
         boxShadow: '0 1px 3px rgba(0, 0, 0, 0.06)'
       }}
     >
+      {/* `@` file reference picker: same in-flow slot as the `/` palette (it grows the stack
+          upwards instead of covering the cards). Opens anywhere in the input, closes on Esc or an
+          outside click. */}
+      {!simpleMode && fileMenuOpen && slashMenuHost
+        ? createPortal(
+            <div style={{ marginBottom: 8 }}>
+              <HarnessFileMentionMenu
+                query={fileQuery}
+                rows={fileRows}
+                total={fileEntries?.length ?? 0}
+                loading={fileLoading}
+                activeIndex={fileIndex}
+                onActiveIndexChange={setFileIndex}
+                onPick={pickFileMention}
+                menuRef={fileMenuRef}
+              />
+            </div>,
+            slashMenuHost
+          )
+        : null}
       {/* `/` command palette: a normal row of the input stack, portaled into the slot the page
           renders above the goal / plan / task cards. It therefore *stacks* instead of overlaying:
           opening it grows the footer upwards, and it never covers the cards or the input. Only
@@ -2037,37 +2511,42 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
             slashMenuHost
           )
         : null}
-      {/* Assistant mascot: sits at the top-right of the input only in a blank session; hidden once
-          there is conversation content so it does not cover messages / reasoning (decoration only,
-          does not intercept the mouse). */}
-      {showMascot && (
-        <img
-          src={mascot}
-          alt=""
+      {/* Assistant mascot: welcome decoration. It stays while the user types (user request
+          2026-11-30: "输入内容的时候，不要移出这个吉祥物"); only when the composer gets a panel above
+          the input (goal card / plan tray / task card / `/` or `@` palette) does it duck away,
+          because that content would cover it. It peeks out from behind the input card and ducks
+          back behind it (`z-index: 0` here, the card is `z-index: 1`).
+          Typing instead animates the two red accent strokes: they live in their own layer
+          (`mascot-marks.png`) so each keystroke can bounce/tilt them without moving the fox. */}
+      {mascotMounted && (
+        <div
+          className={`harness-welcome-mascot${showMascot ? ' is-entering' : ' is-leaving'}`}
           aria-hidden
-          draggable={false}
-          style={{
-            position: 'absolute',
-            right: 22,
-            top: -67,
-            height: 96,
-            width: 'auto',
-            zIndex: 1,
-            pointerEvents: 'none',
-            userSelect: 'none',
-            filter: 'drop-shadow(0 8px 16px rgba(0, 0, 0, 0.28))'
-          }}
-        />
+        >
+          <img className="harness-mascot-base" src={mascotBase} alt="" draggable={false} />
+          <img
+            ref={mascotMarksRef}
+            className="harness-mascot-marks"
+            src={mascotMarks}
+            alt=""
+            draggable={false}
+          />
+        </div>
       )}
       <div
         className="rounded-2xl input-scrollbar"
         style={{
           position: 'relative',
+          /* Above the mascot: the fox must duck *behind* the input card, not slide over it.
+             Both are positioned siblings; without this the mascot's `z-index: 0` still painted
+             over the card's `auto` (reported 2026-11-30: "怎么看起来还是在前面"). */
+          zIndex: 1,
           background: token.colorBgContainer,
-          border: `1px solid ${isDragOver ? '#4d6bfe' : goalCompose ? token.colorPrimaryBorder : colorBorder}`,
-          boxShadow: goalCompose
-            ? `0 0 0 3px ${token.colorPrimaryBg}, 0 0 28px ${token.colorPrimaryBg}`
-            : undefined,
+          /* Goal compose highlight in the neutral palette (the app's primary is white/black, so the
+             former blue border + glow read as a foreign accent). A brighter neutral border plus a
+             faint halo marks the mode without introducing a color. */
+          border: `1px solid ${isDragOver ? '#4d6bfe' : goalCompose ? token.colorTextQuaternary : colorBorder}`,
+          boxShadow: goalCompose ? `0 0 0 3px ${token.colorFillQuaternary}` : undefined,
           transition: 'border-color 0.2s, box-shadow 0.2s',
           ...chipCssVars,
           // The trigger is inside the container and the panel is in a portal; both share the same --hmm-* theme variables
@@ -2145,44 +2624,68 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
             background: rgba(128, 128, 128, 0.4);
             border-radius: 2px;
           }
+          /* The chip is exactly one line tall (19px = the editor's line-height) and aligned to the
+             line box top, so its center matches the text's optical center and the custom caret
+             (14px, centered in the same line). Baseline alignment used to hang the pill below the
+             text baseline and grow the line to 20px, which read as "not vertically centered". */
           .file-ref-chip {
             display: inline-flex;
             align-items: center;
-            gap: 2px;
-            font-size: 13px;
+            gap: 4px;
+            height: 19px;
+            padding: 0 5px;
+            font-size: 12.5px;
             line-height: 1;
-            padding: 2px 4px;
-            border-radius: 3px;
-            vertical-align: -1px;
-            margin: 0 1px;
+            border-radius: 6px;
+            vertical-align: top;
+            margin: 0 2px;
+            max-width: 240px;
             white-space: nowrap;
             cursor: default;
             user-select: none;
             background: var(--file-chip-bg);
             color: var(--file-chip-color);
             border: 1px solid var(--file-chip-border);
+            transition: background 0.15s ease, border-color 0.15s ease;
+          }
+          .file-ref-chip:hover {
+            background: var(--file-chip-bg-hover);
+            border-color: var(--file-chip-border-hover);
           }
           .file-ref-chip .file-ref-icon {
             display: inline-flex;
             align-items: center;
             flex-shrink: 0;
             line-height: 0;
+            color: var(--file-chip-muted);
           }
           .file-ref-chip .file-ref-label {
-            max-width: 160px;
+            min-width: 0;
             overflow: hidden;
             text-overflow: ellipsis;
           }
           .file-ref-chip .file-ref-close {
             display: inline-flex;
             align-items: center;
-            cursor: pointer;
+            justify-content: center;
+            width: 14px;
+            height: 14px;
             margin-left: 1px;
+            border-radius: 4px;
+            cursor: pointer;
             line-height: 0;
-            opacity: 0.7;
+            color: var(--file-chip-muted);
+            opacity: 0.55;
+            transition: opacity 0.15s ease, background 0.15s ease, color 0.15s ease;
+          }
+          .file-ref-chip:hover .file-ref-close { opacity: 0.95; }
+          .file-ref-chip .file-ref-close:hover {
+            background: rgba(255, 77, 79, 0.16);
+            color: #ff7875;
+            opacity: 1;
           }
           .file-ref-chip.ProseMirror-selectednode {
-            box-shadow: 0 0 0 1px var(--file-chip-border);
+            box-shadow: 0 0 0 2px var(--file-chip-ring);
           }
           .harness-input-caret {
             animation: harness-input-caret-blink 1.06s steps(1) infinite;
@@ -2444,38 +2947,6 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
             )}
           </div>
         )}
-        {goalCompose ? (
-          <div
-            className="flex items-center justify-between gap-2 px-4 pb-2"
-            style={{ color: token.colorTextTertiary, fontSize: 10 }}
-          >
-            <span>{t('harness.goalInline.composeHint')}</span>
-            {/*
-             * Goal max rounds (chosen 2026-11-27): a rounds limit for goals was promised, but until
-             * now only the backend and i18n entries existed, with no input control. Goal compose
-             * mode now offers a number field; empty = default 256. Clicks are stopped from bubbling
-             * so clicking the field does not pull focus back to the editor.
-             */}
-            <span
-              className="flex items-center gap-1.5"
-              onClick={(event) => event.stopPropagation()}
-              style={{ fontSize: 11 }}
-            >
-              <span>{t('harness.goalInline.roundsLimit')}</span>
-              <InputNumber
-                size="small"
-                min={1}
-                max={9999}
-                style={{ width: 82 }}
-                value={goalRoundsLimit ?? undefined}
-                placeholder={t('harness.goalInline.roundsLimitDefault')}
-                onChange={(value) =>
-                  onGoalRoundsLimitChange?.(typeof value === 'number' ? value : null)
-                }
-              />
-            </span>
-          </div>
-        ) : null}
         <div className="flex items-center justify-between px-4 pb-4">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             {simpleMode ? null : (
