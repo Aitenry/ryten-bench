@@ -118,6 +118,7 @@ const Harness: React.FC = () => {
     handleKeyDown,
     handleStop,
     handleStartGoal,
+    handleEnsureTopic,
     handleLoadMoreMessages,
     queuedMessages,
     steeredNotice,
@@ -647,24 +648,24 @@ const Harness: React.FC = () => {
   const isWelcomeMode = messages.length === 0
   /**
    * Enter goal compose mode: put the goal text into the bottom input (no extra input control is
-   * created)
+   * created). This also works in a blank session: the topic is created when the goal is submitted,
+   * not when the compose row is opened, so cancelling with Esc leaves no empty conversation.
    */
   const beginGoalCompose = useCallback(
     async (prefill?: string): Promise<void> => {
-      if (currentTopicId == null) {
-        message.info(t('harness.input.commands.noTopic'))
-        return
-      }
       if (planReviewPending) return
       // Read the goal regardless of prefill: the round limit must come from the saved value
-      // (empty when new = default)
-      const goal = await harnessApi.harness.getGoal(currentTopicId).catch(() => null)
+      // (empty when new = default). A blank session has no topic and therefore no goal yet.
+      const goal =
+        currentTopicId == null
+          ? null
+          : await harnessApi.harness.getGoal(currentTopicId).catch(() => null)
       const text = prefill ?? goal?.objective ?? ''
       setGoalRoundsLimit(goal?.maxGoalRounds ?? null)
       setInputValue(text)
       setGoalCompose(true)
     },
-    [currentTopicId, message, planReviewPending, setInputValue, t]
+    [currentTopicId, planReviewPending, setInputValue]
   )
 
   const cancelGoalCompose = useCallback((): void => {
@@ -674,13 +675,33 @@ const Harness: React.FC = () => {
   }, [setInputValue])
 
   /**
+   * `/plan` entry. A blank session has no topic to store the flag on, so materialize the topic
+   * first (and set plan mode before switching the UI to it); otherwise just bump the tray signal.
+   */
+  const handlePlanCommand = useCallback(async (): Promise<void> => {
+    if (currentTopicId == null) {
+      const topicId = await handleEnsureTopic(t('harness.planMode.badge'), { planMode: true })
+      if (topicId == null) message.error(t('harness.planMode.switchFailed'))
+      return
+    }
+    setPlanToggleSignal((value) => value + 1)
+  }, [currentTopicId, handleEnsureTopic, message, t])
+
+  /**
    * Enter in goal compose mode: write to the GoalStore first, then send the raw input text as the
    * execution instruction
    */
   const submitGoalFromInput = useCallback(async (): Promise<void> => {
-    const topicId = currentTopicId
     const text = inputValue.trim()
-    if (topicId == null || !text) return
+    if (!text) return
+    // A blank session has no topic yet: create it now with the goal text as the title, so the
+    // sidebar shows a meaningful row and no empty conversation is left behind if Esc is pressed.
+    const topicId =
+      currentTopicId ?? (await handleEnsureTopic(text.slice(0, 50)))
+    if (topicId == null) {
+      message.error(t('harness.goalInline.saveFailed'))
+      return
+    }
     const existing = await harnessApi.harness.getGoal(topicId).catch(() => null)
     // Round limit: include it when filled in; empty = leave unchanged (backend default 256 when
     // creating)
@@ -706,7 +727,16 @@ const Harness: React.FC = () => {
     setGoalRoundsLimit(null)
     setInputValue('')
     await handleStartGoal(text)
-  }, [currentTopicId, goalRoundsLimit, handleStartGoal, inputValue, message, setInputValue, t])
+  }, [
+    currentTopicId,
+    goalRoundsLimit,
+    handleEnsureTopic,
+    handleStartGoal,
+    inputValue,
+    message,
+    setInputValue,
+    t
+  ])
 
   /** Send entry for the input in goal compose mode (shared by Enter and the send button) */
   const handleComposerSend = useCallback((): void => {
@@ -886,7 +916,7 @@ const Harness: React.FC = () => {
         onGoalRoundsLimitChange={setGoalRoundsLimit}
         locked={planReviewPending}
         onGoalCommand={() => void beginGoalCompose()}
-        onPlanCommand={() => setPlanToggleSignal((value) => value + 1)}
+        onPlanCommand={() => void handlePlanCommand()}
         slashMenuHost={slashMenuHost}
         agentSelection={agentSelection}
         onAgentSelectionChange={setAgentSelection}

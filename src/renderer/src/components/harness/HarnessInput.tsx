@@ -1009,18 +1009,15 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
       setSlashIndex(0)
       previousSlashQueryRef.current = ''
       onInputChangeRef.current('')
-      const topicId = currentTopicIdRef.current
-      if (topicId == null) {
-        message.info(t('harness.input.commands.noTopic'))
-        return
-      }
+      // Goal / plan work in a blank session too: the page materializes the topic on demand, so
+      // do not block the command here just because no topic exists yet.
       if (id === 'goal') {
         onGoalCommand?.()
         return
       }
       onPlanCommand?.()
     },
-    [message, onGoalCommand, onPlanCommand, t]
+    [onGoalCommand, onPlanCommand]
   )
   // The editor's keydown handler is created once: read the latest implementation via ref
   const pickSlashRef = useRef(pickSlashCommand)
@@ -2085,7 +2082,6 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
           className={`p-4 relative overflow-hidden${goalCompose ? ' is-goal-compose' : ''}`}
           onClick={handleContainerClick}
           ref={textareaRef}
-          style={{ paddingRight: goalCompose ? 132 : undefined }}
         >
           <EditorContent editor={editor} className="harness-input-editor" />
           {goalCompose && !inputValue ? (
@@ -2126,7 +2122,9 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
             white-space: pre-wrap;
             word-break: break-word;
             min-height: 24px;
-            max-height: 200px;
+            /* 11 lines × 19px line-height: the scroll boundary stays on a whole line, so a long
+               goal draft never shows a half-clipped first/last line. */
+            max-height: 209px;
             overflow-y: auto;
             font-size: 14px;
             line-height: 19px;
