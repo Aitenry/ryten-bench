@@ -1,0 +1,11 @@
+{
+  "name": "${vars.id}",
+  "version": "0.1.0",
+  "private": true,
+  "description": "${vars.descriptionJson}",
+  "comments": {
+    "why": "草稿是一个普通 npm 项目：需要第三方包时在这个目录里 npm install <包名>，包会写进 dependencies；plugin_build 会把它打进插件自己的产物（宿主已有的包优先复用、不重复打包）。",
+    "host": "宿主单例（react/antd/electron 等）不要自己装：渲染层直接用宿主 vendor 与 @host/renderer/**，主进程用 electron / @host/main/**。"
+  },
+  "dependencies": {}
+}

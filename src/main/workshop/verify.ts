@@ -19,6 +19,7 @@ import { missingClasses, scanDraftCandidates } from './css'
 import { scanWorkshopLayouts } from './layout'
 import { isWorkshopConfigured, workshopHostOrNull, type WorkshopHost } from './host'
 import { sanitizePluginCss } from '../../shared/plugin/css-safety'
+import { HOST_FORCED_PACKAGES, type DependencyReport } from './deps'
 
 /**
  * Acceptance battery: turns "does this plugin work once installed" into a set of
@@ -34,6 +35,7 @@ import { sanitizePluginCss } from '../../shared/plugin/css-safety'
  * | `pkg.entries` | plugin.json / main.cjs / renderer.mjs exist and are non-empty | Fatal |
  * | `pkg.identity` | id is not reserved / not another plugin's namespace | Fatal |
  * | `pkg.host-main` | `@host/**` imported by the main process are in the host runtime table; bare deps resolve | Fatal |
+ * | `pkg.deps` | Draft dependencies: every declared package accounted for; host packages reused (never a duplicate copy) | Fatal |
  * | `pkg.host-ui` | Host modules imported by the renderer are in the host UI table | Fatal |
  * | `pkg.chunks` | Output has no relative specifiers (blob import would fail to fetch them) | Fatal |
  * | `main.smoke` | **Really require the output + real install(ctx) contract**, including the draft's smoke cases | Fatal |
@@ -56,6 +58,8 @@ interface RecordingContext {
   channels: Record<string, (...args: never[]) => unknown>
   events: string[]
   contributions: { key: string; value: unknown }[]
+  /** Recorded `ctx.notifications.show(...)` calls (the smoke run must not raise real OS notifications) */
+  notifications: { title: string; body: string }[]
   effects: number
   rolledBack: number
   disposed: boolean
@@ -71,6 +75,7 @@ function createRecordingContext(id: string): RecordingContext {
     channels: {},
     events: [],
     contributions: [],
+    notifications: [],
     effects: 0,
     rolledBack: 0,
     disposed: false,
@@ -122,6 +127,15 @@ function contextFacade(record: RecordingContext): Record<string, unknown> {
     requestSync() {
       /* Smoke cases do not connect the plugin center: sync requests are silently ignored,
          as if signed out */
+    },
+    notifications: {
+      async show(input: { title?: unknown; body?: unknown }) {
+        // Recorded only: acceptance runs headless and must not raise OS notifications
+        record.notifications.push({
+          title: String(input?.title ?? ''),
+          body: String(input?.body ?? '')
+        })
+      }
     }
   }
 }
@@ -820,6 +834,98 @@ export async function verifyDraft(id: string, opts: VerifyOptions = {}): Promise
         : unresolvable.length > 0
           ? '宿主没装这个依赖：改用宿主已有的模块（electron / electron-log / zod/v4 / @host/main/ai/tools 等）'
           : undefined
+  })
+
+  // ── Third-party dependencies (host reuse vs bundled copies; no duplicate instances) ──
+  const depProblems: string[] = []
+  const depNotes: string[] = []
+  let declaredDeps: Record<string, string> = {}
+  const draftPackageJson = path.join(draftDir(id), 'package.json')
+  if (fs.existsSync(draftPackageJson)) {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(draftPackageJson, 'utf-8')) as {
+        dependencies?: Record<string, unknown>
+      }
+      if (pkg?.dependencies && typeof pkg.dependencies === 'object') {
+        declaredDeps = Object.fromEntries(
+          Object.entries(pkg.dependencies).filter(
+            (entry): entry is [string, string] => typeof entry[1] === 'string'
+          )
+        )
+      }
+    } catch {
+      depProblems.push('草稿 package.json 不是合法 JSON，依赖声明无法核对')
+    }
+  }
+  let dependencyReport: DependencyReport | null = null
+  const dependencyReportFile = path.join(outDir, 'plugin-deps.json')
+  if (fs.existsSync(dependencyReportFile)) {
+    try {
+      dependencyReport = JSON.parse(
+        fs.readFileSync(dependencyReportFile, 'utf-8')
+      ) as DependencyReport
+    } catch {
+      depProblems.push('产物 plugin-deps.json 解析失败（重新构建）')
+    }
+  }
+  const depDecisions = dependencyReport
+    ? [...dependencyReport.main, ...dependencyReport.renderer]
+    : []
+  const depDecisionByName = new Map(depDecisions.map((d) => [d.name, d]))
+  for (const [name, range] of Object.entries(declaredDeps)) {
+    const decision = depDecisionByName.get(name)
+    if (!decision) {
+      depProblems.push(
+        `package.json 声明了 '${name}'@${range}，但它没有参与构建（重新 plugin_build）`
+      )
+      continue
+    }
+    if (decision.source === 'host') {
+      try {
+        host.loader.resolve(name)
+      } catch {
+        depProblems.push(`复用了宿主依赖 '${name}'，但宿主应用根已解析不到它`)
+      }
+    }
+    if (decision.source === 'plugin') depNotes.push(`${name}@${decision.version ?? '?'}（打进产物）`)
+  }
+  if (Object.keys(declaredDeps).length === 0 && depDecisions.length === 0) {
+    depNotes.push('没有第三方依赖（只用宿主能力）')
+  }
+  for (const decision of depDecisions) {
+    if (HOST_FORCED_PACKAGES.has(decision.name) && decision.source === 'plugin') {
+      depProblems.push(`宿主单例 '${decision.name}' 被插件打包了一份（构建策略异常）`)
+    }
+  }
+  const depVersionsByName = new Map<string, Set<string>>()
+  for (const decision of depDecisions) {
+    if (!decision.version) continue
+    const versions = depVersionsByName.get(decision.name) ?? new Set<string>()
+    versions.add(decision.version)
+    depVersionsByName.set(decision.name, versions)
+  }
+  for (const [name, versions] of depVersionsByName) {
+    if (versions.size > 1) {
+      depProblems.push(
+        `'${name}' 在产物里出现多个版本：${[...versions].join(' / ')}（同一个包不允许重复）`
+      )
+    }
+  }
+  push({
+    id: 'pkg.deps',
+    title: '插件依赖与去重',
+    status: depProblems.length === 0 ? 'pass' : 'fail',
+    fatal: depProblems.length > 0,
+    detail:
+      depProblems.length > 0
+        ? depProblems.join('；')
+        : depNotes.length > 0
+          ? depNotes.join('、')
+          : '只用宿主能力，没有第三方依赖',
+    hint:
+      depProblems.length > 0
+        ? '规则：宿主已提供的包优先复用（不重复打包）；宿主没有的包在该插件目录 npm install 后重新构建；不要自带与宿主冲突的版本'
+        : undefined
   })
 
   // ── Renderer host specifiers (host UI table) ──────────────────────────────
