@@ -1,4 +1,5 @@
 import { i18n } from '@renderer/i18n'
+import { preloadRouteComponent } from '@renderer/route/route-view-cache'
 import { PluginError, PLUGIN_ERROR } from '@shared/plugin/errors'
 import type { PluginDescriptor, PluginManifest, PluginState } from '@shared/plugin/types'
 import { HOST_KEYS } from './keys'
@@ -600,6 +601,22 @@ export class PluginHost {
     this.bottomBarRegistry.removeAll(id, noop)
   }
 
+  /**
+   * Preload every registered plugin route's lazy component.
+   *
+   * Called inside a warm swap while the UI is still frozen on the old state: by the time the final
+   * bump renders the new registry, route hosts already find their component in the cache, so the
+   * reloaded page (and any remount caused by a plugin provider update) renders without a skeleton
+   * frame. One broken route must not abort the swap: its error surfaces in that route's view.
+   */
+  async prewarmRoutes(): Promise<void> {
+    const loaders = this.routeRegistry
+      .getAll()
+      .map((route) => route.load)
+      .filter((load): load is NonNullable<RegisteredRoute['load']> => typeof load === 'function')
+    await Promise.all(loaders.map((load) => preloadRouteComponent(load).catch(() => undefined)))
+  }
+
   async enable(id: string): Promise<void> {
     if (this.enabled.has(id)) return
     await this.installContext(id)
@@ -673,6 +690,9 @@ export class PluginHost {
           console.error(`[plugin-host] Failed to re-install dependent plugin ${pid}:`, err)
         }
       }
+      // The new route chunks are fetched while the UI is still frozen on the old state: the final
+      // bump then renders them without a skeleton frame.
+      if (wasEnabled) await this.prewarmRoutes()
     })
   }
 
