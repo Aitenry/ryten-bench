@@ -79,6 +79,8 @@ interface SpecCollector {
   mainSpecs: Set<string>
   /** Host specs kept external in the renderer (`@host/**` and bare vendor modules) */
   rendererSpecs: Set<string>
+  /** Main-process packages kept external and copied to `dist/node_modules` (native modules) */
+  runtimeExternals: Set<string>
   /** Dependency decisions (host reuse vs bundled copy) turned into `plugin-deps.json` */
   deps: {
     main: Map<string, DependencyDecision>
@@ -95,6 +97,10 @@ interface DependencyResolver {
   hostVersion: (name: string) => string | null
   /** Version installed in the draft's own node_modules (null = not installed) */
   draftVersion: (name: string) => string | null
+  /** Root directory of the package installed in the draft (null = not installed) */
+  draftPackageDir: (name: string) => string | null
+  /** Whether the draft's copy is a native package (`*.node` / `binding.gyp`) */
+  isNative: (name: string) => boolean
 }
 
 /** Read the version from the package.json nearest to a resolved entry file */
@@ -118,12 +124,54 @@ function packageVersionFromResolved(resolved: string): string | null {
   return null
 }
 
+/** Root directory of the package that owns a resolved entry file (null when no package.json is found) */
+function packageRootOfResolved(resolved: string): string | null {
+  let dir = path.dirname(resolved)
+  for (let depth = 0; depth < 12; depth += 1) {
+    if (fs.existsSync(path.join(dir, 'package.json'))) return dir
+    const parent = path.dirname(dir)
+    if (parent === dir) return null
+    dir = parent
+  }
+  return null
+}
+
+/** Native artifacts (a package needing a `.node` binary cannot be bundled into JS) */
+const NATIVE_ARTIFACT_RE = /\.node$/i
+
+/** Whether a package directory contains a native artifact (`*.node` / `binding.gyp`) */
+function isNativePackageDir(dir: string): boolean {
+  const stack = [dir]
+  let visited = 0
+  while (stack.length > 0) {
+    const current = stack.pop()!
+    let entries: fs.Dirent[]
+    try {
+      entries = fs.readdirSync(current, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const entry of entries) {
+      visited += 1
+      // A huge package must not make the build scan forever; stop early and treat it as non-native
+      if (visited > 5000) return false
+      if (entry.name === 'node_modules' || entry.name === '.git') continue
+      const full = path.join(current, entry.name)
+      if (entry.isDirectory()) stack.push(full)
+      else if (entry.name === 'binding.gyp' || NATIVE_ARTIFACT_RE.test(entry.name)) return true
+    }
+  }
+  return false
+}
+
 /** Create the dependency resolver for one draft build (host tree + draft tree) */
 function createDependencyResolver(
   draftRoot: string,
   host: { loader: { resolve: (spec: string) => string } } | null
 ): DependencyResolver {
   const draftRequire = createRequire(path.join(draftRoot, 'package.json'))
+  const draftDirs = new Map<string, string | null>()
+  const nativeCache = new Map<string, boolean>()
   let dependencies: Record<string, string> = {}
   try {
     const manifest = JSON.parse(
@@ -139,6 +187,18 @@ function createDependencyResolver(
   } catch {
     // No package.json: existing drafts stay valid (host-only dependencies)
   }
+  const draftPackageDir = (name: string): string | null => {
+    if (draftDirs.has(name)) return draftDirs.get(name) ?? null
+    let resolved: string | null = null
+    try {
+      resolved = draftRequire.resolve(name)
+    } catch {
+      resolved = null
+    }
+    const dir = resolved ? packageRootOfResolved(resolved) : null
+    draftDirs.set(name, dir)
+    return dir
+  }
   return {
     dependencies,
     hostVersion: (name) => {
@@ -150,12 +210,111 @@ function createDependencyResolver(
       }
     },
     draftVersion: (name) => {
+      const dir = draftPackageDir(name)
+      if (!dir) return null
       try {
-        return packageVersionFromResolved(draftRequire.resolve(name))
+        const version = (JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf-8')) as {
+          version?: unknown
+        }).version
+        return typeof version === 'string' ? version : null
       } catch {
         return null
       }
+    },
+    draftPackageDir,
+    isNative: (name) => {
+      const cached = nativeCache.get(name)
+      if (cached !== undefined) return cached
+      const dir = draftPackageDir(name)
+      const native = dir ? isNativePackageDir(dir) : false
+      nativeCache.set(name, native)
+      return native
     }
+  }
+}
+
+/**
+ * Copy the native/runtime dependency trees of the given packages into `dist/<id>/node_modules/`.
+ *
+ * These packages are kept **external** in `main.cjs` (esbuild cannot inline `.node` binaries), so
+ * Node resolves them from the plugin directory at runtime. The installed plugin package includes
+ * this `node_modules` tree (the installer copies every file; the local export zip walks it too).
+ *
+ * Duplicate-version rule: one flat tree is produced; the same package resolved to two different
+ * versions is a hard error instead of silently nesting copies (the product rule is "one copy of a
+ * package per plugin").
+ */
+function copyRuntimeDependencyTrees(
+  draftRoot: string,
+  names: string[],
+  outDir: string
+): { copied: Array<{ name: string; version: string }>; warnings: string[] } {
+  interface PlannedPackage {
+    name: string
+    version: string
+    dir: string
+  }
+  const plan = new Map<string, PlannedPackage>()
+  const warnings: string[] = []
+  const queue: Array<{ name: string; fromDir: string }> = names.map((name) => ({
+    name,
+    fromDir: draftRoot
+  }))
+  while (queue.length > 0) {
+    const { name, fromDir } = queue.shift()!
+    let resolved: string
+    try {
+      resolved = createRequire(path.join(fromDir, 'package.json')).resolve(name)
+    } catch {
+      throw new Error(
+        `运行期依赖 '${name}' 在草稿里解析不到：在插件目录执行 npm install 后重新构建`
+      )
+    }
+    const dir = packageRootOfResolved(resolved)
+    if (!dir) throw new Error(`运行期依赖 '${name}' 的 package.json 找不到（安装不完整，重新 npm install）`)
+    let manifest: { version?: unknown; dependencies?: Record<string, unknown> }
+    try {
+      manifest = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf-8'))
+    } catch {
+      throw new Error(`运行期依赖 '${name}' 的 package.json 无法解析`)
+    }
+    const version = typeof manifest.version === 'string' ? manifest.version : '0.0.0'
+    const existing = plan.get(name)
+    if (existing) {
+      if (existing.version !== version) {
+        throw new Error(
+          `运行期依赖 '${name}' 出现多个版本（${existing.version} / ${version}）：` +
+            `同一个包不允许重复，请统一依赖版本或在插件里避免同时引用两棵依赖树`
+        )
+      }
+      continue
+    }
+    plan.set(name, { name, version, dir })
+    for (const dep of Object.keys(manifest.dependencies ?? {})) {
+      queue.push({ name: dep, fromDir: dir })
+    }
+  }
+  const targetRoot = path.join(outDir, 'node_modules')
+  for (const entry of plan.values()) {
+    const dest = path.join(targetRoot, ...entry.name.split('/'))
+    fs.mkdirSync(path.dirname(dest), { recursive: true })
+    fs.cpSync(entry.dir, dest, {
+      recursive: true,
+      force: true,
+      // Nested node_modules are not copied: the flat tree above is the single copy per package, and
+      // a nested conflict was already rejected while planning.
+      filter: (src) => !path.relative(entry.dir, src).split(path.sep).includes('node_modules')
+    })
+  }
+  if (plan.size > 0) {
+    warnings.push(
+      `已把 ${plan.size} 个运行期依赖复制到产物 node_modules：${[...plan.keys()].join('、')}` +
+        `（安装器会随插件一起复制；云端插件中心目前排除 node_modules，原生依赖插件暂用本地分发）`
+    )
+  }
+  return {
+    copied: [...plan.values()].map((entry) => ({ name: entry.name, version: entry.version })),
+    warnings
   }
 }
 
@@ -223,7 +382,8 @@ function hostPlugin(
             }
             const decision = decideRendererDependency({
               spec,
-              draftVersion: resolver.draftVersion(name)
+              draftVersion: resolver.draftVersion(name),
+              nativePackage: resolver.isNative(name)
             })
             if (decision.action === 'error') return { errors: [{ text: decision.error! }] }
             specs.deps.renderer.set(spec, {
@@ -251,19 +411,36 @@ function hostPlugin(
             spec,
             declaredRange: resolver.dependencies[name],
             hostVersion: resolver.hostVersion(name),
-            draftVersion: resolver.draftVersion(name)
+            draftVersion: resolver.draftVersion(name),
+            nativePackage: resolver.isNative(name)
           })
           if (decision.action === 'error') return { errors: [{ text: decision.error! }] }
           if (decision.warning) specs.deps.warnings.push(decision.warning)
           specs.deps.main.set(spec, {
             name,
-            source: decision.action === 'host' ? 'host' : 'plugin',
+            source:
+              decision.action === 'host'
+                ? 'host'
+                : decision.action === 'runtime'
+                  ? 'plugin-runtime'
+                  : 'plugin',
             version: decision.version,
-            range: resolver.dependencies[name]
+            range: resolver.dependencies[name],
+            native: decision.action === 'runtime' ? true : undefined,
+            reason:
+              decision.action === 'runtime'
+                ? '原生模块（.node）：不打包进 JS，改为运行期 require + 产物 node_modules 副本'
+                : undefined
           })
           if (decision.action === 'bundle') {
             // Let esbuild bundle the draft's own copy into main.cjs (no host instance exists)
             return undefined
+          }
+          if (decision.action === 'runtime') {
+            // Native package: keep the raw `require()` in main.cjs; the package tree is copied to
+            // dist/node_modules after the build and resolved by Node from the plugin directory.
+            specs.runtimeExternals.add(name)
+            return { path: spec, external: true }
           }
           specs.mainSpecs.add(spec)
           return { path: spec, namespace: HOST_MODULE_NS }
@@ -480,6 +657,7 @@ async function buildDraftInner(
   const specs: SpecCollector = {
     mainSpecs: new Set(),
     rendererSpecs: new Set(),
+    runtimeExternals: new Set(),
     deps: { main: new Map(), renderer: new Map(), warnings: [] }
   }
   const dependencyResolver = createDependencyResolver(draftRoot, host)
@@ -592,6 +770,25 @@ async function buildDraftInner(
     info.errors.push(...formatEsbuildErrors((err as { errors?: never[] }).errors))
     if (info.errors.length === 0) info.errors.push(`渲染层构建失败：${(err as Error).message}`)
     return finish()
+  }
+
+  // ── ②b Runtime (native) dependencies: copy the trees to dist/node_modules ──────────────────
+  if (specs.runtimeExternals.size > 0) {
+    try {
+      const copied = copyRuntimeDependencyTrees(draftRoot, [...specs.runtimeExternals], outDir)
+      for (const warning of copied.warnings) info.warnings.push(warning)
+      // Keep the report entries in sync with what was really copied
+      for (const entry of copied.copied) {
+        for (const decision of specs.deps.main.values()) {
+          if (decision.name === entry.name && decision.source === 'plugin-runtime') {
+            decision.version = entry.version
+          }
+        }
+      }
+    } catch (err) {
+      info.errors.push(`运行期依赖复制失败：${(err as Error).message}`)
+      return finish()
+    }
   }
 
   // ── ③ Stylesheet (plugin.css) ─────────────────────────────────────────────

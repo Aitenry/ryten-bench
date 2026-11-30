@@ -222,6 +222,12 @@ export function unpublishDraft(id: string): void {
  * The purpose is "send a plugin I made to someone else / upload it to the plugin center": the
  * zip content is file-for-file identical to `dist/<id>`, and the other side can install it via
  * the settings page's "install from local → choose zip" (that chain already exists).
+ *
+ * The walk is **recursive** because native dependencies are shipped next to the output
+ * (`node_modules/…`, see `copyRuntimeDependencyTrees` in build.ts): a flat zip would silently drop
+ * them and the plugin would fail at runtime on the other machine. The plugin center still excludes
+ * `node_modules` (its package cap and content rules), so native-dependency plugins are exported /
+ * installed locally for now.
  */
 export async function exportDraft(
   id: string
@@ -232,17 +238,32 @@ export async function exportDraft(
     version?: string
   }
   const version = typeof manifest.version === 'string' ? manifest.version : '0.0.0'
-  const files = fs
-    .readdirSync(outDir)
-    .filter((f) => fs.statSync(path.join(outDir, f)).isFile() && f !== 'plugin.css.map')
-    .sort()
+  /** Output files as posix paths (zip names), every level included */
+  const files: string[] = []
+  const walk = (dir: string, prefix: string): void => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name
+      const full = path.join(dir, entry.name)
+      if (entry.isDirectory()) {
+        walk(full, rel)
+        continue
+      }
+      if (!entry.isFile()) continue
+      if (rel === 'plugin.css.map') continue
+      files.push(rel)
+    }
+  }
+  walk(outDir, '')
+  files.sort()
 
   const JSZip = host.loader.require('jszip') as new () => {
     file: (name: string, data: Buffer) => void
     generateAsync: (opts: { type: 'nodebuffer'; compression: 'DEFLATE' }) => Promise<Buffer>
   }
   const zip = new JSZip()
-  for (const file of files) zip.file(file, fs.readFileSync(path.join(outDir, file)))
+  for (const file of files) {
+    zip.file(file, fs.readFileSync(path.join(outDir, ...file.split('/'))))
+  }
   const buffer = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' })
 
   const target = path.join(ensureDir(exportsRoot()), `${id}-${version}.zip`)
