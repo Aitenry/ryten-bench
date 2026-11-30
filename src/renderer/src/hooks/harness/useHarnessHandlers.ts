@@ -151,6 +151,12 @@ export interface UseHarnessHandlersReturn {
   handleSend: () => Promise<void>
   /** Goal Enter: start an LLM turn from the goal text (reuses the normal send pipeline) */
   handleStartGoal: (objective: string) => Promise<void>
+  /**
+   * Materialize the blank session on demand: `/goal` and `/plan` must work before the first
+   * message, but a new session has no topic row yet. The first caller creates the topic with the
+   * given title (and optionally turns plan mode on), switches the UI to it, and returns its id.
+   */
+  handleEnsureTopic: (title: string, options?: { planMode?: boolean }) => Promise<number | null>
   handleNewHarness: () => void
   /** Incremented on every external "focus the input" request (see the harness-focus-input listener); the input uses it to place the caret */
   focusInputToken: number
@@ -1346,6 +1352,89 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
   }, [saveSessionToCache])
 
   /**
+   * In-flight promise for the on-demand topic creation below: two quick command clicks must share
+   * one topic instead of creating two empty sessions.
+   */
+  const topicCreationPromiseRef = useRef<Promise<number> | null>(null)
+
+  /**
+   * Create the topic for the current blank session **before the first message**.
+   *
+   * New sessions are lazy: `currentTopicId` stays null until the first send, which is why
+   * `/goal` / `/plan` used to answer "send a message first to create the conversation". The
+   * commands need a topic row immediately (goal state and plan mode are topic-scoped), so they
+   * call this helper instead: it runs the same creation side effects as the first-send path
+   * (memory scope, tools/skills/MCP selection, team-mode draft, chat working directory) and
+   * switches the UI to the new topic.
+   *
+   * Returns the topic id, or null when creation failed (the caller shows the error).
+   */
+  const handleEnsureTopic = useCallback(
+    async (title: string, options?: { planMode?: boolean }): Promise<number | null> => {
+      const existing = currentTopicIdRef.current
+      if (existing != null) return existing
+      if (topicCreationPromiseRef.current) {
+        return await topicCreationPromiseRef.current.catch(() => null)
+      }
+
+      const task = (async (): Promise<number> => {
+        const workspaceId = await getActiveWorkspaceId()
+        // Same scope rules as startTurn: a pending plugin/chat scope wins, undefined falls back to
+        // the workspace. The value is consumed by this topic and cleared below.
+        const memoryScope =
+          pendingMemoryScopeRef.current !== undefined
+            ? pendingMemoryScopeRef.current
+            : getMemoryScope()
+        const topicId = await harnessApi.harness.createTopic(
+          workspaceId,
+          // Keep sidebar rows single-line: a goal objective may contain line breaks.
+          title.replace(/\s+/g, ' ').trim().slice(0, 50),
+          undefined,
+          undefined,
+          memoryScope,
+          pendingTeamMode
+        )
+        pendingMemoryScopeRef.current = undefined
+        // The input's selection belongs to the blank session; persist it before switching so the
+        // input does not re-read an empty selection from the new topic (same reason as startTurn).
+        if (agentSelectionRef.current) {
+          await harnessApi.harness
+            .setTopicAgentSelection(topicId, agentSelectionRef.current)
+            .catch(() => undefined)
+        }
+        // Entering plan mode from a blank session: set it before the UI switches, so the tray's
+        // first read already sees the active state instead of racing a stale false.
+        if (options?.planMode) {
+          await harnessApi.harness.setPlanMode({ topicId, active: true })
+        }
+        currentTopicIdRef.current = topicId
+        setCurrentTopicId(topicId)
+        messagesBelongToTopicRef.current = topicId
+        setPendingTeamMode(false)
+        if (isChatScope(memoryScope)) notifyChatTopicActivated(workspaceId)
+        refreshTopics().then()
+        return topicId
+      })()
+
+      topicCreationPromiseRef.current = task
+      try {
+        return await task
+      } catch (err) {
+        console.error('Failed to create the session for a command:', err)
+        return null
+      } finally {
+        if (topicCreationPromiseRef.current === task) topicCreationPromiseRef.current = null
+      }
+    },
+    [
+      getActiveWorkspaceId,
+      notifyChatTopicActivated,
+      pendingTeamMode,
+      refreshTopics
+    ]
+  )
+
+  /**
    * External request to "open a new session (optionally with an independent memory scope) and put
    * the focus in the input" (`harness-focus-input`).
    *
@@ -2344,6 +2433,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
     handleCopy,
     handleSend,
     handleStartGoal,
+    handleEnsureTopic,
     handleNewHarness,
     handleDeleteMessagePair,
     handleStartEditMessage,

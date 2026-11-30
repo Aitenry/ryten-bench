@@ -107,8 +107,9 @@ const InlineGoalCard: React.FC<InlineGoalCardProps> = ({
     return items
   })()
 
-  if (currentTopicId == null) return null
-
+  // A blank session has no topic and therefore no goal yet. While the goal input is selected we
+  // still show the "new goal" row: /goal must be usable before the first message creates the
+  // topic (the topic is created when the goal is submitted).
   if (!goal) {
     if (!selected) return null
     return (
