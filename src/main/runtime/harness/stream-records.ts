@@ -24,11 +24,39 @@ export interface StreamMessageLike {
   _getType?: () => string
 }
 
+/**
+ * Cross-call dedupe state for the messages stream.
+ *
+ * The stream carries **every model output round** of one turn, and providers restart
+ * `tool_call_chunks[].index` at 0 for each round. A single index set is therefore not enough:
+ * an index seen in round 1 must not swallow a *new* call that reuses it in round 2 (the
+ * plugin workshop flow does exactly that: publish → verify → publish again). The set is split
+ * into "which indexes were ever seen" (index-only fallback for providers that never send a
+ * name) and "which call ids were started" (the authoritative identity when the provider sends
+ * one); a named delta is always a call start, and the last name per index distinguishes a
+ * repeated-name keep-alive from the next model round's new call.
+ */
+export interface MessageRecordSeenState {
+  indexes: Set<number>
+  callIds: Set<string>
+  /** Last tool name started at each index this run (id-less providers: repeated name = keep-alive) */
+  namesByIndex: Map<number, string>
+}
+
+/** Fresh dedupe state for one turn (one graph run over all model rounds) */
+export function createMessageRecordSeenState(): MessageRecordSeenState {
+  return {
+    indexes: new Set<number>(),
+    callIds: new Set<string>(),
+    namesByIndex: new Map<number, string>()
+  }
+}
+
 /** Convert a model chunk into message-stream records (reasoning/text/tool blocks) */
 export function pushMessageRecords(
   chunk: StreamMessageLike,
   queue: { push(record: RuntimeRecord): void },
-  seenIndexes: Set<number>,
+  seen: MessageRecordSeenState,
   subagentCtx?: SubAgentToolContext
 ): void {
   // Only handle AI message chunks: in messages mode tool results (ToolMessage) etc. also stream out
@@ -61,15 +89,49 @@ export function pushMessageRecords(
   if (Array.isArray(toolCallChunks)) {
     for (const tc of toolCallChunks) {
       if (tc.index == null) continue
-      if (!seenIndexes.has(tc.index)) {
-        seenIndexes.add(tc.index)
+      const id = typeof tc.id === 'string' && tc.id ? tc.id : ''
+      const name = typeof tc.name === 'string' && tc.name ? tc.name : ''
+      if (name) {
+        /**
+         * A **named** delta is the start of a tool call; never gate it on "index already seen".
+         * The index is reused by the next model call (same index, different call), so gating on
+         * it dropped the second+ round's `tool_block_start` and left those cards without their
+         * "building arguments" phase. Identity is the call id when the provider sends one; a
+         * repeated start for the same id (providers that repeat the name) is a keep-alive.
+         */
+        if (id && seen.callIds.has(id)) {
+          if (tc.args) pushRecord(queue, { kind: 'tool_args', index: tc.index }, subagentCtx)
+          continue
+        }
+        // Id-less provider that repeats the name on every argument delta: same name at the same
+        // index is a keep-alive, not a second call (a *different* name at a seen index is a new
+        // model round and must start a card).
+        if (!id && seen.namesByIndex.get(tc.index) === name) {
+          if (tc.args) pushRecord(queue, { kind: 'tool_args', index: tc.index }, subagentCtx)
+          continue
+        }
+        if (id) seen.callIds.add(id)
+        seen.indexes.add(tc.index)
+        seen.namesByIndex.set(tc.index, name)
         pushRecord(
           queue,
-          { kind: 'tool_block_start', index: tc.index, name: tc.name || 'tool', id: tc.id },
+          { kind: 'tool_block_start', index: tc.index, name, id: id || undefined },
           subagentCtx
         )
-      } else if (tc.args) {
-        pushRecord(queue, { kind: 'tool_args', index: tc.index }, subagentCtx)
+        continue
+      }
+      if (seen.indexes.has(tc.index)) {
+        // Argument fragment for the call started above (tool_args keep-alive is throttled later)
+        if (tc.args) pushRecord(queue, { kind: 'tool_args', index: tc.index }, subagentCtx)
+      } else {
+        // Provider sent arguments before/without a name: register the call under the placeholder
+        // name (the executing chunk renames it; see findPlaceholderPreparingTool)
+        seen.indexes.add(tc.index)
+        pushRecord(
+          queue,
+          { kind: 'tool_block_start', index: tc.index, name: 'tool', id: id || undefined },
+          subagentCtx
+        )
       }
     }
   }
@@ -78,11 +140,17 @@ export function pushMessageRecords(
   // Only handled when no tool was registered through incremental chunks yet, to avoid duplicating
   // tool_call_chunks.
   const fullCalls = chunk.tool_calls
-  if (Array.isArray(fullCalls) && fullCalls.length > 0 && seenIndexes.size === 0) {
+  if (
+    Array.isArray(fullCalls) &&
+    fullCalls.length > 0 &&
+    seen.indexes.size === 0 &&
+    seen.callIds.size === 0
+  ) {
     for (const tc of fullCalls) {
       if (!tc.name) continue
-      const index = seenIndexes.size
-      seenIndexes.add(index)
+      const index = seen.indexes.size
+      seen.indexes.add(index)
+      if (tc.id) seen.callIds.add(tc.id)
       pushRecord(queue, { kind: 'tool_block_start', index, name: tc.name, id: tc.id }, subagentCtx)
     }
   }

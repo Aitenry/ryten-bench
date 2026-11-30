@@ -20,7 +20,13 @@ import {
   listSubagentSessions,
   upsertSubagentSession
 } from '../../database/mapper/harness/subagent-session'
-import { buildAgentGraph, pushMessageRecords, type QueueRef, type StreamMessageLike } from './agent'
+import {
+  buildAgentGraph,
+  createMessageRecordSeenState,
+  pushMessageRecords,
+  type QueueRef,
+  type StreamMessageLike
+} from './agent'
 import { jobsRegistry } from './jobs'
 import { RecordQueue } from './graph'
 import type { RuntimeStream } from './types'
@@ -714,7 +720,7 @@ export class SubagentSessionRegistry {
 
       // Session input: history + this turn's message
       const input = [...record.messages, new HumanMessage(message)]
-      const seenIndexes = new Set<number>()
+      const seen = createMessageRecordSeenState()
       const stream = await graph.stream(
         { messages: input },
         {
@@ -743,7 +749,7 @@ export class SubagentSessionRegistry {
         if (chunkType && chunkType !== 'ai') continue
         // Convert model chunks into runtime records (session view and background job output share one source)
         // Otherwise the session view gets no streaming content; this adds the same conversion source as the main conversation.
-        pushMessageRecords(chunk, queue, seenIndexes)
+        pushMessageRecords(chunk, queue, seen)
       }
       queue.close()
       await Promise.allSettled([msgProducer, toolProducer, subAgentProducer])

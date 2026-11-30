@@ -1,30 +1,12 @@
 import type { TFunction } from 'i18next'
-import type { MessageBlock, StreamChunk, ToolCall } from '../../../../shared/harness/types'
+import type { MessageBlock, StreamChunk } from '../../../../shared/harness/types'
 
-/** Determine whether a tool block and a tool event are the same call.
- *  Match by callId first; the id from content-block-start and the callId from run.toolCalls come
- *  from different sources and may disagree, in which case fall back to name+status: a block with
- *  the same name that hasn't completed counts as the same call */
-export const isSameToolCall = (
-  blockTool: ToolCall,
-  incoming: { id?: string; name: string }
-): boolean => {
-  if (incoming.id) {
-    if (blockTool.id === incoming.id) return true
-    // No id yet during preparing, so match by name
-    if (!blockTool.id && blockTool.status === 'preparing' && blockTool.name === incoming.name)
-      return true
-    // Different id but same name and the block hasn't completed: content-block-start and
-    // call.callId come from different sources, so fall back to name
-    return !!(
-      blockTool.id &&
-      blockTool.status &&
-      blockTool.status !== 'completed' &&
-      blockTool.name === incoming.name
-    )
-  }
-  return blockTool.name === incoming.name || blockTool.name === ''
-}
+/**
+ * Tool-card identity/phase rules now live in `shared/harness/tool-merge.ts` (pure, unit-tested):
+ * re-exported here for existing consumers, so the merge rules cannot drift between the live
+ * stream (applyChunk) and any other view that reuses them.
+ */
+export { findPlaceholderPreparingTool, isSameToolCall } from '../../../../shared/harness/tool-merge'
 
 /**
  * Compute the text delta, tolerating providers that send full text instead of a delta.
@@ -71,20 +53,6 @@ export const getToolStatusLabel = (
   return toolName
 }
 
-/**
- * Placeholder-name fallback: some providers register the first tool block without a tool name
- * (under the placeholder name 'tool'). When executing finds no matching preparing block by name,
- * fold it into the most recent placeholder block and rename it to the real tool name, so that no
- * ghost "tool · building arguments…" block coexists with the real tool block. Returns the index,
- * or -1 if not found.
- */
-export const findPlaceholderPreparingTool = (blocks: MessageBlock[]): number => {
-  for (let i = blocks.length - 1; i >= 0; i--) {
-    const b = blocks[i]
-    if (b.type === 'tool' && b.tool?.status === 'preparing' && b.tool.name === 'tool') return i
-  }
-  return -1
-}
 
 /**
  * Streaming silence window threshold: when there is already visible output, loading is true, and

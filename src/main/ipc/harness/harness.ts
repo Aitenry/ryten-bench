@@ -32,6 +32,7 @@ import type { ScheduleWhen } from '../../runtime/harness/schedule-core'
 import { sanitizeSelectionInput } from '../../runtime/harness/schedule-tool-core'
 import { normalizeImageDataUrl } from '../../runtime/harness/image-encode'
 import { normalizeMemoryScope } from '../../../shared/harness/memory-scope'
+import { closeInProgressToolBlocks } from '../../../shared/harness/tool-closeout'
 import {
   asSearchProviderId,
   clearSearchProviderKey,
@@ -1254,21 +1255,50 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
             return t.name === chunk.tool!.name || t.name === ''
           }
           if (chunk.tool.status === 'completed') {
-            // Match and update the unfinished tool block for the same call
-            for (let i = acc.blocks.length - 1; i >= 0; i--) {
-              const b = acc.blocks[i]
-              if (
-                b.type === 'tool' &&
-                b.tool &&
-                b.tool.status !== 'completed' &&
-                matchesTool(b.tool)
-              ) {
-                b.tool.output = chunk.tool.output
-                b.tool.status = chunk.tool.status
-                b.tool.card = chunk.tool.card
-                b.tool.images = chunk.tool.images
-                break
+            // Match and update the unfinished tool block for the same call. When no open block is
+            // found the completion must not be dropped: that is exactly how a card used to stay
+            // "执行中…" forever after a lost/completed-out-of-order event (and then got persisted
+            // in that state). Preference order: exact call id, then the newest open block by the
+            // cross-source matching rule, finally append a completed block.
+            let matchIndex = chunk.tool.id
+              ? acc.blocks.findIndex(
+                  (b) => b.type === 'tool' && b.tool?.id === chunk.tool!.id
+                )
+              : -1
+            if (matchIndex < 0) {
+              for (let i = acc.blocks.length - 1; i >= 0; i--) {
+                const b = acc.blocks[i]
+                if (
+                  b.type === 'tool' &&
+                  b.tool &&
+                  b.tool.status !== 'completed' &&
+                  matchesTool(b.tool)
+                ) {
+                  matchIndex = i
+                  break
+                }
               }
+            }
+            if (matchIndex >= 0) {
+              const block = acc.blocks[matchIndex]
+              block.tool!.output = chunk.tool.output
+              block.tool!.status = chunk.tool.status
+              block.tool!.card = chunk.tool.card
+              block.tool!.images = chunk.tool.images
+              block.tool!.name = chunk.tool.name
+            } else {
+              acc.blocks.push({
+                type: 'tool',
+                tool: {
+                  name: chunk.tool.name,
+                  input: chunk.tool.input ?? {},
+                  output: chunk.tool.output,
+                  status: 'completed',
+                  id: chunk.tool.id,
+                  card: chunk.tool.card,
+                  images: chunk.tool.images
+                }
+              })
             }
           } else if (chunk.tool.status === 'preparing') {
             // The model started building tool arguments; later progress chunks are only keep-alive and are skipped once the block exists.
@@ -1529,6 +1559,12 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
   // 3.9 Final value of this turn's answer boundary: the stream has stopped appending (including stopped/errored/invalid-frame paths),
   //     so one recompute here gives the verdict. When the boundary flips from "has" to "none", a retraction chunk is sent here.
   markAnswer()
+
+  // 3.95 A turn that has ended can have no tool still running: close any card whose completed
+  //      event never arrived (abort between `executing` and `completed`, a producer dropped it,
+  //      etc.). This keeps BOTH the live card and the persisted row free of a permanent
+  //      "执行中…" (user report 2026-11-30: plugin_publish stayed running after it had returned).
+  closeInProgressToolBlocks(acc.blocks)
 
   // 4. Save this turn's AI reply segments (skip per segment on stream failure: a truncated reply should not be persisted as a complete message).
   //    Send the new dialogue row id back to the frontend after persisting: messages during streaming use temporary ids, and only with the DB row id
