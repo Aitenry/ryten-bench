@@ -6,26 +6,22 @@ import { composeProviders } from '@renderer/utils/composeProviders'
 import AppContent from '@renderer/components/system/AppContent'
 import AppErrorBoundary from '@renderer/components/system/AppErrorBoundary'
 import SettingsHost from '@renderer/components/system/settings/SettingsHost'
-import {
-  PluginHostProvider,
-  usePluginHost,
-  usePluginProviders
-} from '@renderer/plugin-host/PluginHostContext'
+import { PluginHostProvider, usePluginHost } from '@renderer/plugin-host/PluginHostContext'
 import type { Plugin } from '@renderer/plugin-host/types'
 import type { PluginListEntry } from '@shared/plugin/types'
 import { vendorModules } from '@renderer/plugin-host/host-ui'
 import { loadExternalPlugin } from '@renderer/plugin-host/external-loader'
 import { fetchPluginCss } from '@renderer/plugin-host/plugin-css'
-import { PluginBoundary } from '@renderer/plugin-host/PluginBoundary'
 import { HarnessProvider } from '@renderer/contexts/harness/HarnessContext'
 import BuildProgressProvider from '@renderer/providers/notes/BuildProgressProvider'
 import SystemEffects from '@renderer/components/system/SystemEffects'
 import { LatticeProvider } from '@renderer/lattice/LatticeContext'
 
 // Shell-resident providers (the app skeleton layer outside the plugin system).
-// Plugins register their own providers (e.g. the music player's AudioProvider, the home page's
-// graph build progress) with the plugin; see PluginProvidersShell: disabling a plugin unmounts
-// its state too, and shell components no longer hold any plugin state.
+// Plugins register their own providers with the plugin host; they are mounted by
+// `plugin-host/PluginProviders` inside the shell **around the route content**, so a plugin reload
+// remounts only the page area (see that file: wrapping the whole shell made every reinstall flash
+// the window).
 const CoreProviders = composeProviders(
   [
     MessageContext.Provider,
@@ -38,36 +34,6 @@ const CoreProviders = composeProviders(
   [NotificationProvider]
 )
 
-// Plugin provider layer: a module-level stable component that nests the plugin-registered
-// providers inline. Key constraint: never dynamically compose a new component type — previously
-// useMemo(composeProviders(...)) produced a new component type on every host state bump, which
-// unmounted and remounted the whole AppContent/CustomFrame subtree and cleared local state such as
-// settingsOpen/currentKey, showing up as "settings/menu clicks stop working". Here p.Provider is a
-// stable component reference exported by the plugin, so a host version change only triggers a
-// re-render (same-type reconciliation) and no remount; adding/removing providers when
-// enabling/disabling plugins is itself the intended refactor.
-const PluginProvidersShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const pluginProviders = usePluginProviders()
-  // Each provider gets its own boundary: when one plugin's provider throws during render, only
-  // that one is skipped and the subtree it wraps (fallback = the same subtree) still renders — one
-  // broken provider must not turn the whole AppContent into an error card. The composition order
-  // and nesting of the three remain unchanged.
-  const nested = pluginProviders.reduceRight(
-    (acc, p) => (
-      <PluginBoundary
-        key={p.pluginId}
-        pluginId={p.pluginId}
-        surface="provider"
-        quiet
-        fallback={acc}
-      >
-        <p.Provider>{acc}</p.Provider>
-      </PluginBoundary>
-    ),
-    children
-  )
-  return <>{nested}</>
-}
 
 /**
  * System feature provider layer (AI assistant / notes).
@@ -258,7 +224,7 @@ const App: React.FC = () => {
           itself and does not block the rest of the app.
         */}
         <LatticeProvider>
-          {/* Plugin host root: plugins load according to enable state; routes/menus/settings pages/providers are all registry-driven */}
+          {/* Plugin host root: plugins load according to enable state; routes/menus/settings pages are registry-driven, and plugin providers mount inside the shell around route content */}
           <PluginHostProvider
             plugins={initialPlugins}
             entries={syncEntries ?? undefined}
@@ -268,11 +234,8 @@ const App: React.FC = () => {
               <CoreProviders>
                 <SystemProvidersShell>
                   <SystemEffects />
-                  <PluginProvidersShell>
-                    <AppContent />
-                  </PluginProvidersShell>
-                  {/* The settings dialog sits outside the plugin provider chain: enabling/disabling plugins does not rebuild it (see SettingsHost.tsx) */}
-                  <SettingsHost />
+                  <AppContent />
+                  {/* The settings dialog sits outside the plugin provider chain: enabling/disabling plugins does not rebuild it (see SettingsHost.tsx) */}                  <SettingsHost />
                 </SystemProvidersShell>
               </CoreProviders>
             </PluginStateBridge>

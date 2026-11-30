@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react'
 import { Routes, Route, Navigate } from 'react-router-dom'
 import RouteSkeleton from './RouteSkeleton'
+import { cachedRouteComponent, preloadRouteComponent } from './route-view-cache'
 import { usePluginRoutes } from '@renderer/plugin-host/PluginHostContext'
 import { PluginBoundary } from '@renderer/plugin-host/PluginBoundary'
 import PluginRepository from '@renderer/pages/PluginRepository'
@@ -23,61 +24,48 @@ const SchedulesView = lazy(() => import('@renderer/pages/Schedules'))
 /**
  * One plugin route's view host.
  *
- * **Why it manages its own loading instead of `<Suspense><lazy/></Suspense>`** (user report
- * 2026-11-30: every plugin reinstall flashed the page): a reinstall gives the route a new `load`
- * function, `lazyViewFor(load)` yields a new lazy component, and React unmounts the page and shows
- * the skeleton until the chunk resolves — even though the old component was perfectly usable.
- * This host loads the new module itself and keeps rendering the **previous component** until it is
- * ready, then swaps in place: the route no longer drops to a skeleton (or to the `*` redirect) on
- * reload, and the page's scroll/selection state survives until the actual new content replaces it.
+ * **Why it no longer uses `<Suspense><lazy/></Suspense>`** (user report 2026-11-30: every plugin
+ * reinstall flashed the page): a reinstall registers a new `load` function, so `lazyViewFor(load)`
+ * yielded a new lazy type and React unmounted the page + showed the skeleton while the chunk
+ * resolved. Now route components are cached by loader identity (`route-view-cache.ts`): the host
+ * preloads the new routes inside the swap batch, so the commit already has the component and the
+ * page swaps without a skeleton (and a provider-driven remount renders instantly too).
  *
  * The element type of `PluginRouteView` (and its `key={path}`) never changes, so React never
  * remounts the host itself.
  */
 const PluginRouteView: React.FC<{ route: RegisteredRoute }> = ({ route }) => {
   const loader = route.load
-  const [loaded, setLoaded] = useState<{
-    loader: NonNullable<RegisteredRoute['load']>
-    Component: React.ComponentType
-  } | null>(null)
+  /** Cache fills asynchronously after the first attempt: this only triggers a re-render. */
+  const [, setCacheTick] = useState(0)
   const [loadError, setLoadError] = useState<string | null>(null)
+  const cachedComponent = loader ? cachedRouteComponent(loader) : undefined
 
   useEffect(() => {
     if (!loader) {
-      setLoaded(null)
+      setLoadError(null)
+      return
+    }
+    if (cachedRouteComponent(loader)) {
       setLoadError(null)
       return
     }
     let cancelled = false
     setLoadError(null)
-    void loader()
-      .then((mod) => {
-        if (cancelled) return
-        const Component = mod?.default
-        if (typeof Component !== 'function' && typeof Component !== 'object') {
-          throw new Error(`路由 ${route.path} 的懒加载模块没有导出组件（load() 应返回 { default: Component }）`)
-        }
-        // Same loader = same build: keep the currently displayed component (no remount).
-        setLoaded((prev) =>
-          prev?.loader === loader ? prev : { loader, Component: Component as React.ComponentType }
-        )
+    void preloadRouteComponent(loader)
+      .then(() => {
+        if (!cancelled) setCacheTick((n) => n + 1)
       })
       .catch((err: unknown) => {
         if (cancelled) return
-        const message = err instanceof Error ? err.message : String(err)
-        console.error(`[plugins] Failed to load route ${route.path}:`, err)
-        // Keep showing the previous component when there is one: a failed hot reload must not blank
-        // the page the user is on.
-        setLoaded((prev) => {
-          if (!prev) setLoadError(message)
-          return prev
-        })
+        setLoadError(err instanceof Error ? err.message : String(err))
       })
     return () => {
       cancelled = true
     }
   }, [loader, route.path])
 
+  // Eager registrations render directly (built-in pages used on the first screen).
   if (route.Component) {
     const Eager = route.Component
     return (
@@ -86,8 +74,8 @@ const PluginRouteView: React.FC<{ route: RegisteredRoute }> = ({ route }) => {
       </PluginBoundary>
     )
   }
-  if (loaded) {
-    const View = loaded.Component
+  if (cachedComponent) {
+    const View = cachedComponent
     return (
       <PluginBoundary pluginId={route.pluginId} surface="route">
         <View />
@@ -101,7 +89,7 @@ const PluginRouteView: React.FC<{ route: RegisteredRoute }> = ({ route }) => {
       </div>
     )
   }
-  // First mount (nothing to preserve yet): the manifest skeleton, same as before.
+  // First mount before the chunk is ready: the manifest skeleton, same as before.
   return <RouteSkeleton variant={route.skeleton ?? 'generic'} />
 }
 

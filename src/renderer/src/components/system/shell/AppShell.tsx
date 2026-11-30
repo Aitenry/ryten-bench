@@ -25,6 +25,7 @@ import logo from '@renderer/assets/logo.png'
 import { useNotification } from '@renderer/hooks/useNotification'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { usePlugins, usePluginRoutes } from '@renderer/plugin-host/PluginHostContext'
+import { PluginProviders } from '@renderer/plugin-host/PluginProviders'
 import { setWindowTitleSource } from '@renderer/window-title'
 import { rememberLoginReturn } from '@renderer/utils/login-return'
 import { useTranslation } from '@renderer/i18n'
@@ -647,7 +648,9 @@ const AppShell: React.FC = () => {
     return (
       <div className="shell-standalone">
         <NativeThemeSync />
-        <MainRoutes />
+        <PluginProviders>
+          <MainRoutes />
+        </PluginProviders>
       </div>
     )
   }
@@ -716,7 +719,15 @@ const AppShell: React.FC = () => {
 
         <main className="shell-main">
           <div className="shell-content">
-            <MainRoutes />
+            {/*
+              Plugin `appProvider` chain: mounted inside the shell (not over AppContent) so a
+              plugin reload updates providers without remounting the sidebar/top bar/window
+              background — the whole-page flash on every reinstall (2026-11-30). The shell itself
+              consumes no plugin provider.
+            */}
+            <PluginProviders>
+              <MainRoutes />
+            </PluginProviders>
           </div>
         </main>
       </div>
