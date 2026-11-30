@@ -60,6 +60,8 @@ interface RecordingContext {
   contributions: { key: string; value: unknown }[]
   /** Recorded `ctx.notifications.show(...)` calls (the smoke run must not raise real OS notifications) */
   notifications: { title: string; body: string }[]
+  /** Recorded clipboard writes/reads (`ctx.clipboard`): acceptance must never touch the user's real clipboard */
+  clipboard: { writes: Array<{ kind: 'text' | 'image'; bytes: number }>; reads: number }
   effects: number
   rolledBack: number
   disposed: boolean
@@ -76,6 +78,7 @@ function createRecordingContext(id: string): RecordingContext {
     events: [],
     contributions: [],
     notifications: [],
+    clipboard: { writes: [], reads: 0 },
     effects: 0,
     rolledBack: 0,
     disposed: false,
@@ -135,6 +138,31 @@ function contextFacade(record: RecordingContext): Record<string, unknown> {
           title: String(input?.title ?? ''),
           body: String(input?.body ?? '')
         })
+      }
+    },
+    clipboard: {
+      // Recorded only: the acceptance run must not touch the user's real clipboard. Reads answer
+      // empty so a plugin's capture path falls through to its "nothing copied" branch.
+      async readText() {
+        record.clipboard.reads += 1
+        return ''
+      },
+      async writeText() {
+        record.clipboard.writes.push({ kind: 'text', bytes: 0 })
+      },
+      async readImage() {
+        record.clipboard.reads += 1
+        return null
+      },
+      async writeImage() {
+        record.clipboard.writes.push({ kind: 'image', bytes: 0 })
+      },
+      async hasImage() {
+        record.clipboard.reads += 1
+        return false
+      },
+      async clear() {
+        record.clipboard.writes.push({ kind: 'text', bytes: 0 })
       }
     }
   }
