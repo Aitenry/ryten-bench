@@ -28,14 +28,21 @@ export const HOST_FORCED_PACKAGES: ReadonlySet<string> = new Set(['electron', 'e
 export interface DependencyDecision {
   /** Package/specifier name (bare specifier, e.g. `zod`, `echarts/charts` keeps its root name) */
   name: string
-  /** `host` = reuse the host app's instance; `plugin` = bundled into the plugin output */
-  source: 'host' | 'plugin'
-  /** Version resolved from the host tree (host source) or from the draft's node_modules (plugin source) */
+  /**
+   * - `host` = reuse the host app's instance (never a duplicate copy);
+   * - `plugin` = bundled into the plugin output;
+   * - `plugin-runtime` = a native package esbuild cannot bundle: kept as a runtime `require` and
+   *   copied (with its production dependency tree) into `dist/<id>/node_modules/`.
+   */
+  source: 'host' | 'plugin' | 'plugin-runtime'
+  /** Version resolved from the host tree (host source) or from the draft's node_modules (plugin sources) */
   version?: string
   /** Range declared in the draft's package.json (absent = not declared) */
   range?: string
   /** Human-readable reason (shown by the build warning when a non-obvious choice was made) */
   reason?: string
+  /** Native package (contains `*.node` / `binding.gyp`): cannot be bundled into the JS output */
+  native?: boolean
 }
 
 /** Dependency report written to `dist/<id>/plugin-deps.json` and read by acceptance */
@@ -195,10 +202,12 @@ export interface MainDependencyInput {
   hostVersion: string | null
   /** Version installed in the draft's own node_modules (`null` = not installed) */
   draftVersion: string | null
+  /** Whether the installed copy is a native package (`*.node` / `binding.gyp`): esbuild cannot bundle it */
+  nativePackage?: boolean
 }
 
 export interface MainDependencyDecision {
-  action: 'host' | 'bundle' | 'error'
+  action: 'host' | 'bundle' | 'runtime' | 'error'
   /** Version to record in the report (host or plugin copy) */
   version?: string
   /** Warning to surface by the build when the choice deserves the author's attention */
@@ -222,18 +231,25 @@ export interface MainDependencyDecision {
  */
 export function decideMainDependency(input: MainDependencyInput): MainDependencyDecision {
   const name = rootPackageName(input.spec)
-  const { declaredRange, hostVersion, draftVersion } = input
+  const { declaredRange, hostVersion, draftVersion, nativePackage } = input
   if (HOST_FORCED_PACKAGES.has(name)) {
     return { action: 'host', version: hostVersion ?? undefined }
   }
   if (declaredRange === undefined) {
     if (hostVersion) return { action: 'host', version: hostVersion }
     if (draftVersion) {
-      return {
-        action: 'bundle',
-        version: draftVersion,
-        warning: `'${name}' 没有写进草稿 package.json 的 dependencies，但本地装了 ${draftVersion}：已打进产物，建议补上声明`
-      }
+      return nativePackage
+        ? {
+            action: 'runtime',
+            version: draftVersion,
+            warning:
+              `'${name}' 是原生模块且没写进草稿 package.json 的 dependencies：已按运行期依赖复制到产物 node_modules，建议补上声明`
+          }
+        : {
+            action: 'bundle',
+            version: draftVersion,
+            warning: `'${name}' 没有写进草稿 package.json 的 dependencies，但本地装了 ${draftVersion}：已打进产物，建议补上声明`
+          }
     }
     return {
       action: 'error',
@@ -262,7 +278,10 @@ export function decideMainDependency(input: MainDependencyInput): MainDependency
           : undefined
     return { action: 'host', version: hostVersion, warning }
   }
-  if (draftVersion) return { action: 'bundle', version: draftVersion }
+  if (draftVersion) {
+    if (nativePackage) return { action: 'runtime', version: draftVersion }
+    return { action: 'bundle', version: draftVersion }
+  }
   return {
     action: 'error',
     error:
@@ -276,6 +295,8 @@ export interface RendererDependencyInput {
   spec: string
   /** Version installed in the draft's own node_modules (`null` = not installed) */
   draftVersion: string | null
+  /** Native package: the renderer is a browser environment and cannot load `.node` binaries */
+  nativePackage?: boolean
 }
 
 export interface RendererDependencyDecision {
@@ -289,12 +310,20 @@ export interface RendererDependencyDecision {
  * Renderer bare imports: host vendors (`react`/`antd`/…) are handled by the existing bridge.
  * Everything else is **bundled into the plugin's own renderer chunks** — the renderer has no
  * node_modules resolution at runtime (blob import), so a package must be installed in the draft
- * at build time.
+ * at build time. Native packages are rejected: the renderer cannot load `.node` binaries.
  */
 export function decideRendererDependency(
   input: RendererDependencyInput
 ): RendererDependencyDecision {
   const name = rootPackageName(input.spec)
+  if (input.nativePackage) {
+    return {
+      action: 'error',
+      error:
+        `渲染层依赖 '${name}' 是原生模块（含 .node / binding.gyp）：浏览器里无法加载原生二进制。` +
+        `原生依赖只能放在插件的主进程代码里（${name} 会被复制进产物 node_modules，由 Node 在运行期加载）。`
+    }
+  }
   if (input.draftVersion) {
     return { action: 'bundle', version: input.draftVersion }
   }

@@ -888,6 +888,9 @@ export async function verifyDraft(id: string, opts: VerifyOptions = {}): Promise
       }
     }
     if (decision.source === 'plugin') depNotes.push(`${name}@${decision.version ?? '?'}（打进产物）`)
+    if (decision.source === 'plugin-runtime') {
+      depNotes.push(`${name}@${decision.version ?? '?'}（原生，运行期从产物 node_modules 加载）`)
+    }
   }
   if (Object.keys(declaredDeps).length === 0 && depDecisions.length === 0) {
     depNotes.push('没有第三方依赖（只用宿主能力）')
@@ -900,6 +903,37 @@ export async function verifyDraft(id: string, opts: VerifyOptions = {}): Promise
   const depVersionsByName = new Map<string, Set<string>>()
   for (const decision of depDecisions) {
     if (!decision.version) continue
+    if (decision.source === 'plugin-runtime') {
+      // Native/runtime packages are kept external in main.cjs and copied to the output
+      // node_modules: the copy must exist and match the reported version, otherwise the plugin
+      // loads in acceptance (dist has no node_modules) but fails after installation or vice versa.
+      const copiedManifest = path.join(
+        outDir,
+        'node_modules',
+        ...decision.name.split('/'),
+        'package.json'
+      )
+      if (!fs.existsSync(copiedManifest)) {
+        depProblems.push(`原生依赖 '${decision.name}' 未复制到产物 node_modules（重新构建）`)
+      } else {
+        try {
+          const copiedVersion = (
+            JSON.parse(fs.readFileSync(copiedManifest, 'utf-8')) as { version?: unknown }
+          ).version
+          if (
+            typeof copiedVersion === 'string' &&
+            decision.version &&
+            copiedVersion !== decision.version
+          ) {
+            depProblems.push(
+              `原生依赖 '${decision.name}' 版本不一致：报告 ${decision.version}，产物 ${copiedVersion}`
+            )
+          }
+        } catch {
+          depProblems.push(`原生依赖 '${decision.name}' 的产物 package.json 无法解析`)
+        }
+      }
+    }
     const versions = depVersionsByName.get(decision.name) ?? new Set<string>()
     versions.add(decision.version)
     depVersionsByName.set(decision.name, versions)
