@@ -5,6 +5,7 @@ import logger from 'electron-log'
 import { mainFormat } from '../../i18n'
 import { getFsToolTexts } from '../../i18n/tool-results-fs'
 import { buildCancelledAnswer } from './question-cancel'
+import { notifyQuestionAsked } from '../../notifications/notify-events'
 
 /**
  * Ask the user a question (ask_user_question).
@@ -123,6 +124,13 @@ export class QuestionService {
         // Broadcast only a serializable view: PendingRecord contains resolve/reject/signal and
         // passing it to webContents.send would throw "Failed to serialize arguments" (Electron structured clone)
         this.onAsk?.({
+          topicId: record.topicId,
+          requestId: record.requestId,
+          questions: record.questions
+        })
+        // Nothing else will happen until the user answers: reach them through the OS when the
+        // window is not focused (fire-and-forget; the notification must not delay the question).
+        void notifyQuestionAsked({
           topicId: record.topicId,
           requestId: record.requestId,
           questions: record.questions

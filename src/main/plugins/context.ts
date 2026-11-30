@@ -2,6 +2,9 @@ import { ipcMain } from 'electron'
 import logger from 'electron-log'
 import { addContribution, listContributions, removeContributions } from './contributions'
 import { withPluginScope } from './plugin-guard'
+import { notifyPlugin } from '../notifications/notify-events'
+import type { PluginManifest } from '../../shared/plugin/types'
+import type { PluginNotificationInput } from '../../shared/notifications'
 
 /**
  * Main-process plugin context (a lightweight counterpart of the renderer `plugin-host/context.ts`).
@@ -120,10 +123,29 @@ export interface MainPluginContext {
    * window).
    */
   requestSync(): void
+
+  /**
+   * Abstract **system-level capability** exposed to plugins: show an OS notification.
+   *
+   * Same policy as host notifications (master + per-kind switches, "only when the user is not
+   * looking at the window"), so a plugin cannot bypass the user's notification preferences. The
+   * plugin must declare `permissions: ["notifications"]` in `plugin.json`; without it the call
+   * throws a readable error (this is the first permission that is actually enforced).
+   *
+   * Plugins cannot impersonate host events: the notification kind is always `plugin` and the
+   * title is prefixed with the plugin's display name.
+   */
+  readonly notifications: {
+    show(input: PluginNotificationInput): Promise<void>
+  }
 }
 
 export class MainPluginContextImpl implements MainPluginContext {
   readonly namespace: string
+  /** OS-notification capability (see the interface docs): permission-gated abstract host service */
+  readonly notifications: {
+    show(input: PluginNotificationInput): Promise<void>
+  }
 
   private readonly effects: Array<() => void> = []
   private readonly ownedChannels = new Set<string>()
@@ -131,9 +153,15 @@ export class MainPluginContextImpl implements MainPluginContext {
   private readonly eventChannels = new Set<string>()
   private disposed = false
 
-  constructor(readonly id: string) {
+  constructor(
+    readonly id: string,
+    private readonly manifest?: PluginManifest
+  ) {
     this.namespace = channelNamespace(id)
     claimNamespace(id, this.namespace)
+    this.notifications = {
+      show: (input) => this.showNotification(input)
+    }
   }
 
   /** Channels currently owned (IPC handlers + event channels; used for logging/whitelist push) */
@@ -242,6 +270,29 @@ export class MainPluginContextImpl implements MainPluginContext {
       // A failed sync request must never affect the plugin's write result
       logger.warn(`[Plugins] ${this.id} requestSync failed:`, err)
     }
+  }
+
+  /** OS notification through the host capability (permission-gated; see `notifications`) */
+  private async showNotification(input: PluginNotificationInput): Promise<void> {
+    if (this.disposed) throw new Error(`插件 '${this.id}' 已停用，不能再发送通知`)
+    if (!this.manifest?.permissions?.includes('notifications')) {
+      throw new Error(
+        `插件 '${this.id}' 没有通知权限：在 plugin.json 的 permissions 里声明 "notifications" 后再调用 ctx.notifications.show(...)`
+      )
+    }
+    if (!input || typeof input.title !== 'string' || typeof input.body !== 'string') {
+      throw new Error('ctx.notifications.show 需要 { title, body }')
+    }
+    const title = input.title.trim()
+    const body = input.body.trim()
+    if (!title || !body) throw new Error('ctx.notifications.show 的 title / body 不能为空')
+    await notifyPlugin(this.id, this.manifest?.name ?? this.id, {
+      title,
+      body,
+      topicId: typeof input.topicId === 'number' ? input.topicId : undefined,
+      dedupeKey: typeof input.dedupeKey === 'string' ? input.dedupeKey : undefined,
+      silent: input.silent === true
+    })
   }
 
   /** Rolls back all of this plugin's effects and channels (idempotent) */

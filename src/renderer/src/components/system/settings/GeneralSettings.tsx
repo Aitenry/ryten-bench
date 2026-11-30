@@ -12,6 +12,7 @@ import { useTheme } from '@renderer/hooks/useTheme'
 import { useLanguage } from '@renderer/hooks/useLanguage'
 import { useTranslation } from '@renderer/i18n'
 import type { SystemSettings, ThemeMode, AppLanguage } from '@renderer/types/settings'
+import { NOTIFICATION_SETTING_KINDS, resolveNotificationPreferences } from '@shared/notifications'
 import { SettingsPageHeader, SettingsSection, SettingRow } from './SettingsUI'
 import {
   changeLockCode,
@@ -46,6 +47,8 @@ const GeneralSettings: React.FC = () => {
   const { token } = theme.useToken()
 
   const [settings, setSettings] = useState<SystemSettings | null>(null)
+  /** Effective notification preferences (defaults merged with the persisted value) */
+  const notificationPrefs = resolveNotificationPreferences(settings?.notifications)
   const [passwordModalOpen, setPasswordModalOpen] = useState(false)
   const [passwordError, setPasswordError] = useState<string | null>(null)
   const [passwordForm] = Form.useForm()
@@ -246,6 +249,61 @@ const GeneralSettings: React.FC = () => {
             />
           }
         />
+      </SettingsSection>
+
+      {/* OS notifications: what the app may raise while the user is elsewhere */}
+      <SettingsSection
+        title={t('settings.general.notifications.sectionTitle')}
+        icon={<NotificationOutlined size={14} />}
+        description={t('settings.general.notifications.sectionDescription')}
+      >
+        <SettingRow
+          title={t('settings.general.notifications.enableTitle')}
+          description={t('settings.general.notifications.enableDescription')}
+          control={
+            <Switch
+              checked={notificationPrefs.enabled}
+              onChange={(checked) =>
+                void updateSettings({ notifications: { ...notificationPrefs, enabled: checked } })
+              }
+            />
+          }
+        />
+        <SettingRow
+          title={t('settings.general.notifications.onlyWhenInactiveTitle')}
+          description={t('settings.general.notifications.onlyWhenInactiveDescription')}
+          control={
+            <Switch
+              disabled={!notificationPrefs.enabled}
+              checked={notificationPrefs.onlyWhenInactive}
+              onChange={(checked) =>
+                void updateSettings({
+                  notifications: { ...notificationPrefs, onlyWhenInactive: checked }
+                })
+              }
+            />
+          }
+        />
+        {NOTIFICATION_SETTING_KINDS.map((kind) => (
+          <SettingRow
+            key={kind}
+            title={t(`settings.general.notifications.kinds.${kind}`)}
+            control={
+              <Switch
+                disabled={!notificationPrefs.enabled}
+                checked={notificationPrefs.kinds[kind]}
+                onChange={(checked) =>
+                  void updateSettings({
+                    notifications: {
+                      ...notificationPrefs,
+                      kinds: { ...notificationPrefs.kinds, [kind]: checked }
+                    }
+                  })
+                }
+              />
+            }
+          />
+        ))}
       </SettingsSection>
 
       {/* Lock screen settings */}

@@ -210,7 +210,7 @@ export function loadExternalMain(id: string): void {
     throw new Error(`外部插件 '${id}' 主进程入口需导出 install(ctx)`)
   }
 
-  const ctx = new MainPluginContextImpl(id)
+  const ctx = new MainPluginContextImpl(id, scanned.manifest)
   let dispose: void | (() => void)
   try {
     // install is plugin code: run it in its context, so the most fatal process.exit / abort is

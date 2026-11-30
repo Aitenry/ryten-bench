@@ -117,6 +117,24 @@ export const enUSSettings: typeof zhCNSettings = {
       rowDescription:
         'When enabled, closing the window keeps the app running in the system tray — restore or quit from the tray icon at any time. When disabled, closing the window exits the app.'
     },
+    notifications: {
+      sectionTitle: 'System notifications',
+      sectionDescription:
+        'Raise an OS notification when the window is minimized, another app is focused or you are away — for things that need you: authorization, questions, plan approval, completed tasks',
+      enableTitle: 'Enable system notifications',
+      enableDescription: 'When off the app raises no OS notifications at all (plugins cannot either)',
+      onlyWhenInactiveTitle: 'Only when I am away',
+      onlyWhenInactiveDescription:
+        'Do not notify while the window is in the foreground and focused, to avoid duplicate interruptions',
+      kinds: {
+        permission: 'Authorization requests',
+        question: 'Questions waiting for my reply',
+        'plan-review': 'Plans waiting for approval',
+        'turn-complete': 'Completed tasks',
+        'schedule-complete': 'Completed scheduled tasks',
+        plugin: 'Plugin notifications'
+      }
+    },
     lock: {
       sectionTitle: 'Lock screen',
       sectionDescription:

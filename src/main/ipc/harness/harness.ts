@@ -79,6 +79,7 @@ import { getProviderService } from '../../provider/service'
 import { listEnabledSubAgents } from '../../services/harness/subagents'
 import { todoStore } from '../../runtime/harness/todo'
 import { closeOutInProgress, decideCloseOutOnTurnEnd } from '../../runtime/harness/todo-closeout'
+import { notifyTurnComplete } from '../../notifications/notify-events'
 import { answerTrailingCount, type TurnFinal } from '../../services/harness/answer-boundary'
 import { goalStore } from '../../runtime/harness/goal'
 import { planModeStore } from '../../runtime/harness/plan-mode'
@@ -1672,6 +1673,16 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
     })),
     // Final marker (including the final answer boundary): the renderer reads it instead of guessing
     turnFinal
+  })
+  // The turn is complete: if the user stepped away, raise the OS notification (fire-and-forget;
+  // goal continuation rounds and failed/unsettled turns are filtered inside the helper).
+  void notifyTurnComplete({
+    topicId,
+    turnId,
+    settled: turnFinal.settled,
+    goalWillContinue: turnFinal.goalWillContinue,
+    goalClosed: turnFinal.goalClosed,
+    cancelled: abortController.signal.aborted
   })
   return { topicId, cancelled: abortController.signal.aborted, turnId }
 }
