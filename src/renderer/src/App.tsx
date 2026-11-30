@@ -15,6 +15,7 @@ import type { Plugin } from '@renderer/plugin-host/types'
 import type { PluginListEntry } from '@shared/plugin/types'
 import { vendorModules } from '@renderer/plugin-host/host-ui'
 import { loadExternalPlugin } from '@renderer/plugin-host/external-loader'
+import { fetchPluginCss } from '@renderer/plugin-host/plugin-css'
 import { PluginBoundary } from '@renderer/plugin-host/PluginBoundary'
 import { HarnessProvider } from '@renderer/contexts/harness/HarnessContext'
 import BuildProgressProvider from '@renderer/providers/notes/BuildProgressProvider'
@@ -97,91 +98,120 @@ const PluginStateBridge: React.FC<{ children: React.ReactNode }> = ({ children }
    * old UI (observed 2026-09-26: neither styles nor UI updated after an upgrade).
    */
   const loadedStamps = useRef(new Map<string, string>())
+  /**
+   * Serialized sync queue: one broadcast can trigger sync() more than once (publish notifies, the
+   * probe and a panel refresh may follow), and overlapping runs would reload the same plugin twice.
+   * Each run starts only after the previous one finished.
+   */
+  const syncChain = useRef<Promise<void>>(Promise.resolve())
   useEffect(() => {
     let disposed = false
-    const sync = async (): Promise<void> => {
-      try {
-        const list = await window.api.plugin.list()
-        if (disposed) return
+    const syncOnce = async (): Promise<void> => {
+      const list = await window.api.plugin.list()
+      if (disposed) return
 
-        // 1) Disposal: ① no longer in the main-process list (uninstalled / directory deleted) → forgetPlugin;
-        //    ② **merely disabled** → disable (keep the registration; re-enabling goes through the host's enable() and a fresh install).
-        //
-        //    Why ① must use forgetPlugin: dropping the registration makes step 2 fetch + install
-        //    from the **new on-disk package**; applyEnabled's diff alone cannot do that (it only
-        //    handles ids that appear in the list).
-        const liveIds = new Set(list.map((e) => e.id))
-        for (const descriptor of host.getDescriptors()) {
-          const id = descriptor.manifest.id
-          const entry = list.find((e) => e.id === id)
-          if (!liveIds.has(id) || !entry) {
-            await host
-              .forgetPlugin(id)
-              .catch((err) => console.error(`[plugins] Failed to remove plugin: ${id}`, err))
-            continue
-          }
-          // ③ The package changed (upgrade / reinstall / "reinstall" in the panel): the content
-          //    stamp or version differs from what was registered → drop the registration and the
-          //    loading loop below fetches + installs from the **new on-disk package** (new
-          //    renderer.mjs, new plugin.css; otherwise the user still sees the old UI after upgrading).
-          const stamp = entry.stamp ?? ''
-          const loadedStamp = loadedStamps.current.get(id)
-          if (
-            (loadedStamp !== undefined && loadedStamp !== stamp) ||
-            (entry.version && descriptor.manifest.version !== entry.version)
-          ) {
-            loadedStamps.current.delete(id)
-            await host
-              .forgetPlugin(id)
-              .catch((err) => console.error(`[plugins] Failed to reload plugin: ${id}`, err))
-            continue
-          }
-          if (!entry.enabled) {
-            await host
-              .disable(id)
-              .catch((err) => console.error(`[plugins] Failed to disable plugin: ${id}`, err))
-          }
+      // 1) Per registered plugin: uninstalled → forget; disabled → disable; package changed →
+      //    **warm reload** (prepare the new module + stylesheet first, then swap inside one host
+      //    batch). The old unregister/reload path committed intermediate states and made every
+      //    reinstall flash the page (user report 2026-11-30).
+      const liveIds = new Set(list.map((e) => e.id))
+      for (const descriptor of host.getDescriptors()) {
+        const id = descriptor.manifest.id
+        const entry = list.find((e) => e.id === id)
+        if (!liveIds.has(id) || !entry) {
+          await host
+            .forgetPlugin(id)
+            .catch((err) => console.error(`[plugins] Failed to remove plugin: ${id}`, err))
+          loadedStamps.current.delete(id)
+          continue
         }
-
-        // 2) Load: renderer modules of plugins enabled in the list but not registered yet.
-        //    The renderer entry of an on-disk package plugin is always `plugin://<id>/renderer.mjs`
-        //    (+ the host UI bridge).
-        for (const e of list) {
-          if (!e.enabled) continue
-          if (host.getDescriptor(e.id)) continue
+        const stamp = entry.stamp ?? ''
+        const loadedStamp = loadedStamps.current.get(id)
+        const packageChanged =
+          (loadedStamp !== undefined && loadedStamp !== stamp) ||
+          Boolean(entry.version && descriptor.manifest.version !== entry.version)
+        if (packageChanged) {
           try {
-            const plugin = await loadExternalPlugin({
+            // Prepare (fetch + blob import, and the new stylesheet) BEFORE touching live state.
+            const plugin = await loadExternalPlugin(
+              {
+                id: entry.id,
+                name: entry.name,
+                version: entry.version,
+                description: entry.description,
+                icon: entry.icon,
+                entry: entry.entry
+              },
+              { cacheBust: stamp }
+            )
+            const css = entry.enabled ? await fetchPluginCss(id) : null
+            if (disposed) return
+            await host.swapExternal(plugin, { css: css ? css.css : null })
+            loadedStamps.current.set(id, stamp)
+            console.info(`[plugins] Hot-reloaded plugin '${id}' (v${entry.version ?? ''})`)
+          } catch (err) {
+            // Keep the previous build registered (the main process already swapped the files on
+            // disk, but the old renderer bundle is still in memory): a broken build must cost no
+            // flash. The old stamp is kept so the next broadcast retries.
+            console.error(
+              `[plugins] Failed to hot-reload plugin '${id}' (keeping the previous build):`,
+              err
+            )
+          }
+          continue
+        }
+        if (!entry.enabled) {
+          await host
+            .disable(id)
+            .catch((err) => console.error(`[plugins] Failed to disable plugin: ${id}`, err))
+        }
+      }
+
+      // 2) Load: renderer modules of plugins enabled in the list but not registered yet.
+      //    The renderer entry of an on-disk package plugin is always `plugin://<id>/renderer.mjs`
+      //    (+ the host UI bridge).
+      for (const e of list) {
+        if (!e.enabled) continue
+        if (host.getDescriptor(e.id)) continue
+        try {
+          const plugin = await loadExternalPlugin(
+            {
               id: e.id,
               name: e.name,
               version: e.version,
               description: e.description,
               icon: e.icon,
               entry: e.entry
-            })
-            if (!disposed) host.addExternal(plugin)
-            if (!disposed) loadedStamps.current.set(e.id, e.stamp ?? '')
-          } catch (err) {
-            console.error(`[plugins] Plugin '${e.id}' failed to load renderer module:`, err)
-          }
+            },
+            { cacheBust: e.stamp }
+          )
+          if (!disposed) host.addExternal(plugin)
+          if (!disposed) loadedStamps.current.set(e.id, e.stamp ?? '')
+        } catch (err) {
+          console.error(`[plugins] Plugin '${e.id}' failed to load renderer module:`, err)
         }
-
-        // 3) Apply the enable state uniformly (all registered plugins; the host skips unregistered ids)
-        const map: Record<string, boolean> = {}
-        for (const entry of list) map[entry.id] = entry.enabled
-        await host.applyEnabled(map)
-      } catch (err) {
-        console.error('[plugins] Failed to sync enabled state:', err)
       }
+
+      // 3) Apply the enable state uniformly (all registered plugins; the host skips unregistered ids)
+      const map: Record<string, boolean> = {}
+      for (const entry of list) map[entry.id] = entry.enabled
+      await host.applyEnabled(map)
     }
-    void sync()
+    const requestSync = (): void => {
+      syncChain.current = syncChain.current
+        .then(syncOnce)
+        .catch((err) => console.error('[plugins] Failed to sync enabled state:', err))
+    }
+    void requestSync()
     const unsub = window.api.plugin.onStateChanged(() => {
-      void sync()
+      void requestSync()
     })
     return () => {
       disposed = true
       unsub()
     }
   }, [host])
+
   return <>{children}</>
 }
 

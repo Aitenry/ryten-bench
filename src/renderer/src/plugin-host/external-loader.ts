@@ -140,7 +140,18 @@ export function rewriteHostSpecifiers(id: string, source: string): string {
   return code
 }
 
-export async function loadExternalPlugin(manifest: PluginManifest): Promise<Plugin> {
+export async function loadExternalPlugin(
+  manifest: PluginManifest,
+  options: {
+    /**
+     * Content stamp of the on-disk package (from the main-process list). The fixed-name
+     * `renderer.mjs` is replaced in place on reinstall and `plugin://` responses carry no cache
+     * headers, so a plain fetch could be served from the HTTP cache and the user would still see
+     * the old UI after an upgrade.
+     */
+    cacheBust?: string
+  } = {}
+): Promise<Plugin> {
   // Host UI table not installed → the bridge module resolves nothing, producing a pile of
   // "does not provide an export" errors. State the reason at the entry point (instead of a blank
   // screen).
@@ -152,7 +163,7 @@ export async function loadExternalPlugin(manifest: PluginManifest): Promise<Plug
   }
 
   const entry = manifest.entry?.renderer ?? 'renderer.js'
-  const url = pluginUrl(manifest.id, entry)
+  const url = pluginUrl(manifest.id, entry) + (options.cacheBust ? `?v=${encodeURIComponent(options.cacheBust)}` : '')
   const res = await fetch(url)
   if (!res.ok) {
     throw new Error(`插件 '${manifest.id}' 入口加载失败: HTTP ${res.status}`)
