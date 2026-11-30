@@ -86,11 +86,30 @@ ctx.effect(() => { const t = setInterval(tick, 1000); return () => clearInterval
 - 一切注册都随插件停用回滚，**不要**自己写反注册；
 - 调主进程一律 `window.api.plugin.invoke('plugin:${vars.id}:<name>', ...args)`（或草稿里的 `invoke()`）。
 
+### 第三方依赖（草稿就是普通 npm 项目）
+
+草稿目录里有一个 `package.json`：**需要第三方包就 `npm install <包名>` 装进草稿自己的
+`node_modules`**，然后 `plugin_build`。构建会按下面的规则处理，宿主永远不会被安装/改动：
+
+- **宿主已有的包优先复用**：宿主应用根能解析到、且草稿声明的版本范围接受宿主版本时，产物里
+  用宿主实例，**不会**再把插件本地那份打进去（同一个包不出现两份）；范围不接受宿主版本时
+  构建直接失败并说明怎么改（把范围调成兼容宿主版本），绝不悄悄自带一份冲突的副本；
+- **宿主没有的包打进插件自己的产物**：主进程 bundle 进 `main.cjs`、渲染层 bundle 进
+  `renderer.mjs` / `chunk-*.mjs`，不落到宿主的 node_modules，也不和别的插件共享；
+- **宿主单例不能自带**：`electron` / `electron-log` 与 `@host/main/**` 只能由宿主提供；
+  渲染层 `react` / `react-dom` / `antd` / `@remixicon/react` / `@ant-design/icons` / `dayjs`
+  走宿主 vendor 桥（也不要把它们装进草稿，否则会出现两份 React）；
+- 构建把每个依赖的结论写进产物 `plugin-deps.json`，验收项 `pkg.deps` 会核对：声明的包都参与
+  构建、复用的宿主包仍可解析、没有宿主单例副本、同一个包没有多版本。
+
+原生模块（`.node`）暂不在自动打包范围内：需要原生扩展的依赖请把整个插件包目录（含
+`node_modules`）作为本地插件安装，安装器会原样复制，运行期由 Node 从插件目录解析。
+
 ### 可用的宿主模块（渲染层）
 
-只有下面这些键（外加 `react` / `react-dom` / `antd` / `@remixicon/react` / `@ant-design/icons` / `dayjs`
-这些宿主已有唯一实例的 **vendor** 可以直接裸导入）能在产物里保留为外部依赖；
-**其它第三方包一律没有**（草稿目录里没有 node_modules），import 了会构建失败：
+下面这些键（外加 `react` / `react-dom` / `antd` / `@remixicon/react` / `@ant-design/icons` /
+`dayjs` 这些宿主已有唯一实例的 **vendor**）可以直接裸导入并保留为外部依赖；其它第三方包按
+上一节的规则从草稿自己的 `node_modules` 打进产物：
 
 ${vars.uiKeys}
 
@@ -133,6 +152,7 @@ export function install(ctx) {
   升级后点新功能报 `No handler registered for 'plugin:…'` 就是「新渲染层 + 旧主进程」的
   老症状（用户以前只能完全重启应用），现在宿主会自己重载，插件侧只需保证 `install` 能重跑；
 - 主进程可以直接 import `electron` / `electron-log` / `zod/v4` / `@host/main/ai/tools` 等宿主已装依赖；
+  宿主没有的第三方包从草稿自己的 `node_modules` 打进 `main.cjs`（见上一节依赖规则）；
 - 数据请落在 `app.getPath('userData')` 下（别写用户工作区）。
 
 ### 可用的宿主模块（主进程）

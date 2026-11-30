@@ -1,6 +1,6 @@
 import * as fs from 'fs'
 import * as path from 'path'
-import { builtinModules } from 'node:module'
+import { builtinModules, createRequire } from 'node:module'
 import type { Plugin } from 'esbuild'
 import type { WorkshopBuildInfo, WorkshopCssMode } from '../../shared/harness/workshop'
 import { distDir, draftDir, readJson, writeJson } from './paths'
@@ -8,6 +8,14 @@ import { listDraftFiles, readDraftMeta, patchDraftMeta } from './store'
 import { compilePluginCss, missingClasses, scanDraftCandidates } from './css'
 import { isWorkshopConfigured, workshopHostOrNull } from './host'
 import { draftSourceHash } from './fingerprint'
+import {
+  HOST_FORCED_PACKAGES,
+  decideMainDependency,
+  decideRendererDependency,
+  rootPackageName,
+  type DependencyDecision,
+  type DependencyReport
+} from './deps'
 
 /**
  * Draft → installable plugin package.
@@ -71,6 +79,84 @@ interface SpecCollector {
   mainSpecs: Set<string>
   /** Host specs kept external in the renderer (`@host/**` and bare vendor modules) */
   rendererSpecs: Set<string>
+  /** Dependency decisions (host reuse vs bundled copy) turned into `plugin-deps.json` */
+  deps: {
+    main: Map<string, DependencyDecision>
+    renderer: Map<string, DependencyDecision>
+    warnings: string[]
+  }
+}
+
+/** Dependency resolution inputs for one plugin build (versions come from the host app and the draft) */
+interface DependencyResolver {
+  /** Range declared in the draft's package.json (empty object when the draft has none) */
+  dependencies: Record<string, string>
+  /** Version the host app resolves for a package (null = host does not have it) */
+  hostVersion: (name: string) => string | null
+  /** Version installed in the draft's own node_modules (null = not installed) */
+  draftVersion: (name: string) => string | null
+}
+
+/** Read the version from the package.json nearest to a resolved entry file */
+function packageVersionFromResolved(resolved: string): string | null {
+  let dir = path.dirname(resolved)
+  for (let depth = 0; depth < 12; depth += 1) {
+    const manifestFile = path.join(dir, 'package.json')
+    if (fs.existsSync(manifestFile)) {
+      try {
+        const version = (JSON.parse(fs.readFileSync(manifestFile, 'utf-8')) as { version?: unknown })
+          .version
+        if (typeof version === 'string' && version.trim()) return version.trim()
+      } catch {
+        // Fall through: keep walking up (a broken package.json should not crash the build)
+      }
+    }
+    const parent = path.dirname(dir)
+    if (parent === dir) break
+    dir = parent
+  }
+  return null
+}
+
+/** Create the dependency resolver for one draft build (host tree + draft tree) */
+function createDependencyResolver(
+  draftRoot: string,
+  host: { loader: { resolve: (spec: string) => string } } | null
+): DependencyResolver {
+  const draftRequire = createRequire(path.join(draftRoot, 'package.json'))
+  let dependencies: Record<string, string> = {}
+  try {
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(draftRoot, 'package.json'), 'utf-8')
+    ) as { dependencies?: Record<string, unknown> }
+    if (manifest?.dependencies && typeof manifest.dependencies === 'object') {
+      dependencies = Object.fromEntries(
+        Object.entries(manifest.dependencies).filter(
+          (entry): entry is [string, string] => typeof entry[1] === 'string'
+        )
+      )
+    }
+  } catch {
+    // No package.json: existing drafts stay valid (host-only dependencies)
+  }
+  return {
+    dependencies,
+    hostVersion: (name) => {
+      if (!host) return null
+      try {
+        return packageVersionFromResolved(host.loader.resolve(name))
+      } catch {
+        return null
+      }
+    },
+    draftVersion: (name) => {
+      try {
+        return packageVersionFromResolved(draftRequire.resolve(name))
+      } catch {
+        return null
+      }
+    }
+  }
 }
 
 const isAbsoluteSpec = (spec: string): boolean =>
@@ -86,15 +172,23 @@ const isBare = (spec: string): boolean =>
  * - Aliases `@shared/**` / `@renderer/**` (the convention used in repo sources) → mapped to
  *   `@host/shared/**` / `@host/renderer/**` so assistants can reference host capabilities in a
  *   familiar form;
- * - Renderer bare modules: in the vendor list → external; otherwise → **error with the allowed
- *   list** (the draft directory has no node_modules, so letting it through only becomes a
- *   context-free resolution failure at runtime);
- * - Main-process bare modules: virtual modules (resolved at runtime by the host against the app
- *   root, yielding the same instance) plus a post-build check;
+ * - Main-process bare modules: host-first — a package the host app resolves and whose version
+ *   satisfies the draft's declared range is reused through the host runtime (no duplicate
+ *   instance); a package the host does not have is **bundled from the draft's own
+ *   `node_modules`** (the draft is a real npm project); a declared range the host version does
+ *   not satisfy is a hard error (two copies are not allowed);
+ * - Renderer bare modules: host vendors are kept external (single React instance); every other
+ *   package is bundled into the plugin's own renderer chunks from the draft's `node_modules`,
+ *   because the renderer has no runtime module resolution;
  * - Relative/absolute paths: inside the draft they are bundled, outside the draft they are
  *   **rejected** (seeing no other directory also means no accidental reference to repo sources).
  */
-function hostPlugin(side: 'main' | 'renderer', draftRoot: string, specs: SpecCollector): Plugin {
+function hostPlugin(
+  side: 'main' | 'renderer',
+  draftRoot: string,
+  specs: SpecCollector,
+  resolver: DependencyResolver
+): Plugin {
   return {
     name: 'workshop-host-runtime',
     setup(build) {
@@ -120,22 +214,56 @@ function hostPlugin(side: 'main' | 'renderer', draftRoot: string, specs: SpecCol
         }
 
         if (isBare(spec)) {
+          const name = rootPackageName(spec)
           if (side === 'renderer') {
             const vendor = RENDERER_VENDOR.find((v) => spec === v || spec.startsWith(v + '/'))
-            if (!vendor) {
-              return {
-                errors: [
-                  {
-                    text:
-                      `插件不能依赖第三方包 '${spec}'（草稿目录里没有 node_modules）。` +
-                      `渲染层只能用宿主已提供的：${RENDERER_VENDOR.join(' / ')}，` +
-                      `以及 @host/renderer/** 的宿主 UI 模块。`
-                  }
-                ]
-              }
+            if (vendor) {
+              specs.rendererSpecs.add(spec)
+              return { path: spec, external: true }
             }
-            specs.rendererSpecs.add(spec)
-            return { path: spec, external: true }
+            const decision = decideRendererDependency({
+              spec,
+              draftVersion: resolver.draftVersion(name)
+            })
+            if (decision.action === 'error') return { errors: [{ text: decision.error! }] }
+            specs.deps.renderer.set(spec, {
+              name,
+              source: 'plugin',
+              version: decision.version,
+              reason: '渲染层第三方包：打进插件自己的 chunk（宿主没有运行时模块解析）'
+            })
+            if (decision.warning) specs.deps.warnings.push(decision.warning)
+            // No explicit path: esbuild's default resolver resolves it from the draft's node_modules
+            return undefined
+          }
+          // Host singletons can never be bundled by a plugin
+          if (HOST_FORCED_PACKAGES.has(name)) {
+            specs.mainSpecs.add(spec)
+            specs.deps.main.set(spec, {
+              name,
+              source: 'host',
+              version: resolver.hostVersion(name) ?? undefined,
+              reason: '宿主强制单例（electron 系能力只能由宿主提供）'
+            })
+            return { path: spec, namespace: HOST_MODULE_NS }
+          }
+          const decision = decideMainDependency({
+            spec,
+            declaredRange: resolver.dependencies[name],
+            hostVersion: resolver.hostVersion(name),
+            draftVersion: resolver.draftVersion(name)
+          })
+          if (decision.action === 'error') return { errors: [{ text: decision.error! }] }
+          if (decision.warning) specs.deps.warnings.push(decision.warning)
+          specs.deps.main.set(spec, {
+            name,
+            source: decision.action === 'host' ? 'host' : 'plugin',
+            version: decision.version,
+            range: resolver.dependencies[name]
+          })
+          if (decision.action === 'bundle') {
+            // Let esbuild bundle the draft's own copy into main.cjs (no host instance exists)
+            return undefined
           }
           specs.mainSpecs.add(spec)
           return { path: spec, namespace: HOST_MODULE_NS }
@@ -349,7 +477,12 @@ async function buildDraftInner(
   const cssMode: WorkshopCssMode = meta?.css ?? 'auto'
   const outDir = opts.outDir ?? distDir(id)
   const host = workshopHostOrNull()
-  const specs: SpecCollector = { mainSpecs: new Set(), rendererSpecs: new Set() }
+  const specs: SpecCollector = {
+    mainSpecs: new Set(),
+    rendererSpecs: new Set(),
+    deps: { main: new Map(), renderer: new Map(), warnings: [] }
+  }
+  const dependencyResolver = createDependencyResolver(draftRoot, host)
 
   /**
    * The source fingerprint is computed **before** the build: the output records "the sources
@@ -393,7 +526,7 @@ async function buildDraftInner(
       platform: 'node' as const,
       format: 'cjs' as const,
       target: 'node20',
-      plugins: [hostPlugin('main', draftRoot, specs)],
+      plugins: [hostPlugin('main', draftRoot, specs, dependencyResolver)],
       minify: !opts.dev,
       sourcemap: opts.dev ? ('inline' as const) : false,
       logLevel: 'silent' as const,
@@ -443,7 +576,7 @@ async function buildDraftInner(
       format: 'esm',
       target: 'chrome120',
       jsx: 'automatic',
-      plugins: [hostPlugin('renderer', draftRoot, specs)],
+      plugins: [hostPlugin('renderer', draftRoot, specs, dependencyResolver)],
       loader: { '.css': 'css', '.svg': 'dataurl' },
       minify: !opts.dev,
       sourcemap: opts.dev ? 'inline' : false,
@@ -504,6 +637,18 @@ async function buildDraftInner(
     entry: { renderer: 'renderer.mjs', main: 'main.cjs' }
   }
   writeJson(path.join(outDir, 'plugin.json'), nextManifest)
+
+  // ── ④b Dependency report (host reuse vs bundled copies) ────────────────────
+  // Written next to the output so acceptance can check the same decisions the bundle was built
+  // from: no duplicate instance of a host package, every declared dependency accounted for.
+  const dependencyReport: DependencyReport = {
+    version: 1,
+    main: [...specs.deps.main.values()].sort((a, b) => a.name.localeCompare(b.name, 'en')),
+    renderer: [...specs.deps.renderer.values()].sort((a, b) => a.name.localeCompare(b.name, 'en')),
+    warnings: [...specs.deps.warnings]
+  }
+  writeJson(path.join(outDir, 'plugin-deps.json'), dependencyReport)
+  for (const warning of dependencyReport.warnings) info.warnings.push(warning)
 
   // ── ⑤ Main-process bare module check (anything detectable at build time must not wait
   // until load time) ─────────────────────────────────────────────────────────
