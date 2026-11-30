@@ -164,6 +164,21 @@ const Harness: React.FC = () => {
    * Plan review pending: locks goal actions and the input; review feedback stays in the plan card
    */
   const [planReviewPending, setPlanReviewPending] = useState(false)
+  /**
+   * Something is stacked above the input (goal card / plan tray / task card / queue / `/` palette).
+   * Reported by `ConversationFooter`, which measures its slot: the cards stay mounted while they
+   * fetch, so only the rendered height says whether anything is really shown.
+   */
+  const [composerTopHasContent, setComposerTopHasContent] = useState(false)
+  const handleComposerTopContentChange = useCallback((hasContent: boolean): void => {
+    setComposerTopHasContent(hasContent)
+  }, [])
+  /**
+   * Latest composer text, readable from event callbacks without re-creating them on every keystroke
+   * (goal compose keeps it to put the draft back when editing is cancelled).
+   */
+  const composerInputValueRef = useRef(inputValue)
+  composerInputValueRef.current = inputValue
 
   /**
    * Pending propose_action (used by the input-area prefill bar; user request 2026-11-27).
@@ -647,13 +662,31 @@ const Harness: React.FC = () => {
    */
   const isWelcomeMode = messages.length === 0
   /**
+   * Welcome mascot (the fox above the input).
+   *
+   * It stays on the blank welcome screen **while the user types** (user request 2026-11-30: "输入内容
+   * 的时候，不要移出这个吉祥物"); typing instead animates the two red strokes above its head. It only
+   * ducks away when something occupies the composer slot above the input — the goal card, plan
+   * tray, task card, queue dock, `/` or `@` palette — because that content covers it (user: "除非进入
+   * 指令的时候，上面内容有遮挡"). Conversation content hides it via `isWelcomeMode`.
+   */
+  const showWelcomeMascot = isWelcomeMode && !composerTopHasContent
+  /**
    * Enter goal compose mode: put the goal text into the bottom input (no extra input control is
    * created). This also works in a blank session: the topic is created when the goal is submitted,
    * not when the compose row is opened, so cancelling with Esc leaves no empty conversation.
+   *
+   * `prefill` is the text the caller wants in the composer (the `/goal` draft, the saved objective
+   * when editing); `restoreTo` is what Esc puts back afterwards. Both are explicit because the
+   * composer is about to be rewritten: reading the current value here would either be stale (the
+   * `/` command clears its own prefix in the same tick) or would restore text the user did not type.
    */
+  const goalComposeRestoreRef = useRef('')
   const beginGoalCompose = useCallback(
-    async (prefill?: string): Promise<void> => {
+    async (prefill?: string, restoreTo?: string): Promise<void> => {
       if (planReviewPending) return
+      // Keep the pre-compose composer content so Esc does not delete a draft the user already wrote
+      goalComposeRestoreRef.current = restoreTo ?? composerInputValueRef.current
       // Read the goal regardless of prefill: the round limit must come from the saved value
       // (empty when new = default). A blank session has no topic and therefore no goal yet.
       const goal =
@@ -671,7 +704,9 @@ const Harness: React.FC = () => {
   const cancelGoalCompose = useCallback((): void => {
     setGoalCompose(false)
     setGoalRoundsLimit(null)
-    setInputValue('')
+    // Esc cancels goal editing, not the user's message: put back what the composer held before
+    setInputValue(goalComposeRestoreRef.current)
+    goalComposeRestoreRef.current = ''
   }, [setInputValue])
 
   /**
@@ -849,6 +884,7 @@ const Harness: React.FC = () => {
       welcome={isWelcomeMode}
       colorBgContainer={colorBgContainer}
       colorBorderSecondary={colorBorderSecondary}
+      onTopContentChange={handleComposerTopContentChange}
       top={
         <>
           {/* Slot for the `/` palette: first row of the input stack, above the topic cards */}
@@ -865,6 +901,10 @@ const Harness: React.FC = () => {
             selected={goalCompose}
             disabled={planReviewPending}
             onRequestEdit={(objective) => void beginGoalCompose(objective)}
+            /* The compose controls (Enter/Esc hint, rounds limit) live in the goal card, not in the
+               chat input (user request 2026-11-30) */
+            roundsLimit={goalRoundsLimit}
+            onRoundsLimitChange={setGoalRoundsLimit}
           />
           <TaskProgressCard currentTopicId={currentTopicId} />
           <QueueDock
@@ -898,9 +938,9 @@ const Harness: React.FC = () => {
         modelSupportsTools={modelSupportsTools}
         modelSupportsVision={modelSupportsVision}
         currentTopicId={currentTopicId}
-        /* The assistant mascot appears only in blank conversations: with content it would cover
-           messages/reasoning */
-        showMascot={isWelcomeMode}
+        /* The assistant mascot is welcome-page decoration only: any content (messages, a composer
+           card, a draft) removes it so it never sits on top of real content */
+        showMascot={showWelcomeMascot}
         modelContextWindow={modelContextWindow}
         isDarkMode={isDarkMode}
         colorBgLayout={colorBgLayout}
@@ -912,12 +952,12 @@ const Harness: React.FC = () => {
         onKeyDown={handleComposerKeyDown}
         placeholder={goalCompose ? t('harness.goalInline.composePlaceholder') : undefined}
         goalCompose={goalCompose}
-        goalRoundsLimit={goalRoundsLimit}
-        onGoalRoundsLimitChange={setGoalRoundsLimit}
         locked={planReviewPending}
-        onGoalCommand={() => void beginGoalCompose()}
+        onGoalCommand={(draft) => void beginGoalCompose(draft || undefined, draft)}
         onPlanCommand={() => void handlePlanCommand()}
         slashMenuHost={slashMenuHost}
+        /* `@` file picker: the workspace path selects which file index the composer loads */
+        workspacePath={workspacePath}
         agentSelection={agentSelection}
         onAgentSelectionChange={setAgentSelection}
         pendingTeamMode={pendingTeamMode}

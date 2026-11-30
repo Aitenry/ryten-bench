@@ -194,6 +194,18 @@ export const harnessEnUS: typeof harnessZhCN = {
         planDescription: 'Enter or leave plan mode',
         empty: 'No matching commands',
         noTopic: 'Send a message first to create the conversation, then use this command'
+      },
+      /** "@" file reference picker (typing `@` anywhere in the composer) */
+      fileMention: {
+        aria: 'Reference a workspace file',
+        title: 'Reference file',
+        hint: '↑↓ select · Enter reference · Esc close',
+        hintDir: '↑↓ select · Tab open folder · Enter reference · Esc close',
+        enterHint: 'Tab to open',
+        loading: 'Reading workspace files…',
+        empty: 'No matching files',
+        truncated: 'Many files — showing the first {{count}} results',
+        count: 'Workspace · {{count}} items'
       }
     },
     /** Tool source tag shown at the right of a tool name (system / plugin / MCP) */
@@ -462,6 +474,7 @@ export const harnessEnUS: typeof harnessZhCN = {
       retrying: 'Retrying (attempt {{attempt}}/{{retries}})…',
       compacting: 'Compacting earlier conversation…',
       compacted: 'Earlier conversation compacted',
+      turnInterrupted: 'This turn was interrupted',
       compactedCounts: '<mono>{{compressed}}</mono> → kept <mono>{{retained}}</mono>',
       memoryInjected: 'Injected memory · <mono>{{count}}</mono>',
       memoryInjectedUser:
@@ -588,7 +601,8 @@ export const harnessEnUS: typeof harnessZhCN = {
       elapsedMinutes: '{{minutes}}m {{seconds}}s'
     },
     usagePanel: {
-      title: 'Usage for this turn',
+      title: 'This turn’s spend (incl. tool calls)',
+      note: 'Every model call re-sends the existing context, so this number is spend, not the current context. The context ring at the bottom right of the composer shows the context actually in use.',
       route: 'Provider / model',
       cacheHit: 'Cache hit',
       uncachedInput: 'Uncached input',
@@ -602,7 +616,7 @@ export const harnessEnUS: typeof harnessZhCN = {
       tokensValue: '{{value}} tok'
     },
     usageMeter: {
-      tokens: '{{value}} tok',
+      tokens: 'Session total {{value}} tok',
       cacheHit: 'Cache hit {{percent}}%',
       contextAria: 'Context used {{percent}}% (current model window {{window}} tok)',
       contextDetails: 'Context details',

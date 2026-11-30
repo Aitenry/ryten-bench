@@ -199,6 +199,18 @@ export const harnessZhCN = {
         planDescription: '进入或退出计划模式',
         empty: '没有匹配的命令',
         noTopic: '先发送一条消息创建会话，再使用这个命令'
+      },
+      /** "@" file reference picker (typing `@` anywhere in the composer) */
+      fileMention: {
+        aria: '引用工作区文件',
+        title: '引用文件',
+        hint: '↑↓ 选择 · Enter 引用 · Esc 关闭',
+        hintDir: '↑↓ 选择 · Tab 进入目录 · Enter 引用 · Esc 关闭',
+        enterHint: 'Tab 进入',
+        loading: '正在读取工作区文件…',
+        empty: '没有匹配的文件',
+        truncated: '文件较多，仅显示前 {{count}} 个结果',
+        count: '工作区 · {{count}} 项'
       }
     },
     /**
@@ -457,6 +469,7 @@ export const harnessZhCN = {
       retrying: '正在重试（第 {{attempt}}/{{retries}} 次）…',
       compacting: '正在压缩早期对话…',
       compacted: '早期对话已压缩',
+      turnInterrupted: '本轮已中断',
       compactedCounts: '<mono>{{compressed}}</mono> 条 → 保留 <mono>{{retained}}</mono> 条',
       memoryInjected: '注入记忆 · <mono>{{count}}</mono> 条',
       memoryInjectedUser: '（用户画像 <mono>{{user}}</mono> · 项目记忆 <mono>{{memory}}</mono>）',
@@ -583,7 +596,8 @@ export const harnessZhCN = {
       elapsedMinutes: '{{minutes}}分{{seconds}}秒'
     },
     usagePanel: {
-      title: '本轮用量',
+      title: '本轮消耗（含工具调用）',
+      note: '每次模型调用都会重新计入已有上下文，所以这个数字是花费，不是当前上下文；当前上下文看输入框右下角的圆环。',
       route: '提供方 / 模型',
       cacheHit: '缓存命中',
       uncachedInput: '未缓存输入',
@@ -597,7 +611,7 @@ export const harnessZhCN = {
       tokensValue: '{{value}} tok'
     },
     usageMeter: {
-      tokens: '{{value}} tok',
+      tokens: '会话累计 {{value}} tok',
       cacheHit: '缓存命中 {{percent}}%',
       contextAria: '上下文占用 {{percent}}%（当前模型窗口 {{window}} token）',
       contextDetails: '上下文详情',

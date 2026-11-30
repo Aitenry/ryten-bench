@@ -11,7 +11,8 @@ import {
   RiBrain4Line,
   RiPictureInPicture2Line,
   RiPencilLine,
-  RiSparkling2Line
+  RiSparkling2Line,
+  RiErrorWarningLine
 } from '@remixicon/react'
 import MarkdownLoad from '@renderer/components/markdown/MarkdownLoad'
 import { ShinyText, ShinyIcon } from '@renderer/components/effects/ShinyText'
@@ -1114,6 +1115,46 @@ const AssistantMessage: React.FC<AssistantMessageProps> = React.memo(
                 shinyBaseColor={colorTextSecondary}
                 style={{ color: colorText, fontSize: '13px' }}
               />
+            </div>
+          )
+        }
+        // The turn was interrupted (model error / provider rejection): everything produced before
+        // the failure stays above this notice, so a long turn is never wiped by an error.
+        if (block.type === 'error' && block.error) {
+          return (
+            <div
+              key={blockIndex}
+              style={{
+                border: `1px solid ${token.colorErrorBorder}`,
+                background: token.colorErrorBg,
+                marginBottom: '6px',
+                borderRadius: '8px',
+                padding: '9px 12px',
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: '8px'
+              }}
+            >
+              <RiErrorWarningLine
+                size={16}
+                style={{ color: token.colorError, flexShrink: 0, marginTop: 1 }}
+              />
+              <div style={{ minWidth: 0 }}>
+                <div style={{ color: token.colorError, fontSize: '13px', fontWeight: 600 }}>
+                  {t('harness.assistantMessage.turnInterrupted')}
+                </div>
+                <div
+                  style={{
+                    color: colorText,
+                    fontSize: '13px',
+                    marginTop: 2,
+                    whiteSpace: 'pre-wrap',
+                    wordBreak: 'break-word'
+                  }}
+                >
+                  {block.error}
+                </div>
+              </div>
             </div>
           )
         }

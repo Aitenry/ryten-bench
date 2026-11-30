@@ -32,8 +32,15 @@ export interface InstalledPackageLike {
 export interface WorkshopHost {
   /** Workshop root directory (`<userData>/plugin-workshop`) */
   root: string
-  /** Keys of the host main-process runtime table (`@host/main/**`, `@host/shared/**`) */
+  /** Keys of the host main-process contract table (`@host/main/**`, `@host/shared/**`) */
   hostMainKeys: () => string[]
+  /**
+   * Legacy main-process specifiers that still resolve at runtime (`@langchain/**` aliases).
+   *
+   * Kept out of `hostMainKeys` so the generated contract sheet never advertises them, but
+   * verification still accepts packages that already import them.
+   */
+  hostLegacyKeys?: () => string[]
   /** Keys of the host renderer UI table; `null` = the renderer has not reported yet (skip the corresponding check) */
   hostUiKeys: () => string[] | null
   /** Whether it is installed (`userData/plugins/<id>` exists) */

@@ -248,3 +248,21 @@ export function installHostRuntime(): void {
 export function hostRuntimeKeys(): string[] {
   return [...Object.keys(HOST_MAIN), ...Object.keys(HOST_SHARED), ...Object.keys(HOST_LEGACY)]
 }
+
+/**
+ * Keys of the **contract** tables only (`@host/main/**` + `@host/shared/**`).
+ *
+ * This is what the workshop's generated `WORKSHOP.md` advertises as available host modules.
+ * Legacy aliases are deliberately excluded: they exist only so already-published plugins keep
+ * loading, and listing them would make every freshly generated contract sheet present
+ * `@langchain/**` as if it were the supported way to write a new plugin. Verification still
+ * accepts packages that already import them (see {@link hostLegacyKeys}).
+ */
+export function hostContractKeys(): string[] {
+  return [...Object.keys(HOST_MAIN), ...Object.keys(HOST_SHARED)]
+}
+
+/** Legacy specifiers that still resolve at runtime (compatibility only: never advertised in the generated contract sheet) */
+export function hostLegacyKeys(): string[] {
+  return Object.keys(HOST_LEGACY)
+}

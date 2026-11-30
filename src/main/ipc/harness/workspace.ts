@@ -5,7 +5,9 @@ import logger from 'electron-log'
 import { mainMessages } from '../../i18n'
 import { settingsStore } from '../../context'
 import { activeWorkspace, syncWorkspaceWatcher } from '../../workspace'
-import { isReallyInsideRoot } from '../../workspace/selected-roots'
+import { isReallyInsideRoot, workspacePathKey } from '../../workspace/selected-roots'
+import { chatWorkspaceRoot } from '../../services/harness/chat/workspace'
+import { visibleChatRootEntries } from '../../services/harness/chat/listing'
 import { markPathWritten, recordFileChange } from '../../workspace/file-history'
 import {
   keepFileChanges,
@@ -47,6 +49,31 @@ function assertInsideWorkspace(inputPath: string): string {
 }
 
 /**
+ * File index caps for the composer's `@` reference picker (see `workspace-list-files`).
+ * Build output / dependency trees are skipped by name; the entry and depth caps keep a huge
+ * workspace from turning the first `@` into a stall.
+ */
+const MENTION_MAX_ENTRIES = 5000
+const MENTION_MAX_DEPTH = 8
+const MENTION_IGNORED_DIRS = new Set([
+  'node_modules',
+  'dist',
+  'out',
+  'build',
+  'coverage',
+  '.next',
+  '.nuxt',
+  '.output',
+  '.cache',
+  '.turbo',
+  '.parcel-cache',
+  'target',
+  'vendor',
+  'venv',
+  '__pycache__'
+])
+
+/**
  * Workspace file browsing + file change review IPC (file operations in the AI workspace
  * directory, the 4th domain of the harness plugin).
  *
@@ -67,14 +94,26 @@ export function workspaceIpcHandlers(): IpcHandlerMap {
   handle('workspace-list-dir', async (dirPath: string) => {
     try {
       const safePath = assertInsideWorkspace(dirPath)
-      const entries = await fs.promises.readdir(safePath, { withFileTypes: true })
-      return entries
+      const dirents = await fs.promises.readdir(safePath, { withFileTypes: true })
+      const projected = dirents.map((d) => ({
+        name: d.name,
+        isDirectory: d.isDirectory(),
+        path: join(safePath, d.name)
+      }))
+      /**
+       * Chat mode's blank session uses the chat root as its working directory (there is no topic
+       * id yet, so there is no `<chat>/<topic id>/`), and the root's children are exactly the
+       * other sessions' directories, named by topic id. Listing them shows internal ids in the
+       * explorer ("the explorer read the id itself in", user report) and exposes one session's
+       * files to another, so they are hidden **only** when the chat root itself is listed.
+       * Files in the root and the contents of a session directory stay visible.
+       */
+      const visible =
+        workspacePathKey(safePath) === workspacePathKey(chatWorkspaceRoot())
+          ? visibleChatRootEntries(projected)
+          : projected
+      return visible
         .filter((d) => !d.name.startsWith('.') || d.name === '.gitignore')
-        .map((d) => ({
-          name: d.name,
-          isDirectory: d.isDirectory(),
-          path: join(safePath, d.name)
-        }))
         .sort((a, b) => {
           if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1
           return a.name.localeCompare(b.name)
@@ -92,6 +131,67 @@ export function workspaceIpcHandlers(): IpcHandlerMap {
     } catch (error) {
       logger.error('Error in workspace-read-file:', error)
       throw error
+    }
+  })
+
+  /**
+   * Flat, bounded index of the workspace files for the composer's `@` reference picker.
+   *
+   * Why main-side instead of N × `workspace-list-dir` calls from the renderer: one round-trip
+   * walks the tree (directory listings are synchronous-ish filesystem work, but the renderer would
+   * need hundreds of IPC calls for a real repository, each with its own boundary check). The index
+   * is cached by the renderer per workspace path, so this runs at most once per workspace switch.
+   *
+   * Reasons for the caps: a mention picker only needs to reach source files, so build output and
+   * dependency trees are skipped, hidden directories are ignored, and the walk stops at
+   * `MENTION_MAX_ENTRIES` / `MENTION_MAX_DEPTH` instead of freezing the window on a huge monorepo.
+   */
+  handle('workspace-list-files', async () => {
+    const harnessSettings = settingsStore.get('harness') as { workspacePath?: string } | undefined
+    const root = harnessSettings?.workspacePath
+    if (!root) return { root: '', entries: [] }
+    const normalizedRoot = resolve(root)
+    const entries: {
+      name: string
+      path: string
+      relPath: string
+      isDirectory: boolean
+    }[] = []
+    let remaining = MENTION_MAX_ENTRIES
+
+    const walk = async (dir: string, depth: number): Promise<void> => {
+      if (remaining <= 0 || depth > MENTION_MAX_DEPTH) return
+      let dirents: fs.Dirent[]
+      try {
+        dirents = await fs.promises.readdir(dir, { withFileTypes: true })
+      } catch {
+        return
+      }
+      for (const dirent of dirents) {
+        if (remaining <= 0) return
+        const name = dirent.name
+        const isDirectory = dirent.isDirectory()
+        // Hidden directories (.git, .next, caches) never hold hand-written source worth the walk
+        if (isDirectory && name.startsWith('.')) continue
+        if (isDirectory && MENTION_IGNORED_DIRS.has(name)) continue
+        const fullPath = join(dir, name)
+        entries.push({
+          name,
+          path: fullPath,
+          relPath: fullPath.slice(normalizedRoot.length + 1).split(sep).join('/'),
+          isDirectory
+        })
+        remaining -= 1
+        if (isDirectory) await walk(fullPath, depth + 1)
+      }
+    }
+
+    try {
+      await walk(normalizedRoot, 0)
+      return { root: normalizedRoot, entries }
+    } catch (error) {
+      logger.error('Error in workspace-list-files:', error)
+      return { root: normalizedRoot, entries }
     }
   })
 

@@ -23,7 +23,12 @@ import type { AgentInjection } from '../../services/harness/types'
 import { formatOutput } from './fs-backend'
 import { isToolMediaResult, type ToolImage } from './image-tool'
 import type { SpillStore } from './spill'
-import { invokeWithModelRecovery } from './model-recovery'
+import { invokeWithModelRecovery, ModelRequestError } from './model-recovery'
+import {
+  markTopicOverflow,
+  OVERFLOW_TRIM_NOTE,
+  planOverflowTrim
+} from './context-overflow'
 // Loop guard: detects only whether the same arguments keep producing the same result; no cumulative count that would penalize iterative workflows
 import { RepeatGuard, repeatGuardMessage } from './repeat-guard'
 // Standalone streaming-record conversion module (directly testable from scripts): imported here and re-exported for compatibility
@@ -498,6 +503,16 @@ export function buildAgentGraph(options: BuildGraphOptions): CompiledAgentGraph 
   // Mutable model binding: after automatic retries are exhausted the user can switch models in
   // the ask dialog, and the new model continues with the same tools bound
   let modelWithTools = bindToolsSafely(model, tools)
+  /**
+   * Emergency context trim (set after a context-overflow rejection).
+   *
+   * The graph state is append-only, so an absolute index stays valid for every later call of this
+   * request: messages before `overflowCut` are dropped from each model request, and `pinned`
+   * (the original user request) is put back in front. This keeps the rest of the turn alive instead
+   * of failing it, and the topic marker makes the next turn run a real checkpoint compaction.
+   */
+  let overflowCut: number | null = null
+  let overflowPinned: BaseMessage[] = []
   // Only one interjection handler instance is created, shared by the model and tool nodes
   // (take-on-consume on the queue side, so nothing is injected twice)
   const interject = createInterjectionHandler(options.drainInjections)
@@ -520,8 +535,19 @@ export function buildAgentGraph(options: BuildGraphOptions): CompiledAgentGraph 
     // where no tool is called).
     const injected = interject ? await interject() : null
     const injectedMessages: BaseMessage[] = injected?.messages ?? []
-    const contextMessages = [...state.messages, ...injectedMessages]
-    const messages = [new SystemMessage(systemPrompt), ...contextMessages]
+    /**
+     * Build one request. Called again after an overflow trim so the retried request uses the
+     * shrunken list; the previous context is never sent twice.
+     */
+    const buildRequest = (): { context: BaseMessage[]; messages: BaseMessage[] } => {
+      const history = overflowCut == null ? state.messages : state.messages.slice(overflowCut)
+      const context = [...overflowPinned, ...history, ...injectedMessages]
+      const requestMessages: BaseMessage[] = [new SystemMessage(systemPrompt)]
+      if (overflowCut != null) requestMessages.push(new SystemMessage(OVERFLOW_TRIM_NOTE))
+      requestMessages.push(...context)
+      return { context, messages: requestMessages }
+    }
+    let request = buildRequest()
     const configurable = (config.configurable ?? {}) as Record<string, unknown>
     const topicId = typeof configurable.topicId === 'number' ? configurable.topicId : 0
     const turnSource =
@@ -532,20 +558,56 @@ export function buildAgentGraph(options: BuildGraphOptions): CompiledAgentGraph 
     // (permanent errors such as "model does not support image input" fail immediately; see
     // model-recovery.ts). The subagent subgraph reuses callModel and retries in place too, but
     // pushes no progress records and shows no model-switch prompt.
-    const response = await invokeWithModelRecovery({
-      label: '[Agent]',
-      ctx: { topicId, turnSource, signal: config.signal, askEnabled: !subagentCtx },
-      call: () => modelWithTools.invoke(messages, config),
-      // Main agent graph: push retry progress into the record queue (frontend shows a "retrying (N/2)" row)
-      onRetry: (attempt, retries) => {
-        if (!subagentCtx && queue?.current) {
-          queue.current.push({ kind: 'retry_attempt', attempt, retries })
+    const callOnce = (): Promise<AIMessage> =>
+      invokeWithModelRecovery({
+        label: '[Agent]',
+        ctx: { topicId, turnSource, signal: config.signal, askEnabled: !subagentCtx },
+        call: () => modelWithTools.invoke(request.messages, config),
+        // Main agent graph: push retry progress into the record queue (frontend shows a "retrying (N/2)" row)
+        onRetry: (attempt, retries) => {
+          if (!subagentCtx && queue?.current) {
+            queue.current.push({ kind: 'retry_attempt', attempt, retries })
+          }
+        },
+        onSwitch: (next) => {
+          modelWithTools = bindToolsSafely(next, tools)
         }
-      },
-      onSwitch: (next) => {
-        modelWithTools = bindToolsSafely(next, tools)
+      })
+
+    let response: AIMessage
+    try {
+      response = await callOnce()
+    } catch (err) {
+      // A provider/gateway may reject a mid-turn request because the tool loop grew past its
+      // context budget, even though the turn started below the compaction threshold. Retry once
+      // with the oldest messages dropped; without this the whole turn (and its tool results) dies.
+      if (!(err instanceof ModelRequestError) || err.kind !== 'context-overflow') throw err
+      // Mark the topic even when nothing can be trimmed (e.g. a single huge message): the next
+      // turn must at least run a checkpoint compaction instead of hitting the same wall forever.
+      if (!subagentCtx) markTopicOverflow(topicId)
+      const plan = planOverflowTrim(state.messages)
+      if (!plan || plan.cutIndex <= (overflowCut ?? 0)) {
+        logger.error(
+          `[Agent] Context overflow and nothing safe to trim (topic=${topicId}, messages=${state.messages.length})`
+        )
+        throw err
       }
-    })
+      overflowCut = plan.cutIndex
+      overflowPinned = plan.pinned
+      request = buildRequest()
+      logger.warn(
+        `[Agent] Context overflow rejected by the model service; dropped ${plan.dropped} earlier message(s) ` +
+          `(${plan.totalBytes} → ${plan.keptBytes} bytes) and retrying once (topic=${topicId})`
+      )
+      response = await invokeWithModelRecovery({
+        label: '[Agent] (context trimmed)',
+        ctx: { topicId, turnSource, signal: config.signal, askEnabled: false },
+        call: () => modelWithTools.invoke(request.messages, config),
+        onSwitch: (next) => {
+          modelWithTools = bindToolsSafely(next, tools)
+        }
+      })
+    }
     // Real usage: usage_metadata reported by the model (the tool loop makes several calls; collect each and sum on persist)
     const usage = extractUsageMetadata(response)
     if (usage && options.usageSink) {
@@ -558,7 +620,7 @@ export function buildAgentGraph(options: BuildGraphOptions): CompiledAgentGraph 
         context: {
           systemChars,
           toolChars,
-          messageChars: messagesChars(contextMessages)
+          messageChars: messagesChars(request.context)
         }
       })
     }

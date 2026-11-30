@@ -25,7 +25,12 @@ const FileRef = Node.create({
   addAttributes() {
     return {
       path: { default: null },
-      label: { default: '' }
+      label: { default: '' },
+      /**
+       * true = folder, false = file, null = unknown (legacy drag & drop). The `@` picker knows the
+       * real kind; dropped paths fall back to the old name heuristic below.
+       */
+      isDirectory: { default: null }
     }
   },
 
@@ -49,8 +54,13 @@ const FileRef = Node.create({
 
 const FileRefView: React.FC<NodeViewProps> = ({ node, deleteNode, editor }) => {
   const path: string = node.attrs.path ?? ''
-  const label: string = node.attrs.label || path.split('/').filter(Boolean).pop() || path
-  const isDir = path.endsWith('/') || !path.includes('.')
+  // Windows paths use `\`: split on both separators (a plain split('/') kept the whole absolute
+  // path as the label, so the chip showed a truncated path instead of the file name).
+  const baseName = path.replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean).pop() || path
+  const label: string = node.attrs.label || baseName
+  const isDir =
+    node.attrs.isDirectory === true ||
+    (node.attrs.isDirectory == null && !/\.[^./\\]+$/.test(baseName))
 
   return (
     <NodeViewWrapper as="span" className="file-ref-chip" data-path={path} title={path}>

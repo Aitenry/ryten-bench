@@ -827,6 +827,10 @@ export async function verifyDraft(id: string, opts: VerifyOptions = {}): Promise
   // ── Main-process host specifiers ──────────────────────────────────────────
   const mainSpecs = bundleMainSpecs(outDir)
   const hostMainKeys = new Set(host.hostMainKeys())
+  // Legacy aliases still resolve at runtime (HOST_LEGACY in plugins/runtime.ts): packages that
+  // already import `@langchain/**` must keep passing verification even though the generated
+  // contract sheet no longer advertises them.
+  const hostResolvableKeys = new Set([...hostMainKeys, ...(host.hostLegacyKeys?.() ?? [])])
   const builtins = new Set([...builtinModules, ...builtinModules.map((m) => `node:${m}`)])
   const missingMainHost = mainSpecs.filter(
     (spec) => spec.startsWith('@host/') && !hostMainKeys.has(spec)
@@ -835,7 +839,7 @@ export async function verifyDraft(id: string, opts: VerifyOptions = {}): Promise
     if (spec.startsWith('@host/') || builtins.has(spec)) return false
     // Specifiers provided directly by the host runtime table (including legacy compatibility
     // aliases) need no npm resolution
-    if (hostMainKeys.has(spec)) return false
+    if (hostResolvableKeys.has(spec)) return false
     try {
       host.loader.resolve(spec)
       return false

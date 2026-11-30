@@ -3,6 +3,7 @@ import logger from 'electron-log'
 import { mainFormat, mainMessages } from '../../i18n'
 import { questionService } from './ask'
 import type { AskOption, AskQuestion } from './ask'
+import { isContextOverflowMessage } from './context-overflow'
 
 /**
  * Shared recovery logic for model calls (used by the main model node and early
@@ -45,6 +46,12 @@ export type ModelErrorKind =
   | 'auth'
   | 'not-found'
   | 'rejected'
+  /**
+   * The request was rejected because it exceeds the model/gateway context budget. It is still a
+   * permanent 4xx for the *same* request, but the caller can recover by dropping the oldest
+   * conversation messages and retrying once (see runtime/harness/context-overflow.ts).
+   */
+  | 'context-overflow'
   | 'rate-limit'
   | 'timeout'
   | 'server'
@@ -136,6 +143,12 @@ export function classifyModelError(error: Error, elapsedMs = 0): ModelErrorInfo 
   }
   if (status === 429) return info('rate-limit', true, MODEL_RETRY_LIMIT)
   if (status >= 500) return info('server', true, MODEL_RETRY_LIMIT)
+  // Context overflow is a 400 from the provider's point of view, but unlike other 400s the same
+  // conversation can succeed after dropping the oldest messages — the caller (agent callModel)
+  // handles that. Resending it unchanged would fail again, so it is not a retryable error here.
+  if ((status === 400 || status === 413) && isContextOverflowMessage(message)) {
+    return info('context-overflow', false, 0)
+  }
   if (status >= 400) return info('rejected', false, 0)
   // Reaching here with 2xx/3xx means it is not an HTTP-layer failure (protocol/parsing); treat it as retryable
   return info('unknown', true, MODEL_RETRY_LIMIT)
@@ -154,6 +167,8 @@ function describeFailure(info: ModelErrorInfo, attempts: number): string {
       return mainFormat(m.notFound, { status })
     case 'rejected':
       return mainFormat(m.rejected, { status })
+    case 'context-overflow':
+      return mainFormat(m.contextOverflow, { status })
     case 'timeout':
       return mainFormat(m.timeout, {
         status,

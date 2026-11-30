@@ -162,6 +162,22 @@ const UsagePanel: React.FC<{ details: UsageDetails; width: number }> = ({ detail
           </React.Fragment>
         ))}
       </dl>
+
+      {/* This number is **spend**, not context: every tool round re-sends the existing prompt, so a
+          long turn's total is many times the current context. State it explicitly so it cannot be
+          read as "the context is 4M" next to the footer's context ring. */}
+      <div
+        style={{
+          marginTop: 8,
+          paddingTop: 7,
+          borderTop: `1px solid ${token.colorBorderSecondary}`,
+          fontSize: 11,
+          lineHeight: 1.5,
+          color: token.colorTextTertiary
+        }}
+      >
+        {t('harness.usagePanel.note')}
+      </div>
     </div>
   )
 }

@@ -12,7 +12,7 @@ import { installPackageDir } from '../plugins/package-install'
 import { uninstallExternalPlugin } from '../plugins/lifecycle'
 import { setEnabledOverride } from '../plugins/store'
 import { broadcastPluginStateChanged } from '../ipc/plugins'
-import { hostRuntimeKeys } from '../plugins/runtime'
+import { hostContractKeys, hostLegacyKeys as legacyHostKeys } from '../plugins/runtime'
 import { hostUiExportKeys } from '../plugins/host-ui-bridge'
 import { settingsStore } from '../context'
 import type { HarnessSettings } from '../types/settings'
@@ -37,7 +37,7 @@ import { migrateLegacyDrafts } from './service'
  * | Package install | `package-install.installPackageDir` | Publish (same validation/upgrade cleanup as "install from local") |
  * | Enable / disable | `store.setEnabledOverride` + `host.load/unloadExternalMain` | Enable right after install; disable only unloads the module |
  * | Uninstall | `lifecycle.uninstallExternalPlugin` | Third-party plugin semantics: delete code, keep data |
- * | Host runtime table | `runtime.hostRuntimeKeys` | Verify main-process `@host/**` specifiers during acceptance |
+ * | Host runtime table | `runtime.hostContractKeys` (+ `hostLegacyKeys` for acceptance) | Generate the contract sheet / verify main-process specifiers during acceptance |
  * | Host UI table | `host-ui-bridge.hostUiExportKeys` | Verify renderer host specifiers during acceptance |
  * | Module loader | `createNodeLoader` (app root / asar.unpacked) | esbuild, tailwindcss, jszip |
  * | Renderer probe | `probe.probeRendererPlugin` | Import + install once in the real UI |
@@ -164,7 +164,8 @@ export function installWorkshopHost(): void {
   configureWorkshopHost({
     root,
     loader,
-    hostMainKeys: () => hostRuntimeKeys(),
+    hostMainKeys: () => hostContractKeys(),
+    hostLegacyKeys: () => legacyHostKeys(),
     hostUiKeys: () => hostUiExportKeys(),
     isInstalled: (id) => scanExternalPlugins().some((plugin) => plugin.id === id),
     isEnabled: (id) => isEnabledPlugin(id),

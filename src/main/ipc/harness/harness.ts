@@ -146,6 +146,7 @@ import {
   stopRendererMemorySampling
 } from '../../services/harness/renderer-memory'
 import { activateChatTopic } from '../../services/harness/chat/activation'
+import { hasPersistableFailure, sanitizeFailedBlocks } from '../../runtime/harness/partial-turn'
 
 /**
  * Main process → renderer event channel (send-only; no ipcMain handler).
@@ -558,6 +559,8 @@ interface SegmentAccumulator {
     subAgent?: SubAgentEvent
     memory?: MemoryInjection
     compaction?: HistoryCompaction
+    /** Why the turn was interrupted (failed turns only; display-only, never replayed to the model) */
+    error?: string
     children?: {
       type: string
       text?: string
@@ -1021,6 +1024,8 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
     compactionSeen: false
   })
   const acc = newAccumulator()
+  /** Error text that stopped this turn (null while it is healthy); persisted with the partial output */
+  let turnFailureMessage: string | null = null
 
   /**
    * This turn's "final answer" boundary (authoritative in the protocol layer; see TurnFinal detection in service/answer-boundary.ts).
@@ -1052,13 +1057,22 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
   /** Persist and register this turn's assistant output */
   const flushSegment = async (): Promise<void> => {
     let dialogueId: number | null = null
-    if (!acc.failed) {
+    /**
+     * A failed turn is persisted too (interrupted): dropping it lost every completed tool result and
+     * all streamed text on reload, which read as "the whole turn's context disappeared". Only
+     * blocks that are safe to replay are kept (completed tool calls, text, reasoning), plus an
+     * `error` block that explains why it stopped. See runtime/harness/partial-turn.ts.
+     */
+    const blocks = acc.failed
+      ? sanitizeFailedBlocks(acc.blocks, turnFailureMessage ?? mainMessages().modelFailure.other)
+      : acc.blocks
+    if (!acc.failed || hasPersistableFailure(blocks)) {
       try {
         dialogueId = await addDialogue({
           topic_id: topicId,
           role: 'assistant',
           content: acc.content,
-          blocks: JSON.stringify(acc.blocks)
+          blocks: JSON.stringify(blocks)
         })
       } catch (err) {
         // Persistence failure cannot be only logged: the frontend would lack the DB row id and the whole reply would vanish on refresh,
@@ -1153,11 +1167,13 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
         logger.info('[Harness] Stream cancelled by user')
         break
       }
-      // Stream failed after partial output: forward the error event to the frontend and mark to skip persistence
+      // Stream failed: remember why so the turn can be persisted as interrupted (content and
+      // completed tool calls are kept; the error becomes a display-only block)
       if (chunk.streamError) {
         acc.failed = true
+        turnFailureMessage = chunk.streamError.message
         logger.error(
-          '[Harness] Stream failed (partial output already produced):',
+          '[Harness] Stream failed (partial output is kept and persisted as an interrupted turn):',
           chunk.streamError.message
         )
         safeSend(event.sender, HARNESS_EVENTS.streamError, {

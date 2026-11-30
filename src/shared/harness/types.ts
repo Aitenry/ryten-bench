@@ -390,6 +390,8 @@ export interface MessageBlock {
     | 'historyCompacted'
     | 'goalRound'
     | 'retrying'
+    /** Turn interrupted by an error: the message text is shown below whatever was produced (display-only, never replayed to the model) */
+    | 'error'
     /** In-turn interjection marker: the main process uses it to exclude this row from the model context (display and audit trail only) */
     | 'interjection'
   text?: string
@@ -408,6 +410,8 @@ export interface MessageBlock {
   objective?: string
   /** Automatic retry progress after a model request fails (used by the retrying type; a transition block that is not persisted) */
   retrying?: RetryInfoBlock
+  /** Why the turn was interrupted (used by the error type; display-only, not part of the model context) */
+  error?: string
   /** Nested sub-blocks of the agent (only for the subAgent type, used to build the agent's text/tool/reasoning while streaming) */
   children?: MessageBlock[]
 }

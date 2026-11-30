@@ -86,6 +86,16 @@ export interface WorkspaceSearchResult {
   hits: WorkspaceSearchMessageHit[]
 }
 
+/** One entry of the composer's `@` file index (see `workspace.listFiles`) */
+export interface WorkspaceFileIndexEntry {
+  name: string
+  /** Absolute path (this is what the chip stores and the model receives) */
+  path: string
+  /** Path relative to the workspace root, always '/'-separated (display only) */
+  relPath: string
+  isDirectory: boolean
+}
+
 /** MCP resource entry (shown under Settings → Resources; matches the runtime listResources
  * projection) */
 export interface McpResourceEntry {
@@ -1239,6 +1249,16 @@ export const harnessApi = {
       invoke('harness:workspace-list-dir', dirPath) as Promise<
         { name: string; isDirectory: boolean; path: string }[]
       >,
+    /**
+     * Flat, bounded index of the workspace for the composer's `@` reference picker.
+     * The main process walks the tree once (skipping dependency/build directories) and the
+     * renderer caches the result per workspace path.
+     */
+    listFiles: () =>
+      invoke('harness:workspace-list-files') as Promise<{
+        root: string
+        entries: WorkspaceFileIndexEntry[]
+      }>,
     readFile: (filePath: string) =>
       invoke('harness:workspace-read-file', filePath) as Promise<string>,
     saveFile: (filePath: string, content: string) =>
