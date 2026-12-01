@@ -26,6 +26,7 @@ import type {
   PermissionMode,
   PlanModeView,
   QueuedMessageView,
+  SettledTurnRows,
   StartMemoryAgentResult,
   SubagentConversationEvent,
   SubagentConversationSnapshot,
@@ -388,6 +389,9 @@ export const harnessApi = {
         /** Frontend temporary id for the first assistant segment of this turn (interjections
          * split segments; the main process returns dialogueId per segment) */
         messageId?: string
+        /** Frontend id of this turn's question (temporary while live): a second key for resolving
+         * the persisted rows when the `done` event is missed */
+        userMessageId?: string
       }
     ) => {
       // harness-start-stream has moved from ipcMain.on to an invoke channel (see plugin
@@ -987,6 +991,16 @@ export const harnessApi = {
       invoke('harness:harness-dialogue-delete-by-topic', topicId) as Promise<boolean>,
     deleteDialogue: (id: number) =>
       invoke('harness:harness-dialogue-delete', id) as Promise<boolean>,
+    /**
+     * Row ids persisted by the turn that streamed into the given temporary assistant message id.
+     *
+     * Needed by "delete this exchange" when the bubble still carries a temporary id because the
+     * `done` event was missed (stop / stream error / reloaded frame). `null` means the turn is
+     * unknown: it persisted nothing, or it predates this process (such turns are loaded from the
+     * database with real ids).
+     */
+    getTurnDialogueRows: (messageId: string) =>
+      invoke('harness:harness-dialogue-turn-rows', messageId) as Promise<SettledTurnRows | null>,
 
     // Actual dialogue usage (one row per assistant reply)
     getUsageByTopic: (topicId: number) =>

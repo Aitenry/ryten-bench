@@ -41,7 +41,9 @@ interface MessageActionsProps {
   getCopyText: () => string
   isCopied: boolean
   onCopy: (text: string, id: string) => void
-  onDelete: (index: number) => void
+  /** Delete this exchange; the returned promise lets the confirm dialog wait for the database
+   * delete and stay open (instead of claiming success) when it fails */
+  onDelete: (index: number) => Promise<void>
 }
 
 /** Prefix for the local feedback index key (there is no feedback column yet, so store locally by topic + timestamp) */

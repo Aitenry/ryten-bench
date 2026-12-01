@@ -17,6 +17,7 @@ import { deleteCompactionByTopic } from '../../database/mapper/harness/compactio
 import { settingsStore } from '../../context'
 import { mainFormat, mainMessages } from '../../i18n'
 import { harnessQueue } from '../../services/harness/queue-store'
+import { settledTurnRows } from '../../services/harness/settled-turn-rows'
 import { clearTopicCache } from '../../services/harness/preload-cache'
 import type { HarnessSettings } from '../../types/settings'
 import { isChatScope } from '../../../shared/harness/memory-scope'
@@ -405,6 +406,23 @@ export function harnessTopicIpcHandlers(): IpcHandlerMap {
       return await deleteDialogueById(id)
     } catch (error) {
       logger.error('Error in harness-dialogue-delete:', error)
+      throw error
+    }
+  })
+
+  /**
+   * Row ids of the turn that streamed into a temporary assistant message id.
+   *
+   * "Delete this exchange" calls this when the bubble still carries a temporary renderer id, e.g.
+   * after stop / a stream error cleared the turn before its `done` event arrived. Without it the
+   * delete had no row id, changed only the screen, and the exchange reappeared on the next load.
+   * Returns null when the turn is unknown (never persisted, or older than the current process).
+   */
+  handle('harness-dialogue-turn-rows', (messageId: string) => {
+    try {
+      return settledTurnRows(messageId)
+    } catch (error) {
+      logger.error('Error in harness-dialogue-turn-rows:', error)
       throw error
     }
   })

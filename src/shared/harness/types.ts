@@ -120,6 +120,15 @@ export type { StreamChunk } from '../../main/services/harness/types'
 export type { TurnFinal } from '../../main/services/harness/answer-boundary'
 
 /**
+ * Row ids a settled turn persisted (looked up by the temporary assistant message id).
+ *
+ * The renderer asks for these when "delete this exchange" has no row id because the `done` event
+ * was missed — after stop, a stream error, or a reloaded frame. Shape/ownership live in
+ * main/services/harness/settled-turn-rows.ts.
+ */
+export type { SettledTurnRows } from '../../main/services/harness/settled-turn-rows'
+
+/**
  * Queued interjection entry during generation (the main process is the single source of truth;
  * the broadcast view doesn't include attachment bodies).
  *

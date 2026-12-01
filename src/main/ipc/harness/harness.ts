@@ -45,6 +45,10 @@ import { testSearchProvider } from '../../search/registry'
 import { settingsStore, streamAbortControllers, activeHarnessStreams } from '../../context'
 import { harnessQueue, setHarnessQueueLogger } from '../../services/harness/queue-store'
 import { drainPendingTurns } from '../../services/harness/turn-drain'
+import {
+  rememberSettledTurnRows,
+  type SettledTurnRows
+} from '../../services/harness/settled-turn-rows'
 import { registerIpcHandlers, type EffectScope, type IpcHandlerMap } from '../register'
 import type { ToolInfo } from '../../services/harness/types'
 import {
@@ -378,7 +382,8 @@ function virtualFileRoots(scope?: string | null): {
  * A scheduled turn has no input-box selection to carry `providerId` (unlike a user send, where the
  * renderer passes the currently selected model), and `ProviderService.createModel()` no longer
  * falls back to the default provider. Without this lookup every triggered task died in
- * `createModel(undefined)` with "目标模型不存在" right after persisting the user message — the
+ * `createModel(undefined)` reporting "the target model does not exist" right after persisting the
+ * user message — the
  * "task fired but produced no reply" symptom.
  *
  * A stale override (provider disabled/deleted) must not fail the run: log it and use the default.
@@ -525,6 +530,12 @@ interface RunHarnessTurnParams {
      * the main process generates a new temporary id per segment and sends it with the steered chunk so the frontend can attach segments to bubbles.
      */
     messageId?: string
+    /**
+     * Frontend id of this turn's question (temporary while the turn is live): remembered in the
+     * settled-turn index so "delete this exchange" can still resolve the question row after a
+     * missed `done` event (see services/harness/settled-turn-rows).
+     */
+    userMessageId?: string
     /**
      * Memory scope (`plugin:<plugin id>`). Only used when the **main process creates the topic as a fallback** —
      * normally the renderer calls `harness-topic-create` first (writing the scope into the topic row) and the main process reads it from the topic.
@@ -808,19 +819,42 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
       __turnId: turnId
     })
 
+  /**
+   * Row id of this turn's question (`null` while it is not persisted yet).
+   *
+   * Declared before {@link failTurn}: a turn can fail after the question was saved (model creation,
+   * service setup). The renderer needs that id to delete the question, so the failure close-out
+   * must still hand it over — otherwise the question stays in the database but has no id on screen
+   * and "delete this exchange" cannot remove it.
+   */
+  let userDialogueId: number | null = null
+
   // Unified failure close-out for a chat turn: notify the frontend of the error and reset the loading state (so the UI can stop for a failure in any phase)
   const failTurn = (error: unknown): TurnOutcome => {
     const errMsg = error instanceof Error ? error.message : String(error)
     logger.error('[Harness] Turn failed:', error)
     safeSend(event.sender, HARNESS_EVENTS.streamError, { error: errMsg, topicId, turnId })
-    safeSend(event.sender, HARNESS_EVENTS.streamDone, { topicId, turnId })
+    safeSend(event.sender, HARNESS_EVENTS.streamDone, {
+      topicId,
+      turnId,
+      // The answer was never persisted on this path, but the question may be: without its id the
+      // question becomes undeletable until the window is reloaded.
+      userDialogueId: userDialogueId ?? undefined
+    })
+    const failedRows: SettledTurnRows = {
+      topicId,
+      userDialogueId,
+      assistantDialogueId: null,
+      segments: []
+    }
+    rememberSettledTurnRows(options?.messageId, failedRows)
+    rememberSettledTurnRows(options?.userMessageId, failedRows)
     return { topicId, cancelled: false, turnId, error: errMsg }
   }
 
   // 2. Save the user message (including images, documents and the goal auto-continue marker).
   // Do this before model creation (fix: on model creation failure the old code returned early, so the user message was never persisted and was lost on reload)
   // Keep the returned row id: it is sent back with harness-stream-done after streaming so the frontend can find the user row when deleting this turn
-  let userDialogueId: number | null = null
   try {
     if (options?.reuseUserDialogueId) {
       // Edit and resend: overwrite the original question row (keeping id and position) instead of inserting a new row
@@ -1274,9 +1308,9 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
           if (chunk.tool.status === 'completed') {
             // Match and update the unfinished tool block for the same call. When no open block is
             // found the completion must not be dropped: that is exactly how a card used to stay
-            // "执行中…" forever after a lost/completed-out-of-order event (and then got persisted
-            // in that state). Preference order: exact call id, then the newest open block by the
-            // cross-source matching rule, finally append a completed block.
+            // on the in-progress state forever after a lost/out-of-order completion event (and
+            // then got persisted in that state). Preference order: exact call id, then the newest
+            // open block by the cross-source matching rule, finally append a completed block.
             let matchIndex = chunk.tool.id
               ? acc.blocks.findIndex(
                   (b) => b.type === 'tool' && b.tool?.id === chunk.tool!.id
@@ -1563,7 +1597,19 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
       // On abnormal stream interruption do not save an incomplete AI reply; jump straight to cleanup
       streamAbortControllers.delete(event.sender.id)
       stopMemSampling()
-      safeSend(event.sender, HARNESS_EVENTS.streamDone, { topicId, turnId })
+      safeSend(event.sender, HARNESS_EVENTS.streamDone, {
+        topicId,
+        turnId,
+        userDialogueId: userDialogueId ?? undefined
+      })
+      const failedRows: SettledTurnRows = {
+        topicId,
+        userDialogueId,
+        assistantDialogueId: null,
+        segments: []
+      }
+      rememberSettledTurnRows(options?.messageId, failedRows)
+      rememberSettledTurnRows(options?.userMessageId, failedRows)
       return { topicId, cancelled: false, turnId }
     }
   } finally {
@@ -1579,8 +1625,9 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
 
   // 3.95 A turn that has ended can have no tool still running: close any card whose completed
   //      event never arrived (abort between `executing` and `completed`, a producer dropped it,
-  //      etc.). This keeps BOTH the live card and the persisted row free of a permanent
-  //      "执行中…" (user report 2026-11-30: plugin_publish stayed running after it had returned).
+  //      etc.). This keeps BOTH the live card and the persisted row free of a permanently
+  //      spinning card (user report 2026-11-30: plugin_publish stayed running after it had
+  //      returned).
   closeInProgressToolBlocks(acc.blocks)
 
   // 4. Save this turn's AI reply segments (skip per segment on stream failure: a truncated reply should not be persisted as a complete message).
@@ -1598,6 +1645,19 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
   }
   const lastPersisted = [...segments].reverse().find((seg) => seg.dialogueId != null)
   const assistantDialogueId = lastPersisted?.dialogueId ?? null
+  // Remember the turn's row ids by the temporary message ids before the done event is sent: the
+  // renderer can then still delete the exchange when `done` never reaches it (stop, error, lost
+  // stream) — see settled-turn-rows.ts.
+  const settledRows = {
+    topicId,
+    userDialogueId,
+    assistantDialogueId,
+    segments: segments.map((seg) => ({ messageId: seg.messageId, dialogueId: seg.dialogueId }))
+  }
+  rememberSettledTurnRows(segmentMessageId, settledRows)
+  // The question's temporary id is a second key to the same turn: when only the question bubble is
+  // left (its answer was never persisted), deleting it must still find the question row.
+  rememberSettledTurnRows(options?.userMessageId, settledRows)
   if (assistantDialogueId != null) {
     // Persist real usage (skipped when the model returned no usage_metadata; no fake all-zero data).
     // One usage row links to one segment: with multiple segments it hangs on the last one (turn tokens accumulate and cannot be split per segment)
@@ -1772,6 +1832,14 @@ interface StartStreamOptions {
   turnMeta?: TurnMeta
   reuseUserDialogueId?: number
   messageId?: string
+  /**
+   * Renderer id of this turn's question (a temporary id while the turn is live).
+   *
+   * Stored next to {@link messageId} in the settled-turn index so "delete this exchange" can still
+   * find the question row when only the question bubble is left (e.g. the answer bubble was
+   * removed as never persisted).
+   */
+  userMessageId?: string
   /**
    * Memory scope (`plugin:<plugin id>`). Only used when the **main process creates the topic as a fallback** —
    * normally the renderer calls `harness-topic-create` first (writing the scope into the topic row) and the main process reads it from the topic.

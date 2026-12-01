@@ -95,3 +95,61 @@ export function isEmptyAssistantCard(message: Message | undefined): boolean {
     (message.toolCalls?.length ?? 0) === 0
   )
 }
+
+/** Persisted dialogue row ids of one turn (the shape carried by the `done` event) */
+export interface TurnDialogueRowIds {
+  userDialogueId?: number | null
+  assistantDialogueId?: number | null
+  segments?: { messageId: string; dialogueId?: number | null }[]
+}
+
+/**
+ * Write a settled turn's database row ids onto its two live messages: the answer bubble and the
+ * question directly above it.
+ *
+ * Why the target id and not the `loading` flag: pressing stop and a stream error both clear
+ * `loading` before `done` arrives. The old handler located the pair through "the last loading
+ * message", found nothing, and left both bubbles on their temporary renderer ids. "Delete this
+ * exchange" then had no row id to delete: the bubbles disappeared from the screen while the rows
+ * stayed in the database and came back on the next load — only an app restart (which reloads them
+ * with real ids) made deleting work again. The streaming target id is fixed for the whole turn, so
+ * it survives every early settle.
+ *
+ * The question is found by walking back from the answer: it is the nearest user message before
+ * it, which is exactly the exchange the user sees (and what "delete this exchange" removes).
+ *
+ * Returns the same array when the target is no longer mounted (the user deleted it while the turn
+ * was finishing) or when there is nothing new to attach.
+ */
+export function attachTurnDialogueIds(
+  messages: Message[],
+  targetId: string,
+  ids: TurnDialogueRowIds
+): Message[] {
+  const targetIndex = messages.findIndex((message) => message.id === targetId)
+  if (targetIndex < 0) return messages
+  let userIndex = -1
+  for (let i = targetIndex - 1; i >= 0; i -= 1) {
+    if (messages[i].role === 'user') {
+      userIndex = i
+      break
+    }
+  }
+  // A per-segment id wins: with interjections one assistant row exists per segment, and the
+  // assistant-level id only names the last one.
+  const assistantId =
+    ids.segments?.find((segment) => segment.messageId === targetId)?.dialogueId ??
+    ids.assistantDialogueId ??
+    null
+  if (assistantId == null && ids.userDialogueId == null) return messages
+  return messages.map((message, index) => {
+    if (index === targetIndex && assistantId != null) {
+      return { ...message, dialogueId: assistantId }
+    }
+    if (index === userIndex && ids.userDialogueId != null) {
+      return { ...message, dialogueId: ids.userDialogueId }
+    }
+    return message
+  })
+}
+

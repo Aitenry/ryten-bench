@@ -113,7 +113,9 @@ interface AssistantMessageProps {
   /** Branch: copy the messages up to this one into a new topic and switch to it */
   onBranch: (upToIndex: number) => Promise<void>
   onCopy: (text: string, id: string) => void
-  onDelete: (index: number) => void
+  /** Delete this exchange; awaited by the confirm dialog so a failed database delete is reported
+   * instead of closing as if it had succeeded */
+  onDelete: (index: number) => Promise<void>
   /**
    * Pending review changes (file path → pending count), used on the **task segment header** to
    * report which files this segment changed.
