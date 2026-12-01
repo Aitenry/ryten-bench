@@ -472,8 +472,11 @@ const AssistantMessage: React.FC<AssistantMessageProps> = React.memo(
         <div key={key}>
           {tool.card ? (
             <ToolResultCard tool={tool} topicId={topicId} isNested={isNested} style={style} />
-          ) : null}
-          <ToolImageStrip images={images} isNested={isNested} style={style} />
+          ) : (
+            // Media results without a card (e.g. MCP resource reads): compact thumbnail strip.
+            // Images that belong to a card are rendered by the card itself, not here.
+            <ToolImageStrip images={images} isNested={isNested} style={style} />
+          )}
         </div>
       )
     }

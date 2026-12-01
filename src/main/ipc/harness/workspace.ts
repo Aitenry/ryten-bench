@@ -1,4 +1,5 @@
 import { join, resolve, isAbsolute, sep } from 'path'
+import { BrowserWindow, dialog, type OpenDialogOptions } from 'electron'
 import type { IpcHandlerMap } from '../register'
 import * as fs from 'fs'
 import logger from 'electron-log'
@@ -8,6 +9,7 @@ import { activeWorkspace, syncWorkspaceWatcher } from '../../workspace'
 import { isReallyInsideRoot, workspacePathKey } from '../../workspace/selected-roots'
 import { chatWorkspaceRoot } from '../../services/harness/chat/workspace'
 import { visibleChatRootEntries } from '../../services/harness/chat/listing'
+import { openFileWithTarget, listFileOpenTargets } from '../../services/harness/file-open'
 import { markPathWritten, recordFileChange } from '../../workspace/file-history'
 import {
   keepFileChanges,
@@ -132,6 +134,90 @@ export function workspaceIpcHandlers(): IpcHandlerMap {
       logger.error('Error in workspace-read-file:', error)
       throw error
     }
+  })
+
+  /**
+   * Open a workspace file with the OS instead of the in-app editor.
+   *
+   * Used for what a code editor cannot show — images, video, audio, binary documents — so the
+   * user's default program opens them (user 2026-12-01: those files used to appear as mojibake in
+   * the editor). `code: 'no-association'` means the extension has no default app; the renderer
+   * turns that into the "choose an app" dialog.
+   *
+   * The result is returned instead of thrown: "no association" is a normal outcome, not an IPC
+   * failure.
+   */
+  handle('workspace-open-external', async (filePath: string) => {
+    try {
+      const safePath = assertInsideWorkspace(filePath)
+      const result = await openFileWithTarget(safePath, 'default')
+      if (result.ok) {
+        logger.info(`[Workspace] Opened with the system app: ${safePath}`)
+      } else if (result.code === 'no-association') {
+        logger.info(`[Workspace] No default app for: ${safePath}`)
+      } else {
+        logger.warn(`[Workspace] Failed to open "${safePath}" with the system app:`, result.error)
+      }
+      return result
+    } catch (error) {
+      logger.error('Error in workspace-open-external:', error)
+      return { ok: false, error: (error as Error).message }
+    }
+  })
+
+  /**
+   * Candidate apps for the "choose an app" dialog: the system default plus every app registered
+   * for the extension (Windows registry scan, icons included).
+   */
+  handle('workspace-file-open-targets', async (filePath: string) => {
+    try {
+      return await listFileOpenTargets(assertInsideWorkspace(filePath))
+    } catch (error) {
+      logger.error('Error in workspace-file-open-targets:', error)
+      return []
+    }
+  })
+
+  /** Open a workspace file with a target picked in the chooser (`default` or `app:<exe>`) */
+  handle('workspace-file-open-with', async (filePath: string, targetId: string) => {
+    try {
+      const safePath = assertInsideWorkspace(filePath)
+      const result = await openFileWithTarget(safePath, String(targetId))
+      if (!result.ok) {
+        logger.warn(`[Workspace] Failed to open "${safePath}" with "${targetId}":`, result.error)
+      }
+      return result
+    } catch (error) {
+      logger.error('Error in workspace-file-open-with:', error)
+      return { ok: false, error: (error as Error).message }
+    }
+  })
+
+  /**
+   * Pick an executable for "browse other apps…" in the chooser.
+   *
+   * The native file dialog is the only way to reach an app that is not registered for this
+   * extension at all; the picked path is launched through the same `app:<exe>` target as the
+   * registry entries.
+   */
+  handle('workspace-choose-open-app', async () => {
+    const messages = mainMessages().dialog
+    const options: OpenDialogOptions = {
+      title: messages.chooseOpenApp,
+      properties: ['openFile'],
+      filters:
+        process.platform === 'win32'
+          ? [{ name: messages.filterPrograms, extensions: ['exe', 'com', 'bat', 'cmd'] }]
+          : undefined
+    }
+    // Parent the dialog to the app window so it does not open behind the main window
+    const win =
+      BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows().find((w) => !w.isDestroyed())
+    const result = win
+      ? await dialog.showOpenDialog(win, options)
+      : await dialog.showOpenDialog(options)
+    if (result.canceled || result.filePaths.length === 0) return null
+    return result.filePaths[0]
   })
 
   /**

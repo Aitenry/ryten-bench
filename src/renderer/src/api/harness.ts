@@ -1261,6 +1261,30 @@ export const harnessApi = {
       }>,
     readFile: (filePath: string) =>
       invoke('harness:workspace-read-file', filePath) as Promise<string>,
+    /**
+     * Open a workspace file with the system default app instead of the text editor: images,
+     * video, audio and binary documents cannot be shown as text.
+     *
+     * `code: 'no-association'` means the extension has no default app (the caller shows the
+     * "choose an app" dialog); other failures carry a raw `error` for the message.
+     */
+    openExternal: (filePath: string) =>
+      invoke('harness:workspace-open-external', filePath) as Promise<{
+        ok: boolean
+        error?: string
+        code?: string
+      }>,
+    /** Candidate apps for the "choose an app" dialog (system default + apps registered for the extension) */
+    fileOpenTargets: (filePath: string) =>
+      invoke('harness:workspace-file-open-targets', filePath) as Promise<FileOpenTargetView[]>,
+    /** Open a workspace file with a target from the chooser (`default` or `app:<exe>`) */
+    openExternalWith: (filePath: string, targetId: string) =>
+      invoke('harness:workspace-file-open-with', filePath, targetId) as Promise<{
+        ok: boolean
+        error?: string
+      }>,
+    /** Native "browse for an application" dialog; returns the executable path or null */
+    chooseOpenApp: () => invoke('harness:workspace-choose-open-app') as Promise<string | null>,
     saveFile: (filePath: string, content: string) =>
       invoke('harness:workspace-save-file', filePath, content) as Promise<boolean>,
 

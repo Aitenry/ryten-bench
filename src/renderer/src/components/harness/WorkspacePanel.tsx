@@ -9,12 +9,14 @@ import React, {
 } from 'react'
 import FileExplorer from './FileExplorer'
 import FileEditor, { OpenFile } from './FileEditor'
+import OpenWithModal from './OpenWithModal'
 import type { ToolDetailTab } from './ToolDetailView'
 import type { FileChangeView } from '../../types/harness/file-change'
 import { useMessage } from '@renderer/hooks/useMessage'
 import { useTranslation } from '@renderer/i18n'
 import { harnessApi } from '../../api/harness'
 import { getMemoryScope } from '../../utils/harness/memory-scope'
+import { looksBinary, opensInSystemApp } from '../../utils/harness/fileKind'
 
 interface WorkspacePanelProps {
   workspacePath: string
@@ -88,6 +90,8 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
     const { viewMessage } = useMessage()
     const [openFiles, setOpenFiles] = useState<OpenFile[]>([])
     const [activeFilePath, setActiveFilePath] = useState<string | null>(null)
+    /** File whose "choose an app" dialog is open (no default app for its extension) */
+    const [openWithPath, setOpenWithPath] = useState<string | null>(null)
     /** Directory the explorer was asked to reveal (real path + incrementing nonce; a new nonce re-expands it) */
     const [revealRequest, setRevealRequest] = useState<{ path: string; nonce: number } | null>(null)
     const revealNonceRef = useRef(0)
@@ -154,8 +158,43 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
       setActiveFilePath(tab.path)
     }, [])
 
+    /**
+     * Hand a file to the OS instead of the editor.
+     *
+     * Why (user 2026-12-01: "图片、视频、音频、文档这些内容都没有适配，点开后都是乱码。... 默认使用
+     * 系统默认的软件打开，如果没有就让用户选择"): the editor is a text/code editor, so binary
+     * files decoded as UTF-8 were a page of mojibake. Those files now open with the system default
+     * app; when the extension has no association, the in-app chooser (`OpenWithModal`) opens so the
+     * user can pick one.
+     */
+    const openExternally = useCallback(
+      async (filePath: string): Promise<void> => {
+        const result = await harnessApi.workspace
+          .openExternal(filePath)
+          .catch((err: unknown) => ({ ok: false, error: String(err), code: undefined }))
+        if (result.ok) return
+        if (result.code === 'no-association') {
+          // No default app for this extension: let the user pick one (the system silently opens
+          // nothing in that case, so an error toast would leave them stuck)
+          setOpenWithPath(filePath)
+          return
+        }
+        viewMessage(
+          'workspace-open-file',
+          'error',
+          t('harness.fileExplorer.openExternalFailed', { reason: result.error ?? '' })
+        )
+      },
+      [viewMessage, t]
+    )
+
     const handleOpenFile = useCallback(
       async (filePath: string, fileName: string) => {
+        // Binary / media / documents: never read them as text — that is exactly the mojibake path
+        if (opensInSystemApp(filePath)) {
+          await openExternally(filePath)
+          return
+        }
         const existing = openFilesRef.current.find((f) => f.path === filePath)
         if (existing) {
           setActiveFilePath(filePath)
@@ -163,6 +202,12 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
         }
         try {
           const content = await readFileContent(filePath)
+          // Unknown extension that still decodes to binary (or an extension that lies): same
+          // handoff instead of opening a garbled tab
+          if (looksBinary(content)) {
+            await openExternally(filePath)
+            return
+          }
           // Unreviewed model changes exist → open the diff view directly (requirement: opening a file that has a diff shows the diff)
           const hasPending = (pendingByPath.get(filePath) ?? []).some((c) => c.status === 'pending')
           addTab({
@@ -177,7 +222,7 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
           viewMessage('workspace-open-file', 'error', t('harness.fileExplorer.openFailed'))
         }
       },
-      [readFileContent, addTab, viewMessage, t, pendingByPath]
+      [readFileContent, addTab, viewMessage, t, pendingByPath, openExternally]
     )
 
     /**
@@ -192,6 +237,12 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
     const handleOpenVirtualFile = useCallback(
       async (virtualPath: string, realPath: string | null) => {
         const key = realPath ?? virtualPath
+        // Tool cards / work-summary files go through the same routing: clicking a read_image card
+        // or a delivered PDF must open the real file with its system app, not decode it as text
+        if (realPath && opensInSystemApp(realPath)) {
+          await openExternally(realPath)
+          return
+        }
         const existing = openFilesRef.current.find((f) => f.path === key)
         if (existing) {
           setActiveFilePath(key)
@@ -203,6 +254,10 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
           const result = await harnessApi.harness.readVirtualFile(virtualPath, getMemoryScope())
           if ('error' in result) {
             viewMessage('workspace-open-file', 'error', result.error)
+            return
+          }
+          if (realPath && looksBinary(result.content)) {
+            await openExternally(realPath)
             return
           }
           addTab({
@@ -217,7 +272,7 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
           viewMessage('workspace-open-file', 'error', t('harness.fileExplorer.openFailed'))
         }
       },
-      [addTab, viewMessage, t]
+      [addTab, viewMessage, t, openExternally]
     )
 
     const handleOpenToolDetail = useCallback(
@@ -642,6 +697,13 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
             fsEvent={fsEvent}
           />
         </div>
+
+        {/* "No default app" chooser, opened from openExternally */}
+        <OpenWithModal
+          open={openWithPath !== null}
+          filePath={openWithPath}
+          onClose={() => setOpenWithPath(null)}
+        />
       </div>
     )
   }

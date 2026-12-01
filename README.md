@@ -198,13 +198,13 @@ from the hub or from a local package, and both paths end in the same host instal
   Context matching tolerates trailing whitespace only (indentation stays strict). A companion
   `str_replace_editor` adds line-numbered `view`, `create`, unique `str_replace` and
   line-indexed `insert` for smaller line-oriented edits.
-- **Image results** — `read_image` returns the picture itself to the model; the tool card shows a
-  thumbnail with click-to-preview, the image is stored with the message so it survives a restart,
-  and history replay re-attaches the most recent tool images (bounded, like user pastes) so later
-  turns can still look at them. Before a picture enters the conversation it is downscaled /
-  re-encoded to the context budget (long edge ≤ 2048 px, ≤ 1.5 MB) — the same rule applies to
-  `read_image` results and to images pasted or uploaded into the composer, and the file on disk is
-  never modified.
+- **Image results** — `read_image` returns the picture itself to the model; the result card shows it
+  as a small thumbnail in its leading slot and opens the large preview when clicked, the image is
+  stored with the message so it survives a restart, and history replay re-attaches the most recent
+  tool images (bounded, like user pastes) so later turns can still look at them. Before a picture
+  enters the conversation it is downscaled / re-encoded to the context budget (long edge ≤ 2048 px,
+  ≤ 1.5 MB) — the same rule applies to `read_image` results and to images pasted or uploaded into
+  the composer, and the file on disk is never modified.
 - **Deliverables** — a `present` tool lets the model declare the finished files of a turn (1–4
   workspace paths with one-line descriptions); the reply then shows a clickable file list that opens
   each file in the workspace panel. Optional tool: pick it under the chat input (it is off until
@@ -289,7 +289,9 @@ from the hub or from a local package, and both paths end in the same host instal
 - **Workspace files** — file explorer and CodeMirror 6 editor (with a Markdown rich/source toggle,
   language modes, search, folding, word wrap and caret/selection status) inside the assistant view,
   live-reacting to on-disk changes and warning when a file changed on disk while unsaved edits
-  exist.
+  exist. Images, video, audio, PDFs and binary documents open with the system default app instead of
+  the editor, and a chooser appears when the extension has no association, so a binary file is never
+  rendered as mojibake.
 - **Change review** — every write the agent performs is recorded: before-image snapshots on disk
   plus per-file change history. The diff view supports per-hunk Keep / Revert, Keep all and
   Revert all, and older revisions can be inspected without losing the pending review.

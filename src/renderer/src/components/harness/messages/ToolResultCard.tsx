@@ -408,8 +408,27 @@ export const ToolResultCard: React.FC<{
 }> = ({ tool, topicId, isNested = false, style }) => {
   const { t } = useTranslation()
   const bridge = useWorkspaceBridge()
+  /**
+   * Image results (read_image / other media tools) are rendered **inside this card**, not as a
+   * separate block below it.
+   *
+   * 2026-12-01 (user: "要不就做成卡片形式，点击打开预览，卡片前面就是图片缩小的样式"): the
+   * full-width image that replaced the old thumbnail left a 22px gutter on the left and could grow
+   * into a wall of pixels, so the picture moved into the card's leading slot as a thumbnail. The
+   * row stays the click target for the preview; each thumbnail is an antd `<Image>` whose preview
+   * is driven by the state below (the row opens image 0, a thumbnail opens its own index).
+   */
+  const images = tool.images ?? []
+  const [previewOpen, setPreviewOpen] = useState(false)
+  const [previewCurrent, setPreviewCurrent] = useState(0)
   const card = tool.card
   if (!card) return null
+  const hasImages = images.length > 0
+  /** Thumbnail slot in the card's leading position: a 3:2 box that shows the whole picture */
+  const thumbWidth = isNested ? 48 : 72
+  const thumbHeight = isNested ? 32 : 48
+  /** Inner gap: the picture must not touch the thumbnail frame (user 2026-12-01) */
+  const thumbPadding = 4
 
   const size = isNested ? 14 : 16
   const kind: ToolCardKind = card.kind ?? (tool.name === 'execute' ? 'command' : 'file')
@@ -438,7 +457,14 @@ export const ToolResultCard: React.FC<{
 
   let onClick: (() => void) | undefined
   let actionTitle: string | undefined
-  if (kind === 'file' && card.path && bridge) {
+  if (hasImages) {
+    // Image card: the whole row (and each thumbnail) opens the preview instead of the file
+    onClick = () => {
+      setPreviewCurrent(0)
+      setPreviewOpen(true)
+    }
+    actionTitle = t('harness.assistantMessage.toolPreviewImage')
+  } else if (kind === 'file' && card.path && bridge) {
     onClick = () => bridge.openFile(card.path as string)
     actionTitle = t('harness.assistantMessage.toolOpenFile')
   } else if (kind === 'dir' && card.path && bridge) {
@@ -467,11 +493,81 @@ export const ToolResultCard: React.FC<{
     actionTitle = t('harness.assistantMessage.toolViewDetail')
   }
 
-  return (
+  /**
+   * Leading slot: image cards show their picture(s) as thumbnails, every other card keeps the tool
+   * icon.
+   *
+   * 2026-12-01 (user: "里面的图片不要贴着边缘留一下空隙，并且图片的预览使用组件来，并且可以随意拖动
+   * 和放大图片"): the picture now sits in a framed slot with inner padding, so it no longer touches
+   * the frame, and it is rendered by antd's `<Image>` itself — the preview is the component's own
+   * (wheel zoom, drag to pan, toolbar), not a hand-rolled wrapper.
+   */
+  const icon = hasImages ? (
+    <span style={{ display: 'flex', alignItems: 'center', gap: 6, flex: '0 0 auto' }}>
+      {images.map((image, index) => (
+        <span
+          key={`${image.path}-${index}`}
+          onClick={(event) => {
+            // The frame itself is part of the preview entry: stop the row handler so it does not
+            // also reopen the preview at index 0
+            event.stopPropagation()
+            setPreviewCurrent(index)
+            setPreviewOpen(true)
+          }}
+          style={{
+            width: thumbWidth,
+            height: thumbHeight,
+            padding: thumbPadding,
+            boxSizing: 'border-box',
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            flex: '0 0 auto',
+            borderRadius: 8,
+            border: `1px solid ${style.colorBorderSecondary}`,
+            background: style.colorFillAlter,
+            cursor: 'zoom-in'
+          }}
+        >
+          <Image
+            src={image.dataUrl}
+            alt={image.path}
+            styles={{
+              root: {
+                width: '100%',
+                height: '100%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center'
+              },
+              image: {
+                width: '100%',
+                height: '100%',
+                objectFit: 'contain',
+                display: 'block'
+              }
+            }}
+            preview={{
+              src: image.dataUrl,
+              open: previewOpen && previewCurrent === index,
+              onOpenChange: (open) => {
+                if (open) setPreviewCurrent(index)
+                setPreviewOpen(open)
+              }
+            }}
+          />
+        </span>
+      ))}
+    </span>
+  ) : (
+    <Icon size={size} style={{ color: iconColor, flexShrink: 0 }} />
+  )
+
+  const shell = (
     <CardShell
       style={style}
       isNested={isNested}
-      icon={<Icon size={size} style={{ color: iconColor, flexShrink: 0 }} />}
+      icon={icon}
       primary={primary}
       meta={
         <ToolCardMeta
@@ -488,6 +584,10 @@ export const ToolResultCard: React.FC<{
       mutate={isMutate}
     />
   )
+
+  // The preview now lives on each thumbnail's antd `<Image>` (controlled by the state above), so
+  // the card itself is returned as-is — no group wrapper is involved.
+  return shell
 }
 
 /** In-progress card (building parameters / executing): same shape, only a status suffix + glossy sweep */
@@ -520,7 +620,13 @@ export const ToolProgressCard: React.FC<{
   )
 }
 /**
- * Tool result image strip (read_image / other media tools): thumbnail + click for a large preview.
+ * Image results for media tools that have **no card** (MCP resource reads and similar): a compact
+ * thumbnail gallery below the tool block.
+ *
+ * `read_image` never comes through here — it always has a card, and its picture is shown as a
+ * thumbnail inside that card (see ToolResultCard). This fallback only covers shapes the card
+ * projection does not recognize, so it stays a thumbnail wall instead of letting a full-width
+ * screenshot take over the conversation.
  *
  * The images come from the data URLs persisted in the tool result (conversation blocks), so
  * historical messages and sessions after a restart can display them directly without depending on
@@ -532,7 +638,7 @@ export const ToolImageStrip: React.FC<{
   style: ToolCardStyle
 }> = ({ images, isNested = false, style }) => {
   if (!images || images.length === 0) return null
-  const size = isNested ? 72 : 108
+  const size = isNested ? 72 : 96
   return (
     <div
       style={{
