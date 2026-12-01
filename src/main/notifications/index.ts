@@ -4,7 +4,7 @@ import { getTopicById } from '../database/mapper/harness/harness'
 import { safeSend } from '../safe-send'
 import { getMainWindow } from '../windows/window-manager'
 import {
-  NOTIFICATION_OPEN_TOPIC_CHANNEL,
+  NOTIFICATION_OPEN_TARGET_CHANNEL,
   resolveNotificationPreferences,
   shouldNotify,
   type NotificationActivity
@@ -19,7 +19,7 @@ import { NotificationCenter, type NotificationPresenter, type NotificationReques
  */
 
 /** Main → renderer event used by a notification click (shared with the renderer bridge) */
-export const OPEN_TOPIC_CHANNEL = NOTIFICATION_OPEN_TOPIC_CHANNEL
+export const OPEN_NOTIFICATION_TARGET_CHANNEL = NOTIFICATION_OPEN_TARGET_CHANNEL
 
 /** Electron OS-notification presenter (Windows toasts need the appUserModelId already set in main/index.ts) */
 const electronPresenter: NotificationPresenter = {
@@ -52,15 +52,15 @@ export function notificationActivity(): NotificationActivity {
   return { focused: win.isFocused(), minimized: win.isMinimized(), visible: win.isVisible() }
 }
 
-/** Click handler: restore + focus the window, then ask the renderer to open the session */
+/** Click handler: restore + focus the window, then ask the renderer to open the target */
 function activateNotification(request: NotificationRequest): void {
   const win = getMainWindow()
   if (!win || win.isDestroyed()) return
   if (win.isMinimized()) win.restore()
   if (!win.isVisible()) win.show()
   win.focus()
-  if (request.topicId != null) {
-    safeSend(win.webContents, OPEN_TOPIC_CHANNEL, { topicId: request.topicId })
+  if (request.target) {
+    safeSend(win.webContents, OPEN_NOTIFICATION_TARGET_CHANNEL, { target: request.target })
   }
 }
 

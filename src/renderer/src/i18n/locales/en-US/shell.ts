@@ -1,4 +1,4 @@
-﻿import type { zhCNShell } from '../zh-CN/shell'
+import type { zhCNShell } from '../zh-CN/shell'
 
 /* App shell copy: window frame, route skeleton and build-progress notifications. */
 export const enUSShell: typeof zhCNShell = {
@@ -13,6 +13,14 @@ export const enUSShell: typeof zhCNShell = {
     pluginRepo: 'Plugin repository',
     schedules: 'Schedules',
     more: 'More'
+  },
+  quickSwitcher: {
+    title: 'Plugin search',
+    placeholder: 'Search plugins by name or description…',
+    empty: 'No matching plugins (only enabled plugins with a page appear here)',
+    hint: '↑↓ select · Enter open · Esc close',
+    shortcut: 'Ctrl/Cmd + K',
+    menuItem: 'Plugin search'
   },
   titleBar: {
     minimize: 'Minimize',
@@ -109,23 +117,12 @@ export const enUSShell: typeof zhCNShell = {
     title: 'Notifications',
     markAllRead: 'Mark all read',
     empty: 'No notifications',
-    emptyHint: 'Task progress and system notices will show up here',
+    emptyHint: 'Task progress and plugin messages will show up here',
     completed: 'Completed',
     timeJustNow: 'Just now',
     timeMinutesAgo: '{{count}} min ago',
-    timeHoursAgo: '{{count}} h ago'
-  },
-  miniPlayer: {
-    idle: 'Nothing playing'
-  },
-  bottomBar: {
-    music: 'Music',
-    weather: 'Weather',
-    refreshWeather: 'Refresh weather',
-    weatherUnavailable: 'No weather data',
-    apparentTemp: 'Feels like {{temp}}°C',
-    humidity: 'Humidity {{percent}}%',
-    windSpeed: 'Wind {{speed}}km/h'
+    timeHoursAgo: '{{count}} h ago',
+    fromPlugin: 'From {{name}}'
   },
   routing: {
     loading: 'LOADING'

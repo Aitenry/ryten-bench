@@ -1,7 +1,8 @@
 import type {
   NotificationActivity,
   NotificationKind,
-  NotificationPreferences
+  NotificationPreferences,
+  NotificationTarget
 } from '../../shared/notifications'
 
 /**
@@ -34,8 +35,8 @@ export interface NotificationRequest {
   kind: NotificationKind
   title: string
   body: string
-  /** Session this notification belongs to: clicking it focuses the window and opens that session */
-  topicId?: number
+  /** Where a click should land (omit for a notification that only notifies) */
+  target?: NotificationTarget
   /** Coalescing key: a newer notification with the same key replaces the older toast */
   dedupeKey?: string
   silent?: boolean
@@ -90,7 +91,9 @@ export class NotificationCenter {
       }
       const now = this.deps.now?.() ?? Date.now()
       const windowMs = this.deps.dedupeWindowMs ?? 8000
-      const key = request.dedupeKey ?? `${request.kind}:${request.topicId ?? ''}:${request.title}:${request.body}`
+      const key =
+        request.dedupeKey ??
+        `${request.kind}:${request.target?.kind === 'harness-topic' ? request.target.topicId : ''}:${request.title}:${request.body}`
       // Prune stale entries: a closed toast must not be closed twice, and an old key must not
       // suppress a genuinely new event.
       for (const [entryKey, entry] of [...this.live]) {

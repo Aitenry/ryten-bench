@@ -2,7 +2,7 @@
  * Chinese entries for ${vars.title}.
  *
  * Top-level key = plugin id, and the structure inside is up to you - the host UI only reads it via
- * labelKey (for example the menu labelKey is `${vars.id}.menu.title`).
+ * labelKey (for example the navigation entry labelKey is `${vars.id}.nav.title`).
  * The English file must be **aligned key for key** (one missing key and switching to English shows
  * the raw key name).
  *
@@ -12,7 +12,6 @@
  */
 export const ${vars.pascal}ZhCN = {
   '${vars.id}': {
-    menu: { title: ${vars.titleJson} },
     settings: { title: ${vars.titleJson} },
     page: {
       title: ${vars.titleJson},

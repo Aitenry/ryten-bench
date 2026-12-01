@@ -14,7 +14,7 @@ import { harnessApi } from '../api/harness'
  * Two deliberate differences from a real install:
  * 1. **The context is a recording one**: registrations go into arrays instead of the host
  *    registry, so the probe **does not change the UI** (installing and uninstalling for real
- *    would make the user's menu flicker);
+ *    would make the user's navigation entry flicker);
  * 2. **Roll back as soon as it finishes**: after install, all effects are rolled back in reverse
  *    order, which also verifies that the plugin can be disabled.
  *
@@ -57,7 +57,7 @@ function rewriteHostSpecifiers(source: string, hostTable: Record<string, unknown
 function createRecordingContext(): {
   ctx: Record<string, unknown>
   registrations: string[]
-  /** Label keys declared by registrations (checked afterwards: "do they resolve?" — a wrong namespace makes the menu show raw key names) */
+  /** Label keys declared by registrations (checked afterwards: "do they resolve?" — a wrong namespace makes the navigation entry show raw key names) */
   labelKeys: string[]
   rollback: () => void
 } {
@@ -79,11 +79,8 @@ function createRecordingContext(): {
         if (route?.path) routes.push({ path: route.path, load: route.load })
       }
     },
-    menu: {
-      register: (item: { key?: string; labelKey?: string }) => {
-        registrations.push(`menu:${item?.key ?? '?'}`)
-        if (typeof item?.labelKey === 'string') labelKeys.push(item.labelKey)
-      }
+    badge: {
+      set: (count: number) => registrations.push(`badge:${count}`)
     },
     settingsSection: {
       register: (section: { tabKey?: string; labelKey?: string }) => {
@@ -95,18 +92,12 @@ function createRecordingContext(): {
       register: (provider: { order?: number }) =>
         registrations.push(`appProvider:${provider?.order ?? '-'}`)
     },
-    globalComponent: {
-      register: (item: { id?: string }) => registrations.push(`globalComponent:${item?.id ?? '?'}`)
-    },
-    bottomBar: {
-      register: (item: { id?: string }) => registrations.push(`bottomBar:${item?.id ?? '?'}`)
-    },
     i18n: {
       /**
        * Resources are really registered into the host i18n (not merely noted down): that way the
        * probe can verify whether "the labelKeys in registrations actually resolve" — plugins that
        * pass the language as the namespace (`addResources('zh-CN', …)`) show raw key names in the
-       * menu, which is the most common and hardest-to-self-check error in external plugins (hit
+       * navigation entry, which is the most common and hardest-to-self-check error in external plugins (hit
        * on a real device on 2026-09-27).
        */
       addResources: (ns: string, resources: Record<string, Record<string, unknown>>) => {
@@ -279,7 +270,7 @@ export async function handleProbeRequest(payload: {
             rollback = recorder.rollback
             await install(recorder.ctx)
             registrations.push(...recorder.registrations)
-            // Unresolved label keys = resources registered wrong (the UI would show raw keys like x.menu.title)
+            // Unresolved label keys = resources registered wrong (the UI would show raw keys like x.nav.title)
             const unresolved = unresolvedLabels(recorder.labelKeys)
             if (unresolved.length > 0) {
               status = 'fail'

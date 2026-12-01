@@ -6,6 +6,7 @@ import { registerDialogIpc } from './dialog'
 import { registerPluginsIpc } from './plugins'
 import { registerLatticeIpc } from './lattice'
 import { registerUpdateIpc } from './update'
+import { registerPluginInboxIpc } from './inbox'
 
 /**
  * core (shell) IPC: window misc / system settings / lock screen / model providers / dialogs /
@@ -33,6 +34,8 @@ export function registerCoreIpc(): void {
   registerDialogIpc()
   registerProviderIpc()
   registerPluginsIpc()
+  // Plugin message center (in-app inbox): shell reads/updates the rows plugins pushed
+  registerPluginInboxIpc()
   // App updates: snapshot / check / download / restart. The source (GitHub now, Lattice later) is
   // resolved in the main-process service, never by the renderer.
   registerUpdateIpc()

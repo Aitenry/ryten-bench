@@ -1,6 +1,7 @@
 import type { PendingQuestionView } from '../runtime/harness/ask'
 import type { ApprovalRequestView } from '../runtime/harness/permission-gate'
 import type { PluginNotificationInput } from '../../shared/notifications'
+import { notificationTargetOf } from '../../shared/notifications'
 import { getNotificationCopy } from './copy'
 import { notificationCenter, notificationTopicTitle } from './index'
 
@@ -29,7 +30,7 @@ export async function notifyApprovalAsked(view: ApprovalRequestView): Promise<vo
       kind: 'permission',
       title: copy.permission.title,
       body: copy.permission.body(view.toolName, view.reason, view.detail) + (topic ? copy.permission.topicSuffix(topic) : ''),
-      topicId: view.topicId,
+      target: { kind: 'harness-topic', topicId: view.topicId },
       dedupeKey: `permission:${view.requestId}`
     })
   } catch (err) {
@@ -48,7 +49,7 @@ export async function notifyQuestionAsked(view: PendingQuestionView): Promise<vo
         kind,
         title: copy.planReview.title,
         body: copy.planReview.body + (topic ? copy.planReview.topicSuffix(topic) : ''),
-        topicId: view.topicId,
+        target: { kind: 'harness-topic', topicId: view.topicId },
         dedupeKey: `plan-review:${view.requestId}`
       })
       return
@@ -59,7 +60,7 @@ export async function notifyQuestionAsked(view: PendingQuestionView): Promise<vo
       kind,
       title: copy.question.title,
       body: copy.question.body(first) + extra + (topic ? copy.question.topicSuffix(topic) : ''),
-      topicId: view.topicId,
+      target: { kind: 'harness-topic', topicId: view.topicId },
       dedupeKey: `question:${view.requestId}`
     })
   } catch (err) {
@@ -91,7 +92,7 @@ export async function notifyTurnComplete(input: {
       kind: 'turn-complete',
       title: copy.turnComplete.title,
       body: copy.turnComplete.body(topic) + suffix,
-      topicId: input.topicId,
+      target: input.topicId != null ? { kind: 'harness-topic', topicId: input.topicId } : undefined,
       dedupeKey: `turn-complete:${input.topicId}:${input.turnId ?? ''}`
     })
   } catch (err) {
@@ -116,7 +117,7 @@ export async function notifyScheduleComplete(input: {
       body: failed
         ? copy.schedule.failedBody(input.title, input.reason)
         : copy.schedule.completedBody(input.title),
-      topicId: input.topicId,
+      target: input.topicId != null ? { kind: 'harness-topic', topicId: input.topicId } : undefined,
       dedupeKey: `schedule:${input.title}:${input.status}`
     })
   } catch (err) {
@@ -143,7 +144,8 @@ export async function notifyPlugin(
       kind: 'plugin',
       title: title.slice(0, 120),
       body: input.body.slice(0, 300),
-      topicId: input.topicId,
+      // Legacy `topicId` is normalized here so published plugins keep their click-through
+      target: notificationTargetOf(input),
       dedupeKey: input.dedupeKey
         ? `plugin:${pluginId}:${input.dedupeKey}`
         : `plugin:${pluginId}:${title}:${input.body}`,

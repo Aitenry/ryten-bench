@@ -27,8 +27,17 @@ export interface PluginManifest {
   /** semver version */
   version: string
   description?: string
-  /** Plugin icon: plugin://<id>/icon.svg or a data: URI */
+  /** Plugin icon: `plugin://<id>/icon.svg` or a data: URI */
   icon?: string
+  /**
+   * **Normalized icon name** computed by the host for card rendering (not written by plugin authors).
+   *
+   * Older manifests declared their glyph only as a remixicon name in the legacy `menu.icon` field,
+   * and some declare it directly as `icon` (a name instead of a URL). The host normalizes both into
+   * this field so every surface (plugin repository, detail page, quick switcher) can draw the same
+   * glyph without re-implementing the fallback rules.
+   */
+  iconName?: string
   /** Entry points (all required; the build output is written by the workshop) */
   entry?: {
     /** Renderer entry (ESM), usually `renderer.mjs` */
@@ -42,17 +51,28 @@ export interface PluginManifest {
   provide?: string[]
   /** Route metadata */
   routes?: { path: string; skeleton?: string }[]
-  /** Sidebar menu metadata (absent means no menu item appears) */
-  menu?: { key: string; labelKey: string; icon: string; order?: number }
+  /**
+   * Whether this plugin needs to stay active while the main window is closed (default false).
+   *
+   * The app already keeps running in the tray when the user closes the window
+   * (`settings.tray.closeToTray`, default on), so a plugin's main process and timers survive that.
+   * This flag is the **declaration** the UI and the workshop use to explain why a plugin wants to
+   * stay resident (e.g. an IM plugin that keeps receiving messages); it does not add a second
+   * lifecycle — a real app quit stops plugins like everything else.
+   */
+  background?: boolean
   /**
    * Capability declarations (plugin.json).
    *
-   * Enforced today (each guards a `ctx` capability and throws a readable error when missing):
+   * **Enforced** (each guards a `ctx` capability and throws a readable error when missing):
    * - `notifications`: `ctx.notifications.show(...)`
    * - `clipboard-read`: `ctx.clipboard.readText/readImage/hasImage`
    * - `clipboard-write`: `ctx.clipboard.writeText/writeImage/clear`
+   * - `lattice-session`: `ctx.lattice.session/getAccessToken/onSessionChanged`
+   * - `lattice-request`: `ctx.lattice.request(...)`
    *
-   * Other entries are declarations for now.
+   * `network`: declaration for a plugin that talks to its own backend (the workshop verify gate
+   * warns when outbound calls appear without it).
    */
   permissions?: string[]
 }
@@ -79,6 +99,8 @@ export interface PluginListEntry {
   version: string
   description?: string
   icon?: string
+  /** Normalized remixicon name for rendering when `icon` is not an image URL (host-computed) */
+  iconName?: string
   enabled: boolean
   state: PluginState
   error?: string
@@ -98,15 +120,12 @@ export interface PluginListEntry {
    * Route metadata (same shape as `PluginManifest.routes`, taken straight from the manifest).
    *
    * Its purpose is **declarative pre-registration for the first frame**: a disk-package plugin's
-   * renderer module is only installed after fetch + import, so the first frame would otherwise have
-   * an empty sidebar/route table (the menu "pops up a few hundred milliseconds late"). The renderer
+   * renderer module is only installed after fetch + import, so the first frame would otherwise have an empty route table (the page entry "pops up a few hundred milliseconds late"). The renderer
    * uses this metadata to register synchronously during host construction, and the plugin's own
    * real registration overrides it once the module has loaded (see `declare()` in
    * `renderer/src/plugin-host/host.ts`).
    */
   routes?: { path: string; skeleton?: string }[]
-  /** Sidebar menu metadata (as above; `icon` is a remixicon name string, and declared items are resolved to nodes by name) */
-  menu?: { key: string; labelKey: string; icon: string; order?: number }
   /**
    * A one-sentence claim contributed by the plugin's `plugin.purge` about what it will delete
    * (e.g. "the music library and the managed playlist directory").

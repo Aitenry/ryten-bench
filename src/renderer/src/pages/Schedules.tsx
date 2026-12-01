@@ -8,7 +8,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { App, Button, Empty, Input, Segmented, Spin, theme } from 'antd'
 import { RiAddLine, RiRefreshLine, RiSearchLine } from '@remixicon/react'
-import { useNavigate } from 'react-router-dom'
 import { useTranslation } from '@renderer/i18n'
 import {
   harnessApi,
@@ -22,7 +21,7 @@ import ScheduleRunPanel from '../components/harness/schedules/ScheduleRunPanel'
 import ScheduleRunsModal from '../components/harness/schedules/ScheduleRunsModal'
 import { formatRelativeDay } from '../utils/schedules/format'
 import { requestOpenFile } from '../utils/harness/pending-file'
-import { useHarness } from '../contexts/harness/HarnessContextCore'
+import { requestOpenTopic } from '../utils/harness/open-topic-request'
 import type { HarnessTopicRow } from '../../../shared/harness/types'
 
 type Filter = 'all' | 'enabled' | 'paused'
@@ -31,9 +30,6 @@ const Schedules: React.FC = () => {
   const { t } = useTranslation()
   const { token } = theme.useToken()
   const { message, modal } = App.useApp()
-  const navigate = useNavigate()
-  /** Conversation selection lives in the app-level harness context (shared with the shell sidebar) */
-  const { handleSelectTopic } = useHarness()
 
   const [tasks, setTasks] = useState<ScheduleView[]>([])
   const [topicTitles, setTopicTitles] = useState<Record<number, string>>({})
@@ -100,40 +96,57 @@ const Schedules: React.FC = () => {
     [topicTitles]
   )
 
-  /** Run panel → select the conversation that run executed in, then show it */
+  /**
+   * Re-read a conversation row before opening it: `topicRows` is a snapshot from page load, and a
+   * conversation deleted in the meantime must report clearly instead of opening a dead session.
+   */
+  const resolveTopicRow = useCallback(
+    async (topicId: number): Promise<HarnessTopicRow | null> => {
+      try {
+        const [row] = await harnessApi.harness.getTopicById(topicId)
+        if (row) return row
+      } catch {
+        // Fall back to the page-load snapshot below
+      }
+      return topicRows.get(topicId) ?? null
+    },
+    [topicRows]
+  )
+
+  /**
+   * Run panel → select the conversation that run executed in, then show it.
+   *
+   * The handoff goes to the assistant sidebar, which also switches the mode tab and the active
+   * workspace: a session of another mode used to open with the tab still on the previous side
+   * (user report 2026-12-01).
+   */
   const openConversation = useCallback(
     async (topicId: number): Promise<void> => {
-      // `topicRows` is a snapshot from page load; re-read the row so a conversation deleted in the
-      // meantime reports clearly instead of navigating to a dead session.
-      let row: HarnessTopicRow | undefined
-      try {
-        row = (await harnessApi.harness.getTopicById(topicId))[0]
-      } catch {
-        row = topicRows.get(topicId)
-      }
+      const row = await resolveTopicRow(topicId)
       if (!row) {
-        // The conversation (or the whole task, via the topic cascade) was deleted after this page
-        // loaded: say so instead of a silent no-op.
         message.error(t('schedulesPage.conversationMissing'))
         return
       }
-      // Selection lives in the app-level harness context, so it can be triggered from this page
-      void handleSelectTopic(row).catch(() => undefined)
-      navigate('/harness')
+      requestOpenTopic(row)
     },
-    [handleSelectTopic, message, navigate, t, topicRows]
+    [message, resolveTopicRow, t]
   )
 
-  /** Run panel → open one artifact: select the run's conversation, then open the file there */
+  /** Run panel → open one artifact: switch to the run's conversation first, then open the file in it */
   const openArtifact = useCallback(
     (path: string): void => {
       const topicId = runPanel?.run?.topicId ?? 0
-      const row = topicId ? topicRows.get(topicId) : undefined
-      if (row) void handleSelectTopic(row).catch(() => undefined)
-      requestOpenFile(path)
-      navigate('/harness')
+      if (!topicId) return
+      void resolveTopicRow(topicId).then((row) => {
+        if (!row) {
+          message.error(t('schedulesPage.conversationMissing'))
+          return
+        }
+        requestOpenFile(path)
+        requestOpenTopic(row)
+      })
     },
-    [handleSelectTopic, navigate, runPanel, topicRows]
+    [message, resolveTopicRow, runPanel, t]
   )
 
   /** Run panel → re-execute this record, overwriting its data (same row, no new history entry) */

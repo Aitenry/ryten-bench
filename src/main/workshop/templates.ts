@@ -1,5 +1,4 @@
 import type { WorkshopTemplate } from '../../shared/harness/workshop'
-import { pickDeclaredMenuIcon } from '../../shared/plugin/menu-icons'
 import { renderTemplateFiles } from './template-files'
 
 /**
@@ -37,18 +36,6 @@ export interface TemplateVars {
   hostMainKeys: string[]
   /** `@host/renderer/**` and `@host/vendor/**` keys available to the host renderer */
   hostUiKeys: string[]
-  /**
-   * Icon name for the manifest `menu.icon` (**computed by the caller**, see
-   * {@link menuIconOf}).
-   *
-   * Why not let templates hard-code a name: `plugin.json`'s `menu.icon` is a **string**, and
-   * the host swaps it for a component on the first frame using the whitelist in
-   * `declared-icons.tsx`; any name outside that whitelist falls back to a generic icon (no
-   * error, overwritten once the plugin really registers). So pick one icon from "host
-   * whitelist ∩ real remixicon exports" and use the same one in `renderer/plugin.tsx`'s
-   * `ctx.use('menu').register()` (both places must agree).
-   */
-  menuIcon?: string
 }
 
 export interface TemplateInfo {
@@ -67,13 +54,13 @@ export const TEMPLATE_INFOS: TemplateInfo[] = [
     description:
       '一份就含全部内容：侧栏页面 + 设置页 + 给助手贡献的 AI 工具 + 主进程通道与事件推送 + 卸载清数据',
     registers:
-      'route / menu / settingsSection / i18n（渲染层）+ 6 个 IPC 通道 + 1 个事件通道 + 自己的表（ddl/schema/mapper）+ harness.tool 与 plugin.purge 贡献（主进程）'
+      'route / settingsSection / i18n（渲染层）+ 6 个 IPC 通道 + 1 个事件通道 + 自己的表（ddl/schema/mapper）+ harness.tool 与 plugin.purge 贡献（主进程）'
   },
   {
     template: 'page',
     label: '只要独立页面',
     description: '侧栏菜单 + 路由页面 + 一对主进程 IPC 通道（把数据存到 userData 下的 JSON）',
-    registers: 'route / menu / i18n（渲染层）+ 2 个 IPC 通道 + plugin.purge（主进程）'
+    registers: 'route / i18n（渲染层）+ 2 个 IPC 通道 + plugin.purge（主进程）'
   },
   {
     template: 'panel',
@@ -98,34 +85,6 @@ export const TEMPLATE_INFOS: TemplateInfo[] = [
 /** Tool names may only use [A-Za-z0-9_-]; hyphens in the draft id become underscores */
 export function toolNameOf(id: string, suffix = 'echo'): string {
   return `${id.replace(/-/g, '_')}_${suffix}`
-}
-
-/** **Fallback icon name** for the manifest `menu.icon` (a generic icon from the host whitelist) */
-const MENU_ICON_FALLBACK = 'RiPlugLine'
-
-/**
- * Pick a menu icon name for this draft that can render on the first frame.
- *
- * Two conditions must both hold:
- * 1. The name is in the shared list `@shared/plugin/menu-icons` — otherwise the first frame
- *    shows a generic icon;
- * 2. The name **really exists** in the host's `@remixicon/react` — otherwise it is
- *    `undefined` at runtime and JSX throws "Element type is invalid", blanking the page (the
- *    tooling checks every entry in the list).
- *
- * The same name must also be used in `renderer/plugin.tsx`'s
- * `ctx.use('menu').register({ icon })`: when the manifest icon and the real registration
- * differ, two icons appear (first frame, then after registration).
- *
- * Pick by hashing the id (see `pickDeclaredMenuIcon`): if every draft used the same icon,
- * several drafts in the sidebar would look identical and the user could not tell them apart.
- */
-export function menuIconOf(id?: string): string {
-  try {
-    return pickDeclaredMenuIcon(id ?? '') ?? MENU_ICON_FALLBACK
-  } catch {
-    return MENU_ICON_FALLBACK
-  }
 }
 
 /** Safe form for SQL identifiers (table/index names: letters, digits, underscores) */
@@ -159,14 +118,8 @@ function manifestFile(vars: TemplateVars, extra: Record<string, unknown> = {}): 
   return JSON.stringify(manifest, null, 2) + '\n'
 }
 
-/** Extra manifest fields per template (inject / routes / menu) */
+/** Extra manifest fields per template (inject / routes) */
 function manifestExtra(template: WorkshopTemplate, vars: TemplateVars): Record<string, unknown> {
-  const menu = {
-    key: vars.id,
-    labelKey: `${vars.id}.menu.title`,
-    icon: vars.menuIcon ?? MENU_ICON_FALLBACK,
-    order: 60
-  }
   switch (template) {
     case 'panel':
     case 'tool':
@@ -175,16 +128,14 @@ function manifestExtra(template: WorkshopTemplate, vars: TemplateVars): Record<s
       return { inject: ['appProvider'] }
     case 'page':
       return {
-        inject: ['route', 'menu', 'i18n'],
-        routes: [{ path: `/${vars.id}` }],
-        menu
+        inject: ['route'],
+        routes: [{ path: `/${vars.id}` }]
       }
     case 'full':
     default:
       return {
-        inject: ['route', 'menu', 'settingsSection', 'i18n'],
-        routes: [{ path: `/${vars.id}` }],
-        menu
+        inject: ['route', 'settingsSection', 'i18n'],
+        routes: [{ path: `/${vars.id}` }]
       }
   }
 }
@@ -192,15 +143,12 @@ function manifestExtra(template: WorkshopTemplate, vars: TemplateVars): Record<s
 /**
  * Render one draft: template text assets → replace `${vars.*}` placeholders → append the
  * generated `plugin.json`.
- *
- * The menu icon is settled here once: the manifest string and the icon registered by the
- * renderer must be the same one (see `menuIconOf` for the criteria).
  */
 export function renderTemplate(
   template: WorkshopTemplate,
   vars: TemplateVars
 ): Record<string, string> {
-  const resolved: TemplateVars = { ...vars, menuIcon: vars.menuIcon ?? menuIconOf(vars.id) }
+  const resolved: TemplateVars = vars
   const info = TEMPLATE_INFOS.find((item) => item.template === template)
   const tokens: Record<string, string> = {
     id: resolved.id,
@@ -212,7 +160,6 @@ export function renderTemplate(
     sqlName: sqlNameOf(resolved.id),
     toolName: toolNameOf(resolved.id),
     itemsToolName: toolNameOf(resolved.id, 'items'),
-    menuIcon: resolved.menuIcon ?? MENU_ICON_FALLBACK,
     template,
     templateLabel: info?.label ?? template,
     templateDescription: info?.description ?? '',

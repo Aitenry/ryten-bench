@@ -3,6 +3,7 @@ import { theme } from 'antd'
 import type { TFunction } from 'i18next'
 import { useTranslation } from '@renderer/i18n'
 import { tailContentIndices } from '../../utils/harness/harnessHelpers'
+import { resolveActiveTurn } from '../../utils/harness/message-locator'
 import type { Message } from '../../types/harness/types'
 
 interface MessageLocatorProps {
@@ -27,8 +28,6 @@ const TICK_H = 2
 const RAIL_INSET = 20
 /** Vertical padding of the rail (used to decide how many ticks fit) */
 const PAD_Y = 8
-/** Downward tolerance (px) when deciding the "current turn" */
-const PROBE_OFFSET = 24
 /** Hover card: width, maximum answer lines shown and line height */
 const CARD_W = 300
 const ANSWER_LINES = 3
@@ -144,8 +143,10 @@ const answerTextOf = (t: TFunction, lang: string, message: Message): string => {
  *   that is vertically centered in the message area;
  * - when there are many ticks the spacing is compressed in place, never exceeding the visible
  *   height;
- * - "current turn" = the nearest question above the viewport top; its tick turns white and grows
- *   longer (scrolling only compares offsets, it does not measure the DOM);
+ * - "current turn" = the nearest question above the viewport top, or the newest turn once the
+ *   conversation is scrolled to the bottom (a short newest answer can keep its question below the
+ *   viewport top, so the position rule alone would mark the second-to-last turn there); its tick
+ *   turns white and grows longer (scrolling only compares offsets, it does not measure the DOM);
  * - hovering opens a card: the title is this turn's question and the body is the **conclusions**
  *   (final answers) of the turn's assistant messages concatenated in order — narration, tool
  *   calls and thinking stay out of the card (3 lines, scrollable when longer; blank lines carry
@@ -206,17 +207,12 @@ const MessageLocator: React.FC<MessageLocatorProps> = ({
     return list
   }, [messages, t, lang])
 
-  /** Refresh the "current turn" from the scroll position */
+  /** Refresh the "current turn" from the scroll position (rule: utils/harness/message-locator.ts) */
   const syncActive = useCallback((): void => {
     const el = scrollRef.current
     if (!el) return
-    const probe = el.scrollTop + PROBE_OFFSET
-    const list = offsetsRef.current
-    if (list.length === 0) return
-    let index = list[0].index
-    list.forEach((item) => {
-      if (item.offset <= probe) index = item.index
-    })
+    const index = resolveActiveTurn(offsetsRef.current, el)
+    if (index < 0) return
     setActiveIndex((prev) => (prev === index ? prev : index))
   }, [scrollRef])
 

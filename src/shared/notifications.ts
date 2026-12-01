@@ -127,16 +127,65 @@ export function shouldNotify(
 /** Coalesce window: a newer notification with the same key replaces the older toast within this time */
 export const NOTIFICATION_DEDUPE_WINDOW_MS = 8000
 
-/** Main → renderer event used by a notification click: focus the window and open that session */
-export const NOTIFICATION_OPEN_TOPIC_CHANNEL = 'harness:harness-open-topic'
+/**
+ * Where a notification click should land.
+ *
+ * - `harness-topic`: focus the window and open that assistant session (host attention events);
+ * - `plugin-route`: navigate to a page contributed by a plugin (e.g. an IM conversation), so a
+ *   plugin notification can bring the user to its own UI instead of a harness session.
+ */
+export type NotificationTarget =
+  | { kind: 'harness-topic'; topicId: number }
+  | { kind: 'plugin-route'; pluginId: string; path: string }
+
+/** Main → renderer event used by a notification click; payload is `{ target: NotificationTarget }` */
+export const NOTIFICATION_OPEN_TARGET_CHANNEL = 'harness:notification-open-target'
 
 /** Input a plugin may pass to the host notification API */
 export interface PluginNotificationInput {
   title: string
   body: string
-  /** Optional target session; clicking focuses the window and opens it */
+  /** Where a click lands (omit for a notification that only notifies) */
+  target?: NotificationTarget
+  /** @deprecated shorthand for `target: { kind: 'harness-topic', topicId }` */
   topicId?: number
   /** Optional dedupe key (same key within the coalesce window replaces the toast) */
   dedupeKey?: string
   silent?: boolean
+}
+
+/**
+ * Normalize plugin input into a click target.
+ *
+ * `topicId` is the legacy shorthand from the first plugin-notification version and keeps working so
+ * that already-published plugins do not lose their click-through.
+ */
+export function notificationTargetOf(
+  input: Pick<PluginNotificationInput, 'target' | 'topicId'>
+): NotificationTarget | undefined {
+  if (input.target) return input.target
+  if (typeof input.topicId === 'number') return { kind: 'harness-topic', topicId: input.topicId }
+  return undefined
+}
+
+/**
+ * Validate a target that came across an untrusted boundary (plugin code).
+ *
+ * Only the two known shapes are accepted, and a plugin route must be a concrete absolute path —
+ * `*` / `:` would let one plugin's notification swallow another plugin's routes.
+ */
+export function sanitizeNotificationTarget(target: unknown): NotificationTarget | undefined {
+  if (!target || typeof target !== 'object') return undefined
+  const raw = target as { kind?: unknown; topicId?: unknown; pluginId?: unknown; path?: unknown }
+  if (raw.kind === 'harness-topic') {
+    return typeof raw.topicId === 'number' && Number.isFinite(raw.topicId)
+      ? { kind: 'harness-topic', topicId: raw.topicId }
+      : undefined
+  }
+  if (raw.kind === 'plugin-route') {
+    if (typeof raw.pluginId !== 'string' || typeof raw.path !== 'string') return undefined
+    if (!raw.path.startsWith('/') || raw.path.includes('*') || raw.path.includes(':')) return undefined
+    return { kind: 'plugin-route', pluginId: raw.pluginId, path: raw.path }
+  }
+  return undefined
 }

@@ -16,6 +16,7 @@ import {
   RiMoonLine,
   RiPlug2Line,
   RiRefreshLine,
+  RiSearchLine,
   RiSettings3Line,
   RiSunLine,
   RiUserLine
@@ -26,6 +27,8 @@ import { useNotification } from '@renderer/hooks/useNotification'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { usePlugins, usePluginRoutes } from '@renderer/plugin-host/PluginHostContext'
 import { PluginProviders } from '@renderer/plugin-host/PluginProviders'
+import PluginQuickSwitcher from '@renderer/components/system/PluginQuickSwitcher'
+import { openPluginQuickSwitcher } from '@renderer/components/system/pluginQuickSwitcherEvents'
 import { setWindowTitleSource } from '@renderer/window-title'
 import { rememberLoginReturn } from '@renderer/utils/login-return'
 import { useTranslation } from '@renderer/i18n'
@@ -53,7 +56,8 @@ import ShellTitleBar from './ShellTitleBar'
  * Linux has no WCO: the main process falls back to the native system frame and no title bar is
  * rendered here, avoiding two title strips. All colors are derived from antd theme tokens, so the
  * whole shell changes together when the light/dark setting switches. The former CustomFrame /
- * TitleBar / RightBar / BottomBar are removed; the shell is no longer driven by a plugin registry.
+ * TitleBar / RightBar / BottomBar are removed. Plugin pages are not part of the left navigation;
+ * Plugins have no sidebar entry: their pages open from the plugin repository or the Ctrl/Cmd+K switcher.
  */
 /**
  * Display copy for known roles; unknown roles are shown as-is (do not guess "member", to avoid
@@ -609,8 +613,19 @@ const AppShell: React.FC = () => {
     return () => window.removeEventListener('open-system-settings', handler)
   }, [navigate])
 
-  /** Sidebar "More" dropdown: only assistant settings (user 2026-11-20: "only the assistant's") */
-  const assistantSettingsItems: MenuProps['items'] = [
+  /**
+   * Sidebar "More" dropdown: the plugin quick switcher (visible entry point for Ctrl/Cmd+K — the
+   * shortcut alone is not discoverable, and plugins have no sidebar slot) + assistant settings.
+   */
+  const MORE_QUICK_SWITCH_KEY = '__plugin-quick-switcher__'
+  const moreMenuItems: MenuProps['items'] = [
+    {
+      key: MORE_QUICK_SWITCH_KEY,
+      icon: <RiSearchLine size={15} />,
+      label: t('shell.quickSwitcher.menuItem'),
+      extra: t('shell.quickSwitcher.shortcut')
+    },
+    { type: 'divider' },
     { key: 'agents', icon: <RiAiAgentLine size={15} />, label: t('settings.nav.agents') },
     { key: 'skills', icon: <RiFileAi2Line size={15} />, label: t('settings.nav.skills') },
     { key: 'memory', icon: <RiBrain4Line size={15} />, label: t('settings.nav.memory') },
@@ -697,8 +712,14 @@ const AppShell: React.FC = () => {
                 repository): pick one → the whole page shows its content */}
             <Dropdown
               menu={{
-                items: assistantSettingsItems,
-                onClick: ({ key }) => navigate(`/more/${key}`)
+                items: moreMenuItems,
+                onClick: ({ key }) => {
+                  if (key === MORE_QUICK_SWITCH_KEY) {
+                    openPluginQuickSwitcher()
+                    return
+                  }
+                  navigate(`/more/${key}`)
+                }
               }}
               trigger={['click']}
               placement="rightTop"
@@ -731,6 +752,9 @@ const AppShell: React.FC = () => {
           </div>
         </main>
       </div>
+
+      {/* Ctrl/Cmd+K plugin search: the only keyboard entry point to a plugin page (no sidebar slot) */}
+      <PluginQuickSwitcher />
     </div>
   )
 }

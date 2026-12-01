@@ -6,6 +6,7 @@ import { getLatticeBaseUrl, getLatticeAutoInstallMissing } from './settings'
 import * as session from './session'
 import * as sync from './sync'
 import { setPluginSyncRequester } from '../plugins/context'
+import { emitLatticePluginSessionChanged } from './plugin-api'
 import { ANONYMOUS_PROFILE } from '../profiles/manager'
 import {
   ensureProfileMatchesSession,
@@ -85,6 +86,8 @@ export function getLatticeStatus(): LatticeStatus {
  */
 export function broadcastLatticeStatus(): void {
   broadcast(LATTICE_IPC.stateChanged, getLatticeStatus())
+  // Plugins observe the same moments through their own (ctx-level) subscription
+  emitLatticePluginSessionChanged()
 }
 
 /** Broadcasts upload progress */

@@ -6,16 +6,11 @@ import React, {
   useRef,
   useSyncExternalStore
 } from 'react'
-import { i18n } from '@renderer/i18n'
 import { PluginHost } from './host'
-import { declaredMenuIcon } from './declared-icons'
 import type {
   AppProviderRegistration,
-  BottomBarItemRegistration,
-  GlobalComponentRegistration,
   Plugin,
   PluginDeclaration,
-  RegisteredMenuItem,
   RegisteredRoute,
   SettingsSectionRegistration
 } from './types'
@@ -42,19 +37,15 @@ interface PluginHostProviderProps {
  * Main-process list → declarative pre-registration items (only `enabled` entries).
  *
  * Why: a disk-package plugin's render module needs `fetch` + `import` before `install(ctx)`, so on
- * the first frame it is missing from the sidebar and route table (in practice the music menu takes
- * a few hundred ms to "pop in"). The metadata in the list is enough to put the menu/skeleton routes
- * up first; the real registration, once the plugin module finishes loading, overrides by
- * `key`/`path` (see the host's `declare()`).
+ * the first frame its route is missing from the route table (in practice it "pops in" a few hundred
+ * ms late). The metadata in the list is enough to put the skeleton route up first; the real
+ * registration, once the plugin module finishes loading, overrides by `path` (see the host's
+ * `declare()`).
  *
- * Three filters, all so that it "only holds a place without making trouble":
- * - Only `enabled` entries are processed (a disabled plugin should have no menu);
+ * Two filters, all so that it "only holds a place without making trouble":
+ * - Only `enabled` entries are processed (a disabled plugin should have no route);
  * - Field shape validation: plugin.json comes from disk with no runtime type checking, so dirty
- *   data must not enter the registry;
- * - `labelKey` must be **translatable right now** (`i18n.exists`): for external plugins (such as a
- *   plugin package's `demo.menu.title`) the entry is registered by the plugin itself in install, so
- *   no entry exists yet at this point, and declaring it would only flash raw key names — such items
- *   wait for the real registration, which loses nothing.
+ *   data must not enter the registry.
  */
 function declarationsFromEntries(
   entries: PluginListEntry[] | undefined
@@ -64,22 +55,6 @@ function declarationsFromEntries(
   for (const entry of entries) {
     if (!entry.enabled) continue
     const declaration: PluginDeclaration = {}
-
-    const menu = entry.menu
-    if (
-      menu &&
-      typeof menu.key === 'string' &&
-      menu.key.length > 0 &&
-      typeof menu.labelKey === 'string' &&
-      i18n.exists(menu.labelKey)
-    ) {
-      declaration.menu = {
-        key: menu.key,
-        labelKey: menu.labelKey,
-        icon: declaredMenuIcon(menu.icon),
-        order: typeof menu.order === 'number' ? menu.order : undefined
-      }
-    }
 
     const routes = (entry.routes ?? []).filter(
       (r) => r && typeof r.path === 'string' && r.path.startsWith('/')
@@ -91,7 +66,7 @@ function declarationsFromEntries(
       }))
     }
 
-    if (declaration.menu || declaration.routes) out.push({ id: entry.id, declaration })
+    if (declaration.routes) out.push({ id: entry.id, declaration })
   }
   return out
 }
@@ -182,17 +157,11 @@ export function usePluginRoutes(): RegisteredRoute[] {
   return host.getRoutes()
 }
 
-export function usePluginMenus(): RegisteredMenuItem[] {
+/** Unread badge per plugin (only plugins that called `ctx.use('badge').set(n > 0)` appear) */
+export function usePluginBadges(): Record<string, number> {
   const host = usePluginHost()
   useHostVersion()
-  return host.getMenus()
-}
-
-/** Set of valid sidebar menu keys (registry-driven version of AppContent's highlight whitelist) */
-export function usePluginMenuKeys(): string[] {
-  const host = usePluginHost()
-  useHostVersion()
-  return host.getMenuKeys()
+  return host.getBadges()
 }
 
 export function usePluginSettingsSections(): SettingsSectionRegistration[] {
@@ -205,27 +174,4 @@ export function usePluginProviders(): AppProviderRegistration[] {
   const host = usePluginHost()
   useHostVersion()
   return host.getProviders()
-}
-
-export function useGlobalComponents(slot: string): GlobalComponentRegistration[] {
-  const host = usePluginHost()
-  useHostVersion()
-  return host.getGlobalComponents(slot)
-}
-
-/**
- * Bottom bar slot items (sorted by order).
- * Visibility is not part of the registry: the host reads each item's `isVisible()` on every render,
- * and plugins trigger re-renders through `subscribe`.
- */
-export function useBottomBarItems(): BottomBarItemRegistration[] {
-  const host = usePluginHost()
-  useHostVersion()
-  return host.getBottomBarItems()
-}
-
-export function useIsPluginEnabled(): (id: string) => boolean {
-  const host = usePluginHost()
-  useHostVersion()
-  return (id: string) => host.isEnabled(id)
 }

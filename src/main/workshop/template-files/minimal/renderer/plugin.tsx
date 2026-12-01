@@ -4,7 +4,7 @@ import type { PluginRenderContext } from './context'
  * Minimal skeleton: the host calls install(ctx) on load and rolls back every registration on
  * unload.
  *
- * To add UI, register mount points below (route / menu / settingsSection / appProvider).
+ * To add UI, register mount points below (route / settingsSection / appProvider).
  */
 const plugin = {
   install(ctx: PluginRenderContext): void {

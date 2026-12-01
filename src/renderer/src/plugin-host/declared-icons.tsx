@@ -4,69 +4,43 @@ import {
   RiChatAiLine,
   RiDashboardLine,
   RiDiscLine,
+  RiFileCopy2Line,
   RiPlugLine,
   RiTiktokFill,
   RiWalletLine
 } from '@remixicon/react'
 import type { RemixiconComponentType } from '@remixicon/react'
-import type { DeclaredMenuIconName } from '@shared/plugin/menu-icons'
 
 /**
- * Menu icon resolution for **declaration entries** (`PluginListEntry.menu.icon` is a remixicon
- * name string).
+ * Manifest icon **names** → glyph nodes for plugin cards and the detail-page header.
  *
- * Why this table is needed: real registrations pass a component from the plugin itself
- * (`icon: <RiDiscLine size={16} />`, see each plugin's `renderer/plugin.tsx`); only declaration
- * entries pre-registered by the host from manifest metadata receive a **name**, which must be
- * mapped to a node explicitly here. When the name does not match (the manifest names some other
- * icon, or a third-party plugin's plugin.json has no icon), fall back to the generic icon and
- * never throw — a declaration entry is only a first-frame placeholder that the plugin's real
- * registration replaces a few hundred milliseconds later.
+ * Why a table: plugin manifests are JSON (from disk or the plugin hub), so an icon is a name
+ * string rather than a component. Only names listed here resolve; anything else returns `null`
+ * and the caller falls back to the puzzle piece — never throw, because a bad icon must not blank
+ * a card.
  *
- * The **single source of truth** for the list is `@shared/plugin/menu-icons` (the workshop reads
- * the same list when generating templates); the Record here uses `DeclaredMenuIconName` as its
- * key type, so a missing mapping fails to compile.
+ * Legacy note: the `menu` field was removed from the plugin contract (plugins have no sidebar
+ * entry), but already-published manifests and locally installed plugins still carry `menu.icon`,
+ * so this lookup stays for brand rendering.
  */
-const DECLARED_MENU_ICON_COMPONENTS: Record<DeclaredMenuIconName, RemixiconComponentType> = {
+const DECLARED_ICON_COMPONENTS: Record<string, RemixiconComponentType> = {
   RiPlugLine,
   RiDashboardLine,
   RiCalendar2Line,
   RiDiscLine,
-  RiChatAiLine
-}
-
-/**
- * Brand icons that really appear in manifests but are **not part of the workshop icon picker**
- * (drawn in the plugin panel / detail page).
- *
- * Why not merge them into `@shared/plugin/menu-icons`: that list is also the candidate pool for new
- * workshop drafts, so adding RiTiktokFill / RiWalletLine would let new drafts randomly pick another
- * vendor's logo; meanwhile stand-alone plugins in the plugin repository declare their sidebar icons
- * with exactly these two names, and the card must draw them verbatim.
- *
- * Keys are `string`: plugin manifests come from disk/remote, so names are not bound by the list;
- * unresolvable names are still handled by the caller.
- */
-const BRAND_ICON_COMPONENTS: Record<string, RemixiconComponentType> = {
+  RiChatAiLine,
+  RiFileCopy2Line,
+  // Brand icons that appear in real manifests but are not workshop icon-picker candidates
   RiTiktokFill,
   RiWalletLine
 }
 
 /**
- * Name → icon node (adjustable size) for brand glyphs (card/detail page): look up the first-frame
- * menu whitelist first, then the brand supplement table; return `null` when neither has it, so the
- * caller decides the fallback (the panel uses a puzzle piece).
+ * Name → icon node (adjustable size): `null` when the name is unknown, so the caller decides the
+ * fallback (the plugin panel uses a puzzle piece with an id-derived gradient).
  */
 export function declaredIconGlyph(name: string | undefined, size = 16): ReactNode {
   if (!name) return null
-  const Icon =
-    DECLARED_MENU_ICON_COMPONENTS[name as DeclaredMenuIconName] ?? BRAND_ICON_COMPONENTS[name]
+  const Icon = DECLARED_ICON_COMPONENTS[name]
   return Icon ? <Icon size={size} /> : null
-}
-
-/** Resolve a declaration entry's menu icon by name (unknown names fall back to the generic icon) */
-export function declaredMenuIcon(name: string | undefined, size = 16): ReactNode {
-  if (!name) return <RiPlugLine size={size} />
-  const Icon = DECLARED_MENU_ICON_COMPONENTS[name as DeclaredMenuIconName]
-  return Icon ? <Icon size={size} /> : <RiPlugLine size={size} />
 }

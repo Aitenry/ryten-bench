@@ -75,3 +75,21 @@ export interface AppWorkspaceChangedPayload {
   /** Active workspace absolute path (not configured = empty string) */
   workspacePath: string
 }
+
+// ---------- Window / power lifecycle (push events for plugins) ----------
+//
+// Plugins that hold their own connections (e.g. an IM plugin's WebSocket) need these moments to
+// reconnect or back off. They are simple notifications: payload is undefined and synchronous
+// dispatch must stay cheap.
+
+/** Main window gained focus (app-level: fires for any window) */
+export const APP_EVENT_WINDOW_FOCUS = 'app.window-focus'
+
+/** Main window lost focus */
+export const APP_EVENT_WINDOW_BLUR = 'app.window-blur'
+
+/** System resumed from sleep: long-lived sockets are usually dead by now, reconnect */
+export const APP_EVENT_POWER_RESUME = 'app.power-resume'
+
+/** System is about to suspend: flush/park work while the process still runs */
+export const APP_EVENT_POWER_SUSPEND = 'app.power-suspend'

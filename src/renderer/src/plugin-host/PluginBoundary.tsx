@@ -17,9 +17,8 @@ export type { PluginSurface } from './PluginCrashCard'
  * Three degradation modes (pick by mount point):
  * - **Card** (route / settings): shows which plugin broke and the raw error, plus "retry / disable
  *   plugin";
- * - **Quiet skip** (`quiet` + `fallback`, appProvider / bottomBar): the broken Provider is no
- *   longer rendered while the subtree it wraps keeps rendering (`fallback` is that subtree); the
- *   bottom bar item degrades to a placeholder.
+ * - **Quiet skip** (`quiet` + `fallback`, appProvider): the broken Provider is no longer rendered
+ *   while the subtree it wraps keeps rendering (`fallback` is that subtree).
  * - **Fully silent**: no fallback and no card (reserved for mount points without visible UI).
  *
  * Note: an error boundary only catches **render-phase** errors (including child mount/update).
@@ -44,7 +43,7 @@ export interface PluginBoundaryProps {
 
 interface PluginBoundaryState {
   error: Error | null
-  /** Records which plugin failed: bottom bar carousel/route switches reuse the same boundary instance, so it must reset when the plugin changes */
+  /** Records which plugin failed: route/provider switches reuse the same boundary instance, so it must reset when the plugin changes */
   pluginId: string
 }
 

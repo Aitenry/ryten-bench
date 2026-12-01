@@ -15,7 +15,7 @@ import { fetchPluginCss } from '@renderer/plugin-host/plugin-css'
 import { HarnessProvider } from '@renderer/contexts/harness/HarnessContext'
 import BuildProgressProvider from '@renderer/providers/notes/BuildProgressProvider'
 import SystemEffects from '@renderer/components/system/SystemEffects'
-import { NotificationOpenTopicBridge } from '@renderer/components/system/NotificationOpenTopicBridge'
+import { NotificationOpenTargetBridge } from '@renderer/components/system/NotificationOpenTargetBridge'
 import { LatticeProvider } from '@renderer/lattice/LatticeContext'
 
 // Shell-resident providers (the app skeleton layer outside the plugin system).
@@ -107,6 +107,7 @@ const PluginStateBridge: React.FC<{ children: React.ReactNode }> = ({ children }
                 version: entry.version,
                 description: entry.description,
                 icon: entry.icon,
+                iconName: entry.iconName,
                 entry: entry.entry
               },
               { cacheBust: stamp }
@@ -148,6 +149,7 @@ const PluginStateBridge: React.FC<{ children: React.ReactNode }> = ({ children }
               version: e.version,
               description: e.description,
               icon: e.icon,
+              iconName: e.iconName,
               entry: e.entry
             },
             { cacheBust: e.stamp }
@@ -187,9 +189,9 @@ const App: React.FC = () => {
    * Authoritative list for the first frame: the app has no static plugins — plugins only really
    * register after their renderer module has loaded from `plugin://<id>/renderer.mjs`. So the
    * main-process list must be obtained **at the same moment the host is constructed**:
-   * - metadata (`routes`/`menu`): the host uses it to **declaratively pre-register** menus and
-   *   routes for the first frame, otherwise the sidebar is empty and clicking a menu navigates to
-   *   an empty route (see declare() in plugin-host/host.ts);
+   * - metadata (`routes`): the host uses it to **declaratively pre-register** skeleton routes for
+   *   the first frame, otherwise a plugin page renders an empty route until its module loads
+   *   (see declare() in plugin-host/host.ts);
    * - enable state is applied uniformly by `PluginStateBridge` after the renderer modules load.
    * Returns null when unavailable, and consumers fall back to "no declarations, no initial
    * plugins" (the asynchronous list still loads them afterwards).
@@ -236,7 +238,7 @@ const App: React.FC = () => {
                 <SystemProvidersShell>
                   <SystemEffects />
                   {/* OS-notification click → open the session (works from any page) */}
-                  <NotificationOpenTopicBridge />
+                  <NotificationOpenTargetBridge />
                   <AppContent />
                   {/* The settings dialog sits outside the plugin provider chain: enabling/disabling plugins does not rebuild it (see SettingsHost.tsx) */}
                   <SettingsHost />

@@ -30,7 +30,6 @@ import * as safeSend from '../safe-send'
 import * as weatherUtils from '../shared/weather-utils'
 import * as sharedModelParams from '../../shared/model-params'
 import * as sharedPluginCssSafety from '../../shared/plugin/css-safety'
-import * as sharedPluginMenuIcons from '../../shared/plugin/menu-icons'
 
 /**
  * Main-process **host runtime**.
@@ -121,11 +120,9 @@ const HOST_MAIN: Record<string, unknown> = {
 /** `@host/shared/**` -> `src/shared/**` (pure modules shared by all three sides; plugins import @shared/* directly) */
 const HOST_SHARED: Record<string, unknown> = {
   '@host/shared/model-params': sharedModelParams,
-  // Shared by the plugin workshop and the plugin host: plugin.css host protection, declarative
-  // menu icon allowlist
+  // Shared by the plugin workshop and the plugin host: plugin.css host protection
   // (the workshop build externalizes every `src/shared/**` import as `@host/shared/**`)
-  '@host/shared/plugin/css-safety': sharedPluginCssSafety,
-  '@host/shared/plugin/menu-icons': sharedPluginMenuIcons
+  '@host/shared/plugin/css-safety': sharedPluginCssSafety
 }
 
 /**

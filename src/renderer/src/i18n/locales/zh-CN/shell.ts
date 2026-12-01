@@ -1,4 +1,4 @@
-﻿/* Strings for the app shell (main window frame, route skeleton, build progress notifications).
+/* Strings for the app shell (main window frame, route skeleton, build progress notifications).
    Note that errorBoundary.eyebrow and routing.loading are **decorative monospace, all-caps labels**.
    Per the project font rule (monospace is reserved for Latin and digits), they stay Latin uppercase
    in both languages and are never translated into Chinese: Chinese rendered in the monospace family
@@ -16,6 +16,15 @@ export const zhCNShell = {
     schedules: '定时任务',
     /** Settings collapse into a single sidebar entry (both menu and content live on this page) */
     more: '更多内容'
+  },
+  quickSwitcher: {
+    /** Modal title, also the accessible label of the search input */
+    title: '插件搜索',
+    placeholder: '搜索插件名称或描述…',
+    empty: '没有匹配的插件（只有启用的、带页面的插件会出现在这里）',
+    hint: '↑↓ 选择 · Enter 打开 · Esc 关闭',
+    shortcut: 'Ctrl/Cmd + K',
+    menuItem: '插件搜索'
   },
   titleBar: {
     minimize: '最小化',
@@ -112,23 +121,12 @@ export const zhCNShell = {
     title: '消息',
     markAllRead: '全部已读',
     empty: '暂无消息',
-    emptyHint: '任务进度、系统提醒会出现在这里',
+    emptyHint: '任务进度、插件消息会出现在这里',
     completed: '已完成',
     timeJustNow: '刚刚',
     timeMinutesAgo: '{{count}} 分钟前',
-    timeHoursAgo: '{{count}} 小时前'
-  },
-  miniPlayer: {
-    idle: '未在播放'
-  },
-  bottomBar: {
-    music: '音乐',
-    weather: '天气',
-    refreshWeather: '刷新天气',
-    weatherUnavailable: '暂无天气数据',
-    apparentTemp: '体感 {{temp}}°C',
-    humidity: '湿度 {{percent}}%',
-    windSpeed: '风速 {{speed}}km/h'
+    timeHoursAgo: '{{count}} 小时前',
+    fromPlugin: '来自 {{name}}'
   },
   routing: {
     loading: 'LOADING'

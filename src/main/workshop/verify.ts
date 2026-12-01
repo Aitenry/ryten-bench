@@ -315,7 +315,7 @@ function checkManifest(manifest: Record<string, unknown> | null, id: string): Wo
   const extras: string[] = []
   if (Array.isArray(manifest.routes) && manifest.routes.length > 0)
     extras.push(`${manifest.routes.length} 条路由`)
-  if (manifest.menu) extras.push('侧栏菜单')
+  if (manifest.background === true) extras.push('后台常驻')
   return {
     ...base,
     detail: `${String(manifest.name)} v${String(manifest.version)}${extras.length ? `（${extras.join('、')}）` : ''}`
@@ -404,6 +404,45 @@ function riskScan(outDir: string): string[] {
     }
   }
   return [...findings]
+}
+
+/**
+ * Outbound-network usage in the built bundle.
+ *
+ * A plugin that talks to its own backend should declare `"permissions": ["network"]` (and prefer
+ * `ctx.net.fetch`, which adds a timeout and a response cap). This is reported as a **warning, not a
+ * blocker**: the host main process is not sandboxed, so the declaration is a contract shown to the
+ * user — making it fatal would reject already-published plugins on their next republish.
+ */
+const NETWORK_CALL_PATTERNS: { re: RegExp; label: string }[] = [
+  { re: /\bfetch\s*\(/, label: 'fetch()' },
+  { re: /["'](?:node:)?(?:https?|net|tls)["']/, label: 'node http/https/net' },
+  { re: /new\s+WebSocket\b/, label: 'WebSocket' }
+]
+
+function networkScan(outDir: string): string[] {
+  const findings = new Set<string>()
+  for (const file of fs.readdirSync(outDir)) {
+    if (!/\.(cjs|mjs)$/.test(file)) continue
+    let code: string
+    try {
+      code = fs.readFileSync(path.join(outDir, file), 'utf-8')
+    } catch {
+      continue
+    }
+    for (const { re, label } of NETWORK_CALL_PATTERNS) {
+      if (re.test(code)) findings.add(`${label}（${file}）`)
+    }
+  }
+  return [...findings]
+}
+
+/** Context keys that no longer exist (removed with the shell refactor); still accepted at runtime */
+const REMOVED_INJECT_KEYS: readonly string[] = ['menu', 'globalComponent', 'bottomBar']
+
+/** Read a string-array field from a JSON manifest without trusting its shape */
+function stringArrayOf(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
 }
 
 /**
@@ -991,6 +1030,44 @@ export async function verifyDraft(id: string, opts: VerifyOptions = {}): Promise
     hint:
       depProblems.length > 0
         ? '规则：宿主已提供的包优先复用（不重复打包）；宿主没有的包在该插件目录 npm install 后重新构建；不要自带与宿主冲突的版本'
+        : undefined
+  })
+
+  // ── Capability declarations: outbound network + removed inject keys ──────
+  const networkUses = networkScan(outDir)
+  const declaredNetwork = stringArrayOf(manifest?.permissions).includes('network')
+  push({
+    id: 'pkg.network',
+    title: '出网声明',
+    status: networkUses.length === 0 ? 'pass' : declaredNetwork ? 'pass' : 'warn',
+    fatal: false,
+    detail:
+      networkUses.length === 0
+        ? '没有检测到出网调用'
+        : declaredNetwork
+          ? `已声明 network；检测到：${networkUses.join('、')}`
+          : `检测到出网调用，但 plugin.json 没有声明 "network"：${networkUses.join('、')}`,
+    hint:
+      networkUses.length > 0 && !declaredNetwork
+        ? '在 plugin.json 的 permissions 里加 "network"；优先用 ctx.net.fetch(...)（宿主会加超时与 8MiB 响应上限）'
+        : undefined
+  })
+
+  const removedInjects = stringArrayOf(manifest?.inject).filter((key) =>
+    REMOVED_INJECT_KEYS.includes(key)
+  )
+  push({
+    id: 'pkg.inject',
+    title: '注入点声明',
+    status: removedInjects.length === 0 ? 'pass' : 'warn',
+    fatal: false,
+    detail:
+      removedInjects.length === 0
+        ? 'inject 里的注入点都还在'
+        : `inject 里含有已移除的注入点：${removedInjects.join('、')}`,
+    hint:
+      removedInjects.length > 0
+        ? 'menu / globalComponent / bottomBar 已删除且没有替代注入点：插件不再有侧栏入口，页面从「插件仓库」或 Ctrl/Cmd+K 插件搜索打开'
         : undefined
   })
 

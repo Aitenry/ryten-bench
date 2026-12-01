@@ -37,6 +37,8 @@ import type {
   LatticeUploadProgress,
   LatticeUploadResult
 } from '../main/lattice/types'
+import type { PluginInboxMessage } from '../shared/plugin/inbox'
+import { PLUGIN_INBOX_IPC } from '../shared/plugin/inbox'
 
 /**
  * Allowed prefixes for system-level feature channels.
@@ -471,6 +473,26 @@ const api = {
       ipcRenderer.on(channel, handler)
       return () => {
         ipcRenderer.off(channel, handler)
+      }
+    }
+  },
+  /**
+   * Plugin **message center** (in-app inbox): the shell reads the rows plugins pushed with
+   * `ctx.notifications.push(...)`, marks them read and clears them. Plugins never use this
+   * bridge — they call `ctx` in the main process (permission- and ownership-checked there).
+   */
+  pluginInbox: {
+    list: () => ipcRenderer.invoke(PLUGIN_INBOX_IPC.list) as Promise<PluginInboxMessage[]>,
+    markRead: (ids?: string[]) =>
+      ipcRenderer.invoke(PLUGIN_INBOX_IPC.markRead, ids) as Promise<PluginInboxMessage[]>,
+    clear: (pluginId?: string) =>
+      ipcRenderer.invoke(PLUGIN_INBOX_IPC.clear, pluginId) as Promise<PluginInboxMessage[]>,
+    onChanged: (callback: (messages: PluginInboxMessage[]) => void): (() => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, messages: PluginInboxMessage[]): void =>
+        callback(messages)
+      ipcRenderer.on(PLUGIN_INBOX_IPC.changed, handler)
+      return () => {
+        ipcRenderer.off(PLUGIN_INBOX_IPC.changed, handler)
       }
     }
   },

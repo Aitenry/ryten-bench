@@ -2,13 +2,17 @@ import { Card } from 'antd'
 import { useTranslation } from '@host/renderer/i18n'
 
 /**
- * ${vars.title} 的设置页：这里**没有可配置项**，只有「这个工具在哪、叫什么」的只读信息。
+ * Settings page for ${vars.title}: there is **nothing to configure** here, only read-only
+ * information about where this tool lives and what it is called.
  *
- * 写法说明（完整规则见 WORKSHOP.md 第 6.6 节）：
- * - 结构只在**携带信息**时才成立：两行键值（工具名 / 启用位置）+ 一句后果说明，
- *   不要写成一段「本插件给助手贡献了工具…」的说明文——用户扫一眼就要知道去哪启用；
- * - 分组用 `Card size="small"`，一行一个字段：标签在左、值在右，补充信息放下面一行灰字；
- * - 文案一律走词条（locales/），组件里不写死。
+ * Writing style (full rules in WORKSHOP.md section 6.6):
+ * - The structure only works when it **carries information**: two key/value rows (tool name /
+ *   where it is enabled) plus one sentence about the consequence. Do not write a paragraph like
+ *   "this plugin contributes a tool to the assistant" — users should see at a glance where to
+ *   enable it;
+ * - Group with `Card size="small"`, one field per row: label on the left, value on the right,
+ *   supplementary text as a grey line underneath;
+ * - All copy goes through locale entries (locales/); never hardcode it in the component.
  */
 function Section(props: { title: React.ReactNode; children: React.ReactNode }): React.JSX.Element {
   return (
