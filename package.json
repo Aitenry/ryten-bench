@@ -5,6 +5,7 @@
   "main": "./out/main/index.js",
   "author": "https://github.com/Aitenry",
   "homepage": "https://github.com/Aitenry",
+  "license": "Apache-2.0",
   "scripts": {
     "format": "prettier --write .",
     "lint": "eslint --cache .",
