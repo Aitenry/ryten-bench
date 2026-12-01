@@ -57,6 +57,13 @@ interface HarnessSidebarProps {
   /** Which workspace the topics above belong to (null = not loaded yet) */
   topicsWorkspaceId: number | null
   currentTopicId: number | null
+  /**
+   * Whether the composer currently contains text (empty/non-empty only, so ordinary typing does
+   * not re-render the sidebar). Read by the startup plugin-recovery effect: a background source
+   * restore must not auto-open a plugin session (and clear the view) while the user has already
+   * started typing.
+   */
+  composerHasText: boolean
   colorBgContainer: string
   borderRadiusLG: number
   colorText: string
@@ -379,6 +386,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
   topics,
   topicsWorkspaceId,
   currentTopicId,
+  composerHasText,
   colorBgContainer,
   borderRadiusLG,
   colorText,
@@ -520,6 +528,15 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
    * at mount would overwrite the remembered "plugin" (writes and reads share the same keys; racing means overwriting each other).
    */
   const hydratedRef = useRef(false)
+
+  /**
+   * Startup restored "plugin" mode but the plugin's source directory was still missing (the
+   * main process restores deleted plugin sources from the plugin hub in the background). Set by
+   * `restoreLastContent`; the effect below re-enters plugin mode content once the draft list
+   * becomes non-empty, so the user lands back in the remembered plugin session instead of an
+   * empty plugin panel.
+   */
+  const pendingPluginContentRestoreRef = useRef(false)
 
   /**
    * Whether each of the three lists (workspaces / drafts + plugin workspaces / chat workspaces) has been read once:
@@ -1318,20 +1335,57 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
    * The main process already cleared `harness.workspacePath` in `workshop-remove` (otherwise after restart the file tools
    * would still target a non-existent directory); here sync the sidebar's active state and return to the blank welcome state. The workspace row and the conversations
    * themselves are kept (deleting sources is not deleting conversations); they reappear after a draft with the same name is recreated.
+   *
+   * Guarded by `missingPluginWorkspaceHandledRef`: this is also the recovery path after an in-place
+   * update deletes the plugin storage directory. Without the guard the effect ran again on every
+   * render/keystroke, and each run called `onNewHarness()` (clearing the input) and dispatched
+   * `workspace-changed`; that event reloaded the still-stale `activeWorkspaceId` from settings,
+   * which re-triggered the effect — an infinite refresh loop in which every typed character was
+   * deleted. Handle each missing workspace **once**, and clear the persisted pointer before
+   * dispatching so loading settings cannot resurrect it.
    */
+  const missingPluginWorkspaceHandledRef = useRef<number | null>(null)
   useEffect(() => {
     if (!draftsLoaded || activeWorkspaceId == null) return
     const pluginWs = pluginWorkspaces.find((item) => item.workspaceId === activeWorkspaceId)
     if (!pluginWs) return
-    if (drafts.some((draft) => draft.id === pluginWs.draftId)) return
-    setActiveWorkspaceId(null)
-    setExpandedWorkspaceId(null)
-    // Also invalidate the remembered "plugin mode current content" if it points at this deleted plugin: otherwise switching back to plugin mode /
-    // restoring on restart keeps opening a non-existent plugin directory (one error toast each time, and the content stays elsewhere).
-    if (pluginContentRef.current?.pluginId === pluginWs.draftId) rememberPlugin(null)
-    window.dispatchEvent(new CustomEvent('workspace-changed', { detail: {} }))
-    onNewHarness()
-  }, [activeWorkspaceId, drafts, draftsLoaded, onNewHarness, pluginWorkspaces, rememberPlugin])
+    if (drafts.some((draft) => draft.id === pluginWs.draftId)) {
+      // Draft is back (e.g. restored from the plugin hub): a later disappearance may be handled again
+      missingPluginWorkspaceHandledRef.current = null
+      return
+    }
+    if (missingPluginWorkspaceHandledRef.current === activeWorkspaceId) return
+    missingPluginWorkspaceHandledRef.current = activeWorkspaceId
+    void (async () => {
+      try {
+        // Persist the reset first: the `workspace-changed` below reloads settings, and the old id
+        // would otherwise overwrite the local null right away (the loop this guard prevents).
+        await window.api.systemSettings.update({
+          harness: {
+            workspacePath: '',
+            activeWorkspaceId: undefined
+          } as Parameters<typeof window.api.systemSettings.update>[0]['harness']
+        })
+      } catch (err) {
+        console.error('Failed to clear the missing plugin workspace setting:', err)
+      }
+      setActiveWorkspaceId(null)
+      setExpandedWorkspaceId(null)
+      window.dispatchEvent(new CustomEvent('workspace-changed', { detail: {} }))
+      // Only clear the conversation view when it still shows a session and the composer is idle.
+      // On startup the view is already blank, and the user may already be typing into it — clearing
+      // here would delete that fresh draft (this is exactly the "every character disappears" report).
+      if (currentTopicId != null && !composerHasText) onNewHarness()
+    })()
+  }, [
+    activeWorkspaceId,
+    composerHasText,
+    currentTopicId,
+    drafts,
+    draftsLoaded,
+    onNewHarness,
+    pluginWorkspaces
+  ])
 
   /** Whether this row is a non-user workspace (plugin / chat): the work list lists only the user's own */
   const isNonUserWorkspace = useCallback(
@@ -3336,6 +3390,11 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
     persistSelection({ activeMode: savedMode })
 
     if (savedMode === 'plugin') {
+      // The plugin root may still be empty right after an update (sources are restored from the
+      // plugin hub in the background): remember the intent and retry when the draft list arrives.
+      // When drafts are already available, the normal path below restores immediately — arming a
+      // retry as well would open the same session twice.
+      pendingPluginContentRestoreRef.current = drafts.length === 0
       const draft = plugin ? drafts.find((item) => item.id === plugin.pluginId) : null
       if (plugin && draft) {
         const topic = plugin.topicId != null ? await fetchTopicRow(plugin.topicId) : null
@@ -3399,6 +3458,32 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
     hydratedRef.current = true
     void restoreLastContent()
   }, [workspacesLoaded, draftsLoaded, chatWorkspacesLoaded, restoreLastContent])
+
+  /**
+   * Deferred plugin-mode restore: the remembered plugin was missing when startup ran, but the
+   * main process restores deleted sources from the plugin hub in the background. Re-enter plugin
+   * content as soon as the **remembered** plugin appears (waiting for the first restored draft
+   * would silently switch the user to a different plugin and lose the remembered session). When
+   * there is no remembered plugin, the first available draft is the correct landing spot.
+   */
+  useEffect(() => {
+    if (!pendingPluginContentRestoreRef.current) return
+    if (inPluginContent) {
+      pendingPluginContentRestoreRef.current = false
+      return
+    }
+    if (mode !== 'plugin' || !draftsLoaded || drafts.length === 0) return
+    // The user already started typing while the source was being restored: do not steal the
+    // session (and never clear the composer). The plugin row still opens the restored session.
+    if (composerHasText) {
+      pendingPluginContentRestoreRef.current = false
+      return
+    }
+    const rememberedPluginId = pluginContentRef.current?.pluginId
+    if (rememberedPluginId && !drafts.some((draft) => draft.id === rememberedPluginId)) return
+    pendingPluginContentRestoreRef.current = false
+    void enterPluginModeContent()
+  }, [composerHasText, drafts, draftsLoaded, enterPluginModeContent, inPluginContent, mode])
 
   return (
     <div

@@ -1,7 +1,9 @@
+import * as fs from 'fs'
 import * as path from 'path'
 import { settingsStore } from '../context'
 import { emitAppEvent } from '../plugins/app-events'
 import { APP_EVENT_WORKSPACE_CHANGED } from '../plugins/app-hooks'
+import { isPathInside } from '../storage/migration'
 import type { HarnessSettings } from '../types/settings'
 
 /**
@@ -45,6 +47,35 @@ export function clearActiveWorkspaceIfRemoved(dir: string): boolean {
     })
     emitAppEvent(APP_EVENT_WORKSPACE_CHANGED, {})
     return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Startup variant: clear the active workspace when it points **inside the plugin storage path**
+ * and that directory no longer exists.
+ *
+ * This is the state left behind by an in-place update that removed `<install dir>/data/plugins`:
+ * the settings still name `<pluginsPath>/<plugin id>` while the directory is gone. Clearing it
+ * before the AI runtime / file watchers start avoids ENOENT spam, and the renderer reopens the
+ * remembered plugin session once its source has been restored from the plugin hub.
+ *
+ * Only paths under `pluginsRoot` are considered: a user workspace on a temporarily unmounted disk
+ * is left untouched (the renderer reports that case separately).
+ *
+ * @returns Whether a reset actually happened
+ */
+export function clearActiveWorkspaceIfMissingUnder(pluginsRoot: string): boolean {
+  const root = typeof pluginsRoot === 'string' ? pluginsRoot.trim() : ''
+  if (!root) return false
+  try {
+    const harness = settingsStore.get('harness') as HarnessSettings | undefined
+    const active = typeof harness?.workspacePath === 'string' ? harness.workspacePath.trim() : ''
+    if (!active) return false
+    if (!isPathInside(active, root) && path.resolve(active) !== path.resolve(root)) return false
+    if (fs.existsSync(active)) return false
+    return clearActiveWorkspaceIfRemoved(active)
   } catch {
     return false
   }

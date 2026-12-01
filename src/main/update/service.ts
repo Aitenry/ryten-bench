@@ -11,6 +11,7 @@ import {
   type AppUpdateStage
 } from '../../shared/update/types'
 import { createUpdateSource, type UpdateSource } from './sources'
+import { backupStorageForUpdate } from '../storage/update-backup'
 
 /** Poll interval for long-running sessions; the startup check happens much sooner. */
 const RECHECK_INTERVAL_MS = 6 * 60 * 60 * 1000
@@ -178,6 +179,10 @@ class UpdateService {
     if (this.state.stage !== 'ready') return false
 
     this.updateState({ stage: 'restarting', error: undefined })
+    // The installer removes the install directory, which contains the default storage layout
+    // (`<install dir>/data`). Copy the configured directories into userData first; the next startup
+    // restores them if the installer removed the originals.
+    backupStorageForUpdate()
     setTimeout(() => {
       try {
         logger.info('[Update] Restart requested; handing off to the installer')

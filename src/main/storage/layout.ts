@@ -13,6 +13,7 @@ import {
   storagePathOf,
   type StorageKind
 } from './types'
+import { repairStorageDirectories, type StorageDirectoryRepair } from './repair'
 
 /**
  * Default storage layout: **seed the three memory / plugins / skills storage directories under the
@@ -39,6 +40,12 @@ import {
  * These paths are written into the settings only on **first** assembly (the `storageDefaultsApplied`
  * marker). If the user later clears a path (= disables that capability) or moves it elsewhere, later
  * starts will not put the default back; when moved elsewhere, `./migration.ts` migrates the data.
+ *
+ * A configured path is different from a cleared path: an in-place application update replaces the
+ * install directory (the NSIS updater removes `$INSTDIR` recursively), which deletes
+ * `<install dir>/data` while the settings still point into it. Every start therefore **recreates
+ * missing configured directories** (`ensureConfiguredStorageDirectories`); it only creates the
+ * directory itself and never writes into it, so this cannot resurrect a path the user cleared.
  */
 
 export const DATA_DIR_NAME = 'data'
@@ -244,8 +251,64 @@ function readHarnessSettings(store: SettingsStoreLike): HarnessSettings {
 }
 
 /**
+ * Set when this process recreated a missing plugin storage directory.
+ *
+ * The plugin hub uses it to decide whether a missing source should be downloaded again: a source
+ * that disappeared together with its **root** was almost certainly deleted by an in-place update,
+ * while a single missing draft under an existing root may have been deleted by the user on purpose
+ * (plugin installed, sources removed) and must not be resurrected on the next sync.
+ */
+let pluginsStorageRecreated = false
+
+/** Whether this process recreated the plugin storage root (in-place update recovery) */
+export function wasPluginsStorageDirectoryRecreated(): boolean {
+  return pluginsStorageRecreated
+}
+
+/**
+ * Recreate configured storage directories that no longer exist.
+ *
+ * Why this must run on **every** start instead of only during first-launch assembly: the Windows
+ * NSIS updater removes the old install directory (and with it `<install dir>/data`) while
+ * `settings.json` keeps `memoryPath` / `pluginsPath` / `skillsPath` pointing there. Without this
+ * step the app starts with a missing plugin root (plugin mode is empty), missing skills
+ * (`ENOENT` on every scan) and a missing memory directory, and the user has to reinstall or pick
+ * directories again.
+ *
+ * Safety: a **cleared** path stays cleared (there is nothing to create); only an existing
+ * non-empty setting is repaired. The directory is only created, never populated here — data that
+ * was deleted is restored by the plugin-center source restore and the update backup.
+ */
+export function ensureConfiguredStorageDirectories(
+  store: SettingsStoreLike = settingsStore as unknown as SettingsStoreLike
+): StorageDirectoryRepair {
+  const harness = readHarnessSettings(store)
+  const targets = STORAGE_KINDS.map((kind) => ({
+    kind,
+    path: storagePathOf(harness, kind)
+  })).filter((target) => target.path !== '')
+  const repair = repairStorageDirectories(targets)
+  if (repair.recreated.includes('plugins')) pluginsStorageRecreated = true
+  for (const kind of repair.recreated) {
+    logger.info(
+      `[Storage] Recreated missing ${kind} storage directory: ${storagePathOf(harness, kind)}`
+    )
+  }
+  for (const failure of repair.failed) {
+    logger.warn(
+      `[Storage] Cannot use the configured ${failure.kind} storage path (${failure.path}): ` +
+        failure.error
+    )
+  }
+  return repair
+}
+
+/**
  * Assemble the default storage layout on first launch (call it **before** `initPluginHost()` so the
  * workshop can read pluginsPath when loading).
+ *
+ * Also runs on every later start to recreate configured directories that disappeared (in-place
+ * updates replace the install directory).
  *
  * Only "missing" paths are filled in: memory/skill directories an existing user already configured are
  * kept as-is; once the marker is written, clearing some path later is not auto-filled again.
@@ -259,6 +322,10 @@ export function bootstrapStorageLayout(
   try {
     migrateLegacyHarnessSettingsKey(store)
     const current = readHarnessSettings(store)
+
+    // Self-heal before deciding whether the layout still needs first-launch assembly: an in-place
+    // update deletes `<install dir>/data` while the settings keep pointing at it (see the header).
+    ensureConfiguredStorageDirectories(store)
 
     // One-time assembly already done: respect whatever the user cleared / moved afterwards
     if (current.storageDefaultsApplied) return null
