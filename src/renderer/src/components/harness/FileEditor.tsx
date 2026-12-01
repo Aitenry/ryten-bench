@@ -59,8 +59,10 @@ interface FileEditorProps {
   /** Choose which change to inspect in the diff view */
   onSelectChange: (filePath: string, changeId: number) => void
   onKeepChanges: (ids: number[]) => void
-  onRevertChange: (id: number) => void
-  onApplyReview: (filePath: string, content: string) => void
+  /** Revert to before a change (`force` overwrites content modified after the record was captured) */
+  onRevertChange: (id: number, force?: boolean) => void
+  /** Persist the diff review result together with the change ids the diff actually displayed */
+  onApplyReview: (filePath: string, content: string, changeIds: number[]) => void
   /** Re-read from disk (manual refresh after an external change) */
   onReloadFile: (filePath: string) => void
   /** Toggle the Markdown tab between WYSIWYG / source */
@@ -103,16 +105,15 @@ const FileEditor: React.FC<FileEditorProps> = ({
   const activeReadOnly = Boolean(activeFile?.readOnly || activeFile?.tool)
   const pendingOfActive = activeFile ? (pendingByPath.get(activeFile.path) ?? []) : []
 
-  /** Change currently displayed (diff view): the explicitly selected one, otherwise the latest pending change */
-  const activeChange = useMemo<FileChangeView | null>(() => {
-    if (!activeFile || pendingOfActive.length === 0) return null
-    const explicit = pendingOfActive.find((c) => c.id === activeFile.changeId)
-    if (explicit) return explicit
-    const pending = pendingOfActive.filter((c) => c.status === 'pending')
-    return pending.length > 0 ? pending[pending.length - 1] : pendingOfActive[0]
-  }, [activeFile, pendingOfActive])
-
-  const viewMode: 'edit' | 'diff' = activeFile?.view === 'diff' && activeChange ? 'diff' : 'edit'
+  /**
+   * View mode comes from the tab state only.
+   *
+   * It used to require a pending change to be resolvable, which made the diff/history unreachable
+   * for kept changes and turned a history selection into a no-op (audit B09/X09). The diff view now
+   * resolves the displayed change itself from `changeId` + `pending` (and its own history), so a
+   * tab can be in diff mode with nothing pending (it shows "no history"/historical revisions).
+   */
+  const viewMode: 'edit' | 'diff' = activeFile?.view === 'diff' ? 'diff' : 'edit'
   /** Markdown tabs default to WYSIWYG (rich text) and can switch to source */
   const isMarkdown =
     activeFile && !activeFile.tool ? getLanguageId(activeFile.path) === 'markdown' : false
@@ -643,7 +644,10 @@ const FileEditor: React.FC<FileEditorProps> = ({
               </Tooltip>
             </div>
           )}
-          {pendingOfActive.some((c) => c.status === 'pending') && (
+          {/* Edit/diff switch: available for every editable workspace text file — the diff view also
+              exposes the file's change history, which must stay reachable after everything was kept
+              (audit X09). Not offered for read-only tabs (tool details / missing-file snapshots). */}
+          {!activeReadOnly && (
             <div className="flex items-center">
               <Tooltip title={t('harness.fileEditor.modeEdit')} placement="bottom">
                 <button
@@ -686,12 +690,15 @@ const FileEditor: React.FC<FileEditorProps> = ({
             style={{ isDarkMode, colorText, colorTextSecondary, colorTextTertiary }}
           />
         </div>
-      ) : activeFile && viewMode === 'diff' && activeChange ? (
+      ) : activeFile && viewMode === 'diff' ? (
         <div className="flex-1 min-h-0">
+          {/* Frozen FileDiffView contract: the view resolves the displayed change from changeId +
+              pending itself, loads missing snapshots (deleted files) from the record, and reports
+              the caret of its own editor so the status bar is honest (audit U03). */}
           <FileDiffView
             filePath={activeFile.path}
-            change={activeChange}
-            pending={pendingOfActive}
+            changeId={activeFile.changeId ?? null}
+            pending={pendingByPath.get(activeFile.path) ?? []}
             value={activeFile.content}
             isDarkMode={isDarkMode}
             palette={palette}
@@ -700,11 +707,15 @@ const FileEditor: React.FC<FileEditorProps> = ({
             colorTextTertiary={colorTextTertiary}
             colorBorderSecondary={colorBorderSecondary}
             isDirty={activeFile.isDirty}
-            onChange={(value) => onContentChange(activeFile.path, value)}
-            onApplyReview={(content) => onApplyReview(activeFile.path, content)}
+            wrap={wrap}
+            onChange={(content) => onContentChange(activeFile.path, content)}
+            onApplyReview={(content, changeIds) =>
+              onApplyReview(activeFile.path, content, changeIds)
+            }
             onKeep={onKeepChanges}
             onRevert={onRevertChange}
             onSelectChange={(id) => onSelectChange(activeFile.path, id)}
+            onCaret={setCaret}
           />
         </div>
       ) : activeFile && markdownPreview ? (

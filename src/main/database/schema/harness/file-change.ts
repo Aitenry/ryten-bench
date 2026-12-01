@@ -48,7 +48,8 @@ export type FileChangeSource = 'write_file' | 'edit_file' | 'execute' | 'externa
  * used for traceability and rollback.
  *
  * Design tradeoffs:
- * - **Content snapshots live on disk** (userData/file-history/<workspaceId>/…); the database only
+ * - **Content snapshots live on disk** (`<userData>/file-history/<change id>.json`, one
+ *   versioned JSON per change, isolated per account along with this database); the database only
  *   keeps metadata and statistics: a single write_file can write tens of KB, and keeping that in
  *   PGlite permanently would noticeably grow the database;
  * - `has_before` marks whether a rollback snapshot exists; when false we can only report that the

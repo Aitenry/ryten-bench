@@ -22,8 +22,23 @@
  *   (whitespace and newlines must match), with no fuzzy matching: when a patch fails, erroring
  *   out so the model re-reads the file is better than editing the wrong place;
  * - Each hunk is matched starting after the previous one, so multiple hunks apply top to bottom;
- * - CRLF input is parsed and emitted as LF uniformly (all text tools here treat text as UTF-8).
+ * - CRLF input is parsed after normalization but the file's own EOL style is preserved on output\n *   (a patch must not silently convert a CRLF file to LF).
  */
+
+/**
+ * Line-ending helpers.
+ *
+ * Kept local (instead of importing line-diff.ts) because this module is a **dependency-free pure
+ * module**: `tests/apply-patch.test.mts` imports it directly with plain Node, which does not
+ * resolve extensionless relative imports. The stats side normalizes EOL the same way.
+ */
+function normalizeEol(text: string): string {
+  return text.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+}
+
+function detectEol(text: string): '\r\n' | '\n' {
+  return text.includes('\r\n') ? '\r\n' : '\n'
+}
 
 /** One update hunk: old is the context + removed lines, new is the context + added lines */
 export interface PatchHunk {
@@ -187,7 +202,10 @@ export type ApplyHunksResult =
  */
 export function applyHunks(content: string, hunks: PatchHunk[], path = ''): ApplyHunksResult {
   const hasTrailingNewline = /\n$/.test(content)
-  const lines = content.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n')
+  // Preserve the file's line endings: a patch that rewrites a CRLF file as LF shows up as a
+  // whole-file change in the record while the merge view (which normalizes EOLs) renders no diff.
+  const eol = detectEol(content)
+  const lines = normalizeEol(content).split('\n')
   if (hasTrailingNewline) lines.pop()
 
   let searchStart = 0
@@ -204,7 +222,7 @@ export function applyHunks(content: string, hunks: PatchHunk[], path = ''): Appl
     searchStart = at + hunk.newLines.length
   }
 
-  return { ok: true, content: lines.join('\n') + (hasTrailingNewline ? '\n' : '') }
+  return { ok: true, content: lines.join(eol) + (hasTrailingNewline ? eol : '') }
 }
 
 /** Find a contiguous sequence in lines starting at from; return its start index, or -1 */

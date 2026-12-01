@@ -1,12 +1,19 @@
-import type {
+﻿import type {
   AgentConfigInput,
   AgentConfigRow,
   AgentPaginatedResult,
   ApprovalDecision,
   ApprovalRequestView,
   AskAnswer,
-  FileChangeContent,
+  ApplyReviewInput,
+  ApplyReviewResult,
+  ChangeContentResult,
   FileChangeView,
+  FileChangesResult,
+  KeepChangesResult,
+  PendingChangesResult,
+  RevertChangeOptions,
+  RevertChangeResult,
   GoalView,
   HarnessDialogueRow,
   HarnessDialogueUsageRow,
@@ -1303,26 +1310,24 @@ export const harnessApi = {
       invoke('harness:workspace-save-file', filePath, content) as Promise<boolean>,
 
     // --- File change history (traceable / revertible) ---
-    /** Pending changes in the current workspace awaiting review */
-    pendingChanges: () => invoke('harness:workspace-changes-pending') as Promise<FileChangeView[]>,
-    /** Change history for a single file (newest first) */
+    /** Pending changes in the current workspace awaiting review (typed: an error is not "none") */
+    pendingChanges: () =>
+      invoke('harness:workspace-changes-pending') as Promise<PendingChangesResult>,
+    /** Change history for a single file (newest first, typed error) */
     fileChanges: (filePath: string) =>
-      invoke('harness:workspace-changes-file', filePath) as Promise<FileChangeView[]>,
-    /** Before/after content of a change */
+      invoke('harness:workspace-changes-file', filePath) as Promise<FileChangesResult>,
+    /** Before/after content of a change (missing snapshots are explicit) */
     changeContent: (id: number) =>
-      invoke('harness:workspace-change-content', id) as Promise<FileChangeContent | null>,
+      invoke('harness:workspace-change-content', id) as Promise<ChangeContentResult>,
     /** Review: keep (clear the pending-review flag) */
-    keepChanges: (ids: number[]) => invoke('harness:workspace-change-keep', ids) as Promise<number>,
-    /** Review: revert to before a change */
-    revertChange: (id: number) =>
-      invoke('harness:workspace-change-revert', id) as Promise<
-        { path: string; content: string | null } | { error: string }
-      >,
-    /** Review: write the content selected in the diff view to disk and mark it kept */
-    applyReview: (filePath: string, content: string) =>
-      invoke('harness:workspace-apply-review', filePath, content) as Promise<
-        { ok: true } | { error: string }
-      >,
+    keepChanges: (ids: number[]) =>
+      invoke('harness:workspace-change-keep', ids) as Promise<KeepChangesResult>,
+    /** Review: revert to before a change (`force` overwrites content changed after the record) */
+    revertChange: (id: number, options?: RevertChangeOptions) =>
+      invoke('harness:workspace-change-revert', id, options) as Promise<RevertChangeResult>,
+    /** Review: write the content selected in the diff view to disk and mark the displayed changes kept */
+    applyReview: (input: ApplyReviewInput) =>
+      invoke('harness:workspace-apply-review', input) as Promise<ApplyReviewResult>,
     /** Disk changes (model writes / command execution / external editor): refresh the explorer
      * and open tabs */
     onFsChanged: (callback: (data: { changes: WorkspaceFsChange[] }) => void): (() => void) =>
@@ -1332,12 +1337,26 @@ export const harnessApi = {
     /** Record a new change (the model modified a file) */
     onChangeRecorded: (callback: (change: FileChangeView) => void): (() => void) =>
       on('harness:workspace-change-recorded', (change) => callback(change as FileChangeView)),
-    /** Change review status changed (keep / revert) */
+    /** Change review status changed (keep / revert / snapshot eviction) */
     onChangesUpdated: (
-      callback: (data: { ids: number[]; status: string; path?: string; obsolete?: number }) => void
+      callback: (data: {
+        ids: number[]
+        status?: string
+        path?: string
+        obsolete?: number
+        reason?: 'snapshot-pruned'
+      }) => void
     ): (() => void) =>
       on('harness:workspace-changes-updated', (data) =>
-        callback(data as { ids: number[]; status: string; path?: string; obsolete?: number })
+        callback(
+          data as {
+            ids: number[]
+            status?: string
+            path?: string
+            obsolete?: number
+            reason?: 'snapshot-pruned'
+          }
+        )
       )
   },
 

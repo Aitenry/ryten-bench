@@ -34,6 +34,10 @@ export interface ToolResultFacts {
    */
   added?: number
   removed?: number
+  /** write_file / edit_file / apply_patch: whether the +/- numbers are exact (false = rough estimate for a large rewrite) */
+  exact?: boolean
+  /** apply_patch: virtual paths the patch wrote, in order */
+  paths?: string[]
   /** read_file: total number of file lines */
   lines?: number
   /** read_file: whether the output was truncated by the inline limit */

@@ -24,25 +24,48 @@ import {
   RiArrowRightSLine
 } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
-import { useWorkspaceBridge } from '../../../contexts/harness/workspace-bridge'
+import {
+  useWorkspaceBridge,
+  type WorkspaceBridge
+} from '../../../contexts/harness/workspace-bridge'
 import OpenWithButton from '../OpenWithButton'
 import type { MessageBlock } from '../../../../../shared/harness/types'
 
-/** File-writing tools whose cards carry a path (and usually line stats) */
-const EDIT_TOOLS = new Set(['write_file', 'edit_file', 'apply_patch'])
+/**
+ * File-writing tools whose cards carry a path (and usually line stats).
+ * `str_replace_editor` create / str_replace / insert write the file too (its `view` command only
+ * reads it and is excluded by the extraction below).
+ */
+const EDIT_TOOLS = new Set(['write_file', 'edit_file', 'apply_patch', 'str_replace_editor'])
 
 /** Rows shown before the list folds ("show all") */
 const COLLAPSED_ROWS = 4
 
 interface ChangedFile {
   path: string
-  added: number
-  removed: number
+  /** Line stats for this file; undefined for apply_patch rows (the patch only knows the aggregate) */
+  added?: number
+  removed?: number
 }
 
 interface Deliverable {
   path: string
   description?: string
+}
+
+/**
+ * Open the pending-change review for a path — the unified "open a diff" entry.
+ *
+ * `openChange` is part of the `WorkspaceBridge` contract; it is read through a runtime check anyway
+ * so a row can never throw when a bridge object without the review entry is mounted (older page
+ * shell), and opening the plain file is the correct graceful fallback there.
+ */
+function openChangeOrFile(bridge: WorkspaceBridge | null, virtualPath: string): void {
+  if (!bridge) return
+  const openChange = (bridge as WorkspaceBridge & { openChange?: (path: string) => void })
+    .openChange
+  if (typeof openChange === 'function') openChange(virtualPath)
+  else bridge.openFile(virtualPath)
 }
 
 /** Path → store format (separators normalized, no trailing slash) for de-duplication */
@@ -150,30 +173,71 @@ const MessageWorkSummary: React.FC<{ blocks: MessageBlock[]; isDarkMode: boolean
   const bridge = useWorkspaceBridge()
   const [expanded, setExpanded] = useState(false)
 
-  const changedFiles = useMemo<ChangedFile[]>(() => {
+  const changedFiles = useMemo<{
+    rows: ChangedFile[]
+    /** Aggregate +/- of multi-file patch cards: belong to the header total, not to a single row */
+    aggregateAdded: number
+    aggregateRemoved: number
+  }>(() => {
     const byPath = new Map<string, ChangedFile>()
+    let aggregateAdded = 0
+    let aggregateRemoved = 0
+    /**
+     * Add one changed file. Stats are accumulated per normalized path (editing the same file several
+     * times in one turn yields several cards and one row). A row keeps `undefined` stats when the
+     * card knows only the aggregate (apply_patch with several files).
+     */
+    const addRow = (rawPath: string, added?: number, removed?: number): void => {
+      const key = pathKey(rawPath)
+      const prev = byPath.get(key)
+      if (!prev) {
+        byPath.set(key, { path: rawPath, added, removed })
+        return
+      }
+      if (added !== undefined || removed !== undefined) {
+        prev.added = (prev.added ?? 0) + (added ?? 0)
+        prev.removed = (prev.removed ?? 0) + (removed ?? 0)
+      }
+    }
     for (const block of blocks) {
       if (block.type !== 'tool') continue
       const tool = block.tool
       if (!tool || !EDIT_TOOLS.has(tool.name)) continue
       const card = tool.card
+      // Failed calls changed nothing
       if (card?.status === 'error') continue
+      const input = (tool.input ?? {}) as Record<string, unknown>
+      // str_replace_editor 'view' only reads the file; it is not a change
+      if (tool.name === 'str_replace_editor' && input.command === 'view') continue
+      const cardAdded = typeof card?.added === 'number' ? card.added : undefined
+      const cardRemoved = typeof card?.removed === 'number' ? card.removed : undefined
+      if (tool.name === 'apply_patch') {
+        // One patch can write several files. The projection only carries the aggregate +/- numbers
+        // (per-file stats would need a second diff pass), so the rows list the paths while the
+        // header total keeps the aggregate.
+        const paths = Array.isArray(card?.paths)
+          ? card.paths.filter((path): path is string => typeof path === 'string')
+          : []
+        if (paths.length > 0) {
+          for (const path of paths) addRow(path)
+          aggregateAdded += cardAdded ?? 0
+          aggregateRemoved += cardRemoved ?? 0
+          continue
+        }
+        // Older cards only carry the first path: fall through to the single-file extraction
+      }
+      const fallbackInputPath =
+        tool.name === 'str_replace_editor' ? input.path : input.file_path
       const rawPath =
-        typeof card?.path === 'string'
+        typeof card?.path === 'string' && card.path
           ? card.path
-          : (tool.input as { file_path?: unknown } | undefined)?.file_path
-      if (typeof rawPath !== 'string' || !rawPath.trim()) continue
-      const key = pathKey(rawPath)
-      const prev = byPath.get(key)
-      const added = typeof card?.added === 'number' ? card.added : 0
-      const removed = typeof card?.removed === 'number' ? card.removed : 0
-      byPath.set(key, {
-        path: rawPath,
-        added: (prev?.added ?? 0) + added,
-        removed: (prev?.removed ?? 0) + removed
-      })
+          : typeof fallbackInputPath === 'string'
+            ? fallbackInputPath
+            : ''
+      if (!rawPath.trim()) continue
+      addRow(rawPath, cardAdded, cardRemoved)
     }
-    return [...byPath.values()]
+    return { rows: [...byPath.values()], aggregateAdded, aggregateRemoved }
   }, [blocks])
 
   const deliverables = useMemo<Deliverable[]>(() => {
@@ -202,10 +266,15 @@ const MessageWorkSummary: React.FC<{ blocks: MessageBlock[]; isDarkMode: boolean
     return out
   }, [blocks])
 
-  if (changedFiles.length === 0 && deliverables.length === 0) return null
+  const changedRows = changedFiles.rows
+  if (changedRows.length === 0 && deliverables.length === 0) return null
 
-  const totalAdded = changedFiles.reduce((sum, file) => sum + file.added, 0)
-  const totalRemoved = changedFiles.reduce((sum, file) => sum + file.removed, 0)
+  // Rows carry per-file stats where the cards know them; multi-file patch cards only contribute to
+  // the header aggregate, so the header total is "row stats + patch aggregate".
+  const totalAdded =
+    changedRows.reduce((sum, file) => sum + (file.added ?? 0), 0) + changedFiles.aggregateAdded
+  const totalRemoved =
+    changedRows.reduce((sum, file) => sum + (file.removed ?? 0), 0) + changedFiles.aggregateRemoved
   const totalChanges = totalAdded + totalRemoved
   const hasStats = totalChanges > 0
   const addColor = isDarkMode ? '#56d364' : '#2da44e'
@@ -216,19 +285,23 @@ const MessageWorkSummary: React.FC<{ blocks: MessageBlock[]; isDarkMode: boolean
     removed: String(totalRemoved),
     percent: String(addPercent)
   })
-  const visibleFiles = expanded ? changedFiles : changedFiles.slice(0, COLLAPSED_ROWS)
-  const hiddenCount = changedFiles.length - visibleFiles.length
+  const visibleFiles = expanded ? changedRows : changedRows.slice(0, COLLAPSED_ROWS)
+  const hiddenCount = changedRows.length - visibleFiles.length
 
+  /** Deliverables open the plain file; changed-file rows open the pending-change review instead */
   const openFile = (path: string): void => {
     bridge?.openFile(path)
+  }
+  const openChangedFile = (path: string): void => {
+    openChangeOrFile(bridge, path)
   }
 
   return (
     <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 10 }}>
-      {changedFiles.length > 0 && (
+      {changedRows.length > 0 && (
         <div
           data-work-summary="changes"
-          data-work-files={changedFiles.length}
+          data-work-files={changedRows.length}
           style={{
             border: `1px solid ${token.colorBorderSecondary}`,
             borderRadius: 14,
@@ -276,7 +349,7 @@ const MessageWorkSummary: React.FC<{ blocks: MessageBlock[]; isDarkMode: boolean
               }}
             >
               {t('harness.assistantMessage.workEditedFiles', {
-                count: String(changedFiles.length)
+                count: String(changedRows.length)
               })}
             </div>
             {hasStats && (
@@ -318,7 +391,7 @@ const MessageWorkSummary: React.FC<{ blocks: MessageBlock[]; isDarkMode: boolean
               key={file.path}
               type="button"
               className="ryt-work-row"
-              onClick={() => openFile(file.path)}
+              onClick={() => openChangedFile(file.path)}
               title={file.path}
               disabled={!bridge}
             >
@@ -328,10 +401,14 @@ const MessageWorkSummary: React.FC<{ blocks: MessageBlock[]; isDarkMode: boolean
               <span className="ryt-work-row__path" style={{ color: token.colorTextSecondary }}>
                 {shortPath(file.path)}
               </span>
-              <span className="ryt-work-row__stat">
-                <span style={{ color: addColor }}>+{file.added}</span>
-                <span style={{ color: delColor }}>−{file.removed}</span>
-              </span>
+              {/* A multi-file patch card only knows the aggregate +/-: its rows carry no per-file
+                  numbers instead of showing a misleading "+0 −0" */}
+              {file.added !== undefined || file.removed !== undefined ? (
+                <span className="ryt-work-row__stat">
+                  <span style={{ color: addColor }}>+{file.added ?? 0}</span>
+                  <span style={{ color: delColor }}>−{file.removed ?? 0}</span>
+                </span>
+              ) : null}
               <span className="ryt-work-chev" style={{ color: token.colorTextTertiary }}>
                 <RiArrowRightSLine size={13} />
               </span>

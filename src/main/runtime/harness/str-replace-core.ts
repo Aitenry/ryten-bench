@@ -11,6 +11,18 @@
  * layer's job (fs-backend).
  */
 
+/**
+ * Line-ending helpers (local so this stays a dependency-free pure module that plain Node can
+ * import from the offline tests; see apply-patch.ts for the same rationale).
+ */
+function normalizeEol(text: string): string {
+  return text.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+}
+
+function detectEol(text: string): '\r\n' | '\n' {
+  return text.includes('\r\n') ? '\r\n' : '\n'
+}
+
 /** Max lines shown by view (matches read_file's default of 2000 lines) */
 export const MAX_VIEW_LINES = 2_000
 
@@ -35,7 +47,7 @@ export interface ViewResult {
 /** Split text into lines (keeps trailing semantics: a final newline does not add a content line) */
 function splitLines(content: string): string[] {
   if (content === '') return []
-  const lines = content.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n')
+  const lines = normalizeEol(content).split('\n')
   if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop()
   return lines
 }
@@ -114,8 +126,9 @@ export function applyInsert(content: string, insertLine: number, newStr: string)
     return { ok: false, failure: 'invalid-line' }
   }
   const lines = splitLines(content)
+  const hasTrailingNewline = /\n$/.test(content)
   if (insertLine > lines.length) return { ok: false, failure: 'invalid-line' }
-  const insertLines = newStr.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n')
+  const insertLines = normalizeEol(newStr).split('\n')
   // Drop the trailing empty element produced by the final newline: insert "a block", not "an
   // extra blank line"
   if (insertLines.length > 1 && insertLines[insertLines.length - 1] === '') insertLines.pop()
@@ -124,5 +137,9 @@ export function applyInsert(content: string, insertLine: number, newStr: string)
     ...insertLines,
     ...lines.slice(insertLine)
   ]
-  return { ok: true, content: `${result.join('\n')}\n` }
+  // Preserve both the file's EOL style and whether it originally ended with a newline: the old
+  // implementation always appended '\n', so inserting into a file without a trailing newline
+  // rewrote the last line and inflated the change stats.
+  const eol = detectEol(content)
+  return { ok: true, content: result.join(eol) + (hasTrailingNewline ? eol : '') }
 }

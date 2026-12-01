@@ -1,4 +1,4 @@
-import { join, resolve, isAbsolute, sep } from 'path'
+import { join, resolve, isAbsolute, relative, sep } from 'path'
 import { BrowserWindow, dialog, type OpenDialogOptions } from 'electron'
 import type { IpcHandlerMap } from '../register'
 import * as fs from 'fs'
@@ -10,14 +10,25 @@ import { isReallyInsideRoot, workspacePathKey } from '../../workspace/selected-r
 import { chatWorkspaceRoot } from '../../services/harness/chat/workspace'
 import { visibleChatRootEntries } from '../../services/harness/chat/listing'
 import { openFileWithTarget, listFileOpenTargets } from '../../services/harness/file-open'
-import { markPathWritten, recordFileChange } from '../../workspace/file-history'
 import {
+  applyReviewChange,
   keepFileChanges,
   listFileChangeHistory,
   listWorkspacePendingChanges,
   readFileChangeContent,
   revertFileChange
 } from '../../workspace/file-history'
+import { markPathWritten } from '../../workspace/file-history'
+import type {
+  ApplyReviewInput,
+  ApplyReviewResult,
+  ChangeContentResult,
+  FileChangesResult,
+  KeepChangesResult,
+  PendingChangesResult,
+  RevertChangeOptions,
+  RevertChangeResult
+} from '../../workspace/file-change-core'
 
 /**
  * Validate that a renderer-supplied path is inside the AI workspace directory (prevents
@@ -302,104 +313,107 @@ export function workspaceIpcHandlers(): IpcHandlerMap {
   })
 
   // --- File change history (traceable / revertible) ---
+  //
+  // One typed result per channel: a failure must be distinguishable from "nothing pending"
+  // (the old handlers returned []/null on errors, which silently cleared every badge), and the
+  // renderer gets structured review results (file-changed / no-snapshot) instead of a generic
+  // "failed" toast.
 
-  /** All pending-review changes in the current workspace (used by explorer badges + tab corner badges) */
-  handle('workspace-changes-pending', async () => {
+  /** All pending-review changes in the current workspace (scoped to the visible session root) */
+  handle('workspace-changes-pending', async (): Promise<PendingChangesResult> => {
     try {
       syncWorkspaceWatcher()
       const active = activeWorkspace()
-      if (!active) return []
-      return await listWorkspacePendingChanges(active.id)
+      if (!active) return { ok: true, changes: [] }
+      // Chat mode uses one workspace row for all sessions; the root scopes the list to the
+      // session directory the user is actually looking at. The blank chat session sits at the
+      // chat root, whose numeric subdirectories are other sessions' directories (hidden in the
+      // explorer) — exclude their pending changes as well, or the badge would count files that
+      // cannot be opened from this view.
+      let changes = await listWorkspacePendingChanges(active.id, active.path)
+      if (workspacePathKey(active.path) === workspacePathKey(chatWorkspaceRoot())) {
+        changes = changes.filter((view) => {
+          const rel = relative(active.path, view.path).split(sep)
+          return !(rel.length > 1 && /^\d+$/.test(rel[0]))
+        })
+      }
+      return { ok: true, changes }
     } catch (error) {
       logger.error('Error in workspace-changes-pending:', error)
-      return []
+      return { ok: false, message: (error as Error).message }
     }
   })
 
   /** Change history of a single file (reverse chronological, newest first) */
-  handle('workspace-changes-file', async (filePath: string) => {
+  handle('workspace-changes-file', async (filePath: string): Promise<FileChangesResult> => {
     try {
       const safePath = assertInsideWorkspace(filePath)
-      return await listFileChangeHistory(safePath)
+      return { ok: true, changes: await listFileChangeHistory(safePath) }
     } catch (error) {
       logger.error('Error in workspace-changes-file:', error)
-      return []
+      return { ok: false, message: (error as Error).message }
     }
   })
 
   /** Before/after content of one change (data source for the diff view) */
-  handle('workspace-change-content', async (id: number) => {
+  handle('workspace-change-content', async (id: number): Promise<ChangeContentResult> => {
     try {
       return await readFileChangeContent(id)
     } catch (error) {
       logger.error('Error in workspace-change-content:', error)
-      return null
+      return { available: false, reason: 'error' }
     }
   })
 
   /** Review: keep (clears the pending-review marker, disk content untouched) */
-  handle('workspace-change-keep', async (ids: number[]) => {
+  handle('workspace-change-keep', async (ids: number[]): Promise<KeepChangesResult> => {
     try {
-      return await keepFileChanges(Array.isArray(ids) ? ids : [])
+      const count = await keepFileChanges(Array.isArray(ids) ? ids : [])
+      return { ok: true, count }
     } catch (error) {
       logger.error('Error in workspace-change-keep:', error)
-      return 0
-    }
-  })
-
-  /** Review: revert to before one change (writes the pre-change snapshot back to disk) */
-  handle('workspace-change-revert', async (id: number) => {
-    try {
-      return await revertFileChange(id)
-    } catch (error) {
-      logger.error('Error in workspace-change-revert:', error)
-      return { error: (error as Error).message }
+      return { ok: false, message: (error as Error).message }
     }
   })
 
   /**
-   * Persist the "diff review result": write the content the user selected in the diff view back
-   * to the file, and mark all pending-review changes of that file as kept.
-   *
-   * If the review result differs from the model's final written content (the user made per-hunk
-   * choices), an extra `review` change is recorded so there is a trace of "what was actually
-   * left this time".
+   * Review: revert to before one change (writes the pre-change snapshot back to disk).
+   * Without `force`, a conflict with later edits is reported as `file-changed` so the user can
+   * decide instead of silently losing content.
    */
-  handle('workspace-apply-review', async (filePath: string, content: string) => {
-    try {
-      const safePath = assertInsideWorkspace(filePath)
-      const active = activeWorkspace()
-      const pending = active ? await listWorkspacePendingChanges(active.id) : []
-      const mine = pending.filter((c) => c.path === safePath)
-
-      const current = await fs.promises.readFile(safePath, 'utf-8').catch(() => null)
-      await fs.promises.writeFile(safePath, content, 'utf-8')
-      markPathWritten(safePath)
-
-      if (active && mine.length > 0) {
-        const latest = mine[mine.length - 1]
-        if (current !== null && current !== content) {
-          await recordFileChange({
-            workspaceId: active.id,
-            workspaceRoot: active.path,
-            realPath: safePath,
-            before: current,
-            after: content,
-            source: 'review',
-            status: 'kept',
-            topicId: latest.topicId,
-            callId: latest.callId,
-            note: 'review'
-          })
-        }
-        await keepFileChanges(mine.map((c) => c.id))
+  handle(
+    'workspace-change-revert',
+    async (id: number, options?: RevertChangeOptions): Promise<RevertChangeResult> => {
+      try {
+        return await revertFileChange(id, options ?? {})
+      } catch (error) {
+        logger.error('Error in workspace-change-revert:', error)
+        return { ok: false, code: 'write-failed', message: (error as Error).message }
       }
-      return { ok: true }
+    }
+  )
+
+  /**
+   * Persist the "diff review result": write the content the user selected back to the file and
+   * mark the pending changes the diff view actually displayed as kept.
+   */
+  handle('workspace-apply-review', async (input: ApplyReviewInput): Promise<ApplyReviewResult> => {
+    try {
+      const active = activeWorkspace()
+      if (!active) return { ok: false, code: 'invalid-path' }
+      if (typeof input?.filePath !== 'string' || typeof input?.content !== 'string') {
+        return { ok: false, code: 'invalid-path' }
+      }
+      const safePath = assertInsideWorkspace(input.filePath)
+      return await applyReviewChange(active.id, active.path, {
+        filePath: safePath,
+        content: input.content,
+        changeIds: Array.isArray(input.changeIds) ? input.changeIds : undefined
+      })
     } catch (error) {
       logger.error('Error in workspace-apply-review:', error)
-      return { error: (error as Error).message }
+      return { ok: false, code: 'write-failed', message: (error as Error).message }
     }
   })
-
   return handlers
 }

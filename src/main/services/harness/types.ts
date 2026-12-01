@@ -117,6 +117,10 @@ export interface ToolCard {
   added?: number
   /** write_file / edit_file: lines deleted on disk by this call */
   removed?: number
+  /** write_file / edit_file / apply_patch: the +/- numbers are a rough estimate (render as ≈) */
+  exact?: boolean
+  /** apply_patch: virtual paths the patch wrote, in order (the first one opens from the card) */
+  paths?: string[]
   /** ls: subdirectory count */
   dirs?: number
   /** ls / glob: file count */

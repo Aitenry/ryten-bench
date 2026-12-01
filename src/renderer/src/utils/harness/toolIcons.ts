@@ -44,6 +44,7 @@ export const TOOL_IN_PROGRESS_ICONS: Record<
   apply_patch: RiFileEditLine,
   write_file: RiFileEditLine,
   edit_file: RiPencilLine,
+  str_replace_editor: RiFileEditLine,
   ls: RiFolderOpenLine,
   glob: RiSearchLine,
   grep: RiSearchLine,

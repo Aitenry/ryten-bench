@@ -105,7 +105,8 @@ from the hub or from a local package, and both paths end in the same host instal
 - **Input & attachments** — file reference chips, drag-and-drop or pasted images (with a vision
   capability check against the selected model) and a message queue: sending while a turn is
   running parks the message in a dock where it can be edited, removed or injected into the running
-  turn immediately.
+  turn immediately. When the conversation column is narrow the permission selector collapses to its
+  shield icon and the model name truncates, so the toolbar never wraps onto a second line.
 - **Goals** — a long-running objective can be persisted on the topic; the goal bar shows phase
   (active / paused / blocked / complete) and round progress, and automatic continuations are
   rendered as their own rounds in the transcript. Typing `/` as the first character of the
@@ -292,9 +293,15 @@ from the hub or from a local package, and both paths end in the same host instal
   exist. Images, video, audio, PDFs and binary documents open with the system default app instead of
   the editor, and a chooser appears when the extension has no association, so a binary file is never
   rendered as mojibake.
-- **Change review** — every write the agent performs is recorded: before-image snapshots on disk
-  plus per-file change history. The diff view supports per-hunk Keep / Revert, Keep all and
-  Revert all, and older revisions can be inspected without losing the pending review.
+- **Change review** — every model file write is recorded with before/after snapshots and per-file
+  change history. One review entry (chat badge, tool card, explorer row, command palette of files)
+  opens a diff that handles modifications, new files and deletions: per-hunk Keep / Revert, Keep
+  all / Revert all, an explicit write of the per-hunk result, and read-only inspection of older
+  revisions. The file editor opened from the explorer takes half of the window, keeps a readable
+  minimum width, and follows window resizes. Reverts refuse to overwrite content that changed after the record unless the user
+  confirms, and command-time changes are recorded as trace-only entries (no diff) instead of
+  pretending to be reviewable. Snapshots are versioned, written atomically and isolated per
+  account.
 - **Sandboxed commands & permission modes** — every session runs under one of three modes —
   **Read only** (`read-only`), **Workspace write** (`workspace-write`, the default) and
   **Full access** (`danger-full-access`) — and the `execute` tool wraps shell commands in an
@@ -304,7 +311,9 @@ from the hub or from a local package, and both paths end in the same host instal
   workspace is refused by the kernel and comes back to the model as a `[sandbox: …]` marker; when
   no backend is available the command is **not** run, with no unsandboxed fallback. Risky commands
   are shown for approval first, and a denied call can be retried once through the narrowly wider
-  mode with an explicit prompt.
+  mode with an explicit prompt. The approval panel's Deny / Allow-once buttons drop their text and
+  keep only the icons when the panel gets narrow; tooltips and screen-reader labels keep the full
+  wording.
 - **Failure recovery** — when a model request fails, a recovery dialog lets you switch to another
   configured model and resume from the interruption point: the prompt is not resent and completed
   tool calls are not re-run.
@@ -719,8 +728,15 @@ an `https://` node outside local development.
 
 Unit tests are zero-dependency Node scripts (`node:assert`, no test framework) and run
 offline. Each `tests/*.test.mts` is executed in its own process by
-`scripts/run-all-tests.mjs`; a failing file fails the command. CI runs `pnpm test:all`
-before releasing.
+`scripts/run-all-tests.mjs`; a failing file fails the command. These directories are local
+tooling and are not tracked by git (see `.gitignore`), so they do not exist in a fresh clone and
+**CI runs only typecheck + ESLint errors**; run `pnpm test:all` locally before releasing.
+
+The change-review/diff feature has its own regression entry point:
+`pnpm test:diff` runs the diff suites (stats, EOL, change-store integration against an in-memory
+PGlite database with stubbed Electron broadcasts, tool-card projection, i18n/IPC contracts and the
+renderer's pure diff helpers); `pnpm test:diff:full` adds typecheck, lint, build and the complete
+offline suite.
 
 A faster local lint that skips `dist/` and `node_modules/`:
 
@@ -848,8 +864,8 @@ RytenBench/
 │   └── landlock-launcher/            # Linux Landlock launcher (C, kernel ≥ 5.13)
 ├── resources/                        # Icons, tray assets, models-profile.json
 │   └── sandbox/                      # Generated sandbox assets (not committed)
-├── tests/                            # Offline regression tests (node:assert; scripts/run-all-tests.mjs)
-├── scripts/                          # Test runners, self-tests and local tooling
+├── tests/                            # Offline regression tests (local tooling, git-ignored)
+├── scripts/                          # Test runners, self-tests and local tooling (git-ignored)
 ├── drizzle/                          # Generated migrations and snapshots
 ├── build/                            # electron-builder resources (macOS entitlements)
 ├── .github/workflows/                # Release builds for Windows, macOS and Linux (on main)

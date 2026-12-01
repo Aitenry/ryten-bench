@@ -18,8 +18,13 @@ import PermissionApprovalPanel from '../components/harness/PermissionApprovalPan
 import AskQuestionPanel from '../components/harness/AskQuestionPanel'
 import ProposalPrefillBar from '../components/harness/ProposalPrefillBar'
 import { useTopicPending } from '../hooks/harness/useTopicPending'
+import {
+  normalizeWorkspacePathKey,
+  useWorkspaceChanges
+} from '../hooks/harness/useWorkspaceChanges'
 import { findPendingProposal } from '../utils/harness/proposal'
 import { consumePendingFile } from '../utils/harness/pending-file'
+import { resolveReviewPath } from '../utils/harness/reviewPath'
 import WelcomeIntro from '../components/harness/WelcomeIntro'
 import QueueDock from '../components/harness/QueueDock'
 import TaskProgressCard from '../components/harness/TaskProgressCard'
@@ -44,7 +49,8 @@ import {
   autoOpenPanelWidth,
   clampWidth,
   computePanelMaxWidth,
-  panelMinWidthFor
+  panelMinWidthFor,
+  scalePanelWidthForLayout
 } from '../utils/harness/panelLayout'
 import { harnessApi } from '../api/harness'
 
@@ -300,6 +306,13 @@ const Harness: React.FC = () => {
   const hasModels = providers.length > 0
   const [workspacePath, setWorkspacePath] = useState<string>('')
   /**
+   * Page-level review state (pending changes + review actions): the single source for every
+   * review surface — explorer/tab badges, the chat segment chip and the diff panel. It lives here
+   * instead of in the workspace panel so the counts survive closing the panel (audit X06) and all
+   * surfaces share one subscription (audit R01/R04).
+   */
+  const workspaceChanges = useWorkspaceChanges(workspacePath)
+  /**
    * Whether a workspace is configured: null = checking (no guidance shown yet, to avoid flashing)
    */
   const [hasWorkspace, setHasWorkspace] = useState<boolean | null>(null)
@@ -407,13 +420,6 @@ const Harness: React.FC = () => {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [handleBackToMainAgent, subagentView])
-  /**
-   * Pending changes under review (path → count), reported back by the right panel.
-   * It serves exactly one purpose: the change badge on task section headers — once a section is
-   * collapsed its edit cards unmount, so the chat needs somewhere that still shows what that
-   * section changed (issue reported by the user on 2026-09-23).
-   */
-  const [pendingByPath, setPendingByPath] = useState<Map<string, number>>(new Map())
   /**
    * Imperative handle to the right workspace panel (tool card click → open file / reveal directory
    * / result detail tab)
@@ -546,15 +552,83 @@ const Harness: React.FC = () => {
   }, [panelOpen, panelHasEditor])
 
   /**
+   * Newest pending change of a real path (the one "open review" selects by default).
+   *
+   * Reads through a ref so the bridge object below stays referentially stable: the chat's cached
+   * render blocks must not be invalidated by every pending-list refresh (see the note on
+   * AssistantMessage's block-level render cache in contexts/harness/subagent-view-bridge.ts).
+   */
+  const pendingByPathRef = useRef(workspaceChanges.pendingByPath)
+  pendingByPathRef.current = workspaceChanges.pendingByPath
+  const newestPendingChangeFor = useCallback(
+    (realPath: string): { id: number } | null => {
+      if (!realPath) return null
+      const key = normalizeWorkspacePathKey(realPath)
+      for (const [path, list] of pendingByPathRef.current) {
+        if (normalizeWorkspacePathKey(path) !== key) continue
+        const newest = list.length > 0 ? list[list.length - 1] : null
+        return newest ? { id: newest.id } : null
+      }
+      return null
+    },
+    []
+  )
+
+  /**
+   * Unified "open review" entry: used by the chat segment chip (`onOpenChangedFile`), the
+   * schedules artifact handoff and the workspace bridge's `openChange`.
+   *
+   * It fixes the audit X02 integration bug where a virtual path was handed to the panel as if it
+   * were a real path: the mapping happens here once, the newest pending change is selected, and
+   * the right panel is opened. Files without pending changes keep the old behaviour (open in the
+   * editor; read-only for memory-mount files).
+   */
+  const openChangeReview = useCallback(
+    (virtualOrRealPath: string): void => {
+      const { realPath, virtualPath } = resolveReviewPath(
+        virtualOrRealPath,
+        workspacePath,
+        toRealPath,
+        window.api.platform
+      )
+      if (!realPath) {
+        // Memory mount / unmappable path: no change review, open the read-only tab
+        if (virtualPath) {
+          runOnPanel((handle) => handle.openVirtualFile(virtualPath, null))
+        }
+        return
+      }
+      const newest = newestPendingChangeFor(realPath)
+      if (newest) {
+        runOnPanel((handle) => handle.openChange(realPath, newest.id))
+        return
+      }
+      // No pending change: normal open. When the caller passed a real path it is converted back to
+      // the virtual form the mount resolver understands
+      if (virtualPath) {
+        runOnPanel((handle) => handle.openVirtualFile(virtualPath, realPath))
+        return
+      }
+      runOnPanel((handle) => handle.openChange(realPath, null))
+    },
+    [newestPendingChangeFor, runOnPanel, toRealPath, workspacePath]
+  )
+
+  /**
    * Cross-page file open (schedules → run detail → "open artifact"): the conversation has already
    * been selected by the schedules page; this page only needs to open the file once its workspace
-   * panel is ready (runOnPanel defers the action until the handle exists).
+   * panel is ready (runOnPanel defers the action until the handle exists). The handoff stores the
+   * **virtual** path; `openChangeReview` maps it to the real path (the old code passed it as the
+   * real path too, so schedule artifacts opened a tab keyed by a virtual path — audit X02).
    */
   useEffect(() => {
+    // Wait until the workspace is known: mapping a virtual path to a real one needs the root, and
+    // the one-shot request must not be consumed while the page is still checking settings
+    if (!workspacePath) return
     const file = consumePendingFile()
     if (!file) return
-    runOnPanel((handle) => handle.openVirtualFile(file, file))
-  }, [runOnPanel])
+    openChangeReview(file)
+  }, [openChangeReview, workspacePath])
 
   /** Terminal panel toggle: mutually exclusive with workspace/browser/start panels */
   const toggleTerminalPanel = useCallback((): void => {
@@ -576,17 +650,26 @@ const Harness: React.FC = () => {
    */
   const anyPanelOpen = panelOpen || terminalOpen || browserOpen || startPanelOpen
 
+  /** Collapse every right-column panel (start / workspace / terminal / browser) */
+  const collapseRightPanels = useCallback((): void => {
+    setPanelOpen(false)
+    setTerminalOpen(false)
+    setBrowserOpen(false)
+    setStartPanelOpen(false)
+  }, [])
+
   /** Top-bar button: collapse all right panels / open the start panel */
   const toggleStartPanel = useCallback((): void => {
     if (anyPanelOpen) {
-      setPanelOpen(false)
-      setTerminalOpen(false)
-      setBrowserOpen(false)
-      setStartPanelOpen(false)
+      // The workspace panel owns the open tabs: closing it drops them, so ask it to confirm first
+      // when any tab has unsaved edits
+      const handle = panelOpen ? workspacePanelRef.current : null
+      if (handle) handle.requestClose(collapseRightPanels)
+      else collapseRightPanels()
       return
     }
     setStartPanelOpen(true)
-  }, [anyPanelOpen])
+  }, [anyPanelOpen, panelOpen, collapseRightPanels])
 
   /**
    * Tool picked on the start page: collapse the start page and open the matching right-column panel
@@ -621,6 +704,11 @@ const Harness: React.FC = () => {
       openFile: (virtualPath) => {
         runOnPanel((handle) => handle.openVirtualFile(virtualPath, toRealPath(virtualPath)))
       },
+      // Single review entry (segment chip / schedules / chat cards that prefer diff over edit):
+      // maps virtual → real, selects the newest pending change and opens the diff panel
+      openChange: (virtualPath) => {
+        openChangeReview(virtualPath)
+      },
       revealPath: (virtualPath) => {
         const realPath = toRealPath(virtualPath)
         if (!realPath) return false
@@ -631,7 +719,7 @@ const Harness: React.FC = () => {
         runOnPanel((handle) => handle.openToolDetail(request))
       }
     }),
-    [runOnPanel, toRealPath]
+    [runOnPanel, toRealPath, openChangeReview]
   )
 
   const scrollbarThumbColor = isDarkMode ? 'rgba(255,255,255,0.15)' : 'rgba(0,0,0,0.15)'
@@ -996,7 +1084,14 @@ const Harness: React.FC = () => {
    * does not jump
    */
   const workspaceMinWidth = panelMinWidthFor(panelHasEditor)
-  const panelMinWidth = anyPanelOpen ? TERMINAL_PANEL_MIN_WIDTH : workspaceMinWidth
+  // A visible file editor keeps its readable minimum even while the panel is open; the terminal's
+  // 360px minimum applies to the other right-hand panels. Using only the terminal minimum here
+  // let the editor collapse to ~230px when the window was small (reported as "too narrow").
+  const panelMinWidth = panelHasEditor
+    ? Math.max(TERMINAL_PANEL_MIN_WIDTH, workspaceMinWidth)
+    : anyPanelOpen
+      ? TERMINAL_PANEL_MIN_WIDTH
+      : workspaceMinWidth
   /*
    * Panel max width: the smaller of the ratio cap (relaxed from 45% to 65% on large screens) and
    * "conversation keeps at least MAIN_MIN_WIDTH". The terminal panel uses the "has editor" tier,
@@ -1011,25 +1106,55 @@ const Harness: React.FC = () => {
     sidebarWidth: 0
   })
 
-  // Panel width policy: auto-expand/shrink when an editor opens/closes; other changes (window
-  // resize) only clamp the width back into the valid range, preserving the user's drag result
-  // and avoiding overflow horizontal scrollbars
+  // Panel width policy: auto-expand/shrink when an editor opens/closes; a window/layout resize
+  // scales the panel so the file editor follows the window instead of keeping its old pixel width
   const prevHasEditorRef = useRef(panelHasEditor)
+  /** Previous layout width, used to turn a window resize into a proportional panel resize */
+  const prevLayoutWidthRef = useRef(layoutWidth)
   useEffect(() => {
+    const previousLayoutWidth = prevLayoutWidthRef.current
+    prevLayoutWidthRef.current = layoutWidth
+    if (
+      anyPanelOpen &&
+      previousLayoutWidth > 0 &&
+      layoutWidth > 0 &&
+      previousLayoutWidth !== layoutWidth
+    ) {
+      // Follow the window: keep the panel's share of the layout (works for both the auto-opened
+      // width and a width the user dragged to), clamped into the new valid range.
+      setPanelWidth((prev) =>
+        clampWidth(
+          scalePanelWidthForLayout(prev, previousLayoutWidth, layoutWidth),
+          panelMinWidth,
+          panelMaxWidth
+        )
+      )
+      return
+    }
+    // Opening/closing a file changes the panel's target width even while the panel is already
+    // open. This used to be unreachable (`anyPanelOpen` returned first), so the editor opened from
+    // the explorer stayed at the narrow "tree only" width — the reported "editor is too narrow"
+    // bug. The editor now gets PANEL_AUTO_OPEN_RATIO of the window; closing it shrinks back.
+    if (panelHasEditor !== prevHasEditorRef.current) {
+      prevHasEditorRef.current = panelHasEditor
+      setPanelWidth(
+        panelHasEditor
+          ? clampWidth(
+              autoOpenPanelWidth(layoutWidth, panelMaxWidth),
+              panelMinWidth,
+              panelMaxWidth
+            )
+          : PANEL_MIN_WITHOUT_EDITOR
+      )
+      return
+    }
     // When any right panel opens, width is handled by the unified open effect below: all three
     // panels share one width and do not jump with content
     if (anyPanelOpen) {
       setPanelWidth((prev) => clampWidth(prev, panelMinWidth, panelMaxWidth))
       return
     }
-    if (panelHasEditor === prevHasEditorRef.current) {
-      setPanelWidth((prev) => clampWidth(prev, panelMinWidth, panelMaxWidth))
-      return
-    }
-    prevHasEditorRef.current = panelHasEditor
-    setPanelWidth(
-      panelHasEditor ? autoOpenPanelWidth(layoutWidth, panelMaxWidth) : PANEL_MIN_WITHOUT_EDITOR
-    )
+    setPanelWidth((prev) => clampWidth(prev, panelMinWidth, panelMaxWidth))
   }, [anyPanelOpen, panelHasEditor, layoutWidth, panelMinWidth, panelMaxWidth])
 
   // Give a readable default width when any panel opens; all three panels then keep that width
@@ -1039,14 +1164,15 @@ const Harness: React.FC = () => {
     if (anyPanelOpen === prevAnyPanelOpenRef.current) return
     prevAnyPanelOpenRef.current = anyPanelOpen
     if (!anyPanelOpen) return
-    setPanelWidth((prev) =>
-      clampWidth(
-        Math.max(prev, Math.max(TERMINAL_PANEL_MIN_WIDTH, 420)),
-        panelMinWidth,
-        panelMaxWidth
-      )
-    )
-  }, [anyPanelOpen, panelMaxWidth, panelMinWidth])
+    setPanelWidth((prev) => {
+      // If a file is already open when the panel appears (e.g. opened from a chat review entry),
+      // give the editor its full share immediately instead of the tree-only width.
+      const target = panelHasEditor
+        ? autoOpenPanelWidth(layoutWidth, panelMaxWidth)
+        : Math.max(prev, Math.max(TERMINAL_PANEL_MIN_WIDTH, 420))
+      return clampWidth(target, panelMinWidth, panelMaxWidth)
+    })
+  }, [anyPanelOpen, panelHasEditor, layoutWidth, panelMaxWidth, panelMinWidth])
 
   const panelDraggingRef = useRef(false)
 
@@ -1372,11 +1498,13 @@ const Harness: React.FC = () => {
                       onBranch={handleBranchConversation}
                       onLoadMoreMessages={handleLoadMoreMessages}
                       messagesEndRef={messagesEndRef}
-                      pendingByPath={pendingByPath}
-                      onOpenChangedFile={(realPath) => {
-                        // Section header badge → open that file's diff view directly (a real path
-                        // in the workspace)
-                        runOnPanel((handle) => handle.openVirtualFile(realPath, realPath))
+                      pendingByPath={workspaceChanges.pendingCountByPath}
+                      onOpenChangedFile={(path) => {
+                        // Section header badge → open that file's review view directly. The chip
+                        // passes a **virtual** path (block.tool.input.file_path), so it must go
+                        // through the unified entry instead of being treated as a real path
+                        // (audit X02)
+                        openChangeReview(path)
                       }}
                       jumpToDialogueId={pendingJumpDialogueId}
                       onJumpToDialogueConsumed={clearPendingJumpDialogueId}
@@ -1426,6 +1554,7 @@ const Harness: React.FC = () => {
                     <WorkspacePanel
                       ref={workspacePanelRef}
                       workspacePath={workspacePath}
+                      changes={workspaceChanges}
                       isDarkMode={isDarkMode}
                       colorBgContainer={colorBgContainer}
                       borderRadiusLG={borderRadiusLG}
@@ -1433,7 +1562,6 @@ const Harness: React.FC = () => {
                       colorTextSecondary={colorTextSecondary}
                       colorTextTertiary={colorTextTertiary}
                       onHasOpenFilesChange={setPanelHasEditor}
-                      onPendingByPathChange={setPendingByPath}
                     />
                   )}
                 </div>

@@ -1,5 +1,5 @@
-import { getChunks } from '@codemirror/merge'
-import { type EditorState } from '@codemirror/state'
+import { getChunks, getOriginalDoc } from '@codemirror/merge'
+import { type EditorState, type Text } from '@codemirror/state'
 import type { FileChangeView } from '../../types/harness/file-change'
 
 /** Diff size: chunk count / added lines / removed lines */
@@ -7,59 +7,64 @@ export interface MergeStats {
   chunks: number
   added: number
   removed: number
+  /** False only for the record fallback when the stored numbers are a rough estimate */
+  exact: boolean
 }
 
 /**
  * The **single algorithm** behind the stats line in the diff toolbar
  * (`{{count}} changes · +{{added}} −{{removed}}`).
  *
- * It is extracted as a pure function so it can be verified outside React: what `getChunks`
- * actually returns in each situation has to be measured on a **real editor**, not inferred
- * from reading the code (tooling: scripts/probe-diff-stats.mjs).
+ * It is extracted as a pure function so it can be verified outside React.
  *
- * The only "cannot compute the diff" case: **no pre-change snapshot** (`hasBefore=false` — a new
- * file, or a write captured by the file watcher while a command was running). The diff view
- * doesn't mount `unifiedMergeView` on that branch at all, so `getChunks(state)` returns `null`
- * directly and the stats can only fall back to the **stats carried by the change record**
- * (computed when persisting, the same source as the history list and the explorer badges).
+ * Line math (this used to over-count additions by exactly one per chunk): a `Chunk`'s A/B range
+ * starts at the first changed line and its `to` is **1 past the end of the last changed line**
+ * (`Chunk.endA`/`endB` are the safe "last character" positions). Counting
+ * `endLine - startLine + 1` is therefore correct; the old `lineAt(to).number ... + 1`
+ * double-counted the next line whenever the chunk ended on a line boundary.
  *
- * This is exactly the "new file shows 0 changes · +0 −0" report from the user on 2026-09-23:
- * the whole body is marked as added while the stats line says 0 — the old implementation wrote
- * `{chunks:0, added:0, removed:0}` whenever `!result`, mistaking "there is no merge view here"
- * for "there are no changes here".
+ * The A side is read from `getOriginalDoc(state)` rather than a prop: accepting a chunk rewrites
+ * the merge view's internal original document, so a stale prop would corrupt removed counts after
+ * per-hunk decisions.
  *
- * The `Array.isArray` guard is pure defence: the library docs say `getChunks` may return
- * `{ chunks: null }` (the initial value of `ChunkField.create` is null), but in 6.12.2
- * `unifiedMergeView` builds chunks synchronously in the constructor through `ChunkField.init`,
- * so the constructed state is already an array and this branch is currently unreachable.
+ * The only "cannot compute the diff" case: **no merge view** (a command-captured record without a
+ * before image). The change record's own stats are used, with its `exact` flag.
  */
 export function computeMergeStats(
   state: EditorState | null,
-  original: string | null,
-  fallback: Pick<FileChangeView, 'added' | 'removed'>
+  fallback: Pick<FileChangeView, 'added' | 'removed' | 'exact'>
 ): MergeStats {
-  // No editor instance (first frame) / no original (snapshot not read back yet): honestly report
-  // 0, don't claim the numbers from the record
-  if (!state || original === null) return { chunks: 0, added: 0, removed: 0 }
+  // No editor instance (first frame): honestly report 0, do not claim the record's numbers
+  if (!state) return { chunks: 0, added: 0, removed: 0, exact: true }
 
   const result = getChunks(state)
   // No merge view (unifiedMergeView not mounted): fall back to the stats carried by the record.
   // The chunk count is 1: this record semantically is **one whole** change (the entire file is
-  // added/removed), and reporting 0 would contradict "+14" (exactly the unreadable
-  // "0 changes · +0 −0" the user saw).
+  // added/removed), and reporting 0 would contradict "+14".
   if (!result || !Array.isArray(result.chunks)) {
-    return { chunks: 1, added: fallback.added, removed: fallback.removed }
+    return {
+      chunks: 1,
+      added: fallback.added,
+      removed: fallback.removed,
+      exact: fallback.exact
+    }
   }
 
+  const doc = state.doc
+  const original: Text = getOriginalDoc(state)
   let added = 0
   let removed = 0
   for (const chunk of result.chunks) {
-    const aStartLine = original.slice(0, chunk.fromA).split('\n').length
-    const aEndLine = original.slice(0, chunk.toA).split('\n').length
-    const bStartLine = state.doc.lineAt(chunk.fromB).number
-    const bEndLine = state.doc.lineAt(Math.min(chunk.toB, state.doc.length)).number
-    removed += Math.max(0, aEndLine - aStartLine)
-    added += Math.max(0, bEndLine - bStartLine + (chunk.toB > chunk.fromB ? 1 : 0))
+    if (chunk.toA > chunk.fromA) {
+      const startLine = original.lineAt(Math.min(chunk.fromA, original.length)).number
+      const endLine = original.lineAt(Math.min(chunk.endA, original.length)).number
+      removed += endLine - startLine + 1
+    }
+    if (chunk.toB > chunk.fromB) {
+      const startLine = doc.lineAt(Math.min(chunk.fromB, doc.length)).number
+      const endLine = doc.lineAt(Math.min(chunk.endB, doc.length)).number
+      added += endLine - startLine + 1
+    }
   }
-  return { chunks: result.chunks.length, added, removed }
+  return { chunks: result.chunks.length, added, removed, exact: true }
 }

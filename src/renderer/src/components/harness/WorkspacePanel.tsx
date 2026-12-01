@@ -7,19 +7,26 @@ import React, {
   useImperativeHandle,
   forwardRef
 } from 'react'
+import { Modal } from 'antd'
 import FileExplorer from './FileExplorer'
 import FileEditor, { OpenFile } from './FileEditor'
 import OpenWithModal from './OpenWithModal'
 import type { ToolDetailTab } from './ToolDetailView'
-import type { FileChangeView } from '../../types/harness/file-change'
+import type { FileChangeView, RevertChangeResult } from '../../types/harness/file-change'
 import { useMessage } from '@renderer/hooks/useMessage'
 import { useTranslation } from '@renderer/i18n'
 import { harnessApi } from '../../api/harness'
 import { getMemoryScope } from '../../utils/harness/memory-scope'
 import { looksBinary, opensInSystemApp } from '../../utils/harness/fileKind'
+import {
+  normalizeWorkspacePathKey,
+  type WorkspaceChangesApi
+} from '../../hooks/harness/useWorkspaceChanges'
 
 interface WorkspacePanelProps {
   workspacePath: string
+  /** Page-level review state (pending list + review actions) — see useWorkspaceChanges */
+  changes: WorkspaceChangesApi
   isDarkMode: boolean
   colorBgContainer: string
   borderRadiusLG: number
@@ -27,15 +34,6 @@ interface WorkspacePanelProps {
   colorTextSecondary: string
   colorTextTertiary: string
   onHasOpenFilesChange?: (hasOpen: boolean) => void
-  /**
-   * Pending changes grouped by path, passed back to the parent (path → count).
-   *
-   * They are bubbled up for the **change badge in the task section header**: once a section is
-   * folded its edit cards are unmounted, leaving only the task name in the chat, yet the section
-   * header badge still needs to know how many changes a file has left unreviewed — and the source
-   * of truth for that data lives in this panel (`workspace-changes-pending`).
-   */
-  onPendingByPathChange?: (pending: Map<string, number>) => void
 }
 
 /** Public capabilities of the right-hand panel (invoked from chat-area tool cards via WorkspaceBridge) */
@@ -46,10 +44,20 @@ export interface WorkspacePanelHandle {
    * read-only tabs.
    */
   openVirtualFile: (virtualPath: string, realPath: string | null) => void
+  /**
+   * Open the review view of one workspace file (the single "open a diff" entry): the newest
+   * pending change is selected, a missing file opens a read-only change snapshot tab.
+   */
+  openChange: (realPath: string, changeId: number | null) => void
   /** Reveal and expand a directory in the explorer (real absolute path) */
   revealPath: (realPath: string) => void
   /** Open a tool result detail tab (ls / glob / grep / execute) */
   openToolDetail: (tab: Omit<ToolDetailTab, 'key' | 'name'>) => void
+  /**
+   * Close the panel request from the page: confirms first when tabs have unsaved edits, then runs
+   * `onClose` (the panel unmounts and its tab state is dropped).
+   */
+  requestClose: (onClose: () => void) => void
 }
 
 /** Extract the file name from a path (handles both separators) */
@@ -61,33 +69,35 @@ function baseName(filePath: string): string {
 /**
  * Right-hand workspace panel: file explorer + file editor (edit / diff review).
  *
- * All file-change review data flow converges here:
- * - Each change recorded by the main process pushes `workspace-change-recorded` → the pending
- *   list refreshes, and **already-open tabs** switch to the diff view (requirement: opening a
- *   file that has a diff shows the diff);
- * - Disk changes (model writes / command execution / external editors) push
- *   `workspace-fs-changed` → open tabs are re-read and the explorer refreshes the affected
- *   directories (both keep their expansion state);
- * - Review actions (keep / revert / apply review result) go through main-process IPC, then the
- *   pending list is refetched.
+ * Data flow (all pending-review data now comes from the page-level `changes` hook):
+ * - `changes.pendingByPath` / `pendingCountByPath` drive tab and explorer badges;
+ * - `changes.lastUpdate` drives the reactive side effects this panel needs — refresh the explorer
+ *   directories of a recorded change, re-read a reverted tab, and switch an already-open tab of a
+ *   newly changed file to the diff view (unless the user has unsaved edits; then it is flagged
+ *   `diskChanged` and their content is preserved);
+ * - Disk changes (`workspace-fs-changed`) are still handled here: open tabs are re-read and the
+ *   affected explorer directories are refreshed;
+ * - Review actions (keep / revert / apply review result) go through `changes.*` and then update
+ *   the open tabs from the typed result.
  */
 const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
   (
     {
       workspacePath,
+      changes,
       isDarkMode,
       colorBgContainer,
       borderRadiusLG,
       colorText,
       colorTextSecondary,
       colorTextTertiary,
-      onHasOpenFilesChange,
-      onPendingByPathChange
+      onHasOpenFilesChange
     },
     ref
   ) => {
     const { t } = useTranslation()
     const { viewMessage } = useMessage()
+    const [modal, modalContextHolder] = Modal.useModal()
     const [openFiles, setOpenFiles] = useState<OpenFile[]>([])
     const [activeFilePath, setActiveFilePath] = useState<string | null>(null)
     /** File whose "choose an app" dialog is open (no default app for its extension) */
@@ -98,8 +108,6 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
     /** Disk change event (forwarded to the explorer to refresh affected directories) */
     const [fsEvent, setFsEvent] = useState<{ nonce: number; paths: string[] } | null>(null)
     const fsNonceRef = useRef(0)
-    /** All pending file changes in the current workspace */
-    const [pendingChanges, setPendingChanges] = useState<FileChangeView[]>([])
     const [explorerWidth, setExplorerWidth] = useState(220)
     const draggingRef = useRef(false)
 
@@ -116,47 +124,78 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
       return harnessApi.workspace.readFile(filePath)
     }, [])
 
-    /** Pending changes grouped by path (in insertion order: oldest first) */
-    const pendingByPath = useMemo(() => {
+    /**
+     * Pending changes grouped by normalized path: the pending list's paths come from the main
+     * process (real, canonicalized), while tabs can also be opened from explorer nodes and the
+     * chat's virtual paths, so lookups must not rely on exact string equality (B08).
+     */
+    const pendingLookup = useMemo(() => {
       const map = new Map<string, FileChangeView[]>()
-      for (const change of pendingChanges) {
-        const list = map.get(change.path)
-        if (list) list.push(change)
-        else map.set(change.path, [change])
+      for (const [path, list] of changes.pendingByPath) {
+        map.set(normalizeWorkspacePathKey(path), list)
       }
       return map
-    }, [pendingChanges])
+    }, [changes.pendingByPath])
 
-    /** Explorer badge: file path → pending count (pending only; kept changes are no longer flagged) */
-    const pendingCountByPath = useMemo(() => {
-      const map = new Map<string, number>()
-      for (const [path, list] of pendingByPath) {
-        const count = list.filter((c) => c.status === 'pending').length
-        if (count > 0) map.set(path, count)
-      }
-      return map
-    }, [pendingByPath])
+    /** Pending changes of a tab's file (ascending: oldest first) */
+    const pendingForPath = useCallback(
+      (filePath: string): FileChangeView[] => {
+        return pendingLookup.get(normalizeWorkspacePathKey(filePath)) ?? []
+      },
+      [pendingLookup]
+    )
 
-    /** Report "how many changes a file still has unreviewed" to the parent (used by the task section header badge) */
-    useEffect(() => {
-      onPendingByPathChange?.(pendingCountByPath)
-    }, [pendingCountByPath, onPendingByPathChange])
-
-    const refreshPending = useCallback(async () => {
-      try {
-        const api = harnessApi
-        const rows = await api.workspace.pendingChanges()
-        setPendingChanges(rows)
-      } catch (err) {
-        console.error('Failed to load pending file changes:', err)
-      }
-    }, [])
+    /** Newest pending change of a file (the one the review view selects by default) */
+    const newestPendingForPath = useCallback(
+      (filePath: string): FileChangeView | null => {
+        const list = pendingForPath(filePath)
+        return list.length > 0 ? list[list.length - 1] : null
+      },
+      [pendingForPath]
+    )
 
     /** Open a tab (switch only if already open, avoiding a redundant file read) */
     const addTab = useCallback((tab: OpenFile) => {
       setOpenFiles((prev) => (prev.some((f) => f.path === tab.path) ? prev : [...prev, tab]))
       setActiveFilePath(tab.path)
     }, [])
+
+    /** Close a tab without asking (internal transitions: a revert deleted the file) */
+    const closeTab = useCallback((filePath: string) => {
+      setOpenFiles((prev) => {
+        const idx = prev.findIndex((f) => f.path === filePath)
+        const next = prev.filter((f) => f.path !== filePath)
+        setActiveFilePath((current) => {
+          if (current !== filePath) return current
+          if (next.length === 0) return null
+          return next[Math.min(idx, next.length - 1)].path
+        })
+        return next
+      })
+    }, [])
+
+    /** Modal confirm promise wrapper (antd imperative confirm; resolves to the user's choice) */
+    const confirmAction = useCallback(
+      (options: {
+        title: React.ReactNode
+        content: React.ReactNode
+        okText?: string
+        cancelText?: string
+        danger?: boolean
+      }): Promise<boolean> =>
+        new Promise((resolve) => {
+          modal.confirm({
+            title: options.title,
+            content: options.content,
+            okText: options.okText ?? t('common.action.confirm'),
+            cancelText: options.cancelText ?? t('common.action.cancel'),
+            okButtonProps: options.danger ? { danger: true } : undefined,
+            onOk: () => resolve(true),
+            onCancel: () => resolve(false)
+          })
+        }),
+      [modal, t]
+    )
 
     /**
      * Hand a file to the OS instead of the editor.
@@ -188,6 +227,36 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
       [viewMessage, t]
     )
 
+    /**
+     * A deleted file's change still has to be inspectable: the diff view loads its before/after
+     * images from the record, so the tab is opened read-only with empty content and `view:'diff'`.
+     */
+    const openChangeSnapshot = useCallback(
+      (realPath: string, changeId: number | null) => {
+        const existing = openFilesRef.current.find((f) => f.path === realPath)
+        if (existing) {
+          setActiveFilePath(realPath)
+          setOpenFiles((prev) =>
+            prev.map((f) =>
+              f.path === realPath ? { ...f, view: 'diff', changeId: changeId ?? f.changeId ?? null } : f
+            )
+          )
+          return
+        }
+        const newest = newestPendingForPath(realPath)
+        addTab({
+          path: realPath,
+          name: baseName(realPath),
+          content: '',
+          isDirty: false,
+          readOnly: true,
+          view: 'diff',
+          changeId: changeId ?? newest?.id ?? null
+        })
+      },
+      [addTab, newestPendingForPath]
+    )
+
     const handleOpenFile = useCallback(
       async (filePath: string, fileName: string) => {
         // Binary / media / documents: never read them as text — that is exactly the mojibake path
@@ -198,6 +267,16 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
         const existing = openFilesRef.current.find((f) => f.path === filePath)
         if (existing) {
           setActiveFilePath(filePath)
+          // Opening a file that has an unreviewed change shows the diff (requirement); dirty
+          // content is never replaced, the view switch only changes which pane is displayed
+          const newest = newestPendingForPath(filePath)
+          if (newest) {
+            setOpenFiles((prev) =>
+              prev.map((f) =>
+                f.path === filePath ? { ...f, view: 'diff', changeId: newest.id } : f
+              )
+            )
+          }
           return
         }
         try {
@@ -208,31 +287,44 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
             await openExternally(filePath)
             return
           }
-          // Unreviewed model changes exist → open the diff view directly (requirement: opening a file that has a diff shows the diff)
-          const hasPending = (pendingByPath.get(filePath) ?? []).some((c) => c.status === 'pending')
+          const newest = newestPendingForPath(filePath)
           addTab({
             path: filePath,
             name: fileName,
             content,
             isDirty: false,
-            view: hasPending ? 'diff' : 'edit'
+            view: newest ? 'diff' : 'edit',
+            changeId: newest?.id ?? null
           })
         } catch (err) {
           console.error('Failed to open file:', err)
+          const newest = newestPendingForPath(filePath)
+          if (newest) {
+            openChangeSnapshot(filePath, newest.id)
+            return
+          }
           viewMessage('workspace-open-file', 'error', t('harness.fileExplorer.openFailed'))
         }
       },
-      [readFileContent, addTab, viewMessage, t, pendingByPath, openExternally]
+      [
+        readFileContent,
+        addTab,
+        viewMessage,
+        t,
+        openExternally,
+        newestPendingForPath,
+        openChangeSnapshot
+      ]
     )
 
     /**
-     * Tool card "open file": read by virtual path.
+     * Tool card / chat "open file": read by virtual path.
      *
      * Differs from opening through the explorer: this goes through the main-process mount
      * resolution (both the workspace and the memory directory are valid), so files such as
      * /memories/... that are not in the explorer can also be viewed; files inside the workspace
      * use the real path as the tab key (the same tab as opening from the explorer, and still
-     * editable and saveable).
+     * editable and saveable). When the file has a pending review, the tab opens in diff mode.
      */
     const handleOpenVirtualFile = useCallback(
       async (virtualPath: string, realPath: string | null) => {
@@ -246,6 +338,14 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
         const existing = openFilesRef.current.find((f) => f.path === key)
         if (existing) {
           setActiveFilePath(key)
+          if (realPath) {
+            const newest = newestPendingForPath(realPath)
+            if (newest) {
+              setOpenFiles((prev) =>
+                prev.map((f) => (f.path === key ? { ...f, view: 'diff', changeId: newest.id } : f))
+              )
+            }
+          }
           return
         }
         try {
@@ -260,19 +360,92 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
             await openExternally(realPath)
             return
           }
+          const newest = realPath ? newestPendingForPath(realPath) : null
           addTab({
             path: key,
             name: baseName(virtualPath),
             content: result.content,
             isDirty: false,
-            readOnly: !realPath
+            readOnly: !realPath,
+            view: newest ? 'diff' : 'edit',
+            changeId: newest?.id ?? null
           })
         } catch (err) {
           console.error('Failed to open virtual file:', err)
+          const newest = realPath ? newestPendingForPath(realPath) : null
+          if (realPath && newest) {
+            openChangeSnapshot(realPath, newest.id)
+            return
+          }
           viewMessage('workspace-open-file', 'error', t('harness.fileExplorer.openFailed'))
         }
       },
-      [addTab, viewMessage, t, openExternally]
+      [
+        addTab,
+        viewMessage,
+        t,
+        openExternally,
+        newestPendingForPath,
+        openChangeSnapshot
+      ]
+    )
+
+    /**
+     * Unified review entry: open the newest pending change of a real workspace path.
+     *
+     * - File exists → open/select its tab in diff mode (content is read from disk unless the tab is
+     *   already open; an already-open tab keeps its content, only the view is switched);
+     * - File is missing (revert-able delete record) → read-only change snapshot tab;
+     * - No change at all → plain error toast; callers fall back to `openVirtualFile` for that case.
+     */
+    const handleOpenChange = useCallback(
+      async (realPath: string, changeId: number | null) => {
+        const existing = openFilesRef.current.find((f) => f.path === realPath)
+        if (existing) {
+          setActiveFilePath(realPath)
+          setOpenFiles((prev) =>
+            prev.map((f) =>
+              f.path === realPath ? { ...f, view: 'diff', changeId: changeId ?? f.changeId ?? null } : f
+            )
+          )
+          return
+        }
+        try {
+          const content = await readFileContent(realPath)
+          if (looksBinary(content)) {
+            await openExternally(realPath)
+            return
+          }
+          const newest = newestPendingForPath(realPath)
+          addTab({
+            path: realPath,
+            name: baseName(realPath),
+            content,
+            isDirty: false,
+            view: 'diff',
+            changeId: changeId ?? newest?.id ?? null
+          })
+        } catch (err) {
+          // The file no longer exists (a delete record): the record's snapshots are the only
+          // source for the diff, so open the read-only change snapshot tab instead of failing
+          const newest = newestPendingForPath(realPath)
+          if (newest) {
+            openChangeSnapshot(realPath, changeId ?? newest.id)
+            return
+          }
+          console.error('Failed to open change:', err)
+          viewMessage('workspace-open-file', 'error', t('harness.fileExplorer.openFailed'))
+        }
+      },
+      [
+        readFileContent,
+        addTab,
+        viewMessage,
+        t,
+        openExternally,
+        newestPendingForPath,
+        openChangeSnapshot
+      ]
     )
 
     const handleOpenToolDetail = useCallback(
@@ -305,27 +478,59 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
         openVirtualFile: (virtualPath, realPath) => {
           void handleOpenVirtualFile(virtualPath, realPath)
         },
+        openChange: (realPath, changeId) => {
+          void handleOpenChange(realPath, changeId)
+        },
         revealPath: (realPath) => {
           revealNonceRef.current += 1
           setRevealRequest({ path: realPath, nonce: revealNonceRef.current })
         },
-        openToolDetail: (tab) => handleOpenToolDetail(tab)
+        openToolDetail: (tab) => handleOpenToolDetail(tab),
+        requestClose: (onClose) => {
+          const dirty = openFilesRef.current.filter((f) => f.isDirty)
+          if (dirty.length === 0) {
+            onClose()
+            return
+          }
+          void confirmAction({
+            title: t('harness.fileEditor.closeDirtyTitle'),
+            content: t('harness.fileEditor.closeDirtyBody', {
+              count: dirty.length,
+              files: dirty.map((f) => f.name).join(', ')
+            }),
+            danger: true
+          }).then((confirmed) => {
+            if (confirmed) onClose()
+          })
+        }
       }),
-      [handleOpenVirtualFile, handleOpenToolDetail]
+      [handleOpenVirtualFile, handleOpenChange, handleOpenToolDetail, confirmAction, t]
     )
 
-    const handleCloseFile = useCallback((filePath: string) => {
-      setOpenFiles((prev) => {
-        const idx = prev.findIndex((f) => f.path === filePath)
-        const next = prev.filter((f) => f.path !== filePath)
-        setActiveFilePath((current) => {
-          if (current !== filePath) return current
-          if (next.length === 0) return null
-          return next[Math.min(idx, next.length - 1)].path
+    /** Close a tab: unsaved edits (and undecided diff review results) are confirmed first */
+    const handleCloseFile = useCallback(
+      (filePath: string) => {
+        const file = openFilesRef.current.find((f) => f.path === filePath)
+        if (!file || !file.isDirty) {
+          closeTab(filePath)
+          return
+        }
+        void confirmAction({
+          title: t('harness.fileEditor.closeDirtyTitle'),
+          content:
+            file.view === 'diff'
+              ? t('harness.fileEditor.discardReviewBody')
+              : t('harness.fileEditor.closeDirtyBody', {
+                  count: 1,
+                  files: file.name
+                }),
+          danger: true
+        }).then((confirmed) => {
+          if (confirmed) closeTab(filePath)
         })
-        return next
-      })
-    }, [])
+      },
+      [closeTab, confirmAction, t]
+    )
 
     const handleSelectFile = useCallback((filePath: string) => {
       setActiveFilePath(filePath)
@@ -394,56 +599,138 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
 
     // --- Review actions ---
 
+    /** Keep one/more changes (from the diff view or the explorer's global entry) */
     const handleKeepChanges = useCallback(
       async (ids: number[]) => {
-        if (ids.length === 0) return
-        const api = harnessApi
-        await api.workspace.keepChanges(ids)
-        await refreshPending()
-      },
-      [refreshPending]
-    )
-
-    const handleRevertChange = useCallback(
-      async (id: number) => {
-        const api = harnessApi
-        const result = await api.workspace.revertChange(id)
-        if ('error' in result) {
-          viewMessage('workspace-revert-file', 'error', t('harness.fileDiff.revertFailed'))
-          await refreshPending()
-          return
-        }
-        if (result.content === null) {
-          // Reverting a "new file" → the file has been deleted, so close the tab
-          handleCloseFile(result.path)
-        } else {
-          setOpenFiles((prev) =>
-            prev.map((f) =>
-              f.path === result.path
-                ? {
-                    ...f,
-                    content: result.content as string,
-                    isDirty: false,
-                    diskChanged: false,
-                    view: 'edit',
-                    changeId: null
-                  }
-                : f
-            )
+        const result = await changes.keep(ids)
+        if (!result.ok) {
+          viewMessage(
+            'workspace-keep-changes',
+            'error',
+            result.message ?? t('common.action.updateFailed')
           )
         }
-        await refreshPending()
       },
-      [refreshPending, viewMessage, t, handleCloseFile]
+      [changes, viewMessage, t]
     )
 
-    /** Diff view Ctrl+S / keep button: apply the review result to disk and mark it as kept */
+    /** Apply a successful revert to the open tabs (delete → close; otherwise take the restored content) */
+    const applyRevertToTabs = useCallback(
+      (result: Extract<RevertChangeResult, { ok: true }>) => {
+        if (result.deleted) {
+          closeTab(result.path)
+          return
+        }
+        setOpenFiles((prev) =>
+          prev.map((f) =>
+            f.path === result.path
+              ? {
+                  ...f,
+                  content: result.content ?? '',
+                  isDirty: false,
+                  diskChanged: false,
+                  readOnly: false,
+                  view: 'edit',
+                  changeId: null
+                }
+              : f
+          )
+        )
+      },
+      [closeTab]
+    )
+
+    /** Revert one change; a `file-changed` conflict asks whether to overwrite */
+    const runRevert = useCallback(
+      async (id: number, force: boolean): Promise<void> => {
+        const result = await changes.revert(id, force)
+        if (result.ok) {
+          applyRevertToTabs(result)
+          return
+        }
+        switch (result.code) {
+          case 'file-changed': {
+            const confirmed = await confirmAction({
+              title: t('harness.fileDiff.confirmRevertTitle'),
+              content: t('harness.fileDiff.revertConflict'),
+              okText: t('harness.fileDiff.forceOverwrite'),
+              danger: true
+            })
+            if (!confirmed) return
+            const forced = await changes.revert(id, true)
+            if (forced.ok) applyRevertToTabs(forced)
+            else if (forced.code === 'write-failed')
+              viewMessage(
+                'workspace-revert-change',
+                'error',
+                forced.message ?? t('harness.fileDiff.revertFailed')
+              )
+            else
+              viewMessage(
+                'workspace-revert-change',
+                'error',
+                t('harness.fileDiff.revertFailed')
+              )
+            return
+          }
+          case 'no-snapshot':
+          case 'not-found':
+            viewMessage('workspace-revert-change', 'error', t('harness.fileDiff.noSnapshot'))
+            return
+          case 'write-failed':
+          default:
+            viewMessage(
+              'workspace-revert-change',
+              'error',
+              result.message ?? t('harness.fileDiff.revertFailed')
+            )
+        }
+      },
+      [changes, applyRevertToTabs, confirmAction, viewMessage, t]
+    )
+
+    /**
+     * Revert a change. Destructive, so it is always confirmed: reverting also invalidates every
+     * later pending change of that file ("go back to before this change", no three-way merge).
+     */
+    const handleRevertChange = useCallback(
+      async (id: number, force = false) => {
+        if (force) {
+          await runRevert(id, true)
+          return
+        }
+        const change = changes.pending.find((item) => item.id === id) ?? null
+        const list = change ? pendingForPath(change.path) : []
+        // Reverting anything but the newest pending change also discards the later ones: use the
+        // more explicit "revert up to here" wording for that case
+        const newest = list.length > 0 ? list[list.length - 1].id : null
+        const isNewest = newest === null || newest === id
+        const confirmed = await confirmAction({
+          title: t(
+            isNewest
+              ? 'harness.fileDiff.confirmRevertTitle'
+              : 'harness.fileDiff.confirmRevertAllTitle'
+          ),
+          content: t('harness.fileDiff.confirmRevertBody'),
+          danger: true
+        })
+        if (!confirmed) return
+        await runRevert(id, false)
+      },
+      [changes, pendingForPath, confirmAction, runRevert, t]
+    )
+
+    /** Diff view Ctrl+S / apply: persist the review result, keep the tab (or switch it to edit) */
     const handleApplyReview = useCallback(
-      async (filePath: string, content: string) => {
-        const api = harnessApi
-        const result = await api.workspace.applyReview(filePath, content)
-        if ('error' in result) {
-          viewMessage('workspace-apply-review', 'error', t('harness.fileDiff.applyFailed'))
+      async (filePath: string, content: string, changeIds: number[]) => {
+        const result = await changes.applyReview(filePath, content, changeIds)
+        if (!result.ok) {
+          // Keep the tab open so the user can retry / copy the content
+          viewMessage(
+            'workspace-apply-review',
+            'error',
+            result.message ?? t('harness.fileDiff.applyFailed')
+          )
           return
         }
         setOpenFiles((prev) =>
@@ -453,9 +740,8 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
               : f
           )
         )
-        await refreshPending()
       },
-      [refreshPending, viewMessage, t]
+      [changes, viewMessage, t]
     )
 
     const handleChangeView = useCallback((filePath: string, view: 'edit' | 'diff') => {
@@ -475,103 +761,138 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
       )
     }, [])
 
+    // --- Main-process events ---
+
     /**
-     * Main-process event callbacks (subscribed once; the latest implementation is read through a
-     * ref so callbacks never go stale).
+     * Disk changes (model writes / command execution / external editors):
+     * re-read open tabs and refresh the affected explorer directories.
      */
-    const eventHandlersRef = useRef<{
-      onFsChanged: (data: {
-        changes: { path: string; exists: boolean; isDirectory: boolean }[]
-      }) => void
-      onChangeRecorded: (change: FileChangeView) => void
-      onChangesUpdated: (data: {
-        ids: number[]
-        status: string
-        path?: string
-        obsolete?: number
-      }) => void
-    }>({
-      onFsChanged: () => {},
-      onChangeRecorded: () => {},
-      onChangesUpdated: () => {}
-    })
+    useEffect(() => {
+      const offFs = harnessApi.workspace.onFsChanged((data) => {
+        const paths = data.changes.map((change) => change.path)
+        fsNonceRef.current += 1
+        setFsEvent({ nonce: fsNonceRef.current, paths })
+        for (const change of data.changes) {
+          if (change.isDirectory) continue
+          void reloadTab(change.path)
+        }
+      })
+      return () => offFs()
+    }, [reloadTab])
 
-    eventHandlersRef.current.onFsChanged = (data) => {
-      const paths = data.changes.map((c) => c.path)
-      fsNonceRef.current += 1
-      setFsEvent({ nonce: fsNonceRef.current, paths })
-      for (const change of data.changes) {
-        if (change.isDirectory) continue
-        void reloadTab(change.path)
-      }
-    }
+    /**
+     * React once to each change-review event (the payload itself only says "something changed";
+     * the list comes from the hook):
+     * - a recorded change: refresh the explorer entry and switch the open tab to its diff — unless
+     *   the tab has unsaved edits, which are preserved and only flagged as `diskChanged`;
+     * - a revert: the main process restored the content, re-read it (dirty tabs are flagged, not
+     *   overwritten).
+     */
+    const lastHandledNonceRef = useRef(0)
+    useEffect(() => {
+      const update = changes.lastUpdate
+      if (!update || update.nonce === lastHandledNonceRef.current) return
+      lastHandledNonceRef.current = update.nonce
+      if (!update.path) return
+      const changedPath = update.path
 
-    eventHandlersRef.current.onChangeRecorded = (change) => {
-      setPendingChanges((prev) => (prev.some((c) => c.id === change.id) ? prev : [...prev, change]))
+      // Explorer: the tree row (new/deleted file) must be refreshed for any recorded/reverted change
       fsNonceRef.current += 1
-      setFsEvent({ nonce: fsNonceRef.current, paths: [change.path] })
-      // Already-open tab: sync its content to the latest on disk and switch to the diff view for review
-      const file = openFilesRef.current.find((f) => f.path === change.path)
+      setFsEvent({ nonce: fsNonceRef.current, paths: [changedPath] })
+
+      if (update.status === 'kept' || update.status === 'obsolete') return
+      // Snapshot eviction is not a content change: the stale diff is handled by the diff panel
+      if (update.reason === 'snapshot-pruned') return
+
+      const file = openFilesRef.current.find(
+        (open) => normalizeWorkspacePathKey(open.path) === normalizeWorkspacePathKey(changedPath)
+      )
       if (!file || file.readOnly || file.tool) return
+
+      if (update.status === 'reverted') {
+        // Dirty tabs are only flagged (reloadTab does that); clean tabs take the restored content
+        void reloadTab(file.path)
+        return
+      }
+
       if (file.isDirty) {
         setOpenFiles((prev) =>
-          prev.map((f) => (f.path === change.path ? { ...f, diskChanged: true } : f))
+          prev.map((open) => (open.path === file.path ? { ...open, diskChanged: true } : open))
         )
         return
       }
-      void readFileContent(change.path)
+      const newestId =
+        update.ids.length > 0 ? update.ids[update.ids.length - 1] : (file.changeId ?? null)
+      void readFileContent(file.path)
         .then((content) => {
           setOpenFiles((prev) =>
-            prev.map((f) =>
-              f.path === change.path
+            prev.map((open) =>
+              open.path === file.path
                 ? {
-                    ...f,
+                    ...open,
                     content,
                     isDirty: false,
                     diskChanged: false,
                     view: 'diff',
-                    changeId: change.id
+                    changeId: newestId
                   }
-                : f
+                : open
             )
           )
         })
         .catch(() => undefined)
-    }
+    }, [changes.lastUpdate, readFileContent, reloadTab])
 
-    eventHandlersRef.current.onChangesUpdated = (data) => {
-      void refreshPending()
-      // After a revert the main process restores the file content, so tab content must be re-read (revert handles content separately)
-      if (data.status === 'reverted' && data.path) {
-        const file = openFilesRef.current.find((f) => f.path === data.path)
-        if (file && !file.isDirty) void reloadTab(data.path, { force: true })
-      }
-    }
-
+    /**
+     * Workspace switch: the tabs belong to the previous root and cannot be saved anymore, so they
+     * are dropped — but unsaved edits are worth a confirmation instead of silently disappearing.
+     */
+    const previousWorkspaceRef = useRef(workspacePath)
     useEffect(() => {
-      const api = harnessApi
-      const offFs = api.workspace.onFsChanged((data) => eventHandlersRef.current.onFsChanged(data))
-      const offRecorded = api.workspace.onChangeRecorded((change) =>
-        eventHandlersRef.current.onChangeRecorded(change)
-      )
-      const offUpdated = api.workspace.onChangesUpdated((data) =>
-        eventHandlersRef.current.onChangesUpdated(data)
-      )
-      void refreshPending()
-      return () => {
-        offFs()
-        offRecorded()
-        offUpdated()
+      const previous = previousWorkspaceRef.current
+      if (previous === workspacePath) return
+      previousWorkspaceRef.current = workspacePath
+      const dirty = openFilesRef.current.filter((file) => file.isDirty && !file.readOnly)
+      if (dirty.length === 0) {
+        setOpenFiles([])
+        setActiveFilePath(null)
+        return
       }
-    }, [refreshPending])
+      void confirmAction({
+        title: t('harness.fileEditor.closeDirtyTitle'),
+        content: t('harness.fileEditor.closeDirtyBody', {
+          count: dirty.length,
+          files: dirty.map((file) => file.name).join(', ')
+        }),
+        danger: true
+      }).then((confirmed) => {
+        if (confirmed) {
+          setOpenFiles([])
+          setActiveFilePath(null)
+          return
+        }
+        // Keep the content around for copying, but it belongs to the previous workspace: saving it
+        // would target a path outside the new root, so the tabs become read-only
+        setOpenFiles((prev) => prev.map((file) => (file.isDirty ? { ...file, readOnly: true } : file)))
+      })
+    }, [workspacePath, confirmAction, t])
 
-    // Workspace switch: clear tabs and the pending list (the new workspace has entirely different file paths)
-    useEffect(() => {
-      setOpenFiles([])
-      setActiveFilePath(null)
-      setPendingChanges([])
-      void refreshPending()
-    }, [workspacePath, refreshPending])
+    // --- Explorer actions ---
+
+    /** Global "keep all": confirm first, then clear every pending-review flag (disk stays as is) */
+    const handleKeepAllPending = useCallback(async () => {
+      const ids = changes.pending.map((change) => change.id)
+      if (ids.length === 0) return
+      const confirmed = await confirmAction({
+        title: t('harness.fileDiff.confirmKeepAllTitle'),
+        content: t('harness.fileDiff.confirmKeepAllBody', {
+          count: changes.pendingTotal,
+          files: changes.pendingFiles
+        })
+      })
+      if (!confirmed) return
+      await handleKeepChanges(ids)
+    }, [changes, confirmAction, handleKeepChanges, t])
 
     const handleResizerMouseDown = useCallback(
       (e: React.MouseEvent) => {
@@ -611,6 +932,7 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
           borderRadius: borderRadiusLG
         }}
       >
+        {modalContextHolder}
         <style>{`
         .workspace-resizer {
           width: 6px;
@@ -648,7 +970,7 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
                 colorText={colorText}
                 colorTextSecondary={colorTextSecondary}
                 colorTextTertiary={colorTextTertiary}
-                pendingByPath={pendingByPath}
+                pendingByPath={changes.pendingByPath}
                 onCloseFile={handleCloseFile}
                 onSelectFile={handleSelectFile}
                 onContentChange={handleContentChange}
@@ -685,15 +1007,11 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
             onOpenFile={handleOpenFile}
             activeFilePath={activeFilePath}
             revealRequest={revealRequest}
-            pendingByPath={pendingCountByPath}
-            pendingTotal={pendingChanges.filter((c) => c.status === 'pending').length}
-            /* File count is the primary metric: pendingTotal is the count of "change records", which accumulates when one file changes repeatedly */
-            pendingFiles={pendingCountByPath.size}
-            onKeepAllPending={() =>
-              void handleKeepChanges(
-                pendingChanges.filter((c) => c.status === 'pending').map((c) => c.id)
-              )
-            }
+            pendingByPath={changes.pendingCountByPath}
+            pendingTotal={changes.pendingTotal}
+            /* File count is the primary metric: pendingTotal counts "change records", which accumulates when one file changes repeatedly */
+            pendingFiles={changes.pendingFiles}
+            onKeepAllPending={() => void handleKeepAllPending()}
             fsEvent={fsEvent}
           />
         </div>

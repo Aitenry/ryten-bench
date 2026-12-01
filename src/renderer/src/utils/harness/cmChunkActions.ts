@@ -3,39 +3,50 @@ import { getChunks, type Chunk } from '@codemirror/merge'
 import type { Extension } from '@codemirror/state'
 
 /**
- * Per-hunk accept/reject buttons for the diff view — drawn in the **change gutter** rather than
- * inside the deleted chunk.
+ * Per-hunk accept/reject buttons for the diff view — anchored to the **top-right corner of each
+ * hunk** and shown only while the pointer is over that hunk's changed region.
  *
- * Background: @codemirror/merge's built-in `mergeControls` squeezes two **text buttons**
- * ("accept / revert") into `.cm-deletedChunk` with `position: absolute; insetInlineEnd: 5px` —
- * that is, on the right end of the body line. When a deleted chunk has several lines the buttons
- * scroll out of sight with it, and being text they do not match the icon-only buttons elsewhere in
- * this editor (toolbar, status bar).
+ * Background (audit U04/U05): the old buttons were two 18px icon-only squares absolutely
+ * positioned over `.cm-gutters`, i.e. on top of the line numbers and the fold gutter. They covered
+ * the numbers and were almost invisible until hovered.
  *
- * Now `mergeControls: false` turns off the built-in buttons and this extension lays an absolutely
- * positioned layer of icon buttons over `.cm-gutters` (the line-number gutter, including the 3px
- * change gutter `.cm-changeGutter`), **one per hunk**, vertically aligned with that hunk's first
- * line (a deleted chunk has its own height — use its real rect, do not guess with lineBlockAt).
- * The icons come from the same source as the toolbar (remixicon check / close with inline paths,
- * the same approach as cmFoldGutter).
+ * Current design (chosen UI, option B): every hunk gets a small icon-only toolbar pinned to the
+ * hunk's first line at the right edge of the content area. The toolbar is hidden by default and
+ * fades in when the mouse enters the hunk's **changed region** (the deleted chunk / changed line),
+ * so it never covers code the user is not looking at. No text labels: the icons match the toolbar
+ * above the editor and their tooltips/aria labels carry the full meaning.
  *
  * Details that must hold:
  * - Buttons listen on `mousedown`, not `click`: this matches CodeMirror's own implementation and
  *   fires before the cursor/selection update; otherwise the click moves the cursor first and the
  *   hunk is then looked up at the new position, so you may act on a different hunk than the one
  *   clicked;
+ * - **The layer is anchored to the editor's top-left corner, so every vertical position must be
+ *   viewport-relative.** `BlockInfo.top` is document-relative and moves with scrolling, so pure
+ *   insertions (which have no `.cm-deletedChunk` DOM) are converted with
+ *   `view.documentTop + block.top - editorRect.top`; mixing the two coordinate systems used to
+ *   paint their buttons at the wrong place after scrolling (audit U04);
+ * - Hover hit-testing uses the measured hunk extents (viewport-relative), not DOM targets: a hunk
+ *   can be a deleted-chunk widget, a changed line or an insertion, and only the measured box is
+ *   common to all three;
+ * - The toolbar stays visible while the pointer is over the toolbar itself (moving from the
+ *   changed line to the buttons must not hide them) and for keyboard focus (`focusin`), since the
+ *   buttons are tabbable;
  * - **Recompute top on every geometry change**: collapsing unchanged regions
  *   (collapseUnchanged), wrapping, font loading, and panel width changes all alter line heights,
  *   so cached coordinates drift;
  * - Recomputes must be batched through `requestAnimationFrame`: `update()` runs several times per
  *   input, and reading geometry synchronously each time forces a reflow (visibly janky on long
- *   documents).
+ *   documents);
+ * - Dense hunks: toolbars are pushed apart vertically (never stacked on top of each other) while
+ *   preserving hunk order; a group near the viewport top may be clipped by the layer, which is
+ *   preferable to overlapping toolbars where a click would hit the neighbour.
  */
 
-/** Button diameter (px): big enough to hit, small enough not to cover an adjacent button */
-const BUTTON_SIZE = 18
-/** Minimum separation between two button groups when two hunks are very close */
-const MIN_GAP = 2
+/** Toolbar height (px): two icon buttons separated by a divider */
+const BUTTON_SIZE = 26
+/** Minimum separation between two toolbars when two hunks are very close */
+const MIN_GAP = 4
 
 /** remixicon check-line / close-line (viewBox 24, same-named components in @remixicon/react) */
 const ICON_CHECK_D =
@@ -46,9 +57,9 @@ const ICON_CLOSE_D =
 const SVG_NS = 'http://www.w3.org/2000/svg'
 
 export interface ChunkActionOptions {
-  /** Accept this hunk (adopt the model's version) */
+  /** Tooltip/aria text for the accept button ("keep this change …") */
   acceptLabel: string
-  /** Reject this hunk (restore the pre-change version) */
+  /** Tooltip/aria text for the reject button ("revert this change …") */
   rejectLabel: string
   /** On accept: receives this hunk's start position in the **current document** */
   onAccept: (pos: number) => void
@@ -57,11 +68,11 @@ export interface ChunkActionOptions {
 }
 
 /** Build a remixicon-style inline SVG (same approach as the fold gutter) */
-function remixicon(pathD: string): SVGSVGElement {
+function remixicon(pathD: string, size = 14): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, 'svg')
   svg.setAttribute('viewBox', '0 0 24 24')
-  svg.setAttribute('width', '14')
-  svg.setAttribute('height', '14')
+  svg.setAttribute('width', String(size))
+  svg.setAttribute('height', String(size))
   svg.setAttribute('fill', 'currentColor')
   svg.setAttribute('aria-hidden', 'true')
   const path = document.createElementNS(SVG_NS, 'path')
@@ -84,7 +95,7 @@ interface ItemBox {
  * How to find it: the widget's left edge is chunk.fromB (block-level widgets have side -1), so
  * look it up in reverse from fromB with `posAtDOM`; the start position falls inside the widget's
  * root element. Returns null on a miss (the hunk has no deleted content, or the view is not laid
- * out yet), and the caller falls back to the approximate geometry from `lineBlockAt`.
+ * out yet), and the caller falls back to the block geometry from `lineBlockAt`.
  */
 function deletedChunkDomAt(view: EditorView, pos: number): HTMLElement | null {
   const start = view.domAtPos(pos)
@@ -95,17 +106,19 @@ function deletedChunkDomAt(view: EditorView, pos: number): HTMLElement | null {
 }
 
 /**
- * Measure the vertical position of every hunk.
+ * Measure the vertical position of every hunk, **in the layer's coordinate system**
+ * (the editor's top-left corner).
  *
- * Positions in document B use `lineBlockAt` directly; content unique to document A (deletions)
- * renders on the `.cm-deletedChunk` block-level widget, whose height lineBlockAt cannot measure —
- * only the widget's own rect works. This is exactly what makes the buttons align with the first
+ * Positions in document B use `lineBlockAt` (document coordinates, so converted with
+ * `documentTop`); content unique to document A (deletions) renders on the `.cm-deletedChunk`
+ * block-level widget, whose height lineBlockAt cannot measure — only the widget's own rect
+ * (already screen coordinates) works. This is exactly what makes the toolbar align with the first
  * line of the deleted chunk.
  */
 function measureItems(view: EditorView): ItemBox[] {
   const result = getChunks(view.state)
   if (!result || result.chunks.length === 0) return []
-  const editorTop = view.dom.getBoundingClientRect().top
+  const editorRect = view.dom.getBoundingClientRect()
   const items: ItemBox[] = []
   for (const chunk of result.chunks) {
     const pos = chunk.fromB
@@ -113,11 +126,12 @@ function measureItems(view: EditorView): ItemBox[] {
     const chunkDom = deletedChunkDomAt(view, pos)
     if (chunkDom) {
       const rect = chunkDom.getBoundingClientRect()
-      box = { top: rect.top - editorTop, height: rect.height }
+      box = { top: rect.top - editorRect.top, height: rect.height }
     }
     if (!box) {
       const block = view.lineBlockAt(Math.min(pos, view.state.doc.length))
-      box = { top: block.top, height: block.height }
+      // BlockInfo.top is document-relative while the layer is viewport-anchored: convert it.
+      box = { top: view.documentTop + block.top - editorRect.top, height: block.height }
     }
     items.push({ ...box, pos })
   }
@@ -125,12 +139,16 @@ function measureItems(view: EditorView): ItemBox[] {
 }
 
 /**
- * Compress the measured vertical extents into non-overlapping button positions.
+ * Compress the measured vertical extents into non-overlapping toolbar positions.
  *
  * When hunks are dense (a dozen changed lines in a row, or two hunks adjacent after folding) the
- * buttons pile up and which one you hit is luck. Only **minimal pushing** is applied: working from
- * bottom to top, keep at least one button height between neighbours, and preserve hunk order
+ * toolbars pile up and which one you hit is luck. Only **minimal pushing** is applied: working from
+ * bottom to top, keep at least one toolbar height between neighbours, and preserve hunk order
  * (otherwise the visual "previous / next hunk" order would lie).
+ *
+ * A dense group near the viewport top can push the upper toolbars above the editor's top edge; the
+ * layer clips them (`overflow: hidden`), which is preferable to folding them onto each other — an
+ * overlapping toolbar would silently trigger the neighbour's hunk.
  */
 function layoutItems(items: ItemBox[]): { top: number; pos: number }[] {
   const sorted = [...items].sort((a, b) => a.top - b.top)
@@ -142,17 +160,17 @@ function layoutItems(items: ItemBox[]): { top: number; pos: number }[] {
       next && next.top - item.top < BUTTON_SIZE + MIN_GAP
         ? next.top - BUTTON_SIZE - MIN_GAP
         : item.top
-    placed.unshift({ top: Math.max(0, Math.min(item.top, limit)), pos: item.pos })
+    placed.unshift({ top: Math.min(item.top, limit), pos: item.pos })
   }
   return placed
 }
 
-/** Create a button with an icon */
+/** Create an icon button (focusable, mousedown activation) */
 function makeButton(args: {
   name: 'accept' | 'reject'
   label: string
   icon: string
-  pos: number
+  getPos: () => number
   onAction: (pos: number) => void
   schedule: () => void
 }): HTMLButtonElement {
@@ -163,26 +181,42 @@ function makeButton(args: {
   button.dataset.chunkAction = args.name
   button.title = args.label
   button.setAttribute('aria-label', args.label)
-  button.tabIndex = -1
+  // Keyboard users can reach the per-hunk actions: the layer is not part of the editor's tab
+  // order, so the buttons are made tabbable explicitly (audit U05).
+  button.tabIndex = 0
   button.appendChild(remixicon(args.icon))
+
+  const activate = (): void => {
+    const pos = args.getPos()
+    if (!Number.isFinite(pos)) return
+    args.onAction(pos)
+    args.schedule()
+  }
+
   button.addEventListener('mousedown', (event) => {
     // Matches CodeMirror's own implementation: act on mousedown so the click does not move the
     // cursor first. Also prevent the default so the editor does not lose focus/selection from it.
     event.preventDefault()
     event.stopPropagation()
-    args.onAction(args.pos)
-    args.schedule()
+    activate()
   })
   // Browsers may not dispatch mousedown for touch/pen input (or dispatch it late); keep this
   // interaction from reaching the editor
   button.addEventListener('pointerdown', (event) => {
     event.stopPropagation()
   })
+  // Same activation for keyboard users (Enter/Space on a focused button)
+  button.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return
+    event.preventDefault()
+    event.stopPropagation()
+    activate()
+  })
   return button
 }
 
 /**
- * Build the "accept/reject buttons in the change gutter" extension.
+ * Build the per-hunk "revert / keep" hover toolbar extension.
  *
  * The labels and callbacks passed in stay stable for the extension's lifetime (the caller pins them
  * with useMemo + ref), so no dynamic reconfiguration happens here: switching language rebuilds the
@@ -192,7 +226,7 @@ export function chunkActionGutter(options: ChunkActionOptions): Extension {
   const build = (view: EditorView): PluginValue => {
     const layer = document.createElement('div')
     layer.className = 'cm-chunkActionLayer'
-    // The empty layer does not intercept events: only the buttons themselves consume mousedown
+    // The empty layer does not intercept events: only the toolbars themselves consume mousedown
     layer.style.pointerEvents = 'none'
 
     /**
@@ -205,53 +239,125 @@ export function chunkActionGutter(options: ChunkActionOptions): Extension {
     view.dom.appendChild(layer)
 
     let frame: number | null = null
+    /** Reused group nodes: rebuilding every DOM node per paint caused flicker and dropped focus */
+    let groups: HTMLDivElement[] = []
+    /** Hunk extents from the last paint, used for hover hit-testing (viewport-relative) */
+    let hoverBoxes: ItemBox[] = []
+    /** Position (chunk.fromB) whose toolbar is currently visible, null = all hidden */
+    let visiblePos: number | null = null
+
+    /** Show the toolbar of one hunk (or hide all with null); no-op when unchanged */
+    const setVisible = (pos: number | null): void => {
+      if (visiblePos === pos) return
+      visiblePos = pos
+      for (const group of groups) {
+        group.dataset.visible = Number(group.dataset.chunkPos) === pos ? '1' : '0'
+      }
+    }
+
+    /** Create one hunk's toolbar; its position is read live from `dataset` on activation */
+    const createGroup = (pos: number): HTMLDivElement => {
+      const group = document.createElement('div')
+      group.className = 'cm-chunkActionGroup'
+      group.dataset.chunkPos = String(pos)
+      group.dataset.visible = '0'
+      const posOf = (): number => Number(group.dataset.chunkPos ?? '0')
+      const divider = document.createElement('span')
+      divider.className = 'cm-chunkActionDivider'
+      divider.setAttribute('aria-hidden', 'true')
+      group.appendChild(
+        makeButton({
+          name: 'reject',
+          label: options.rejectLabel,
+          icon: ICON_CLOSE_D,
+          getPos: posOf,
+          onAction: options.onReject,
+          schedule
+        })
+      )
+      group.appendChild(divider)
+      group.appendChild(
+        makeButton({
+          name: 'accept',
+          label: options.acceptLabel,
+          icon: ICON_CHECK_D,
+          getPos: posOf,
+          onAction: options.onAccept,
+          schedule
+        })
+      )
+      // Moving from the changed line onto the toolbar must keep it visible; keyboard focus must
+      // reveal it too (the buttons are tabbable).
+      group.addEventListener('pointerenter', () => {
+        setVisible(posOf())
+      })
+      group.addEventListener('focusin', () => {
+        setVisible(posOf())
+      })
+      group.addEventListener('focusout', (event) => {
+        if (!group.contains(event.relatedTarget as Node | null)) setVisible(null)
+      })
+      return group
+    }
+
+    const placeGroup = (group: HTMLDivElement, top: number, pos: number): void => {
+      group.style.top = `${Math.round(top)}px`
+      group.dataset.chunkPos = String(pos)
+    }
+
+    /**
+     * Hover hit-testing: show the toolbar whose measured hunk box contains the pointer.
+     *
+     * The toolbar itself is excluded (it sits at the hunk top and has its own `pointerenter`);
+     * while the pointer is over a toolbar, the existing `visiblePos` must not be cleared by the
+     * editor-level pointermove.
+     */
+    const onPointerMove = (event: PointerEvent): void => {
+      const target = event.target
+      if (target instanceof Element && target.closest('.cm-chunkActionGroup')) return
+      const editorRect = view.dom.getBoundingClientRect()
+      const y = event.clientY - editorRect.top
+      const hit = hoverBoxes.find((item) => y >= item.top - 2 && y <= item.top + item.height + 2)
+      setVisible(hit ? hit.pos : null)
+    }
+
+    const onPointerLeave = (): void => setVisible(null)
+
+    view.dom.addEventListener('pointermove', onPointerMove)
+    view.dom.addEventListener('pointerleave', onPointerLeave)
 
     /**
      * Recompute and repaint.
      *
-     * `view.dom` (.cm-editor) is the positioning parent with the editor's top-left corner as
-     * origin: `.cm-gutters` hugs the editor's left edge, so the two coordinate systems align
-     * naturally. `.cm-gutters` itself is `position: sticky`, so mounting the layer inside it would
-     * pin the layer along with the gutters.
+     * The layer spans the whole editor so the toolbars can sit at the content's right edge; it must
+     * not be mounted inside `.cm-gutters` (position: sticky), otherwise it would be pinned while
+     * the content scrolls.
      */
     const paint = (): void => {
       frame = null
-      const items = layoutItems(measureItems(view))
+      const editorRect = view.dom.getBoundingClientRect()
+      hoverBoxes = measureItems(view).filter(
+        (item) => item.top + item.height > 0 && item.top < editorRect.height
+      )
+      const items = layoutItems(hoverBoxes)
       if (items.length === 0) {
+        groups = []
+        visiblePos = null
         layer.replaceChildren()
         return
       }
-      const fragment = document.createDocumentFragment()
-      for (const item of items) {
-        const group = document.createElement('div')
-        group.className = 'cm-chunkActionGroup'
-        group.dataset.chunkPos = String(item.pos)
-        // Buttons sit to the right of the change gutter; the whole group is right-aligned to the
-        // editor's left edge line
-        group.style.top = `${Math.round(item.top)}px`
-        group.appendChild(
-          makeButton({
-            name: 'accept',
-            label: options.acceptLabel,
-            icon: ICON_CHECK_D,
-            pos: item.pos,
-            onAction: options.onAccept,
-            schedule
-          })
-        )
-        group.appendChild(
-          makeButton({
-            name: 'reject',
-            label: options.rejectLabel,
-            icon: ICON_CLOSE_D,
-            pos: item.pos,
-            onAction: options.onReject,
-            schedule
-          })
-        )
-        fragment.appendChild(group)
+      if (items.length !== groups.length) {
+        groups = items.map((item) => createGroup(item.pos))
+        visiblePos = null
+        layer.replaceChildren(...groups)
       }
-      layer.replaceChildren(fragment)
+      for (let i = 0; i < items.length; i += 1) {
+        placeGroup(groups[i], items[i].top, items[i].pos)
+      }
+      // Keep the current hover state coherent after a repaint (the visible hunk may be gone).
+      if (visiblePos !== null && !hoverBoxes.some((item) => item.pos === visiblePos)) {
+        setVisible(null)
+      }
     }
 
     /** Batched recompute: update can fire several times per input, so do not read geometry
@@ -260,6 +366,9 @@ export function chunkActionGutter(options: ChunkActionOptions): Extension {
       if (frame !== null) return
       frame = requestAnimationFrame(paint)
     }
+
+    // The geometry is only valid after the first layout pass; paint on the next frame.
+    schedule()
 
     return {
       update(update: ViewUpdate): void {
@@ -275,8 +384,13 @@ export function chunkActionGutter(options: ChunkActionOptions): Extension {
         }
       },
       destroy(): void {
+        view.dom.removeEventListener('pointermove', onPointerMove)
+        view.dom.removeEventListener('pointerleave', onPointerLeave)
         if (frame !== null) cancelAnimationFrame(frame)
         frame = null
+        groups = []
+        hoverBoxes = []
+        visiblePos = null
         layer.remove()
       }
     }
@@ -293,10 +407,9 @@ export function chunkCount(view: EditorView): number {
 /**
  * For offline tooling only: exposes the "measure geometry → lay out positions" steps separately.
  *
- * Both steps are pure logic (CodeMirror geometry readings in, button coordinates out), so exposing
- * them lets regression scripts verify directly in jsdom **without a real layout engine**: whether
- * buttons fall inside the change-gutter range, align with each hunk's first line, and dense hunks
- * get pushed apart.
+ * Both steps are pure logic (CodeMirror geometry readings in, toolbar coordinates out), so exposing
+ * them lets regression scripts verify the layout without a real layout engine: whether toolbars
+ * align with each hunk's first line and dense hunks get pushed apart.
  */
 export const __chunkActionGeometry = { measureItems, layoutItems, BUTTON_SIZE, MIN_GAP }
 

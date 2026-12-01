@@ -19,13 +19,17 @@ export const MAIN_MIN_WIDTH = 420
 export const RESIZER_WIDTH = 6
 
 /** Workspace panel: it must not get narrower than this when a file is open (editor visible), or the editor is left with just a sliver */
-export const PANEL_MIN_WITH_EDITOR = 450
+export const PANEL_MIN_WITH_EDITOR = 520
 
 /** Workspace panel: with no file open it only holds the file tree, so keep it a fixed narrow column */
 export const PANEL_MIN_WITHOUT_EDITOR = 220
 
-/** Auto-expand width ratio for the panel when a file is opened (no longer applied once the user has dragged it) */
-export const PANEL_AUTO_OPEN_RATIO = 0.35
+/**
+ * Auto-expand width ratio for the panel when a file is opened: the editor should get about half of
+ * the window, not a fixed narrow column (user feedback: the editor opened from the explorer was
+ * too narrow). Kept below the 45%-65% maximum ratio so the conversation keeps a readable width.
+ */
+export const PANEL_AUTO_OPEN_RATIO = 0.5
 
 /**
  * The panel's maximum share of the chat area widens with the available width: 45% in a small
@@ -123,3 +127,23 @@ export const clampWidth = (width: number, minWidth: number, maxWidth: number): n
 /** Auto-expanded panel width when a file is opened (clamped to the upper bound) */
 export const autoOpenPanelWidth = (layoutWidth: number, maxWidth: number): number =>
   Math.min(Math.floor(layoutWidth * PANEL_AUTO_OPEN_RATIO), maxWidth)
+
+/**
+ * Follow a window/layout resize: the panel keeps its share of the layout instead of staying at the
+ * pixel width it had before the resize.
+ *
+ * Why: the panel width was only clamped on resize, so maximizing the window left the file editor at
+ * its old (narrow) width — the user had to drag the resizer manually every time (feedback: "the
+ * file editor width should follow the window; it is too narrow now"). Scaling keeps a manually
+ * chosen proportion as well, so the follow behavior does not fight the resizer.
+ */
+export const scalePanelWidthForLayout = (
+  width: number,
+  previousLayoutWidth: number,
+  layoutWidth: number
+): number => {
+  if (previousLayoutWidth <= 0 || layoutWidth <= 0 || previousLayoutWidth === layoutWidth) {
+    return width
+  }
+  return Math.round(width * (layoutWidth / previousLayoutWidth))
+}

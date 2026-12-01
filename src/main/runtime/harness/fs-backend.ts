@@ -12,7 +12,8 @@ import { applyHunks, parsePatch } from './apply-patch'
 import { applyInsert, applyStrReplace, formatView } from './str-replace-core'
 import { DEFAULT_MAX_DOCUMENT_CHARS, extractDocument } from './document-extract'
 import { recordFileChange } from '../../workspace/file-history'
-import { changeStats } from '../../workspace/line-diff'
+import { changeStats, editorLineCount } from '../../workspace/line-diff'
+import { pathKey } from '../../workspace/file-change-core'
 import { beginToolWriteWindow, endToolWriteWindow } from '../../workspace/watcher'
 import { isReallyInsideRoot } from '../../workspace/selected-roots'
 import { permissionGate } from './permission-gate'
@@ -319,13 +320,28 @@ async function recordWorkspaceWrite(args: {
   }
 }
 
-/** Read the pre-change content; null when missing/unreadable (= this is a new file) */
-function readBeforeOrNull(filePath: string): string | null {
+/**
+ * Read the pre-change content for change recording.
+ *
+ * ENOENT means "this really is a new file" (`before: null`); any other failure (locked file,
+ * EACCES, EMFILE) must **not** be recorded as a create, because "revert a create" deletes the
+ * file — an unreadable-but-existing file would then be silently destroyed on revert. Such a
+ * write is still executed, but the change is left unrecorded (logged) instead of lying.
+ */
+function readBeforeForChange(
+  filePath: string
+): { ok: true; before: string | null } | { ok: false } {
   try {
-    if (!fs.statSync(filePath).isFile()) return null
-    return fs.readFileSync(filePath, 'utf-8')
-  } catch {
-    return null
+    if (!fs.statSync(filePath).isFile()) return { ok: true, before: null }
+    return { ok: true, before: fs.readFileSync(filePath, 'utf-8') }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { ok: true, before: null }
+    logger.warn(
+      '[FsBackend] Could not read the previous content; the change will not be recorded:',
+      filePath,
+      err
+    )
+    return { ok: false }
   }
 }
 
@@ -644,13 +660,13 @@ export function buildFsTools(options: FsBackendOptions): StructuredToolInterface
               total: content.length.toLocaleString()
             })
             recordToolFacts(callId, {
-              lines: content.split('\n').length,
+              lines: editorLineCount(content),
               truncated: true
             })
             return `${content.slice(0, MAX_FILE_CHARS)}\n...${note}`
           }
           recordToolFacts(callId, {
-            lines: content.split('\n').length,
+            lines: editorLineCount(content),
             truncated: oversized
           })
           return content
@@ -780,23 +796,29 @@ export function buildFsTools(options: FsBackendOptions): StructuredToolInterface
           // Async write (a synchronous write would block the main-process event loop)
           await fs.promises.mkdir(path.dirname(resolved.realPath), { recursive: true })
           // Pre-change content (for the diff view and undo); null for new files
-          const before = readBeforeOrNull(resolved.realPath)
+          const beforeRead = readBeforeForChange(resolved.realPath)
           await fs.promises.writeFile(resolved.realPath, content, 'utf-8')
           const bytes = Buffer.byteLength(content, 'utf-8')
           recordToolFacts(callId, { bytes })
-          // The "+N −M" on the card uses the same numbers as the change record (stats of recordWorkspaceWrite)
-          const stats = changeStats(before, content)
-          recordToolFacts(callId, { added: stats.added, removed: stats.removed })
-          // Accounting completes before returning: when the renderer hears "file changed", disk already has the new content
-          await recordWorkspaceWrite({
-            options,
-            config,
-            realPath: resolved.realPath,
-            before,
-            after: content,
-            source: 'write_file',
-            stats
-          })
+          if (beforeRead.ok) {
+            // The "+N −M" on the card uses the same numbers as the change record (stats of recordWorkspaceWrite)
+            const stats = changeStats(beforeRead.before, content)
+            recordToolFacts(callId, {
+              added: stats.added,
+              removed: stats.removed,
+              exact: stats.exact
+            })
+            // Accounting completes before returning: when the renderer hears "file changed", disk already has the new content
+            await recordWorkspaceWrite({
+              options,
+              config,
+              realPath: resolved.realPath,
+              before: beforeRead.before,
+              after: content,
+              source: 'write_file',
+              stats
+            })
+          }
           return mainFormat(tr.write.written, { path: file_path, bytes })
         } catch (err) {
           const failed = mainFormat(tr.write.failed, { message: (err as Error).message })
@@ -859,7 +881,11 @@ export function buildFsTools(options: FsBackendOptions): StructuredToolInterface
           // "N occurrences" counts replacements while "+N −M" counts lines actually changed:
           // one replace_all may touch 3 places but 40 lines, so both numbers belong on the card (see changeStats)
           const stats = changeStats(current, updated)
-          recordToolFacts(callId, { added: stats.added, removed: stats.removed })
+          recordToolFacts(callId, {
+            added: stats.added,
+            removed: stats.removed,
+            exact: stats.exact
+          })
           await recordWorkspaceWrite({
             options,
             config,
@@ -926,9 +952,13 @@ export function buildFsTools(options: FsBackendOptions): StructuredToolInterface
           after: string | null
           /** Reuse the existing source enum (DB has a CHECK constraint): additions are write_file, updates/deletes are edit_file */
           source: 'write_file' | 'edit_file'
+          stats: { added: number; removed: number; exact: boolean }
         }
         const planned: PlannedChange[] = []
         const summaries: string[] = []
+        /** One patch may not touch the same file twice: operations are validated against the
+         * pre-patch content, so a second operation would overwrite the first with stale input. */
+        const seenPaths = new Set<string>()
 
         for (const operation of parsed.operations) {
           const resolved = resolve(operation.path)
@@ -936,6 +966,13 @@ export function buildFsTools(options: FsBackendOptions): StructuredToolInterface
             recordToolFacts(callId, { error: resolved.error })
             return resolved.error
           }
+          const key = pathKey(resolved.realPath)
+          if (seenPaths.has(key)) {
+            const message = mainFormat(tr.applyPatch.duplicatePath, { path: operation.path })
+            recordToolFacts(callId, { error: message })
+            return message
+          }
+          seenPaths.add(key)
 
           if (operation.kind === 'add') {
             if (fs.existsSync(resolved.realPath)) {
@@ -949,7 +986,8 @@ export function buildFsTools(options: FsBackendOptions): StructuredToolInterface
               realPath: resolved.realPath,
               before: null,
               after,
-              source: 'write_file'
+              source: 'write_file',
+              stats: changeStats(null, after)
             })
             summaries.push(
               mainFormat(tr.applyPatch.summaryAdd, {
@@ -966,12 +1004,23 @@ export function buildFsTools(options: FsBackendOptions): StructuredToolInterface
               recordToolFacts(callId, { error: message })
               return message
             }
+            let before: string
+            try {
+              before = fs.readFileSync(resolved.realPath, 'utf-8')
+            } catch (err) {
+              const message = mainFormat(tr.applyPatch.failed, {
+                message: (err as Error).message
+              })
+              recordToolFacts(callId, { error: message })
+              return message
+            }
             planned.push({
               path: operation.path,
               realPath: resolved.realPath,
-              before: fs.readFileSync(resolved.realPath, 'utf-8'),
+              before,
               after: null,
-              source: 'edit_file'
+              source: 'edit_file',
+              stats: changeStats(before, null)
             })
             summaries.push(mainFormat(tr.applyPatch.summaryDelete, { path: operation.path }))
             continue
@@ -983,7 +1032,14 @@ export function buildFsTools(options: FsBackendOptions): StructuredToolInterface
             recordToolFacts(callId, { error: message })
             return message
           }
-          const before = fs.readFileSync(resolved.realPath, 'utf-8')
+          let before: string
+          try {
+            before = fs.readFileSync(resolved.realPath, 'utf-8')
+          } catch (err) {
+            const message = mainFormat(tr.applyPatch.failed, { message: (err as Error).message })
+            recordToolFacts(callId, { error: message })
+            return message
+          }
           const applied = applyHunks(before, operation.hunks, operation.path)
           if (!applied.ok) {
             const failure = applied.failure
@@ -1001,7 +1057,8 @@ export function buildFsTools(options: FsBackendOptions): StructuredToolInterface
             realPath: resolved.realPath,
             before,
             after: applied.content,
-            source: 'edit_file'
+            source: 'edit_file',
+            stats
           })
           summaries.push(
             mainFormat(tr.applyPatch.summaryUpdate, {
@@ -1012,6 +1069,12 @@ export function buildFsTools(options: FsBackendOptions): StructuredToolInterface
           )
         }
 
+        /**
+         * Write phase. On a mid-batch failure the files already written are still recorded
+         * (their disk content really changed); the tool reports the error, but the review
+         * history must not pretend nothing happened.
+         */
+        const written: PlannedChange[] = []
         try {
           for (const change of planned) {
             if (change.after === null) {
@@ -1020,19 +1083,32 @@ export function buildFsTools(options: FsBackendOptions): StructuredToolInterface
               fs.mkdirSync(path.dirname(change.realPath), { recursive: true })
               fs.writeFileSync(change.realPath, change.after, 'utf-8')
             }
+            written.push(change)
           }
         } catch (err) {
+          for (const change of written) {
+            await recordWorkspaceWrite({
+              options,
+              config,
+              realPath: change.realPath,
+              before: change.before,
+              after: change.after,
+              source: change.source,
+              stats: change.stats
+            })
+          }
           const message = mainFormat(tr.applyPatch.failed, { message: (err as Error).message })
-          recordToolFacts(callId, { error: message })
+          recordToolFacts(callId, { error: message, files: written.length })
           return message
         }
 
         let added = 0
         let removed = 0
+        let exact = true
         for (const change of planned) {
-          const stats = changeStats(change.before, change.after)
-          added += stats.added
-          removed += stats.removed
+          added += change.stats.added
+          removed += change.stats.removed
+          exact = exact && change.stats.exact
           await recordWorkspaceWrite({
             options,
             config,
@@ -1040,15 +1116,20 @@ export function buildFsTools(options: FsBackendOptions): StructuredToolInterface
             before: change.before,
             after: change.after,
             source: change.source,
-            stats
+            stats: change.stats
           })
         }
-        recordToolFacts(callId, { added, removed, files: planned.length })
+        recordToolFacts(callId, {
+          added,
+          removed,
+          exact,
+          files: planned.length,
+          paths: planned.map((change) => change.path)
+        })
         return mainFormat(tr.applyPatch.applied, {
           files: planned.length,
           summary: summaries.join('\n')
-        })
-      },
+        })      },
       {
         name: 'apply_patch',
         description:
@@ -1104,7 +1185,8 @@ export function buildFsTools(options: FsBackendOptions): StructuredToolInterface
             recordToolFacts(callId, {
               bytes: Buffer.byteLength(content, 'utf-8'),
               added: stats.added,
-              removed: stats.removed
+              removed: stats.removed,
+              exact: stats.exact
             })
             await recordWorkspaceWrite({
               options,
@@ -1117,7 +1199,7 @@ export function buildFsTools(options: FsBackendOptions): StructuredToolInterface
             })
             return mainFormat(tr.strEditor.created, {
               path: filePath,
-              lines: content.split('\n').length
+              lines: editorLineCount(content)
             })
           }
 
@@ -1141,10 +1223,10 @@ export function buildFsTools(options: FsBackendOptions): StructuredToolInterface
             next = result.content
             summary = mainFormat(tr.strEditor.replaced, {
               path: filePath,
-              total: next.split('\n').length
+              total: editorLineCount(next)
             })
           } else {
-            const maxLine = current.split('\n').length
+            const maxLine = editorLineCount(current)
             const result = applyInsert(current, insert_line ?? 0, new_str ?? '')
             if (!result.ok) {
               const message = mainFormat(tr.strEditor.invalidLine, { max: maxLine })
@@ -1155,13 +1237,17 @@ export function buildFsTools(options: FsBackendOptions): StructuredToolInterface
             summary = mainFormat(tr.strEditor.inserted, {
               path: filePath,
               line: insert_line ?? 0,
-              total: next.split('\n').length
+              total: editorLineCount(next)
             })
           }
 
           fs.writeFileSync(realPath, next, 'utf-8')
           const stats = changeStats(current, next)
-          recordToolFacts(callId, { added: stats.added, removed: stats.removed })
+          recordToolFacts(callId, {
+            added: stats.added,
+            removed: stats.removed,
+            exact: stats.exact
+          })
           await recordWorkspaceWrite({
             options,
             config,

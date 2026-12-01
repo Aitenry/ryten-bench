@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, inArray, sql } from 'drizzle-orm'
+import { and, desc, eq, gt, inArray, or, sql } from 'drizzle-orm'
 import { withOrm, type Orm } from '../../orm'
 import { file_change } from '../../schema'
 
@@ -53,14 +53,34 @@ async function insertFileChange(input: FileChangeInsert): Promise<FileChangeRow>
   })
 }
 
-/** All pending-review changes in a workspace (ascending by time, so the earliest can be used for whole-file rollback) */
+/**
+ * All **reviewable** pending changes in a workspace (ascending by time, so the earliest can be used
+ * for whole-file rollback).
+ *
+ * "Reviewable" is the same rule as `isReviewableChange` in file-change-core.ts, expressed in SQL so
+ * bookkeeping-only rows (command-captured records without a before image, oversized/binary files)
+ * never leave the database: they used to be fetched and filtered in JS, which made the query
+ * unbounded as unreviewed trace rows accumulated. A hard LIMIT is a safety net; the ordered list is
+ * still complete for any realistic review queue.
+ */
 async function listPendingChanges(workspaceId: number): Promise<FileChangeRow[]> {
   return withOrm('listPendingChanges', async (db: Orm) => {
     return db
       .select()
       .from(file_change)
-      .where(and(eq(file_change.workspace_id, workspaceId), eq(file_change.status, 'pending')))
+      .where(
+        and(
+          eq(file_change.workspace_id, workspaceId),
+          eq(file_change.status, 'pending'),
+          or(
+            and(eq(file_change.has_before, 1), eq(file_change.has_after, 1)),
+            and(eq(file_change.kind, 'create'), eq(file_change.has_after, 1)),
+            and(eq(file_change.kind, 'delete'), eq(file_change.has_before, 1))
+          )
+        )
+      )
       .orderBy(file_change.id)
+      .limit(2000)
   })
 }
 
@@ -71,6 +91,79 @@ async function listFileChanges(filePath: string, limit = 60): Promise<FileChange
       .select()
       .from(file_change)
       .where(eq(file_change.path, filePath))
+      .orderBy(desc(file_change.id))
+      .limit(limit)
+  })
+}
+
+/**
+ * Persist the snapshot flags after the snapshot file was actually written.
+ *
+ * Kept as its own statement (instead of passing the flags to the insert) because the file write
+ * happens after the row exists: the id is the snapshot file name. The caller must broadcast the
+ * final flags, not the pre-write row (see file-history.ts).
+ */
+async function markFileChangeSnapshot(
+  id: number,
+  flags: { hasBefore: boolean; hasAfter: boolean }
+): Promise<void> {
+  await withOrm('markFileChangeSnapshot', async (db) => {
+    await db
+      .update(file_change)
+      .set({ has_before: flags.hasBefore ? 1 : 0, has_after: flags.hasAfter ? 1 : 0 })
+      .where(eq(file_change.id, id))
+  })
+}
+
+/**
+ * Mark only rows that are still `pending` as kept.
+ *
+ * The conditional status predicate is intentional: a stale renderer list (double click, another
+ * window, a revert that already obsoleted the row) must not resurrect a processed record.
+ * Returns how many rows actually changed.
+ */
+async function keepPendingChanges(ids: number[]): Promise<number> {
+  if (ids.length === 0) return 0
+  return withOrm('keepPendingChanges', async (db) => {
+    const rows = await db
+      .update(file_change)
+      .set({ status: 'kept', reviewed_at: sql`now()` })
+      .where(and(inArray(file_change.id, ids), eq(file_change.status, 'pending')))
+      .returning({ id: file_change.id })
+    return rows.length
+  })
+}
+
+/**
+ * Snapshot ids that pruning must never delete: anything still shown in the review queue or in the
+ * kept history (a kept row is still revertible from "revert to here"). Only terminal rows
+ * (`reverted`/`obsolete`) may be evicted.
+ */
+async function listProtectedSnapshotIds(): Promise<number[]> {
+  return withOrm('listProtectedSnapshotIds', async (db) => {
+    const rows = await db
+      .select({ id: file_change.id })
+      .from(file_change)
+      .where(or(eq(file_change.status, 'pending'), eq(file_change.status, 'kept')))
+    return rows.map((row) => row.id)
+  })
+}
+
+/**
+ * Case/separator-insensitive history lookup (Windows only fallback).
+ *
+ * Rows recorded before the canonical-path change may hold the model's casing (`/Src/App.tsx`
+ * while the directory is `src`). The new recorder stores `realpath` casing, but history written
+ * by older builds must stay reachable, otherwise the user sees "no history" for a file that was
+ * edited before the upgrade.
+ */
+async function listFileChangesByPathKey(filePath: string, limit = 60): Promise<FileChangeRow[]> {
+  const key = filePath.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+  return withOrm('listFileChangesByPathKey', async (db) => {
+    return db
+      .select()
+      .from(file_change)
+      .where(sql`lower(replace(${file_change.path}, '\\', '/')) = ${key}`)
       .orderBy(desc(file_change.id))
       .limit(limit)
   })
@@ -142,8 +235,12 @@ export {
   insertFileChange,
   listPendingChanges,
   listFileChanges,
+  listFileChangesByPathKey,
   listPendingChangesOfFile,
   getFileChange,
   markChangesStatus,
+  markFileChangeSnapshot,
+  keepPendingChanges,
+  listProtectedSnapshotIds,
   obsoleteChangesAfter
 }
