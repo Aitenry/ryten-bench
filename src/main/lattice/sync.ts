@@ -1673,6 +1673,22 @@ function finishSync(result: LatticeSyncResult): LatticeSyncResult {
   return result
 }
 
+/**
+ * Kick off "restore sources that an in-place update deleted" after a pull.
+ *
+ * Runs in the background (a source download must not delay the sync result) and is a dynamic
+ * import because `hub.ts` already imports this module statically: a top-level import would create
+ * a cycle. `restoreMissingLatticePluginSources` is a no-op when logged out or when every installed
+ * plugin still has its source, so the common pull costs one scan.
+ */
+function restoreMissingSourcesInBackground(): void {
+  void import('./hub')
+    .then(({ restoreMissingLatticePluginSources }) => restoreMissingLatticePluginSources())
+    .catch((err) => {
+      logger.warn('[Lattice] Failed to restore missing plugin sources:', err)
+    })
+}
+
 async function runSync(
   direction: LatticeSyncDirection,
   options: LatticeSyncOptions = {}
@@ -1719,6 +1735,9 @@ async function runSync(
       if (pulled.pending.length > 0) result.pending = pulled.pending
       if (pulled.autoInstall.attempted > 0) result.autoInstall = pulled.autoInstall
       if (pulled.orphaned.length > 0) result.orphaned = pulled.orphaned
+      // In-place updates delete `<install dir>/data/plugins`; plugin mode needs those source
+      // directories back. Background and idempotent (see hub.restoreMissingLatticePluginSources).
+      restoreMissingSourcesInBackground()
     }
     if (direction === 'push' || direction === 'both') {
       const pushed = await pushInstallRecords()

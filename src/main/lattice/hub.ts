@@ -15,7 +15,7 @@ import {
   resolvePackageRoot,
   type InstalledPackageInfo
 } from '../plugins/package-install'
-import { findExternalPlugin } from '../plugins/scanner'
+import { findExternalPlugin, scanExternalPlugins } from '../plugins/scanner'
 import { isPluginOperationRunning, withPluginOperation } from '../plugins/operation-lock'
 import { isProfileSwitchInProgress, profileMatchesSession } from '../profiles/runtime'
 import {
@@ -38,6 +38,7 @@ import { buildDraft } from '../workshop/build'
 import { hasBuild, isBuildStale } from '../workshop/host'
 import { distDir, draftDir } from '../workshop/paths'
 import { isSamePath } from '../storage/migration'
+import { wasPluginsStorageDirectoryRecreated } from '../storage/layout'
 import type {
   HubDetail,
   HubEntry,
@@ -1326,6 +1327,94 @@ export async function ensureLatticePluginSource(
       ok: false,
       error: `下载源码失败：${message}。请检查网络/插件中心登录状态后重试，或重新安装该插件。`
     }
+  }
+}
+
+/**
+ * Outcome of one background "restore missing plugin sources" pass
+ */
+export interface LatticeSourceRestoreResult {
+  /** Plugin ids whose source was downloaded again */
+  restored: string[]
+  /** Plugin ids that could not be restored (not on the hub / no source package / network) */
+  failed: Array<{ pluginId: string; error: string }>
+  /** true = skipped because there is no login session or the account space is switching */
+  skipped: boolean
+}
+
+/** One restore pass at a time: startup pull, login pull and the 60s auto-pull may overlap */
+let sourceRestoreTask: Promise<LatticeSourceRestoreResult> | null = null
+/** One automatic pass per process: failures stay visible in the log and the user can retry on demand */
+let sourceRestoreAttempted = false
+
+/**
+ * Re-download the source of every installed plugin that has no local source directory.
+ *
+ * Why this exists: the Windows NSIS updater removes the old install directory recursively, which
+ * also deletes `<install dir>/data/plugins` (the default plugin storage path). The plugin packages
+ * under `userData/plugins/` and all business data in the database survive, but **plugin mode is
+ * driven by the draft/source list** — after such an update the sidebar looks completely empty and
+ * every plugin session points at a directory that no longer exists. Restoring the sources from the
+ * plugin hub brings the drafts (and therefore plugin mode) back without asking the user to reinstall
+ * each plugin by hand.
+ *
+ * Boundaries:
+ * - only runs when **this process recreated the plugin storage root** (`wasPluginsStorageDirectoryRecreated`):
+ *   deleting one draft under an existing root is a user action and must not be undone by a sync;
+ * - only an installed plugin **without** any local source is touched (`resolvePluginSource`);
+ * - the version restored is the one installed locally (`ensureLatticePluginSource`);
+ * - a plugin that was never published to the hub simply fails this attempt (logged at info level);
+ * - failures never throw and never block the caller: this runs in the background after a pull.
+ */
+export async function restoreMissingLatticePluginSources(): Promise<LatticeSourceRestoreResult> {
+  const empty: LatticeSourceRestoreResult = { restored: [], failed: [], skipped: false }
+  if (!wasPluginsStorageDirectoryRecreated()) return { ...empty, skipped: true }
+  if (sourceRestoreAttempted) return { ...empty, skipped: true }
+  if (!hasLatticeSession()) return { ...empty, skipped: true }
+  if (isProfileSwitchInProgress() || !profileMatchesSession()) return { ...empty, skipped: true }
+  if (sourceRestoreTask) return await sourceRestoreTask
+  sourceRestoreAttempted = true
+
+  const task = (async (): Promise<LatticeSourceRestoreResult> => {
+    const result: LatticeSourceRestoreResult = { restored: [], failed: [], skipped: false }
+    for (const plugin of scanExternalPlugins()) {
+      try {
+        if (resolvePluginSource(plugin.id)) continue
+        const ensured = await ensureLatticePluginSource(plugin.id)
+        if (ensured.ok) {
+          result.restored.push(plugin.id)
+          // The draft/source list changed: have plugin mode reload it right away
+          broadcastWorkshopChanged()
+          logger.info(
+            `[Lattice] Restored missing plugin source after local data loss: ${plugin.id}`
+          )
+        } else {
+          result.failed.push({ pluginId: plugin.id, error: ensured.error ?? 'unknown error' })
+        }
+      } catch (err) {
+        result.failed.push({ pluginId: plugin.id, error: latticeErrorMessage(err) })
+      }
+    }
+    if (result.restored.length > 0) {
+      logger.info(
+        `[Lattice] Restored ${result.restored.length} missing plugin source(s): ${result.restored.join(', ')}`
+      )
+    }
+    if (result.failed.length > 0) {
+      // Info, not warn: plugins built locally have no hub source package, which is a normal state
+      logger.info(
+        `[Lattice] ${result.failed.length} plugin source(s) could not be restored automatically: ` +
+          result.failed.map((item) => `${item.pluginId} (${item.error})`).join('; ')
+      )
+    }
+    return result
+  })()
+
+  sourceRestoreTask = task
+  try {
+    return await task
+  } finally {
+    if (sourceRestoreTask === task) sourceRestoreTask = null
   }
 }
 

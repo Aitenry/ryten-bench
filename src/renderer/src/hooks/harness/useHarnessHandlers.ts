@@ -426,6 +426,22 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
   const [providers, setProviders] = useState<LlmProviderConfig[]>([])
   const [selectedProviderId, setSelectedProviderId] = useState<number | null>(null)
   const [attachments, setAttachments] = useState<Attachment[]>([])
+  /**
+   * Latest composer draft / attachments, readable from callbacks that must keep a **stable
+   * identity**.
+   *
+   * Why refs: `saveSessionToCache` used to depend on `[messages, inputValue, attachments]`, so it
+   * was recreated on every keystroke; `handleNewHarness` (which calls it) was recreated too, and
+   * any effect listing `onNewHarness` in its dependencies re-ran while the user typed. One of
+   * those effects resets a broken plugin workspace by calling `onNewHarness()` — with the draft in
+   * the dependency graph that reset ran on every keystroke and **deleted whatever was typed**.
+   * Keeping the cache writer stable (reading the latest state from refs) removes that churn at the
+   * source.
+   */
+  const inputValueRef = useRef('')
+  inputValueRef.current = inputValue
+  const attachmentsRef = useRef<Attachment[]>([])
+  attachmentsRef.current = attachments
   const [isLoading, setIsLoading] = useState(false)
   const [loadingTopicIds, setLoadingTopicIds] = useState<Set<number>>(new Set())
   /**
@@ -685,17 +701,17 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
 
   // ── Session cache management ──
 
-  /** Save the current chat window state to the cache */
+  /** Save the current chat window state to the cache (stable identity: reads live state from refs) */
   const saveSessionToCache = useCallback((): void => {
     const topicId = currentTopicIdRef.current
     if (topicId == null) return
     sessionsRef.current.set(topicId, {
-      messages: [...messages],
-      inputValue,
-      attachments: [...attachments],
+      messages: [...messagesSnapshotRef.current],
+      inputValue: inputValueRef.current,
+      attachments: [...attachmentsRef.current],
       sessionId: currentSessionIdRef.current
     })
-  }, [messages, inputValue, attachments])
+  }, [])
 
   /** Restore a session from the cache into the current chat window */
   const restoreSessionFromCache = useCallback((topicId: number): boolean => {

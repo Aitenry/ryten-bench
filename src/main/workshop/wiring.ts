@@ -22,6 +22,7 @@ import { configureWorkshopHost, createNodeLoader } from './host'
 import { resolveLoaderBases } from './loader-bases'
 import { configurePluginsRoot } from './paths'
 import { migrateLegacyDrafts } from './service'
+import { clearActiveWorkspaceIfMissingUnder } from './active-workspace'
 
 /**
  * Wiring between the workshop and the application host (**the only** place that connects
@@ -159,7 +160,16 @@ export function installWorkshopHost(): void {
 
   // Plugins path comes from settings (preset to the install dir on first launch): inject it on
   // load; once the user clears it, all draft-related actions are refused
-  configurePluginsRoot(configuredPluginsRoot())
+  const pluginsRoot = configuredPluginsRoot()
+  configurePluginsRoot(pluginsRoot)
+  // An in-place update deletes the plugin storage directory but leaves the active workspace pointing
+  // into it. Reset that pointer before the AI runtime / file watchers start; the renderer reopens the
+  // remembered plugin session once the source has been restored from the plugin hub.
+  if (pluginsRoot && clearActiveWorkspaceIfMissingUnder(pluginsRoot)) {
+    logger.info(
+      `[Workshop] Cleared the active workspace because its plugin source directory is missing under ${pluginsRoot}`
+    )
+  }
 
   configureWorkshopHost({
     root,
@@ -217,7 +227,6 @@ export function installWorkshopHost(): void {
   // Older versions kept sources in userData/plugin-workshop/drafts/: now pluginsPath may be
   // auto-preset from the install directory, so existing users never go through "pick a path
   // manually" again; migrate historical drafts to the current plugins path at startup.
-  const pluginsRoot = configuredPluginsRoot()
   if (pluginsRoot) {
     try {
       const moved = migrateLegacyDrafts(pluginsRoot)

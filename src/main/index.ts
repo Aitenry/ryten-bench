@@ -17,6 +17,9 @@ import { createTray } from './tray'
 import { setupWeather } from './weather'
 import { updateService } from './update/service'
 import { bootstrapStorageLayout } from './storage'
+import { restoreStorageAfterUpdate } from './storage/update-backup'
+import { configurePluginsRoot } from './workshop/paths'
+import { settingsStore } from './context'
 import { initAccountProfile } from './profiles/runtime'
 
 // Single-instance lock: prevents multiple launches and lets the installer detect and close the
@@ -179,10 +182,22 @@ app
     // plugin:// protocol handler (static files for external plugins; must register after ready)
     registerPluginProtocolHandler()
 
+    // In-place update recovery: the installer deletes the install directory (including the default
+    // `<install dir>/data`). Restore the copy written by `backupStorageForUpdate` before the layout
+    // self-heal recreates empty directories.
+    restoreStorageAfterUpdate()
+
     // Default storage layout: <install dir>/data/{memory,plugins,skills} (falls back to
     // userData/data when not writable). Must run before initPluginHost(): during load the plugin
     // workshop reads harness.pluginsPath to inject the runtime.
     bootstrapStorageLayout()
+    // Expose the plugin storage path before `initPluginHost()` starts the plugin-center login
+    // restore: that restore may download sources deleted by an in-place update in the background,
+    // and it must land under the configured plugin path (not the userData fallback).
+    const startupHarness = settingsStore.get('harness') as { pluginsPath?: unknown } | undefined
+    configurePluginsRoot(
+      typeof startupHarness?.pluginsPath === 'string' ? startupHarness.pluginsPath : ''
+    )
 
     // The file-change snapshot dir (userData/file-history), tool-result detail dir
     // (userData/tool-output) and workspace file watching are assembled with the AI assistant

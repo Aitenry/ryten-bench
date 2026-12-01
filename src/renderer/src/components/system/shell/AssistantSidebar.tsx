@@ -51,6 +51,7 @@ const AssistantSidebar: React.FC = () => {
     topics,
     topicsWorkspaceId,
     currentTopicId,
+    inputValue,
     loadingTopicIds,
     awaitingTopicIds,
     completedTopicIds,
@@ -70,6 +71,7 @@ const AssistantSidebar: React.FC = () => {
       topics={topics}
       topicsWorkspaceId={topicsWorkspaceId}
       currentTopicId={currentTopicId}
+      composerHasText={inputValue.trim().length > 0}
       colorBgContainer={token.colorBgLayout}
       borderRadiusLG={0}
       colorText={token.colorText}
