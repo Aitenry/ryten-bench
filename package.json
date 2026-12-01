@@ -22,6 +22,7 @@
     "test:read-image": "node --no-warnings tests/read-image.test.mts",
     "test:file-mention": "node --no-warnings tests/file-mention.test.mts",
     "test:image-replay": "node --no-warnings tests/image-replay.test.mts",
+    "test:file-kind": "node --no-warnings tests/file-kind.test.mts",
     "test:all": "node scripts/run-all-tests.mjs",
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json --composite false",
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json --composite false",

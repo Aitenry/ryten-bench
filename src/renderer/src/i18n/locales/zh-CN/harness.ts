@@ -494,6 +494,8 @@ export const harnessZhCN = {
       changedFiles: '{{count}} 个文件已改',
       changedFilesTip: '这一段改了 {{files}} 个文件 · {{pending}} 处待审查（点击看差异）',
       toolOpenFile: '打开文件',
+      /** Image result card: clicking the row (or its thumbnail) opens the large preview */
+      toolPreviewImage: '查看大图',
       deliveredFiles: '交付文件',
       /** Under-reply summary card: which files this answer touched ("已编辑 4 个文件") */
       workEditedFiles: '已编辑 {{count}} 个文件',
@@ -771,6 +773,13 @@ export const harnessZhCN = {
       loading: '加载中...',
       empty: '空文件夹',
       openFailed: '打开文件失败',
+      openExternalFailed: '无法用系统应用打开：{{reason}}',
+      openWithTitle: '选择打开方式',
+      openWithHint: '没有找到默认可打开「{{name}}」的应用，请选择一个应用：',
+      openWithEmpty: '没有检测到已注册的应用，请浏览选择其他应用。',
+      openWithBrowse: '浏览其他应用…',
+      openWithCancel: '取消',
+      openWithFailed: '打开失败：{{reason}}',
       saveFailed: '保存文件失败',
       pendingReview: '{{count}} 处待审查',
       /**
@@ -1392,7 +1401,8 @@ export const harnessZhCN = {
     runPanelRerunDone: '已重新运行，执行记录已更新',
     runPanelRerunFailed: '重新运行失败，原记录未被覆盖',
     runPanelRerunBlocked: '会话正在执行其他任务，或目标会话已不可用，本次未执行，原记录保持不变',
-    runPanelRerunTargetGone: '目标会话或工作区已被删除，无法重新运行。请编辑任务，重新选择目标后再试',
+    runPanelRerunTargetGone:
+      '目标会话或工作区已被删除，无法重新运行。请编辑任务，重新选择目标后再试',
     runPanelRerunRecordGone: '任务或这条执行记录已不存在（可能所属会话已被删除）',
     conversationMissing: '该会话已被删除，无法打开',
     runStepsCount: '{{count}} 步',

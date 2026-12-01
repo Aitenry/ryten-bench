@@ -501,6 +501,8 @@ export const harnessEnUS: typeof harnessZhCN = {
       changedFilesTip:
         '{{files}} file(s) changed in this step · {{pending}} awaiting review (click to diff)',
       toolOpenFile: 'Open file',
+      /** Image result card: clicking the row (or its thumbnail) opens the large preview */
+      toolPreviewImage: 'View image',
       deliveredFiles: 'Delivered files',
       workEditedFiles: 'Edited {{count}} file(s)',
       workDiffTip: '{{added}} lines added / {{removed}} removed · {{percent}}% added',
@@ -753,6 +755,13 @@ export const harnessEnUS: typeof harnessZhCN = {
       loading: 'Loading...',
       empty: 'Empty folder',
       openFailed: 'Failed to open the file',
+      openExternalFailed: 'Could not open with the system app: {{reason}}',
+      openWithTitle: 'Choose an app',
+      openWithHint: 'No default app is registered for "{{name}}". Choose one:',
+      openWithEmpty: 'No registered app was found. Browse for another app.',
+      openWithBrowse: 'Browse for another app…',
+      openWithCancel: 'Cancel',
+      openWithFailed: 'Could not open: {{reason}}',
       saveFailed: 'Failed to save the file',
       pendingReview: '{{count}} to review',
       /** Change records are not files (editing one file 10 times = 10 records), so the title bar's primary count is files */

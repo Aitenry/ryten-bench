@@ -12,7 +12,7 @@
  * Icons come from Electron's `app.getFileIcon` (the OS-provided icon, nothing hand-drawn), converted
  * to 32×32 PNG data URLs; a missing icon only affects that one row.
  */
-import { execFile, spawn } from 'child_process'
+import { execFile, execFileSync, spawn } from 'child_process'
 import { promisify } from 'util'
 import * as fs from 'fs'
 import { app as electronApp, shell } from 'electron'
@@ -40,6 +40,55 @@ export function extensionOf(realPath: string): string {
   const base = realPath.replace(/\\/g, '/').split('/').pop() ?? ''
   const dot = base.lastIndexOf('.')
   return dot > 0 ? base.slice(dot).toLowerCase() : ''
+}
+
+/** Per-extension "has a default app" cache (60s: the user may change the default at any time) */
+const associationCache = new Map<string, { at: number; has: boolean }>()
+
+/**
+ * Windows: does this extension have a default app?
+ *
+ * Why we must ask before calling `shell.openPath` (user 2026-12-01: "如果没有就让用户选择"): for an
+ * unassociated file `shell.openPath` reports **success** while Windows opens nothing, so the click
+ * dies silently and a chooser keyed on the returned error would never appear. The registry is the
+ * same source Explorer uses: the per-user `UserChoice` (written by "Always use this app") or the
+ * machine-wide `HKCR\<ext>` default value. An empty default value counts as "no app".
+ *
+ * Non-Windows platforms report `true`: `open`/`xdg-open` have their own conventions and this
+ * lookup is Windows-specific.
+ */
+export async function hasDefaultOpenApp(realPath: string): Promise<boolean> {
+  if (process.platform !== 'win32') return true
+  const ext = extensionOf(realPath)
+  if (!ext) return true
+  const cached = associationCache.get(ext)
+  if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.has
+
+  const reg = `${process.env.SystemRoot ?? 'C:\\Windows'}\\System32\\reg.exe`
+  /** The value of `reg query`, or null when the key/value does not exist */
+  const queryValue = (args: string[]): string | null => {
+    try {
+      const out = execFileSync(reg, args, {
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 5_000
+      })
+      const match = out.match(/REG_(?:EXPAND_)?SZ\s+(.*)$/m)
+      return match ? match[1].trim() : ''
+    } catch {
+      return null
+    }
+  }
+  const userChoice = queryValue([
+    'query',
+    `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\${ext}\\UserChoice`,
+    '/v',
+    'ProgId'
+  ])
+  const machineDefault = queryValue(['query', `HKCR\\${ext}`, '/ve'])
+  const has = Boolean(userChoice) || Boolean(machineDefault)
+  associationCache.set(ext, { at: Date.now(), has })
+  return has
 }
 
 /**
@@ -166,15 +215,21 @@ export async function listFileOpenTargets(realPath: string): Promise<FileOpenTar
  * Open the file with the requested target.
  *
  * `default` goes through `shell.openPath` (the OS association: Windows default program, macOS
- * `open`, Linux `xdg-open`); `app:<exe>` launches that executable with the file as its argument
- * (Windows only, since only Windows has an app list).
+ * `open`, Linux `xdg-open`). On Windows a missing association is reported as `code:
+ * 'no-association'` **before** calling ShellExecute, because ShellExecute claims success and opens
+ * nothing for such files; the UI turns that code into the "choose an app" dialog.
+ * `app:<exe>` launches that executable with the file as its argument (Windows only, since only
+ * Windows has an app list).
  */
 export async function openFileWithTarget(
   realPath: string,
   targetId: string
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; error?: string; code?: string }> {
   if (!isRegularFile(realPath)) return { ok: false, error: 'missing' }
   if (targetId === 'default') {
+    if (!(await hasDefaultOpenApp(realPath))) {
+      return { ok: false, error: 'no-association', code: 'no-association' }
+    }
     const failure = await shell.openPath(realPath)
     return failure ? { ok: false, error: failure } : { ok: true }
   }
@@ -184,6 +239,11 @@ export async function openFileWithTarget(
   if (!exe || !fs.existsSync(exe)) return { ok: false, error: 'app-missing' }
   try {
     const child = spawn(exe, [realPath], { detached: true, stdio: 'ignore', windowsHide: false })
+    // Same reasoning as the scan helper: a detached child's 'error' must be handled or it would
+    // take the main process down as an unhandled event.
+    child.on('error', (error) => {
+      logger.warn('[FileOpen] Failed to launch app:', error)
+    })
     child.unref()
     return { ok: true }
   } catch (error) {
