@@ -12,7 +12,7 @@
   <img src="https://img.shields.io/badge/react-19.x-61dafb" alt="React" />
   <img src="https://img.shields.io/badge/typescript-5.9-3178c6" alt="TypeScript" />
   <img src="https://img.shields.io/badge/vite-8.x-646cff" alt="Vite" />
-  <img src="https://img.shields.io/badge/license-MIT-green" alt="License" />
+  <img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="License" />
 </p>
 
 ---
@@ -999,4 +999,10 @@ flowchart LR
 
 ## License
 
-[MIT](./LICENSE) © [Aitenry](https://github.com/Aitenry)
+RytenBench is licensed under the [Apache License 2.0](./LICENSE). The license applies to every
+version of the project — all releases published so far and all future ones — including the source,
+the installers and the plugins distributed with them. Attribution notices for the project live in
+[NOTICE](./NOTICE); license files kept in older commits and tags record superseded terms (MIT,
+AGPL-3.0) and no longer govern any version of RytenBench.
+
+© [Aitenry](https://github.com/Aitenry)
