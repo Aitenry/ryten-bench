@@ -22,6 +22,7 @@ import {
 } from '../../utils/harness/turn-reconcile'
 import {
   applySettledDialogue,
+  attachTurnDialogueIds,
   ensureStreamTarget,
   isEmptyAssistantCard
 } from '../../utils/harness/stream-target'
@@ -228,6 +229,25 @@ function resolveDialogueId(message: Message | undefined): number | null {
   if (typeof message.dialogueId === 'number') return message.dialogueId
   const numeric = Number(message.id)
   return Number.isInteger(numeric) && numeric > 0 && numeric < 1e10 ? numeric : null
+}
+
+/**
+ * Wait (bounded) until the main process reports that the topic has no running turn.
+ *
+ * Used by "delete this exchange" when a bubble still has its temporary id and the settled-turn
+ * index has no entry for it yet: stopping a turn aborts the stream first, and the main process
+ * persists the partial answer a moment later (populating that index). Deleting in between would
+ * remove the bubbles while their rows are still about to be written, and they would reappear on the
+ * next load — exactly the behaviour this fix removes.
+ */
+async function waitForTurnSettle(topicId: number, timeoutMs = 3000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const state = await harnessApi.harness.getTurnState(topicId).catch(() => null)
+    if (!state?.active) return true
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+  return false
 }
 
 /**
@@ -943,75 +963,59 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
           if (currentTopicIdRef.current === doneTopicId) {
             setIsLoading(false)
             setMessages((prev) => {
-              // This turn persists two messages: the last streaming assistant message and the
-              // user message before it. Both need their DB row ids — deleting "this turn" works
-              // by id, and attaching only the assistant id would leave the user row in the
-              // database (looking like "only the assistant was deleted")
-              let lastLoading = -1
-              prev.forEach((msg, i) => {
-                if (msg.loading) lastLoading = i
+              /**
+               * Settle this turn's bubbles.
+               *
+               * The pair is located by the **streaming target id**, never by the `loading` flag:
+               * pressing stop and a stream error both clear `loading` before `done` arrives. The
+               * old "last loading message" lookup then found nothing, so the question and the
+               * answer kept their temporary ids; deleting the exchange had no row id to delete and
+               * silently changed only the screen (the rows came back on the next load, and only an
+               * app restart — which reloads them with real ids — made delete work again).
+               */
+              const settled = prev.map((msg) => {
+                if (!msg.loading && msg.id !== liveTargetId) return msg
+                // As a fallback on finish, remove the "retrying" transitional block (the success
+                // path already removed it on the first data chunk; this covers aborts / exhausted
+                // retries where no data arrived) — **filter before computing answer bounds**,
+                // otherwise renderer-only transitional blocks offset the "last N blocks" count.
+                // Then close cards whose `completed` event was lost: the turn is over, so no
+                // tool can still be running (2026-11-30: plugin_publish stayed on the in-progress label).
+                const settledBlocks = closeInProgressToolBlocks(
+                  msg.blocks.filter((b) => b.type !== 'retrying')
+                )
+                // The error block is renderer-only state (the main process appends it while
+                // persisting): exclude it from the answer-boundary count so a failure notice does
+                // not get treated as part of the final answer.
+                const answerBlocks = settledBlocks.filter((b) => b.type !== 'error')
+                return {
+                  ...msg,
+                  loading: false,
+                  /**
+                   * Final state of this turn: the main process gives the authoritative verdict in
+                   * the done event (TurnFinal).
+                   *
+                   * `answerBlocks` is the number of blocks in the final answer (0 = no answer this
+                   * turn). It is a **count** rather than an index because the two sides can have
+                   * different block counts (the renderer merges adjacent reasoning and has
+                   * transitional blocks); when the count does not match the local array,
+                   * answerTailIndices returns undefined and we fall back to the old behaviour —
+                   * never truncating incorrectly. Missing turnFinal (older main process) also
+                   * changes nothing.
+                   */
+                  answer:
+                    turnFinal?.answerBlocks === undefined
+                      ? msg.answer
+                      : (answerTailIndices(answerBlocks, turnFinal.answerBlocks) ?? undefined),
+                  blocks: settledBlocks
+                }
               })
-              let lastUser = -1
-              for (let i = lastLoading - 1; i >= 0; i--) {
-                if (prev[i].role === 'user') {
-                  lastUser = i
-                  break
-                }
-              }
-              // After steering splits segments, each assistant segment maps to one DB row: attach
-              // it precisely by messageId; without a segment table (old path), fall back to
-              // attaching assistantDialogueId to the last loading message
-              const segmentIds = new Map(
-                (segments ?? [])
-                  .filter((seg) => seg.dialogueId != null)
-                  .map((seg) => [seg.messageId, seg.dialogueId as number])
-              )
-              return prev.map((msg, i) => {
-                if (msg.loading) {
-                  // As a fallback on finish, remove the "retrying" transitional block (the success
-                  // path already removed it on the first data chunk; this covers aborts / exhausted
-                  // retries where no data arrived) — **filter before computing answer bounds**,
-                  // otherwise renderer-only transitional blocks offset the "last N blocks" count.
-                  // Then close cards whose `completed` event was lost: the turn is over, so no
-                  // tool can still be running (2026-11-30: plugin_publish stayed "执行中…").
-                  const settledBlocks = closeInProgressToolBlocks(
-                    msg.blocks.filter((b) => b.type !== 'retrying')
-                  )
-                  // The error block is renderer-only state (the main process appends it while
-                  // persisting): exclude it from the answer-boundary count so a failure notice does
-                  // not get treated as part of the final answer.
-                  const answerBlocks = settledBlocks.filter((b) => b.type !== 'error')
-                  return {
-                    ...msg,
-                    loading: false,
-                    /**
-                     * Final state of this turn: the main process gives the authoritative verdict in
-                     * the done event (TurnFinal).
-                     *
-                     * `answerBlocks` is the number of blocks in the final answer (0 = no answer this
-                     * turn). It is a **count** rather than an index because the two sides can have
-                     * different block counts (the renderer merges adjacent reasoning and has
-                     * transitional blocks); when the count does not match the local array,
-                     * answerTailIndices returns undefined and we fall back to the old behaviour —
-                     * never truncating incorrectly. Missing turnFinal (older main process) also
-                     * changes nothing.
-                     */
-                    answer:
-                      turnFinal?.answerBlocks === undefined
-                        ? msg.answer
-                        : (answerTailIndices(answerBlocks, turnFinal.answerBlocks) ?? undefined),
-                    dialogueId:
-                      segmentIds.get(msg.id) ??
-                      (i === lastLoading
-                        ? (assistantDialogueId ?? msg.dialogueId)
-                        : msg.dialogueId),
-                    blocks: settledBlocks
-                  }
-                }
-                if (i === lastUser) {
-                  return { ...msg, dialogueId: userDialogueId ?? msg.dialogueId }
-                }
-                return msg
+              // Attach the database row ids of both bubbles (answer + its question) — the pair
+              // "delete this exchange" removes, and what usage / branch lookups key on.
+              return attachTurnDialogueIds(settled, liveTargetId, {
+                userDialogueId,
+                assistantDialogueId,
+                segments
               })
             })
           }
@@ -1117,7 +1121,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
 
       if (currentTopicIdRef.current === topicId) {
         // No tool can still be running once the turn is gone: a lost completion event left the
-        // card spinning ("执行中…") otherwise (see closeInProgressToolBlocks).
+        // card spinning (on the in-progress label) otherwise (see closeInProgressToolBlocks).
         setMessages((prev) =>
           prev.map((msg) =>
             msg.loading
@@ -2017,6 +2021,11 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
           agentConfig: agentSelectionNow ?? undefined,
           // Frontend temporary id of the first assistant segment: steering can split segments, and the main process returns the DB row id per segment
           messageId: aiMessageId,
+          // Frontend id of the question: the main process remembers it next to the answer id, so
+          // "delete this exchange" can still find the question row when `done` was missed. Only a
+          // temporary id is useful here (a history row already carries its real id).
+          userMessageId:
+            resolveDialogueId(userMessage) == null ? userMessage.id : undefined,
           // Edit-and-resend: have the main process update this existing user message row instead
           // of inserting a new one (otherwise the database would get a duplicate question and the
           // history order would shift it to the end)
@@ -2281,47 +2290,136 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
     },
     [startTurn]
   )
+  /**
+   * Delete one exchange (the question and its answer) from the database and from the screen.
+   *
+   * Order matters: rows are deleted first and the screen is changed only after every delete
+   * succeeded. The old implementation removed the bubbles unconditionally and only logged database
+   * failures, so a failed delete looked successful until the next load brought the exchange back —
+   * "the delete button is broken".
+   *
+   * Bubbles that streamed (or whose turn was stopped / failed) may still carry the renderer's
+   * temporary id. Their row ids are resolved through the main process's settled-turn index, so the
+   * delete also works when the `done` event never reached this window.
+   */
   const handleDeleteMessagePair = useCallback(
     async (msgIndex: number): Promise<void> => {
       const msgs = [...messagesSnapshotRef.current]
       const current = msgs[msgIndex]
       if (!current) return
+      /** Topic this exchange belongs to (captured before any await: the user could switch topics) */
+      const deletedTopicId = currentTopicIdRef.current
 
       const indicesToDelete: number[] = []
+      /** Index of this exchange's question (when it has one in the list) */
+      let userIndex = -1
+      /** Index of this exchange's answer (the key the main process remembers the turn by) */
+      let assistantIndex = -1
 
       if (current.role === 'user') {
+        userIndex = msgIndex
         indicesToDelete.push(msgIndex)
-        if (msgIndex + 1 < msgs.length && msgs[msgIndex + 1].role === 'assistant') {
-          indicesToDelete.push(msgIndex + 1)
+        if (msgs[msgIndex + 1]?.role === 'assistant') {
+          assistantIndex = msgIndex + 1
+          indicesToDelete.push(assistantIndex)
         }
       } else if (current.role === 'assistant') {
         if (msgIndex - 1 >= 0 && msgs[msgIndex - 1].role === 'user') {
-          indicesToDelete.push(msgIndex - 1)
+          userIndex = msgIndex - 1
+          indicesToDelete.push(userIndex)
         }
         indicesToDelete.push(msgIndex)
+        assistantIndex = msgIndex
       }
 
-      try {
-        for (const idx of indicesToDelete) {
-          const dialogueId = resolveDialogueId(msgs[idx])
-          if (dialogueId !== null) {
-            await harnessApi.harness.deleteDialogue(dialogueId)
-          } else {
-            // Messages during streaming use temporary ids (Date.now() timestamps); deleting by them hits nonexistent rows
-            console.warn(`[Harness] Skipping delete: message has no stored id yet (index=${idx})`)
+      /**
+       * Resolve every target to its database row id.
+       *
+       * History messages and settled turns carry a real id already. A bubble that still has the
+       * temporary id has never proven to be persisted, so it must not be removed blindly: the main
+       * process keeps the row ids of every settled turn keyed by the temporary message ids (see
+       * services/harness/settled-turn-rows). No entry there means the turn persisted nothing (e.g.
+       * a send that failed before reaching the database) — only then is a local removal correct.
+       */
+      const rowIds = new Set<number>()
+      const temporaryLookupKeys = [assistantIndex, userIndex]
+        .filter((index) => index >= 0 && resolveDialogueId(msgs[index]) == null)
+        .map((index) => msgs[index].id)
+      if (temporaryLookupKeys.length > 0) {
+        /** Ask the main process for the rows; true when a remembered turn answered */
+        const collectTurnRows = async (): Promise<boolean> => {
+          for (const key of temporaryLookupKeys) {
+            const rows = await harnessApi.harness.getTurnDialogueRows(key).catch((err) => {
+              console.warn('[Harness] Failed to resolve the dialogue rows of this turn:', err)
+              return null
+            })
+            if (!rows) continue
+            if (rows.userDialogueId != null) rowIds.add(rows.userDialogueId)
+            const segmentId = rows.segments.find((segment) => segment.messageId === key)?.dialogueId
+            const assistantRowId = segmentId ?? rows.assistantDialogueId
+            if (assistantRowId != null) rowIds.add(assistantRowId)
+            return true
           }
+          return false
+        }
+        let remembered = await collectTurnRows()
+        if (!remembered && deletedTopicId != null) {
+          // The turn may still be finishing (stop aborts the stream, then the partial answer is
+          // persisted): wait for it and ask once more before deciding the rows do not exist.
+          const settled = await waitForTurnSettle(deletedTopicId)
+          remembered = await collectTurnRows()
+          if (!remembered && !settled) {
+            // The turn is still running and has persisted nothing yet. Deleting now would remove
+            // the bubbles while their rows may still be written (and they would come back): keep
+            // them and ask the user to retry once the turn has finished.
+            viewMessage(
+              'harness-delete-message',
+              'warning',
+              t('harness.handlers.deleteMessagePending'),
+              3
+            )
+            return
+          }
+        }
+        if (!remembered) {
+          console.warn(
+            '[Harness] No persisted rows for this exchange; removing it from the screen only'
+          )
+        }
+      }
+
+      // Delete first: a failure must leave both the database and the screen untouched
+      try {
+        for (const rowId of rowIds) {
+          await harnessApi.harness.deleteDialogue(rowId)
         }
       } catch (err) {
         console.error('Failed to delete dialogue:', err)
+        viewMessage('harness-delete-message', 'error', t('harness.handlers.deleteMessageFailed'), 3)
+        return
       }
 
+      // Every persisted row is gone now: remove the bubbles and keep the session cache in sync
+      // (a stale cache would restore them on the next switch, which reads as "delete did not work")
       const targetIds = new Set(
         indicesToDelete.map((i) => msgs[i]?.id).filter((id): id is string => typeof id === 'string')
       )
+      const withoutDeleted = (list: Message[]): Message[] =>
+        list.filter((m) => !targetIds.has(m.id))
+      if (deletedTopicId != null) {
+        const session = sessionsRef.current.get(deletedTopicId)
+        if (session) {
+          sessionsRef.current.set(deletedTopicId, {
+            ...session,
+            messages: withoutDeleted(session.messages)
+          })
+        }
+      }
       setMessages((prev) => {
-        const next = prev.filter((m) => !targetIds.has(m.id))
-        if (next.length === 0) {
-          const deletedTopicId = currentTopicIdRef.current
+        const next = withoutDeleted(prev)
+        // The user may have switched topics while the delete was in flight: then this list is not
+        // the emptied one, and neither the blank-session reset nor the topic cleanup applies.
+        if (next.length === 0 && currentTopicIdRef.current === deletedTopicId) {
           currentTopicIdRef.current = null
           messagesBelongToTopicRef.current = null
           setCurrentTopicId(null)
@@ -2341,7 +2439,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
         return next
       })
     },
-    [syncLoadingTopics]
+    [syncLoadingTopics, viewMessage, t]
   )
 
   /** Enter send from the chat input (Enter for in-bubble editing is handled by UserMessage itself) */
@@ -2364,11 +2462,17 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
       syncLoadingTopics()
       setIsLoading(false)
 
-      // Clean up the stream listeners
+      /**
+       * Drop the chunk / error listeners immediately (no more output is wanted), but **keep the
+       * done listener**: the main process still finishes this turn — it persists the partial
+       * answer — and its `done` event carries the two dialogue row ids. Unregistering it here was
+       * what made "delete this exchange" fail after stop: the bubbles kept their temporary ids, the
+       * delete skipped the database, and the rows returned on the next load. The listener is
+       * unregistered by the `done` handler itself; the next turn's listener would replace it
+       * anyway.
+       */
       chunkCleanupsRef.current.get(topicId)?.()
       chunkCleanupsRef.current.delete(topicId)
-      doneCleanupsRef.current.get(topicId)?.()
-      doneCleanupsRef.current.delete(topicId)
       errorCleanupsRef.current.get(topicId)?.()
       errorCleanupsRef.current.delete(topicId)
     }

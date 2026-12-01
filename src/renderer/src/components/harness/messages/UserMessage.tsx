@@ -30,8 +30,9 @@ interface UserMessageProps {
   onEditSubmit?: (content: string) => void
   /** Esc / cancel editing */
   onEditCancel?: () => void
-  /** Click delete (after confirmation the parent removes the DB row and the UI message) */
-  onDelete?: () => void
+  /** Click delete (after confirmation the parent removes the DB row and the UI message); the
+   * promise is awaited so a failed delete does not close the dialog as if it succeeded */
+  onDelete?: () => Promise<void>
 }
 
 const UserMessage: React.FC<UserMessageProps> = ({

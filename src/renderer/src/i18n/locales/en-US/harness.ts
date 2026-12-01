@@ -846,7 +846,10 @@ export const harnessEnUS: typeof harnessZhCN = {
       branchSuccess: 'Branched into a new conversation ({{count}} messages)',
       branchListHint: 'Branch conversation created. Open it from the list on the left',
       branchFailed: 'Failed to branch',
-      sendFailed: 'Sorry, something went wrong. Please try again later.'
+      sendFailed: 'Sorry, something went wrong. Please try again later.',
+      deleteMessageFailed: 'Failed to delete this exchange. Please try again.',
+      deleteMessagePending:
+        'This exchange is still finishing. Delete it again once it has been saved.'
     }
   },
   /* ── agentSettings ── */

@@ -870,7 +870,9 @@ export const harnessZhCN = {
       branchSuccess: '已分支到新会话（{{count}} 条消息）',
       branchListHint: '已创建分支会话，可在左侧会话列表打开',
       branchFailed: '分支失败',
-      sendFailed: '抱歉，发生了错误，请稍后重试。'
+      sendFailed: '抱歉，发生了错误，请稍后重试。',
+      deleteMessageFailed: '删除这轮对话失败，请稍后重试。',
+      deleteMessagePending: '这轮对话还在收尾，保存完成后再删除。'
     }
   },
   /* ── agentSettings ── */

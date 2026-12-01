@@ -702,7 +702,7 @@ const HarnessMessageArea: React.FC<HarnessMessageAreaProps> = ({
                         onEdit={() => onStartEditMessage(idx)}
                         onEditSubmit={(content) => void onSubmitEditMessage(idx, content)}
                         onEditCancel={onCancelEditMessage}
-                        onDelete={() => void onDelete(idx)}
+                        onDelete={() => onDelete(idx)}
                       />
                     ) : (
                       <AssistantMessage
