@@ -1,6 +1,6 @@
 /**
  * Line-level diff statistics (pure functions, no IO / no Electron dependency, verifiable
- * directly by a node script).
+ * directly by a node test script).
  *
  * Purpose: produce a "+N −M" when a change record is stored, for explorer badges, the history
  * list and hover details. The precise line-level diff (CodeMirror's merge view) is computed in
@@ -12,6 +12,16 @@
  * cases. When D exceeds the budget it degrades to a "rough estimate" with exact=false (the
  * middle segment beyond the prefix/suffix is treated as a full rewrite), without the linear-space
  * middle-snake optimization.
+ *
+ * Line conventions (kept identical to CodeMirror's merge view so the record and the diff toolbar
+ * agree — see utils/harness/mergeStats.ts in the renderer):
+ * - text is compared after normalizing CRLF/CR to LF (the merge view's original document is built
+ *   from `text.split(/\r?\n/)`, and CodeMirror documents split line endings the same way);
+ * - an empty string is **0 lines** (an empty file has no content line), which also keeps
+ *   `changeStats('', 'x') === { added: 1, removed: 0 }` consistent with `lineCount`
+ *   (`a\nb\n` is 2 lines, as `git diff --numstat` reports);
+ * - a trailing newline still terminates the last line: `'a\n'` is one line, and comparing
+ *   `'a'` with `'a\n'` adds one empty line (CodeMirror documents behave the same way).
  */
 
 export interface LineDiffStat {
@@ -26,9 +36,25 @@ export interface LineDiffStat {
 /** Upper bound on D: beyond it, degrade to a rough estimate (memory = (2D+1) × D int32, about 8MB at 1000, alive for one call only) */
 const MAX_D = 1000
 
-/** Line-by-line comparison does not care about trailing-newline differences after the last line; split on \n and keep line content */
+/** Normalize CRLF/CR to LF (single definition used by the stats and by the text-mutation tools) */
+export function normalizeEol(text: string): string {
+  return text.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+}
+
+/** Dominant line ending of a text (used when a mutation tool rewrites a file) */
+export function detectEol(text: string): '\r\n' | '\n' {
+  return text.includes('\r\n') ? '\r\n' : '\n'
+}
+
+/**
+ * Split text into comparison lines.
+ *
+ * `''` is `[]` (an empty file has no content line); CRLF/CR are normalized to LF; a trailing
+ * newline keeps the final empty line, matching how CodeMirror splits the same text.
+ */
 function splitLines(text: string): string[] {
-  return text.split('\n')
+  if (text === '') return []
+  return normalizeEol(text).split('\n')
 }
 
 /** Myers greedy: returns the (added, removed) for the edit distance, or null when maxD is exceeded */
@@ -150,18 +176,32 @@ export function lineCount(text: string): number {
  * and the write/edit cards in chat (fs-backend records added/removed facts) call it. If each side
  * computed its own, the "+N −M" on the card and the diff view / history list would eventually
  * contradict each other — the user would see two accounts of the same change.
+ *
+ * `exact=false` marks the rough-estimate branch above (large rewrites); callers that display the
+ * numbers should mark them as approximate instead of pretending they are exact.
  */
 export function changeStats(
   before: string | null,
   after: string | null
-): { added: number; removed: number } {
-  if (before === null) return { added: lineCount(after ?? ''), removed: 0 }
-  if (after === null) return { added: 0, removed: lineCount(before) }
+): { added: number; removed: number; exact: boolean } {
+  if (before === null) return { added: lineCount(after ?? ''), removed: 0, exact: true }
+  if (after === null) return { added: 0, removed: lineCount(before), exact: true }
   const stat = diffStatByLines(before, after)
-  return { added: stat.added, removed: stat.removed }
+  return { added: stat.added, removed: stat.removed, exact: stat.exact }
 }
 
 /** Whether the content is binary (containing NUL counts as binary; snapshots and diffs are meaningless for it) */
+/**
+ * Number of lines as an **editor** shows them (CodeMirror/DOM convention): an empty file is one
+ * empty line, and a trailing newline adds the final empty line (so `'a\nb\n'` is 3 lines).
+ *
+ * Do not mix this with `lineCount`: the latter is the git/numstat convention used for diff stats
+ * (`'a\nb\n'` = 2 lines). Both are correct for their own consumer; the names make the choice
+ * explicit at every call site.
+ */
+export function editorLineCount(text: string): number {
+  return text.split('\n').length
+}
 export function looksBinary(text: string): boolean {
   return text.includes('\u0000')
 }

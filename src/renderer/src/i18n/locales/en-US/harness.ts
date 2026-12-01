@@ -498,9 +498,13 @@ export const harnessEnUS: typeof harnessZhCN = {
       taskList: 'Task list',
       /** Changed-files badge on a task segment header */
       changedFiles: '{{count}} file(s) changed',
+      /** Pending-review count appended to the changed-files badge (file count stays the primary figure) */
+      changedFilesPending: '{{count}} pending',
       changedFilesTip:
         '{{files}} file(s) changed in this step · {{pending}} awaiting review (click to diff)',
       toolOpenFile: 'Open file',
+      /** Mutate card action hint: opens the pending-change diff instead of the plain editor */
+      toolOpenChange: 'View change',
       /** Image result card: clicking the row (or its thumbnail) opens the large preview */
       toolPreviewImage: 'View image',
       deliveredFiles: 'Delivered files',
@@ -791,7 +795,12 @@ export const harnessEnUS: typeof harnessZhCN = {
       mdSource: 'Source',
       mdSourceTip: 'Edit the Markdown source',
       mdPlaceholder: 'Start writing…',
-      chars: '{{count}} chars'
+      chars: '{{count}} chars',
+      /* Confirmations before discarding unsaved editor / review content */
+      closeDirtyTitle: 'Close the unsaved file?',
+      closeDirtyBody: '{{count}} tab(s) have unsaved changes ({{files}}); closing discards them.',
+      discardReviewBody:
+        'The diff review result has not been written to disk; continuing discards it.'
     },
     fileDiff: {
       stats: '{{count}} change(s) · +{{added}} −{{removed}}',
@@ -825,7 +834,40 @@ export const harnessEnUS: typeof harnessZhCN = {
       statusPending: 'Pending review',
       statusKept: 'Kept',
       statusReverted: 'Reverted',
-      statusObsolete: 'Superseded'
+      statusObsolete: 'Superseded',
+      /* Diff-panel states and review actions (unified change review entry) */
+      loadingSnapshot: 'Loading the pre-change snapshot…',
+      snapshotUnavailable: 'Cannot show the diff ({{reason}})',
+      snapshotMissing:
+        'The pre-change snapshot was cleaned up or is missing, so this change cannot be shown or reverted.',
+      snapshotRetry: 'Retry',
+      resetDecisions: 'Reset decisions',
+      newFile: 'New file',
+      deletedFile: 'File deleted',
+      deletedFileTip: 'This change deleted the file; you can restore it below.',
+      restoreFile: 'Restore file',
+      noChanges: 'No differences (the content matches the selected change)',
+      olderRevision: 'Historic revision (read-only)',
+      currentChange: 'Pending change',
+      changePosition: 'Change {{index}} of {{total}}',
+      confirmRevertTitle: 'Revert this change?',
+      confirmRevertBody:
+        'The file returns to its content before this change; later pending changes become obsolete too.',
+      confirmRevertAllTitle: 'Revert all pending changes?',
+      confirmKeepAllTitle: 'Keep all these changes?',
+      confirmKeepAllBody: 'This clears {{count}} pending change(s) across {{files}} file(s); file content is unchanged.',
+      confirmDeleteCreateBody: 'This change created the file; reverting deletes it.',
+      applyAndKeep: 'Write review result and keep',
+      reviewedPartial: 'Some changes kept; {{count}} still pending',
+      reverted: 'Change reverted',
+      kept: 'Kept {{count}} change(s)',
+      revertConflict:
+        'The file changed after this change. Overwrite it with the pre-change version anyway?',
+      forceOverwrite: 'Overwrite anyway',
+      noHistory: 'No recorded changes for this file',
+      historyAll: 'All changes',
+      /** ≈ marker tooltip: the +/- numbers are a rough estimate for very large rewrites */
+      approximate: 'approx.'
     },
     toolDetail: {
       unavailable: 'Result details unavailable (may have been cleaned up with the topic)',

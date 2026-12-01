@@ -11,7 +11,7 @@ import {
 import { ShinyIcon } from '@renderer/components/effects/ShinyText'
 import { Image } from 'antd'
 
-import { useWorkspaceBridge } from '../../../contexts/harness/workspace-bridge'
+import { useWorkspaceBridge, type WorkspaceBridge } from '../../../contexts/harness/workspace-bridge'
 import { formatBytes, TOOL_CARD_ICONS, toolIconFor } from '../../../utils/harness/toolIcons'
 import { MONO_FONT, TruncatedTooltipText } from './TruncatedTooltipText'
 import type {
@@ -64,6 +64,9 @@ function inputSummary(name: string, input: Record<string, unknown> | undefined):
     case 'write_file':
     case 'edit_file':
       return value('file_path')
+    case 'str_replace_editor':
+      // Editor-command tool: same argument summary while running (path on the card)
+      return value('path')
     case 'ls':
       return value('path')
     case 'glob':
@@ -86,7 +89,21 @@ function inputSummary(name: string, input: Record<string, unknown> | undefined):
  */
 const MUTATE_COLOR = '#c98a2b'
 /** Write/mutate tools: the completed state must be distinguishable from read_file at a glance (previously all used the same eye icon) */
-const MUTATE_TOOLS = new Set(['write_file', 'edit_file', 'apply_patch'])
+const MUTATE_TOOLS = new Set(['write_file', 'edit_file', 'apply_patch', 'str_replace_editor'])
+
+/**
+ * Open the pending-change review for a path — the unified "open a diff" entry.
+ *
+ * `openChange` is part of the `WorkspaceBridge` contract; it is read through a runtime check anyway
+ * so a card can never throw when a bridge object without the review entry is mounted (older page
+ * shell), and opening the plain file is the correct graceful fallback there.
+ */
+function openChangeOrFile(bridge: WorkspaceBridge, virtualPath: string): void {
+  const openChange = (bridge as WorkspaceBridge & { openChange?: (path: string) => void })
+    .openChange
+  if (typeof openChange === 'function') openChange(virtualPath)
+  else bridge.openFile(virtualPath)
+}
 
 /** Card shell: icon + primary text (single-line truncation + full text on hover) + right-side metadata + hover action hint */
 const CardShell: React.FC<{
@@ -260,15 +277,29 @@ const DIFF_REMOVED_COLOR = { light: '#b3452f', dark: '#e08a70' }
  * When the numbers are missing (cards persisted in old data, failed writes) or both are 0 (content
  * actually unchanged), **the whole block is not rendered**: better a shorter line than a "+0 −0"
  * that makes no sense.
+ *
+ * `exact === false` (the main process flags a roughly estimated diff for very large rewrites):
+ * prefix the numbers with `≈` and say so in the tooltip, so a rough number is never mistaken for
+ * an exact one. Missing `exact` (cards persisted before the flag existed) is treated as exact.
  */
-const DiffStat: React.FC<{ added?: number; removed?: number; isDarkMode: boolean }> = ({
-  added,
-  removed,
-  isDarkMode
-}) => {
+const DiffStat: React.FC<{
+  added?: number
+  removed?: number
+  /** false = the +/- numbers are a rough estimate (render `≈`) */
+  exact?: boolean
+  isDarkMode: boolean
+}> = ({ added, removed, exact = true, isDarkMode }) => {
+  const { t } = useTranslation()
   if (typeof added !== 'number' || typeof removed !== 'number' || added + removed === 0) return null
+  const approximate = exact === false
   return (
-    <span data-diff-stat style={{ fontFamily: MONO_FONT, marginLeft: 6 }}>
+    <span
+      data-diff-stat
+      data-diff-approximate={approximate ? '1' : undefined}
+      title={approximate ? t('harness.fileDiff.approximate') : undefined}
+      style={{ fontFamily: MONO_FONT, marginLeft: 6 }}
+    >
+      {approximate ? <span style={{ marginRight: 3 }}>≈</span> : null}
       <span style={{ color: isDarkMode ? DIFF_ADDED_COLOR.dark : DIFF_ADDED_COLOR.light }}>
         +{added}
       </span>
@@ -328,7 +359,12 @@ const ToolCardMeta: React.FC<{
       return (
         <Meta isNested={isNested} color={color} shrinkable={card.bytes === undefined}>
           {card.bytes !== undefined ? formatBytes(card.bytes) : card.message}
-          <DiffStat added={card.added} removed={card.removed} isDarkMode={isDarkMode} />
+          <DiffStat
+            added={card.added}
+            removed={card.removed}
+            exact={card.exact}
+            isDarkMode={isDarkMode}
+          />
         </Meta>
       )
     case 'edit_file':
@@ -343,7 +379,52 @@ const ToolCardMeta: React.FC<{
           ) : (
             card.message
           )}
-          <DiffStat added={card.added} removed={card.removed} isDarkMode={isDarkMode} />
+          <DiffStat
+            added={card.added}
+            removed={card.removed}
+            exact={card.exact}
+            isDarkMode={isDarkMode}
+          />
+        </Meta>
+      )
+    case 'apply_patch': {
+      // One patch can touch several files and the projection only carries the aggregate +/- numbers,
+      // so the right side is "N files" + the aggregate diff size (per-file rows live in the chat's
+      // work summary below the reply)
+      const patchFiles = card.files ?? card.paths?.length ?? 0
+      return (
+        <Meta isNested={isNested} color={color} shrinkable={patchFiles === 0}>
+          {patchFiles > 0
+            ? t('harness.assistantMessage.toolFileCount', { count: patchFiles })
+            : card.message}
+          <DiffStat
+            added={card.added}
+            removed={card.removed}
+            exact={card.exact}
+            isDarkMode={isDarkMode}
+          />
+        </Meta>
+      )
+    }
+    case 'str_replace_editor':
+      // Same "path + diff size" information as write_file/edit_file; for str_replace / insert the
+      // replacement count says how many spots changed, while the diff size says how many lines did.
+      // `view` (read only) has neither and renders no metadata.
+      return (
+        <Meta isNested={isNested} color={color} shrinkable={card.count === undefined}>
+          {card.count !== undefined ? (
+            <Trans
+              i18nKey="harness.assistantMessage.toolReplacements"
+              count={card.count}
+              components={{ mono: <Mono /> }}
+            />
+          ) : null}
+          <DiffStat
+            added={card.added}
+            removed={card.removed}
+            exact={card.exact}
+            isDarkMode={isDarkMode}
+          />
         </Meta>
       )
     case 'ls':
@@ -450,27 +531,57 @@ export const ToolResultCard: React.FC<{
   const size = isNested ? 14 : 16
   const kind: ToolCardKind = card.kind ?? (tool.name === 'execute' ? 'command' : 'file')
   /**
+   * str_replace_editor's `view` command only reads the file (no diff numbers, no recorded change),
+   * so it must behave like read_file: no mutate styling and a plain "open file" click.
+   */
+  const strReplaceCommand =
+    tool.name === 'str_replace_editor'
+      ? typeof (tool.input as { command?: unknown } | undefined)?.command === 'string'
+        ? (tool.input as { command: string }).command
+        : ''
+      : ''
+  const isStrReplaceView = strReplaceCommand === 'view'
+  /**
    * Write/mutate cards: switch the icon and color to the "I changed this file" set.
    * Previously they fell into the `kind === 'file'` branch and shared the same eye icon + secondary
    * color as read_file, so **you could not tell which card was a change** in the chat — the user's
    * words were exactly "I clearly edited a file but cannot find the edit card".
    */
-  const isMutate = MUTATE_TOOLS.has(tool.name) && card.status !== 'error'
-  const MutateIcon = tool.name === 'write_file' ? RiFileEditLine : RiPencilLine
+  const isMutate = MUTATE_TOOLS.has(tool.name) && card.status !== 'error' && !isStrReplaceView
+  // A new file is created by write_file / str_replace_editor 'create'; replacements keep the pencil
+  const MutateIcon =
+    tool.name === 'write_file' || strReplaceCommand === 'create' ? RiFileEditLine : RiPencilLine
   const Icon =
     card.status === 'error' ? RiErrorWarningLine : isMutate ? MutateIcon : TOOL_CARD_ICONS[kind]
   const iconColor =
     card.status === 'error' ? '#ef4444' : isMutate ? MUTATE_COLOR : style.colorTextSecondary
-  /** Primary text: path / pattern / command */
+  /** Primary text: path / pattern / command (error cards with no projected path fall back to the reason) */
   const primary =
     kind === 'command'
       ? card.command || ''
       : kind === 'search'
         ? card.pattern || ''
-        : card.path || ''
+        : card.path || (card.status === 'error' ? card.message || '' : '')
+  /**
+   * First path this card wrote: a multi-file apply_patch carries every path in `paths`, and its
+   * `path` is only the first one; the chat's work summary below lists the rest.
+   */
+  const firstChangedPath = (Array.isArray(card.paths) ? card.paths[0] : undefined) ?? card.path
 
   const callId = tool.id
   const canDetail = Boolean(card.detail && callId && topicId != null)
+
+  const detailClick =
+    canDetail && bridge
+      ? (): void =>
+          bridge.openToolDetail({
+            topicId: topicId as number,
+            callId: callId as string,
+            kind,
+            title: primary,
+            exitCode: card.exitCode
+          })
+      : undefined
 
   let onClick: ((event: React.MouseEvent<HTMLDivElement>) => void) | undefined
   let actionTitle: string | undefined
@@ -484,9 +595,17 @@ export const ToolResultCard: React.FC<{
       setPreviewOpen(true)
     }
     actionTitle = t('harness.assistantMessage.toolPreviewImage')
-  } else if (kind === 'file' && card.path && bridge) {
-    onClick = () => bridge.openFile(card.path as string)
-    actionTitle = t('harness.assistantMessage.toolOpenFile')
+  } else if (kind === 'file' && bridge && firstChangedPath) {
+    if (isMutate) {
+      // Mutate cards open the **pending-change diff** (the change is still unreviewed), not the
+      // plain editor: the click is "show me what this call changed", and the diff view is the
+      // unified review entry. Read-only file cards keep opening the editor.
+      onClick = () => openChangeOrFile(bridge, firstChangedPath)
+      actionTitle = t('harness.assistantMessage.toolOpenChange')
+    } else {
+      onClick = () => bridge.openFile(firstChangedPath)
+      actionTitle = t('harness.assistantMessage.toolOpenFile')
+    }
   } else if (kind === 'dir' && card.path && bridge) {
     // Directories: prefer locating in the file explorer (sibling contents visible at a glance);
     // fall back to the result detail tab when outside the workspace (e.g. /memories/...)
@@ -501,15 +620,8 @@ export const ToolResultCard: React.FC<{
       }
     }
     actionTitle = t('harness.assistantMessage.toolRevealDir')
-  } else if (canDetail && bridge) {
-    onClick = () =>
-      bridge.openToolDetail({
-        topicId: topicId as number,
-        callId: callId as string,
-        kind,
-        title: primary,
-        exitCode: card.exitCode
-      })
+  } else if (detailClick) {
+    onClick = detailClick
     actionTitle = t('harness.assistantMessage.toolViewDetail')
   }
 

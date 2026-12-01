@@ -1,5 +1,5 @@
 import React, { useRef, useEffect, useCallback, useState, useMemo } from 'react'
-import { Collapse, theme } from 'antd'
+import { Collapse, Dropdown, theme } from 'antd'
 import MessageActions from './MessageActions'
 
 import {
@@ -58,6 +58,8 @@ const CARD_TOOLS = new Set([
   'write_file',
   'edit_file',
   'apply_patch',
+  // Editor-command tool: create / str_replace / insert write the file, view only reads it
+  'str_replace_editor',
   'ls',
   'glob',
   'grep',
@@ -2384,12 +2386,19 @@ const AssistantMessage: React.FC<AssistantMessageProps> = React.memo(
         const answerNode = answerIndices.map(renderBlockAt)
 
         /**
-         * Which files this segment changed (derived from the write_file / edit_file blocks in it).
+         * Which files this segment changed (derived from its successful write_file / edit_file /
+         * apply_patch / str_replace_editor blocks).
          *
          * This is the answer to "are the changes still visible in the chat after folding": when the
          * segment body folds the cards are unmounted, but this header badge sits outside the fold —
          * the user sees at a glance "this segment touched 1 file and 3 places are still unreviewed",
          * and one click opens the diff view.
+         *
+         * Path preference: the projected card path(s) first (the main process normalizes them), the
+         * raw tool input only as a fallback for older cards with no projection. `apply_patch`
+         * carries every written path in `card.paths`, so all of them are listed, not just the
+         * first one. `str_replace_editor` with `command: 'view'` is a read, not a change, so it is
+         * excluded.
          *
          * Counts come from `pendingByPath` (the main process's pending review list); retained ones
          * are not counted again. Note the **path shapes differ**: `file_path` in a block is a virtual
@@ -2404,6 +2413,11 @@ const AssistantMessage: React.FC<AssistantMessageProps> = React.memo(
           const key = pathKey(raw)
           const at = key.lastIndexOf('/')
           return at >= 0 ? key.slice(at + 1) : key
+        }
+        /** Display form for the menu / tooltip: virtual paths read better without the leading slash */
+        const displayPath = (raw: string): string => {
+          const normalized = raw.replace(/\\/g, '/').replace(/^\/+/, '')
+          return normalized || raw
         }
         const pendingIndex = (() => {
           const byFull = new Map<string, number>()
@@ -2428,39 +2442,83 @@ const AssistantMessage: React.FC<AssistantMessageProps> = React.memo(
         }
         const changedFiles = (() => {
           const paths: string[] = []
+          const seen = new Set<string>()
+          const add = (raw: string): void => {
+            if (!raw) return
+            const key = pathKey(raw)
+            if (!key || seen.has(key)) return
+            seen.add(key)
+            paths.push(raw)
+          }
           for (const blockIndex of segment.blockIndices) {
             const block = mergedBlocks[blockIndex]
             if (block?.type !== 'tool') continue
-            const name = block.tool?.name
-            if (name !== 'write_file' && name !== 'edit_file') continue
-            const input = (block.tool?.input ?? {}) as { file_path?: unknown }
-            const path = typeof input.file_path === 'string' ? input.file_path : ''
-            if (path && !paths.includes(path)) paths.push(path)
+            const tool = block.tool
+            if (!tool) continue
+            const card = tool.card
+            // Failed calls changed nothing (the projection records the failure on the card)
+            if (card?.status === 'error') continue
+            const input = (tool.input ?? {}) as Record<string, unknown>
+            const inputPath = (key: string): string =>
+              typeof input[key] === 'string' ? (input[key] as string) : ''
+            switch (tool.name) {
+              case 'apply_patch': {
+                // A patch may write several files: every path belongs to this segment's changes
+                const cardPaths = Array.isArray(card?.paths)
+                  ? card.paths.filter((path): path is string => typeof path === 'string')
+                  : []
+                if (cardPaths.length > 0) {
+                  for (const path of cardPaths) add(path)
+                } else if (card?.path) {
+                  add(card.path)
+                }
+                break
+              }
+              case 'write_file':
+              case 'edit_file':
+                add(card?.path || inputPath('file_path'))
+                break
+              case 'str_replace_editor':
+                // `view` only reads the file; that call did not change it
+                if (input.command === 'view') break
+                add(card?.path || inputPath('path'))
+                break
+            }
           }
           let pendingCount = 0
           for (const path of paths) pendingCount += pendingFor(path)
           return { paths, pendingCount }
         })()
-        /** Segment-header change badge: appears only when there really are changes (ordinary Q&A
-         * should not gain an extra decorative row) */
-        const changedChip =
-          changedFiles.paths.length > 0 ? (
+        /**
+         * Segment-header change badge: appears only when there really are changes (ordinary Q&A
+         * should not gain an extra decorative row). Several changed files (e.g. one multi-file
+         * apply_patch) open a menu so the user can pick which diff to open; one file opens directly.
+         */
+        const changedChip = (() => {
+          const paths = changedFiles.paths
+          if (paths.length === 0) return null
+          const pendingCount = changedFiles.pendingCount
+          // Native title: the summary plus every changed file (the badge itself only shows counts)
+          const title = [
+            t('harness.assistantMessage.changedFilesTip', {
+              files: paths.length,
+              pending: pendingCount
+            }),
+            ...paths.map(displayPath)
+          ].join('\n')
+          const chipButton = (
             <button
               type="button"
-              data-segment-changes={changedFiles.paths.length}
-              data-segment-pending={changedFiles.pendingCount}
+              data-segment-changes={paths.length}
+              data-segment-pending={pendingCount}
               onClick={(e) => {
                 // Do not bubble to the Collapse label: clicking the badge means "go see the diff",
                 // not "fold this segment"
                 e.stopPropagation()
-                const target = changedFiles.paths[changedFiles.paths.length - 1]
-                if (target) onOpenChangedFile?.(target)
+                if (paths.length === 1) onOpenChangedFile?.(paths[0])
               }}
               disabled={!onOpenChangedFile}
-              title={t('harness.assistantMessage.changedFilesTip', {
-                files: changedFiles.paths.length,
-                pending: changedFiles.pendingCount
-              })}
+              title={title}
               className="flex items-center border-none cursor-pointer"
               style={{
                 flex: '0 0 auto',
@@ -2469,19 +2527,54 @@ const AssistantMessage: React.FC<AssistantMessageProps> = React.memo(
                 height: 16,
                 borderRadius: 9,
                 background: 'transparent',
-                color: changedFiles.pendingCount > 0 ? '#c98a2b' : colorTextTertiary
+                color: pendingCount > 0 ? '#c98a2b' : colorTextTertiary
               }}
             >
               <RiPencilLine size={12} />
               <span style={{ fontSize: 11, lineHeight: '16px', whiteSpace: 'nowrap' }}>
-                {changedFiles.pendingCount > 0
-                  ? t('harness.assistantMessage.changedFiles', {
-                      count: changedFiles.paths.length
-                    })
+                {t('harness.assistantMessage.changedFiles', { count: paths.length })}
+                {pendingCount > 0
+                  ? ` · ${t('harness.assistantMessage.changedFilesPending', { count: pendingCount })}`
                   : null}
               </span>
             </button>
-          ) : null
+          )
+          if (paths.length === 1) return chipButton
+          return (
+            <Dropdown
+              trigger={['click']}
+              disabled={!onOpenChangedFile}
+              menu={{
+                items: paths.map((path) => ({
+                  key: path,
+                  label: (
+                    <span
+                      style={{
+                        display: 'inline-block',
+                        maxWidth: 320,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                        verticalAlign: 'bottom'
+                      }}
+                    >
+                      {displayPath(path)}
+                    </span>
+                  )
+                })),
+                onClick: ({ key, domEvent }) => {
+                  // The menu renders in a portal, but React still bubbles its events through the
+                  // component tree back into the Collapse label; stop it or picking a file folds
+                  // the segment as well
+                  domEvent.stopPropagation()
+                  onOpenChangedFile?.(key)
+                }
+              }}
+            >
+              {chipButton}
+            </Dropdown>
+          )
+        })()
         // ── The segment before planning (before the first write_todos) ────────────────
         // User, 2026-09-25: "**no need for this early exploration thing, i.e. do not fold the
         // content

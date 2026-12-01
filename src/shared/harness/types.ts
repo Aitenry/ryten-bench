@@ -95,7 +95,17 @@ export type {
 } from '../../main/runtime/harness/permission-gate'
 
 /* ── Workspace file change history and file watching ── */
-export type { FileChangeView, FileChangeContent } from '../../main/workspace/file-history'
+export type {
+  FileChangeView,
+  ChangeContentResult,
+  RevertChangeResult,
+  ApplyReviewResult,
+  ApplyReviewInput,
+  KeepChangesResult,
+  PendingChangesResult,
+  FileChangesResult,
+  RevertChangeOptions
+} from '../../main/workspace/file-history'
 export type { WorkspaceFsChange } from '../../main/workspace/watcher'
 
 /* ── MCP servers (config / status / tools; shared contract of the Settings → MCP page and tool assembly) ── */
@@ -302,6 +312,10 @@ export interface ToolCard {
   added?: number
   /** write_file / edit_file: lines removed in this change */
   removed?: number
+  /** write_file / edit_file / apply_patch: the +/- numbers are a rough estimate (render as ≈) */
+  exact?: boolean
+  /** apply_patch: virtual paths the patch wrote, in order (the first one opens from the card) */
+  paths?: string[]
   /** ls: number of subdirectories */
   dirs?: number
   /** ls / glob: number of files */

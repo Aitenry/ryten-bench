@@ -42,6 +42,7 @@ export const PROJECTED_TOOLS = new Set([
   'write_file',
   'edit_file',
   'apply_patch',
+  'str_replace_editor',
   'ls',
   'glob',
   'grep',
@@ -130,6 +131,17 @@ export function projectToolInput(
       if (typeof raw.input === 'string') out.patch_bytes = Buffer.byteLength(raw.input, 'utf-8')
       return out
     }
+    case 'str_replace_editor': {
+      // Same treatment as write/edit: keep the path and command, drop the file body / strings
+      const out = pick(raw, ['command', 'path', 'insert_line', 'view_range'])
+      if (typeof raw.file_text === 'string')
+        out.content_bytes = Buffer.byteLength(raw.file_text, 'utf-8')
+      if (typeof raw.old_str === 'string')
+        out.old_string_bytes = Buffer.byteLength(raw.old_str, 'utf-8')
+      if (typeof raw.new_str === 'string')
+        out.new_string_bytes = Buffer.byteLength(raw.new_str, 'utf-8')
+      return out
+    }
     case 'ls':
       return pick(raw, ['path'])
     case 'glob':
@@ -202,7 +214,8 @@ export function buildToolProjection(params: {
           facts?.bytes ??
           (typeof input.content_bytes === 'number' ? input.content_bytes : undefined),
         added: facts?.added,
-        removed: facts?.removed
+        removed: facts?.removed,
+        exact: facts?.exact
       }
       return { input, output: error ? '' : output, card }
     }
@@ -218,7 +231,8 @@ export function buildToolProjection(params: {
         count: facts?.replacements,
         // Replacement count + diff size: one says "how many places changed", the other "how many lines actually changed"
         added: facts?.added,
-        removed: facts?.removed
+        removed: facts?.removed,
+        exact: facts?.exact
       }
       return { input, output: error ? '' : output, card }
     }
@@ -237,15 +251,49 @@ export function buildToolProjection(params: {
     }
 
     case 'apply_patch': {
-      // On success the output is "patch applied (N files)" plus a per-file summary: one-line card summary + diff size
+      // On success the output is "patch applied (N files)" plus a per-file summary: one-line card summary + diff size.
+      // `paths` lets the card open the first changed file and lets the chat summary list every file.
+      const paths = Array.isArray(facts?.paths) ? facts.paths : []
       const card: ToolCard = {
         kind: 'file',
+        path: paths[0],
+        paths,
         status: error ? 'error' : 'ok',
         message: error ? clampLine(error) : clampLine(output),
         files: facts?.files,
         added: facts?.added,
         removed: facts?.removed,
+        exact: facts?.exact,
         bytes: typeof input.patch_bytes === 'number' ? input.patch_bytes : undefined
+      }
+      return { input, output: error ? '' : output, card }
+    }
+
+    case 'str_replace_editor': {
+      // create / str_replace / insert all write the file and record a change: show the same
+      // "path + diff size" card as write_file/edit_file (view only reads, so no diff numbers).
+      const path = str(params.input?.path)
+      const command = str(params.input?.command)
+      if (!path) return fallback()
+      if (command === 'view') {
+        const card: ToolCard = {
+          kind: 'file',
+          path,
+          status: error ? 'error' : 'ok',
+          message: error ? clampLine(error) : clampLine(output)
+        }
+        return { input, output: error ? '' : output, card }
+      }
+      const card: ToolCard = {
+        kind: 'file',
+        path,
+        status: error ? 'error' : 'ok',
+        message: error ? clampLine(error) : clampLine(output),
+        count: facts?.replacements,
+        bytes: facts?.bytes,
+        added: facts?.added,
+        removed: facts?.removed,
+        exact: facts?.exact
       }
       return { input, output: error ? '' : output, card }
     }

@@ -2534,7 +2534,7 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
         </div>
       )}
       <div
-        className="rounded-2xl input-scrollbar"
+        className="harness-composer-card rounded-2xl input-scrollbar"
         style={{
           position: 'relative',
           /* Above the mascot: the fox must duck *behind* the input card, not slide over it.
@@ -2765,6 +2765,26 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
           .harness-permission-trigger-chev { color: var(--hmm-tertiary); flex-shrink: 0; }
           .harness-permission-menu .hmm-list { max-height: none; }
 
+          /*
+           * The input card is a size container: when the conversation column gets narrow, the
+           * permission ("authorization") selector drops its text and keeps only the shield icon,
+           * so the model picker stays on the same row instead of wrapping to a second line.
+           * The trigger keeps its aria-label / tooltip, so the meaning is not lost.
+           */
+          .harness-composer-card { container-type: inline-size; container-name: composer; }
+          @container composer (max-width: 520px) {
+            .harness-permission-trigger { gap: 2px; padding: 0 6px; }
+            .harness-permission-trigger-name { display: none; }
+            .harness-model-trigger-effort { display: none; }
+          }
+          @container composer (max-width: 430px) {
+            .harness-model-trigger { gap: 4px; padding: 0 6px; }
+            .harness-model-trigger-name { max-width: 132px; }
+          }
+          @container composer (max-width: 360px) {
+            .harness-model-trigger-name { max-width: 96px; }
+          }
+
           /* ── Model / reasoning effort: expanded panel ── */
           .harness-model-menu {
             min-width: 260px;
@@ -2966,7 +2986,7 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
           </div>
         )}
         <div className="flex items-center justify-between px-4 pb-4">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <div className="flex min-w-0 items-center gap-2">
             {simpleMode ? null : (
               <Tooltip title={t('harness.input.attachTooltip')}>
                 <Button

@@ -492,8 +492,12 @@ export const harnessZhCN = {
       taskList: '任务清单',
       /** Changed-files badge on a segment header: with the segment body folded, this is the only visible entry to which files this step changed */
       changedFiles: '{{count}} 个文件已改',
+      /** Pending-review count appended to the changed-files badge (file count stays the primary figure) */
+      changedFilesPending: '{{count}} 处待审查',
       changedFilesTip: '这一段改了 {{files}} 个文件 · {{pending}} 处待审查（点击看差异）',
       toolOpenFile: '打开文件',
+      /** Mutate card action hint: opens the pending-change diff instead of the plain editor */
+      toolOpenChange: '查看改动',
       /** Image result card: clicking the row (or its thumbnail) opens the large preview */
       toolPreviewImage: '查看大图',
       deliveredFiles: '交付文件',
@@ -817,7 +821,11 @@ export const harnessZhCN = {
       mdSource: '源码',
       mdSourceTip: '编辑 Markdown 源码',
       mdPlaceholder: '开始写点什么…',
-      chars: '{{count}} 字'
+      chars: '{{count}} 字',
+      /* Confirmations before discarding unsaved editor / review content */
+      closeDirtyTitle: '关闭未保存的文件？',
+      closeDirtyBody: '有 {{count}} 个标签页未保存（{{files}}），关闭后将会丢失。',
+      discardReviewBody: '这份差异审查结果还没有写入磁盘，继续操作会丢失。'
     },
     fileDiff: {
       stats: '{{count}} 处差异 · +{{added}} −{{removed}}',
@@ -850,7 +858,37 @@ export const harnessZhCN = {
       statusPending: '待审查',
       statusKept: '已保留',
       statusReverted: '已撤销',
-      statusObsolete: '已失效'
+      statusObsolete: '已失效',
+      /* Diff-panel states and review actions (unified change review entry) */
+      loadingSnapshot: '正在读取改动前内容…',
+      snapshotUnavailable: '无法显示差异（{{reason}}）',
+      snapshotMissing: '改动前的快照已被清理或丢失，这次改动无法查看或撤销。',
+      snapshotRetry: '重试',
+      resetDecisions: '重置取舍',
+      newFile: '新文件',
+      deletedFile: '文件已删除',
+      deletedFileTip: '这次改动删除了该文件，可在下方恢复。',
+      restoreFile: '恢复文件',
+      noChanges: '没有差异（当前内容与所选改动一致）',
+      olderRevision: '历史版本（只读）',
+      currentChange: '待审查改动',
+      changePosition: '第 {{index}} / {{total}} 处',
+      confirmRevertTitle: '撤销这次改动？',
+      confirmRevertBody: '文件将回到这次改动之前的版本；之后尚未审查的改动会一并失效。',
+      confirmRevertAllTitle: '撤销全部待审查改动？',
+      confirmKeepAllTitle: '全部保留这些改动？',
+      confirmKeepAllBody: '将清除 {{count}} 处改动（{{files}} 个文件）的待审查标记，文件内容不变。',
+      confirmDeleteCreateBody: '这次改动创建了该文件；撤销会删除文件。',
+      applyAndKeep: '写入审查结果并保留',
+      reviewedPartial: '已保留部分改动，仍有 {{count}} 处待审查',
+      reverted: '已撤销这次改动',
+      kept: '已保留 {{count}} 处改动',
+      revertConflict: '文件在这次改动之后被修改过。仍要覆盖成改动前的版本吗？',
+      forceOverwrite: '仍然覆盖',
+      noHistory: '这个文件还没有改动记录',
+      historyAll: '全部改动',
+      /** ≈ marker tooltip: the +/- numbers are a rough estimate for very large rewrites */
+      approximate: '约'
     },
     toolDetail: {
       unavailable: '结果详情不可用（可能已随话题清理）',

@@ -195,7 +195,13 @@ export function editorTheme(input: EditorPaletteInput): Extension {
       '.cm-completionDetail': { color: muted, fontStyle: 'normal', marginLeft: '8px' },
       // Diff view
       '&.cm-merge-b .cm-changedLine': { backgroundColor: insertedBg },
-      '&.cm-merge-b .cm-changedLineGutter, .cm-changeGutter': { backgroundColor: changedGutter },
+      /**
+       * Only the **changed line markers** are colored, never `.cm-changeGutter` itself: coloring the
+       * gutter container painted a full-height stripe next to the whole document (found by the
+       * real-machine screenshot test) instead of marking just the changed lines.
+       */
+      '&.cm-merge-b .cm-changedLineGutter': { backgroundColor: changedGutter },
+      '.cm-deletedLineGutter': { backgroundColor: changedGutter },
       '&.cm-merge-b .cm-changedText': {
         background: `linear-gradient(${c.string}55, ${c.string}55) bottom/100% 2px no-repeat`
       },
@@ -205,59 +211,86 @@ export function editorTheme(input: EditorPaletteInput): Extension {
         borderTop: `1px solid ${border}`,
         borderBottom: `1px solid ${border}`
       },
-      '.cm-deletedChunk .cm-deletedText': {
+      '.cm-deletedChunk .cm-deletedText, &.cm-merge-b .cm-deletedText': {
         background: `linear-gradient(${c.keyword}55, ${c.keyword}55) bottom/100% 2px no-repeat`
       },
+      /**
+       * Inline diffs (`allowInlineDiffs`) render changed words on the B side without a deleted
+       * chunk: a changed line is `.cm-inlineChangedLine` and the removed words are
+       * `.cm-deletedText` on that line. Style them with the same inserted/deleted language as the
+       * block-level chunks above, so an inline edit does not look like a different kind of change
+       * (audit: diff decorations were inconsistent).
+       */
+      '&.cm-merge-b .cm-inlineChangedLine': { backgroundColor: insertedBg },
+      '.cm-inlineChangedLineGutter': { backgroundColor: changedGutter },
       '.cm-deletedLine del': { textDecoration: 'none', opacity: '0.85' },
       /**
-       * Per-chunk accept/reject buttons (see utils/cmChunkActions.ts): drawn above the
-       * line-number / change gutter, one group per diff chunk (keep ✓ / revert ✕), **icons
-       * only** — the same language as the toolbar and status bar.
+       * Per-hunk toolbars (see utils/cmChunkActions.ts): one always-visible toolbar at the
+       * top-right corner of every hunk, `✕ Revert | ✓ Keep` with icons + short labels. It replaces
+       * the old icon-only buttons that were painted on top of the line-number / change gutter.
        *
-       * They used to be @codemirror/merge's built-in text buttons, squeezed inside the deleted
-       * block via `insetInlineEnd: 5px`: scrolling with the block, covering the right edge of
-       * the body text, and still two lumps of text. This layer now owns them.
+       * The layer spans the whole editor so the toolbars can sit at the content's right edge; it
+       * must stay transparent to pointer events except for the toolbars themselves.
        */
       '.cm-chunkActionLayer': {
         position: 'absolute',
         top: 0,
         bottom: 0,
-        // Align with the right edge of the change gutter: too wide a layer covers the clickable
-        // body area, too narrow and the buttons drift onto the line numbers
         insetInlineStart: 0,
-        insetInlineEnd: 'calc(100% - 48px)',
+        width: '100%',
         zIndex: 4,
         pointerEvents: 'none',
-        userSelect: 'none'
+        userSelect: 'none',
+        // Off-screen hunks must not paint their toolbars above the editor (the layer spans the
+        // whole editor box, while hunk positions can be negative after scrolling)
+        overflow: 'hidden'
       },
       '.cm-chunkActionGroup': {
         position: 'absolute',
-        insetInlineEnd: 0,
+        insetInlineEnd: '8px',
         display: 'flex',
         alignItems: 'center',
-        gap: 2,
-        height: 18,
+        gap: '1px',
+        height: '26px',
+        padding: '2px',
+        borderRadius: '7px',
+        border: `1px solid ${dark ? 'rgba(255,255,255,0.14)' : 'rgba(0,0,0,0.12)'}`,
+        background: dark ? 'rgba(38,38,41,0.97)' : 'rgba(255,255,255,0.98)',
+        boxShadow: dark ? '0 4px 14px rgba(0,0,0,0.5)' : '0 4px 14px rgba(0,0,0,0.16)',
+        // Hidden until the pointer enters the hunk's changed region (or the toolbar itself).
+        opacity: 0,
+        pointerEvents: 'none',
+        transition: 'opacity 0.12s'
+      },
+      '.cm-chunkActionGroup[data-visible="1"]': {
+        opacity: 1,
         pointerEvents: 'auto'
       },
       '.cm-chunkAction': {
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        width: 18,
-        height: 18,
+        width: '24px',
+        height: '22px',
         padding: 0,
         border: 'none',
-        borderRadius: 4,
+        borderRadius: '5px',
         cursor: 'pointer',
-        background: dark ? 'rgba(255,255,255,0.10)' : 'rgba(0,0,0,0.07)',
+        background: 'transparent',
         color: foreground,
         transition: 'background 0.12s, color 0.12s'
+      },
+      '.cm-chunkActionDivider': {
+        width: '1px',
+        height: '14px',
+        background: border,
+        flexShrink: 0
       },
       // Semantic colors only on hover: neutral at rest, so dozens of diffs on one screen don't
       // look busy
       '.cm-chunkAction-accept:hover': { background: insertedBg, color: c.string },
       '.cm-chunkAction-reject:hover': { background: deletedBg, color: c.keyword },
-      '.cm-chunkAction:focus-visible': { outline: `1px solid ${accent}`, outlineOffset: 1 },
+      '.cm-chunkAction:focus-visible': { outline: `1px solid ${accent}`, outlineOffset: '1px' },
       '.cm-collapsedLines': {
         color: muted,
         backgroundColor: dark ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.022)',

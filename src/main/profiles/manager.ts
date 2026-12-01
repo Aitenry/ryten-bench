@@ -42,13 +42,20 @@ export const ANONYMOUS_PROFILE = 'anonymous'
 /**
  * Data swapped between accounts (order does not matter; directories or files both supported).
  *
- * Only **plugin-related** data goes here: plugin tables live in RytenBenchDB, plugin settings/state
- * in `plugin-state/`, and sync cursors in `lattice-sync.json`. AI conversations (`chat/`), file
- * history (`file-history/`) etc. are still machine-level shared for now; to isolate them too, add
- * the directory name to this array (whole directories are renamed at startup, exactly like the
- * existing entries).
+ * Data that must not leak between accounts goes here. `file-history/` is included because change
+ * snapshots are keyed by the **database change id**: every profile has its own id sequence, so a
+ * machine-shared snapshot directory would let account B's first change overwrite account A's
+ * snapshot with the same id (opening an old diff would then show — or revert — another account's
+ * file content). AI conversations (`chat/`) remain machine-level shared for now; to isolate them
+ * too, add the directory name to this array (whole directories are renamed at startup, exactly like
+ * the existing entries).
  */
-export const PROFILE_ITEMS = ['RytenBenchDB', 'plugin-state', 'lattice-sync.json'] as const
+export const PROFILE_ITEMS = [
+  'RytenBenchDB',
+  'plugin-state',
+  'lattice-sync.json',
+  'file-history'
+] as const
 export type ProfileItem = (typeof PROFILE_ITEMS)[number]
 
 const PROFILES_DIR = 'profiles'

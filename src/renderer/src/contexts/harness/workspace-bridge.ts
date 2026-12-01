@@ -34,6 +34,14 @@ export interface WorkspaceBridge {
   /** Open the file a virtual path points to (read_file / write_file / edit_file cards) */
   openFile: (virtualPath: string) => void
   /**
+   * Open the **review** view of a workspace file (the single "open a diff" entry).
+   *
+   * The caller may pass a virtual path (`/src/App.tsx` as found in a tool card) or a real absolute
+   * path; the page maps it to the real path, selects the newest pending change and opens the right
+   * panel. Files without pending changes open in edit mode, memory-mount files as read-only tabs.
+   */
+  openChange: (virtualPath: string) => void
+  /**
    * Reveal a directory in the right-hand file explorer (ls card).
    * Returns whether it was revealed — false when the path is outside the workspace
    * (e.g. /memories/...), in which case the card falls back to the detail tab.

@@ -89,6 +89,7 @@ export const zhCNFsToolTexts = {
     hunkNotFound:
       '无法在 {{path}} 中找到第 {{hunk}} 个更新块的上下文，未做任何修改。请先 read_file 确认文件当前内容（空白与换行必须完全一致）。',
     emptyHunk: '{{path}} 的第 {{hunk}} 个更新块没有上下文或删除行。',
+    duplicatePath: '同一个文件中出现了多个补丁操作（{{path}}）；请合并为一个更新块后重试。',
     failed: '应用补丁失败: {{message}}',
     summaryAdd: 'A {{path}}（{{lines}} 行）',
     summaryDelete: 'D {{path}}',
@@ -290,6 +291,8 @@ export const enUSFsToolTexts: typeof zhCNFsToolTexts = {
     hunkNotFound:
       'Could not find the context of update hunk #{{hunk}} in {{path}}; nothing was changed. Read the file first and match whitespace and line breaks exactly.',
     emptyHunk: 'Hunk #{{hunk}} of {{path}} has no context or removed lines.',
+    duplicatePath:
+      'The patch touches {{path}} more than once; merge those operations into a single hunk and retry.',
     failed: 'Failed to apply the patch: {{message}}',
     summaryAdd: 'A {{path}} ({{lines}} lines)',
     summaryDelete: 'D {{path}}',

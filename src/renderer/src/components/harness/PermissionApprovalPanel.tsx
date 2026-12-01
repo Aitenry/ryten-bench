@@ -1,6 +1,6 @@
 import React from 'react'
 import { theme } from 'antd'
-import { RiShieldKeyholeLine } from '@remixicon/react'
+import { RiCheckLine, RiCloseLine, RiLoader4Line, RiShieldKeyholeLine } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
 
 import type {
@@ -118,18 +118,32 @@ const PermissionApprovalPanel: React.FC<PermissionApprovalPanelProps> = ({
             <button
               type="button"
               className="inline-approval-btn is-deny"
+              data-approval-decision="deny"
               disabled={submitting}
+              title={t('harness.approval.deny')}
+              aria-label={t('harness.approval.deny')}
               onClick={() => onDecide('deny')}
             >
-              {t('harness.approval.deny')}
+              <RiCloseLine size={14} aria-hidden="true" />
+              <span className="inline-approval-btn-label">{t('harness.approval.deny')}</span>
             </button>
             <button
               type="button"
               className="inline-approval-btn is-primary"
+              data-approval-decision="allow-once"
               disabled={submitting}
+              title={t('harness.approval.allowOnce')}
+              aria-label={submitting ? t('harness.approval.deciding') : t('harness.approval.allowOnce')}
               onClick={() => onDecide('allow-once')}
             >
-              {submitting ? t('harness.approval.deciding') : t('harness.approval.allowOnce')}
+              {submitting ? (
+                <RiLoader4Line size={14} className="inline-approval-spinner" aria-hidden="true" />
+              ) : (
+                <RiCheckLine size={14} aria-hidden="true" />
+              )}
+              <span className="inline-approval-btn-label">
+                {submitting ? t('harness.approval.deciding') : t('harness.approval.allowOnce')}
+              </span>
             </button>
           </span>
         </div>
@@ -141,7 +155,7 @@ const PermissionApprovalPanel: React.FC<PermissionApprovalPanelProps> = ({
 
 export const approvalStyles = `
 .inline-approval-wrap { position: relative; }
-.inline-approval { display: flex; flex-direction: column; border: 1px solid; border-radius: 16px; padding: 14px 15px 13px; box-shadow: 0 18px 42px rgba(0,0,0,.32); }
+.inline-approval { display: flex; flex-direction: column; border: 1px solid; border-radius: 16px; padding: 14px 15px 13px; box-shadow: 0 18px 42px rgba(0,0,0,.32); container-type: inline-size; container-name: inline-approval; }
 .inline-approval-head { display: flex; align-items: flex-start; gap: 10px; }
 .inline-approval-icon { width: 30px; height: 30px; border-radius: 10px; display: grid; place-items: center; flex: 0 0 auto; }
 .inline-approval-title-block { min-width: 0; }
@@ -155,10 +169,24 @@ export const approvalStyles = `
 .inline-approval-foot { display: flex; align-items: center; gap: 10px; margin-top: 12px; padding-top: 11px; border-top: 1px solid rgba(127,127,127,.18); }
 .inline-approval-hint { flex: 1; min-width: 0; font-size: 10px; line-height: 1.5; }
 .inline-approval-actions { display: inline-flex; align-items: center; gap: 7px; margin-left: auto; }
-.inline-approval-btn { display: inline-flex; align-items: center; justify-content: center; line-height: 1; height: 27px; padding: 0 11px; border: 1px solid rgba(127,127,127,.35); border-radius: 7px; background: transparent; font-family: inherit; font-size: 11px; cursor: pointer; color: inherit; }
+.inline-approval-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; line-height: 1; height: 27px; padding: 0 11px; border: 1px solid rgba(127,127,127,.35); border-radius: 7px; background: transparent; font-family: inherit; font-size: 11px; cursor: pointer; color: inherit; }
+.inline-approval-btn > svg { flex: 0 0 auto; }
+.inline-approval-btn-label { white-space: nowrap; }
 .inline-approval-btn.is-primary { background: #e9e9eb; border-color: #e9e9eb; color: #17181b; font-weight: 600; }
 .inline-approval-btn.is-deny { color: #e88; border-color: rgba(240,120,120,.28); }
 .inline-approval-btn:disabled { opacity: .55; cursor: default; }
+/* Narrow panel: keep the authorization buttons compact as icon-only. Their aria-label/title still
+   carries the full text for screen readers and tooltips. */
+@container inline-approval (max-width: 380px) {
+  .inline-approval-btn { width: 30px; padding: 0; gap: 0; }
+  .inline-approval-btn-label { display: none; }
+}
+@container inline-approval (max-width: 320px) {
+  .inline-approval-hint { display: none; }
+  .inline-approval-actions { margin-left: auto; }
+}
+@keyframes inline-approval-spin { to { transform: rotate(360deg); } }
+.inline-approval-spinner { animation: inline-approval-spin .9s linear infinite; }
 `
 
 export default PermissionApprovalPanel

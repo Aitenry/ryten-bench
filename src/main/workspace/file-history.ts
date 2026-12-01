@@ -1,21 +1,52 @@
 import * as fs from 'fs'
 import * as path from 'path'
 import { BrowserWindow } from 'electron'
-import { eq, inArray } from 'drizzle-orm'
 import logger from 'electron-log'
 import { safeSend } from '../safe-send'
-import { withOrm } from '../database/orm'
-import { file_change } from '../database/schema'
 import {
   getFileChange,
   insertFileChange,
+  keepPendingChanges,
   listFileChanges,
+  listFileChangesByPathKey,
   listPendingChanges,
+  listProtectedSnapshotIds,
   markChangesStatus,
+  markFileChangeSnapshot,
   obsoleteChangesAfter,
   type FileChangeRow
 } from '../database/mapper/harness/file-change'
-import { changeStats, looksBinary } from './line-diff'
+import { changeStats } from './line-diff'
+import {
+  canonicalPathFallback,
+  inferChangeKind,
+  isPathInsideKey,
+  pathKey,
+  snapshotSides,
+  toChangeView,
+  type ApplyReviewInput,
+  type ApplyReviewResult,
+  type ChangeContentResult,
+  type ChangeSnapshot,
+  type FileChangeKind,
+  type FileChangeSource,
+  type FileChangeStatus,
+  type FileChangeView,
+  type RevertChangeOptions,
+  type RevertChangeResult
+} from './file-change-core'
+
+export type {
+  ApplyReviewInput,
+  ApplyReviewResult,
+  ChangeContentResult,
+  FileChangeView,
+  FileChangesResult,
+  KeepChangesResult,
+  PendingChangesResult,
+  RevertChangeOptions,
+  RevertChangeResult
+} from './file-change-core'
 
 /**
  * File change history (the single entry point for "what did the model change, can it be
@@ -39,12 +70,19 @@ import { changeStats, looksBinary } from './line-diff'
  * Snapshots live in userData rather than the workspace: the workspace is mounted as a virtual
  * '/', writing there would pollute the user's project and would also show up in the model's own
  * ls/glob results (the same consideration as tool-output-store).
+ *
+ * This module is the **only** writer of change records/snapshots (abstraction entry point); the
+ * pure decisions (kind, reviewability, path identity, result shapes) live in
+ * `./file-change-core.ts` so they can be unit-tested without electron/fs/db.
  */
 
-/** Per-side snapshot character limit: beyond this only metadata is recorded */
-const MAX_SNAPSHOT_CHARS = 1_200_000
-/** Total snapshot file limit (oldest by mtime are evicted, and their rows get has_* set to 0) */
+/**
+ * Total snapshot file limit (oldest by mtime are evicted, but **never** a snapshot referenced by
+ * a pending or kept record — see pruneSnapshots).
+ */
 const MAX_SNAPSHOT_FILES = 3000
+/** Minimum interval between pruning passes (the old code ran a full directory stat after every write) */
+const PRUNE_INTERVAL_MS = 60_000
 /** Time window (ms) for deciding "this disk change is a tool write just recorded" */
 const RECENT_WRITE_WINDOW_MS = 4000
 
@@ -59,50 +97,243 @@ export const WORKSPACE_CHANGE_RECORDED = 'harness:workspace-change-recorded'
 export const WORKSPACE_CHANGES_UPDATED = 'harness:workspace-changes-updated'
 
 let historyRoot = ''
+let lastPruneAt = 0
 
 /** Configure the snapshot root directory (called on plugin install; empty string = snapshots disabled, all features fall back to "no snapshot") */
 export function configureFileHistory(dir: string): void {
   historyRoot = dir
 }
 
-/** Change view consumed by the renderer (preload reuses this type directly) */
-export interface FileChangeView {
-  id: number
-  /** Absolute path (used as the tab key and for explorer highlighting) */
-  path: string
-  /** Workspace-relative path (for display + ownership checks) */
-  relPath: string
-  kind: FileChangeRow['kind']
-  source: FileChangeRow['source']
-  status: FileChangeRow['status']
-  topicId: number | null
-  callId: string | null
-  added: number
-  removed: number
-  beforeBytes: number
-  afterBytes: number
-  hasBefore: boolean
-  hasAfter: boolean
-  /**
-   * Whether this change has **comparable content** (i.e. the diff view can render something).
-   *
-   * This is the class of bug the user reported on 2026-09-23: "some files clearly did not
-   * change, yet the page says they changed and opening them shows no diff" — records captured
-   * by the file watcher during command execution have **no preceding snapshot**
-   * (`has_before=false`), so they carry a pending-review badge in the explorer but open to
-   * just "cannot revert" — appearing to say "it changed" while showing no diff. Such records
-   * are downgraded to **bookkeeping only, excluded from the review queue**.
-   */
-  reviewable: boolean
-  createdAt: string | null
-  reviewedAt: string | null
+/* ── Path identity ────────────────────────────────────────────────────────── */
+
+/**
+ * Real on-disk casing for a file (Windows-safe path identity).
+ *
+ * The model may write `/Src/App.tsx` while the directory is `src`: the write succeeds on a
+ * case-insensitive filesystem, but later lookups from the explorer use the real casing. Recording
+ * the canonical path is what keeps the pending badge/history attached to the file the user opens.
+ * For deleted files `realpath` fails, so resolve the nearest existing ancestor and keep the file
+ * name as given.
+ */
+async function canonicalizePath(filePath: string): Promise<string> {
+  const resolved = path.resolve(filePath)
+  try {
+    return await fs.promises.realpath(resolved)
+  } catch {
+    try {
+      const parent = await fs.promises.realpath(path.dirname(resolved))
+      return path.join(parent, path.basename(resolved))
+    } catch {
+      return canonicalPathFallback(resolved)
+    }
+  }
 }
 
-/** Content before and after a change (the missing side is null: file before creation, file after deletion) */
-export interface FileChangeContent {
-  before: string | null
-  after: string | null
+/** POSIX-style path relative to the workspace root */
+function toRelPath(workspaceRoot: string, realPath: string): string {
+  const rel = path.relative(workspaceRoot, realPath)
+  return rel.split(path.sep).join('/')
 }
+
+/* ── Recently-written dedupe ──────────────────────────────────────────────── */
+
+/** Recently tool-written files (canonical path → timestamp); lets the file watcher dedupe so one write is not recorded twice */
+const recentlyWritten = new Map<string, number>()
+
+/** Mark "this path was just written by a tool" (called automatically inside recordFileChange) */
+export function markPathWritten(realPath: string): void {
+  recentlyWritten.set(pathKey(realPath), Date.now())
+  if (recentlyWritten.size > 500) {
+    const cutoff = Date.now() - RECENT_WRITE_WINDOW_MS
+    for (const [key, ts] of recentlyWritten) {
+      if (ts < cutoff) recentlyWritten.delete(key)
+    }
+  }
+}
+
+/** Whether this path was just written by a tool (the file watcher skips it to avoid duplicate records / refreshes) */
+export function isRecentlyWritten(realPath: string): boolean {
+  const key = pathKey(realPath)
+  const ts = recentlyWritten.get(key)
+  if (ts === undefined) return false
+  if (Date.now() - ts > RECENT_WRITE_WINDOW_MS) {
+    recentlyWritten.delete(key)
+    return false
+  }
+  return true
+}
+
+/* ── Broadcasts ───────────────────────────────────────────────────────────── */
+
+/** Payload of `workspace-changes-updated`: a coarse "refetch the affected surfaces" signal */
+export interface ChangesUpdatedEvent {
+  ids: number[]
+  status?: FileChangeStatus
+  path?: string
+  /** Number of later changes invalidated by a revert */
+  obsolete?: number
+  /** Extra reason (e.g. snapshot eviction) so the UI can explain why a diff disappeared */
+  reason?: 'snapshot-pruned'
+}
+
+/** Broadcast to all windows (renderers refresh tab content, diff views and explorer badges from it) */
+function broadcast(channel: string, payload: unknown): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) safeSend(win.webContents, channel, payload)
+  }
+}
+
+/* ── Snapshots ────────────────────────────────────────────────────────────── */
+
+function snapshotFile(id: number): string {
+  return path.join(historyRoot, `${id}.json`)
+}
+
+/**
+ * Write a snapshot atomically (tmp + rename) and return whether it actually succeeded.
+ *
+ * Non-atomic writes used to leave a truncated JSON after a crash; every read then failed and the
+ * renderer silently fell back to an empty original ("whole file added"). The versioned payload
+ * lets the reader tell "old/foreign format" apart from real content.
+ */
+async function writeSnapshot(snapshot: ChangeSnapshot): Promise<boolean> {
+  if (!historyRoot) return false
+  const target = snapshotFile(snapshot.changeId)
+  const tmp = `${target}.tmp-${process.pid}`
+  try {
+    await fs.promises.mkdir(historyRoot, { recursive: true })
+    await fs.promises.writeFile(tmp, JSON.stringify(snapshot), 'utf-8')
+    await fs.promises.rename(tmp, target)
+    return true
+  } catch (err) {
+    logger.warn('[FileHistory] Failed to write snapshot:', err)
+    await fs.promises.rm(tmp, { force: true }).catch(() => undefined)
+    return false
+  }
+}
+
+type SnapshotRead =
+  | { ok: true; snapshot: ChangeSnapshot }
+  | { ok: false; reason: 'snapshot-missing' | 'snapshot-corrupt' }
+
+/** Read + validate one snapshot; every failure mode is explicit (never coerced to "empty content") */
+async function readSnapshot(id: number): Promise<SnapshotRead> {
+  if (!historyRoot) return { ok: false, reason: 'snapshot-missing' }
+  try {
+    const raw = await fs.promises.readFile(snapshotFile(id), 'utf-8')
+    const parsed = JSON.parse(raw) as Partial<ChangeSnapshot>
+    if (!parsed || typeof parsed !== 'object') {
+      return { ok: false, reason: 'snapshot-corrupt' }
+    }
+    // Legacy snapshots (before versioning) were plain `{ before, after }` objects: accept them,
+    // otherwise every pre-upgrade diff would suddenly report "snapshot corrupt".
+    if (parsed.version === undefined && 'before' in parsed && 'after' in parsed) {
+      return {
+        ok: true,
+        snapshot: {
+          version: 1,
+          changeId: id,
+          workspaceId: 0,
+          path: '',
+          before: typeof parsed.before === 'string' ? parsed.before : null,
+          after: typeof parsed.after === 'string' ? parsed.after : null
+        }
+      }
+    }
+    if (
+      parsed.version !== 1 ||
+      typeof parsed.changeId !== 'number' ||
+      typeof parsed.workspaceId !== 'number' ||
+      typeof parsed.path !== 'string' ||
+      (parsed.before !== null && typeof parsed.before !== 'string') ||
+      (parsed.after !== null && typeof parsed.after !== 'string')
+    ) {
+      return { ok: false, reason: 'snapshot-corrupt' }
+    }
+    return { ok: true, snapshot: parsed as ChangeSnapshot }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+      return { ok: false, reason: 'snapshot-missing' }
+    }
+    logger.warn('[FileHistory] Failed to read snapshot:', err)
+    return { ok: false, reason: 'snapshot-corrupt' }
+  }
+}
+
+/**
+ * Snapshot total size control: beyond the limit, evict the oldest **terminal** snapshots.
+ *
+ * Pending/kept snapshots are never evicted: those are exactly the ones the user still needs for
+ * review/revert. Eviction is throttled and broadcast, so the UI can say "diff no longer available
+ * (storage cleanup)" instead of the record vanishing silently.
+ */
+async function pruneSnapshots(force = false, maxFilesOverride?: number): Promise<void> {
+  if (!historyRoot) return
+  const now = Date.now()
+  if (!force && now - lastPruneAt < PRUNE_INTERVAL_MS) return
+  lastPruneAt = now
+  const maxFiles =
+    typeof maxFilesOverride === 'number' && maxFilesOverride > 0
+      ? maxFilesOverride
+      : MAX_SNAPSHOT_FILES
+  try {
+    const names = await fs.promises.readdir(historyRoot)
+    const jsonNames = names.filter((name) => name.endsWith('.json'))
+    if (jsonNames.length <= maxFiles) return
+    const stats = await Promise.all(
+      jsonNames.map(async (name) => {
+        const full = path.join(historyRoot, name)
+        const st = await fs.promises.stat(full).catch(() => null)
+        return { name, full, mtime: st?.mtimeMs ?? 0 }
+      })
+    )
+    stats.sort((a, b) => a.mtime - b.mtime)
+    const protectedIds = new Set(await listProtectedSnapshotIds())
+    const toDrop = stats.filter((item) => {
+      const id = Number(item.name.replace(/\.json$/, ''))
+      return Number.isFinite(id) && !protectedIds.has(id)
+    })
+    const drop = toDrop.slice(0, Math.max(0, jsonNames.length - maxFiles))
+    if (drop.length === 0) return
+    const droppedIds: number[] = []
+    for (const item of drop) {
+      const id = Number(item.name.replace(/\.json$/, ''))
+      await fs.promises.unlink(item.full).catch(() => undefined)
+      if (Number.isFinite(id)) droppedIds.push(id)
+    }
+    if (droppedIds.length > 0) {
+      logger.info(`[FileHistory] Pruned ${droppedIds.length} terminal snapshot(s)`)
+      // The row keeps its history but loses the images; make it honestly non-reviewable.
+      for (const id of droppedIds) {
+        await markFileChangeSnapshot(id, { hasBefore: false, hasAfter: false }).catch(
+          () => undefined
+        )
+      }
+      broadcast(WORKSPACE_CHANGES_UPDATED, {
+        ids: droppedIds,
+        reason: 'snapshot-pruned'
+      } satisfies ChangesUpdatedEvent)
+    }
+  } catch (err) {
+    logger.warn('[FileHistory] Failed to prune snapshots:', err)
+  }
+}
+
+/**
+ * Run the snapshot eviction pass immediately (storage maintenance / offline tests).
+ *
+ * `maxFiles` overrides the production limit so tests do not have to create 3000 snapshot files; the
+ * protection rule (never evict a snapshot referenced by a pending or kept change) is unchanged and
+ * is what the regression test asserts.
+ */
+export async function pruneFileHistorySnapshots(
+  force = true,
+  maxFiles?: number
+): Promise<void> {
+  await pruneSnapshots(force, maxFiles)
+}
+
+/* ── Recording ────────────────────────────────────────────────────────────── */
 
 /** Input for recording one change */
 export interface RecordFileChangeInput {
@@ -120,10 +351,10 @@ export interface RecordFileChangeInput {
    * file watcher have no preceding snapshot and must pass kind explicitly, otherwise a
    * "modify" would be misjudged as a "create".
    */
-  kind?: FileChangeRow['kind']
-  source: FileChangeRow['source']
+  kind?: FileChangeKind
+  source: FileChangeSource
   /** Initial review status; defaults to pending (model changes wait for user review by default) */
-  status?: FileChangeRow['status']
+  status?: FileChangeStatus
   topicId?: number | null
   callId?: string | null
   note?: string | null
@@ -135,152 +366,7 @@ export interface RecordFileChangeInput {
    * recomputed here; callers that do not pass them (file watcher, review save) compute via
    * `changeStats`, with exactly the same definition.
    */
-  stats?: { added: number; removed: number }
-}
-
-/** Recently tool-written files (path → timestamp); lets the file watcher dedupe so one write is not recorded twice */
-const recentlyWritten = new Map<string, number>()
-
-/** Mark "this path was just written by a tool" (called automatically inside recordFileChange) */
-export function markPathWritten(realPath: string): void {
-  recentlyWritten.set(realPath, Date.now())
-  if (recentlyWritten.size > 500) {
-    const cutoff = Date.now() - RECENT_WRITE_WINDOW_MS
-    for (const [key, ts] of recentlyWritten) {
-      if (ts < cutoff) recentlyWritten.delete(key)
-    }
-  }
-}
-
-/** Whether this path was just written by a tool (the file watcher skips it to avoid duplicate records / refreshes) */
-export function isRecentlyWritten(realPath: string): boolean {
-  const ts = recentlyWritten.get(realPath)
-  if (ts === undefined) return false
-  if (Date.now() - ts > RECENT_WRITE_WINDOW_MS) {
-    recentlyWritten.delete(realPath)
-    return false
-  }
-  return true
-}
-
-/**
- * Whether this change can render something in the diff view (= whether it deserves the
- * "pending review" queue).
- *
- * Criterion (prefer fewer prompts over a badge that opens to nothing):
- * - Has a before snapshot → renderable (the normal write_file / edit_file / review case);
- * - No before snapshot but the file **was created** (before never existed) → renderable
- *   (the whole content is an addition);
- * - Deletion → renderable when there is after content;
- * - Everything else (captured by the watcher during command execution, snapshot pruned,
- *   binary/oversized file had no snapshot) → **not renderable**: such records are still
- *   stored for traceability, but no longer pollute the review queue or show a fake badge in
- *   the explorer.
- */
-function isReviewable(row: FileChangeRow): boolean {
-  if (row.has_before === 1 && row.has_after === 1) return true
-  if (row.kind === 'create' && row.has_after === 1) return true
-  if (row.kind === 'delete' && row.has_before === 1) return true
-  return false
-}
-
-/** row → view */
-export function toFileChangeView(row: FileChangeRow): FileChangeView {
-  return {
-    id: row.id,
-    path: row.path,
-    relPath: row.rel_path,
-    kind: row.kind,
-    source: row.source,
-    status: row.status,
-    topicId: row.topic_id ?? null,
-    callId: row.call_id ?? null,
-    added: row.added,
-    removed: row.removed,
-    beforeBytes: row.before_bytes,
-    afterBytes: row.after_bytes,
-    hasBefore: row.has_before === 1,
-    hasAfter: row.has_after === 1,
-    reviewable: isReviewable(row),
-    createdAt: row.created_at ?? null,
-    reviewedAt: row.reviewed_at ?? null
-  }
-}
-
-/** Broadcast to all windows (renderers refresh tab content, diff views and explorer badges from it) */
-function broadcast(channel: string, payload: unknown): void {
-  for (const win of BrowserWindow.getAllWindows()) {
-    if (!win.isDestroyed()) safeSend(win.webContents, channel, payload)
-  }
-}
-
-function snapshotFile(id: number): string {
-  return path.join(historyRoot, `${id}.json`)
-}
-
-/** Write a snapshot; returns whether it actually succeeded (unconfigured directory / write failure both count as not written) */
-async function writeSnapshot(id: number, content: FileChangeContent): Promise<boolean> {
-  if (!historyRoot) return false
-  try {
-    await fs.promises.mkdir(historyRoot, { recursive: true })
-    await fs.promises.writeFile(snapshotFile(id), JSON.stringify(content), 'utf-8')
-    return true
-  } catch (err) {
-    logger.warn('[FileHistory] Failed to write snapshot:', err)
-    return false
-  }
-}
-
-/** Snapshot total size control: beyond the limit, evict the oldest by mtime and mark their rows as "snapshot pruned" */
-async function pruneSnapshots(): Promise<void> {
-  if (!historyRoot) return
-  try {
-    const names = await fs.promises.readdir(historyRoot)
-    const jsonNames = names.filter((n) => n.endsWith('.json'))
-    if (jsonNames.length <= MAX_SNAPSHOT_FILES) return
-    const stats = await Promise.all(
-      jsonNames.map(async (name) => {
-        const full = path.join(historyRoot, name)
-        const st = await fs.promises.stat(full).catch(() => null)
-        return { name, full, mtime: st?.mtimeMs ?? 0 }
-      })
-    )
-    stats.sort((a, b) => a.mtime - b.mtime)
-    const drop = stats.slice(0, stats.length - MAX_SNAPSHOT_FILES)
-    const droppedIds: number[] = []
-    for (const item of drop) {
-      const id = Number(item.name.replace(/\.json$/, ''))
-      await fs.promises.unlink(item.full).catch(() => undefined)
-      if (Number.isFinite(id)) droppedIds.push(id)
-    }
-    if (droppedIds.length > 0) {
-      logger.info(`[FileHistory] Pruned ${droppedIds.length} expired snapshot(s)`)
-      await clearSnapshotFlags(droppedIds)
-    }
-  } catch (err) {
-    logger.warn('[FileHistory] Failed to prune snapshots:', err)
-  }
-}
-
-/** Mark change records whose snapshots were pruned as "no revertible snapshot" */
-async function clearSnapshotFlags(ids: number[]): Promise<void> {
-  if (ids.length === 0) return
-  try {
-    await withOrm('clearSnapshotFlags', async (db) => {
-      await db
-        .update(file_change)
-        .set({ has_before: 0, has_after: 0 })
-        .where(inArray(file_change.id, ids))
-    })
-  } catch (err) {
-    logger.warn('[FileHistory] Failed to clear snapshot flags:', err)
-  }
-}
-
-/** POSIX-style path relative to the workspace root */
-function toRelPath(workspaceRoot: string, realPath: string): string {
-  const rel = path.relative(workspaceRoot, realPath)
-  return rel.split(path.sep).join('/')
+  stats?: { added: number; removed: number; exact?: boolean }
 }
 
 /**
@@ -288,6 +374,9 @@ function toRelPath(workspaceRoot: string, realPath: string): string {
  *
  * - Unchanged content (before === after) returns null immediately, producing no noise record;
  * - Binary / oversized files record metadata only (has_before / has_after set to false);
+ * - The snapshot is written **before** the flags are persisted, so the broadcast view carries the
+ *   real `reviewable` flag (the old order computed it from the pre-write row, where it was always
+ *   false, and the renderer then showed "ghost" pending entries for command records);
  * - On success, broadcast `workspace-change-recorded` to the renderer.
  */
 export async function recordFileChange(
@@ -296,29 +385,28 @@ export async function recordFileChange(
   const { before, after } = input
   if (before !== null && after !== null && before === after) return null
 
-  const kind: FileChangeRow['kind'] =
-    input.kind ??
-    (before === null && after !== null ? 'create' : after === null ? 'delete' : 'modify')
-
+  const realPath = await canonicalizePath(input.realPath)
+  const canonicalRoot = await canonicalizePath(input.workspaceRoot)
+  const kind = inferChangeKind(before, after, input.kind)
   const beforeText = before ?? ''
   const afterText = after ?? ''
   const beforeBytes = Buffer.byteLength(beforeText, 'utf-8')
   const afterBytes = Buffer.byteLength(afterText, 'utf-8')
   // Single source of truth: create/delete/modify semantics all live in changeStats (reuse it when the caller already computed)
-  const stats = input.stats ?? changeStats(before, after)
+  const detailed = input.stats
+    ? { added: input.stats.added, removed: input.stats.removed, exact: input.stats.exact ?? true }
+    : changeStats(before, after)
+  const stats = { added: detailed.added, removed: detailed.removed }
+  const exact = detailed.exact
 
-  const snapshotable = (text: string | null): boolean =>
-    text !== null && text.length <= MAX_SNAPSHOT_CHARS && !looksBinary(text)
-
-  const wantBefore = kind !== 'create' && snapshotable(before)
-  const wantAfter = kind !== 'delete' && snapshotable(after)
+  const sides = snapshotSides(kind, before, after)
 
   let row: FileChangeRow
   try {
     row = await insertFileChange({
       workspace_id: input.workspaceId,
-      path: input.realPath,
-      rel_path: toRelPath(input.workspaceRoot, input.realPath),
+      path: realPath,
+      rel_path: toRelPath(canonicalRoot, realPath),
       kind,
       source: input.source,
       status: input.status ?? 'pending',
@@ -337,73 +425,119 @@ export async function recordFileChange(
     return null
   }
 
-  markPathWritten(input.realPath)
+  markPathWritten(realPath)
 
-  const wrote = await writeSnapshot(row.id, {
-    before: wantBefore ? before : null,
-    after: wantAfter ? after : null
+  const wrote = await writeSnapshot({
+    version: 1,
+    changeId: row.id,
+    workspaceId: input.workspaceId,
+    path: realPath,
+    before: sides.before ? before : null,
+    after: sides.after ? after : null
   })
-  let view = toFileChangeView(row)
+  const hasBefore = wrote && sides.before
+  const hasAfter = wrote && sides.after
   if (wrote) {
     try {
-      await withOrm('markFileChangeSnapshot', async (db) => {
-        await db
-          .update(file_change)
-          .set({ has_before: wantBefore ? 1 : 0, has_after: wantAfter ? 1 : 0 })
-          .where(eq(file_change.id, row.id))
-      })
-      view = { ...view, hasBefore: wantBefore, hasAfter: wantAfter }
+      await markFileChangeSnapshot(row.id, { hasBefore, hasAfter })
     } catch (err) {
-      logger.warn('[FileHistory] Failed to write snapshot flags:', err)
+      // The row stays non-reviewable (no images) — honest, and the next read reports the
+      // snapshot as missing instead of pretending the file was empty.
+      logger.warn('[FileHistory] Failed to persist snapshot flags:', err)
     }
   }
+  if (!wrote) {
+    logger.warn(
+      `[FileHistory] Change #${row.id} recorded without a snapshot (${input.source}); diff/revert unavailable`
+    )
+  }
 
+  const view = toChangeView(
+    { ...row, path: realPath, rel_path: toRelPath(canonicalRoot, realPath), has_before: hasBefore ? 1 : 0, has_after: hasAfter ? 1 : 0 },
+    exact
+  )
   void pruneSnapshots()
   broadcast(WORKSPACE_CHANGE_RECORDED, view)
   return view
 }
 
+/* ── Queries ──────────────────────────────────────────────────────────────── */
+
 /**
  * Pending-review changes of one workspace (ascending: earliest first, which is the reference
  * for whole-file rollback).
  *
- * **Only changes that can render a diff are returned** (see isReviewable): records captured by
- * the watcher during command execution or missing snapshots are still stored for traceability
+ * **Only changes that can render a diff are returned** (see isReviewableChange): records captured
+ * by the watcher during command execution or missing snapshots are still stored for traceability
  * but are excluded from this list — otherwise the user would see "it says changed, but opening
- * it shows no diff".
+ * it shows no diff". `rootDir` additionally scopes the list to the visible session directory
+ * (chat mode shares one workspace row across per-session directories).
  */
-export async function listWorkspacePendingChanges(workspaceId: number): Promise<FileChangeView[]> {
+export async function listWorkspacePendingChanges(
+  workspaceId: number,
+  rootDir?: string
+): Promise<FileChangeView[]> {
   const rows = await listPendingChanges(workspaceId)
-  return rows.map(toFileChangeView).filter((view) => view.reviewable)
+  // Canonicalize the root too: the workspace path in settings can be an 8.3/short or differently
+  // cased path while recorded paths are realpath-cased, and a raw prefix compare would silently
+  // drop every pending change.
+  const root = rootDir ? await canonicalizePath(rootDir) : undefined
+  return rows
+    .map((row) => toChangeView(row))
+    .filter((view) => view.reviewable && (!root || isPathInsideKey(root, view.path)))
 }
+
 
 /** Change history of a single file (newest first) */
 export async function listFileChangeHistory(
   filePath: string,
   limit = 60
 ): Promise<FileChangeView[]> {
-  const rows = await listFileChanges(filePath, limit)
-  return rows.map(toFileChangeView)
+  const canonical = await canonicalizePath(filePath)
+  let rows = await listFileChanges(canonical, limit)
+  // Legacy rows may predate the canonical-path recorder: on Windows their casing can differ.
+  if (rows.length === 0 && process.platform === 'win32') {
+    rows = await listFileChangesByPathKey(canonical, limit)
+  }
+  return rows.map((row) => toChangeView(row))
 }
 
 /** Read the before/after content of one change (for the diff view) */
-export async function readFileChangeContent(id: number): Promise<FileChangeContent | null> {
+export async function readFileChangeContent(id: number): Promise<ChangeContentResult> {
   const row = await getFileChange(id)
-  if (!row) return null
-  try {
-    const raw = await fs.promises.readFile(snapshotFile(id), 'utf-8')
-    const parsed = JSON.parse(raw) as FileChangeContent
-    return { before: parsed.before ?? null, after: parsed.after ?? null }
-  } catch {
-    return { before: null, after: null }
-  }
+  if (!row) return { available: false, reason: 'record-missing' }
+  const read = await readSnapshot(id)
+  if (!read.ok) return { available: false, reason: read.reason }
+  return { available: true, before: read.snapshot.before, after: read.snapshot.after }
+}
+
+/* ── Review actions ───────────────────────────────────────────────────────── */
+
+/** Pending changes of one file, oldest first (canonical path comparison) */
+async function pendingOfFile(workspaceId: number, filePath: string): Promise<FileChangeView[]> {
+  // listWorkspacePendingChanges is workspace-wide; filter by canonical path identity, not raw strings
+  const key = pathKey(filePath)
+  const all = await listWorkspacePendingChanges(workspaceId)
+  return all.filter((view) => pathKey(view.path) === key).sort((a, b) => a.id - b.id)
 }
 
 /** Review: keep (no disk change, only clear the pending-review flag) */
 export async function keepFileChanges(ids: number[]): Promise<number> {
-  const count = await markChangesStatus(ids, 'kept')
-  if (count > 0) broadcast(WORKSPACE_CHANGES_UPDATED, { ids, status: 'kept' })
+  const count = await keepPendingChanges(ids)
+  if (count > 0) {
+    broadcast(WORKSPACE_CHANGES_UPDATED, { ids, status: 'kept' } satisfies ChangesUpdatedEvent)
+  }
   return count
+}
+
+/** Read the current disk content; `undefined` means the read failed for a reason other than ENOENT */
+async function readCurrentOrNull(filePath: string): Promise<string | null | undefined> {
+  try {
+    return await fs.promises.readFile(filePath, 'utf-8')
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
+    return undefined
+  }
 }
 
 /**
@@ -411,17 +545,46 @@ export async function keepFileChanges(ids: number[]): Promise<number> {
  *
  * - Later pending-review changes to the same file are invalidated too (`obsolete`);
  * - Reverting a `create` change = delete the file; otherwise = write `before` back to disk;
- * - Returns the file content after reverting (null = the file no longer exists), which the
- *   renderer uses to refresh the tab.
+ * - **Conflict check**: unless `force`, a modify/delete-revert refuses to overwrite content that
+ *   no longer matches the recorded `after` image, and a create-revert refuses to delete a file
+ *   the user has changed since. This used to be a silent data-loss path;
+ * - Returns typed errors so the UI can offer "overwrite anyway / keep my version".
  */
 export async function revertFileChange(
-  id: number
-): Promise<{ path: string; content: string | null } | { error: string }> {
+  id: number,
+  options: RevertChangeOptions = {}
+): Promise<RevertChangeResult> {
   const row = await getFileChange(id)
-  if (!row) return { error: 'not-found' }
+  if (!row) return { ok: false, code: 'not-found' }
   const content = await readFileChangeContent(id)
-  if (!content || (row.kind !== 'create' && content.before === null)) {
-    return { error: 'no-snapshot' }
+  if (!content.available) return { ok: false, code: 'no-snapshot' }
+
+  const canRevertCreate = row.kind === 'create'
+  if (!canRevertCreate && content.before === null) return { ok: false, code: 'no-snapshot' }
+  if (canRevertCreate && (row.has_after !== 1 || content.after === null)) {
+    // Without the after image we cannot prove the file is still the created version; deleting it
+    // would be unrecoverable.
+    return { ok: false, code: 'no-snapshot' }
+  }
+
+  const current = await readCurrentOrNull(row.path)
+  if (current === undefined) return { ok: false, code: 'write-failed' }
+
+  if (!options.force) {
+    if (canRevertCreate) {
+      if (current === null) return { ok: false, code: 'not-found' }
+      if (current !== content.after) return { ok: false, code: 'file-changed' }
+    } else if (row.kind === 'delete') {
+      if (current !== null) return { ok: false, code: 'file-changed' }
+    } else if (current === null) {
+      return { ok: false, code: 'file-changed' }
+    } else if (content.after === null) {
+      // No after image (oversized/binary): the current content cannot be verified against the
+      // record, so overwriting requires an explicit force.
+      return { ok: false, code: 'file-changed' }
+    } else if (current !== content.after) {
+      return { ok: false, code: 'file-changed' }
+    }
   }
 
   try {
@@ -435,7 +598,7 @@ export async function revertFileChange(
     }
   } catch (err) {
     logger.error('[FileHistory] Failed to revert:', err)
-    return { error: (err as Error).message }
+    return { ok: false, code: 'write-failed', message: (err as Error).message }
   }
 
   await markChangesStatus([id], 'reverted')
@@ -445,12 +608,72 @@ export async function revertFileChange(
     status: 'reverted',
     path: row.path,
     obsolete
-  })
-  logger.info(`[FileHistory] Reverted change #${id} (${row.rel_path}), invalidated ${obsolete} later change(s)`)
-  return { path: row.path, content: row.kind === 'create' ? null : (content.before ?? '') }
+  } satisfies ChangesUpdatedEvent)
+  logger.info(
+    `[FileHistory] Reverted change #${id} (${row.rel_path}), invalidated ${obsolete} later change(s)`
+  )
+  return {
+    ok: true,
+    path: row.path,
+    content: row.kind === 'create' ? null : (content.before ?? ''),
+    deleted: row.kind === 'create'
+  }
 }
 
-/** Record a "review result write" (the user's choices in the diff view, which is itself a model-related change) */
+/**
+ * Persist the "diff review result": write the content the user selected back to the file and mark
+ * **only the reviewed changes** as kept.
+ *
+ * `changeIds` is the set the diff view actually displayed (normally the latest pending change
+ * plus any older ones the user explicitly inspected); unseen newer changes stay pending instead
+ * of being silently blessed. A synthetic `review` record documents what the review left on disk.
+ */
+export async function applyReviewChange(
+  workspaceId: number,
+  workspaceRoot: string,
+  input: ApplyReviewInput
+): Promise<ApplyReviewResult> {
+  const realPath = await canonicalizePath(input.filePath)
+  const canonicalRoot = await canonicalizePath(workspaceRoot)
+  if (!isPathInsideKey(canonicalRoot, realPath)) {
+    return { ok: false, code: 'invalid-path' }
+  }
+  const pending = await pendingOfFile(workspaceId, realPath)
+  const reviewed = input.changeIds && input.changeIds.length > 0
+    ? pending.filter((view) => input.changeIds!.includes(view.id))
+    : pending
+  const latest = pending.length > 0 ? pending[pending.length - 1] : null
+
+  const current = await readCurrentOrNull(realPath)
+  try {
+    await fs.promises.mkdir(path.dirname(realPath), { recursive: true })
+    await fs.promises.writeFile(realPath, input.content, 'utf-8')
+    markPathWritten(realPath)
+  } catch (err) {
+    logger.error('[FileHistory] Failed to apply review result:', err)
+    return { ok: false, code: 'write-failed', message: (err as Error).message }
+  }
+
+  // Record the review write itself (traceability): the review result is a change too.
+  if (current !== undefined && current !== input.content) {
+    await recordFileChange({
+      workspaceId,
+      workspaceRoot: canonicalRoot,
+      realPath,
+      before: current,
+      after: input.content,
+      source: 'review',
+      status: 'kept',
+      topicId: latest?.topicId ?? null,
+      callId: latest?.callId ?? null,
+      note: 'review'
+    })
+  }
+  if (reviewed.length > 0) await keepFileChanges(reviewed.map((view) => view.id))
+  return { ok: true }
+}
+
+/** Record a "review result write" (kept status; retained for callers that only need the record) */
 export async function recordReviewWrite(input: {
   workspaceId: number
   workspaceRoot: string
@@ -460,5 +683,6 @@ export async function recordReviewWrite(input: {
   topicId?: number | null
   callId?: string | null
 }): Promise<void> {
-  await recordFileChange({ ...input, source: 'review' })
+  await recordFileChange({ ...input, source: 'review', status: 'kept' })
 }
+

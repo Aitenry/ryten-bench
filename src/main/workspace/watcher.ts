@@ -39,7 +39,7 @@ const IGNORED_SEGMENTS = new Set([
 /** Coalescing window: one editor save or one model write often fires several low-level events */
 const DEBOUNCE_MS = 220
 /** Maximum files per batch for which "command execution change" is recorded (prevents one batch write from flooding the database) */
-const MAX_TOOL_ATTRIBUTED_PER_BATCH = 12
+const MAX_TOOL_ATTRIBUTED_PER_BATCH = 200
 /** Grace period during which changes after execute ends are still attributed to it (disk events often arrive after the process exits) */
 const WINDOW_GRACE_MS = 1500
 
@@ -160,33 +160,55 @@ async function flush(): Promise<void> {
     }
     changes.push({ path: abs, relPath: relPath.split(path.sep).join('/'), exists, isDirectory })
 
-    // File changes inside a command execution window: record a "no snapshot" change (traceable, but honestly marked as not revertible)
+    // File changes inside a command execution window: record a "no snapshot" change (traceable,
+    // but honestly marked as not revertible). Deletions are recorded too (kind='delete'): before
+    // this they were invisible, so a command that removed files left no trace at all.
     if (
-      exists &&
-      !isDirectory &&
       toolWindow &&
       !isRecentlyWritten(abs) &&
-      attributed < MAX_TOOL_ATTRIBUTED_PER_BATCH
+      attributed < MAX_TOOL_ATTRIBUTED_PER_BATCH &&
+      (!exists || !isDirectory)
     ) {
-      const after = await readTextIfSmall(abs)
-      if (after !== null) {
+      if (!exists) {
         attributed++
         void recordFileChange({
           workspaceId: watchedWorkspaceId,
           workspaceRoot: watchedRoot,
           realPath: abs,
           before: null,
-          after,
-          kind: 'modify',
+          after: null,
+          kind: 'delete',
           source: 'execute',
           topicId: toolWindow.topicId,
           callId: toolWindow.callId,
-          note: 'command'
+          note: 'command-delete'
         })
+      } else {
+        const after = await readTextIfSmall(abs)
+        if (after !== null) {
+          attributed++
+          void recordFileChange({
+            workspaceId: watchedWorkspaceId,
+            workspaceRoot: watchedRoot,
+            realPath: abs,
+            before: null,
+            after,
+            kind: 'modify',
+            source: 'execute',
+            topicId: toolWindow.topicId,
+            callId: toolWindow.callId,
+            note: 'command'
+          })
+        }
       }
     }
   }
 
+  if (attributed >= MAX_TOOL_ATTRIBUTED_PER_BATCH) {
+    logger.warn(
+      `[WorkspaceWatcher] Command change attribution capped at ${MAX_TOOL_ATTRIBUTED_PER_BATCH} files in one batch; later changes were only refreshed`
+    )
+  }
   broadcastFsChanged(changes)
 }
 

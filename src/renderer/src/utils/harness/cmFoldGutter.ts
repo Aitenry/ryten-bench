@@ -76,8 +76,8 @@ class FoldMarker extends GutterMarker {
  */
 export const rytenFoldGutter = foldGutter({
   markerDOM: (open: boolean) => new FoldMarker(open).toDOM() as HTMLElement,
-  openText: '折叠',
-  closedText: '展开'
+  // English fallback labels (code-facing text); the UI renders icons via markerDOM, so\n  // these only reach assistive tech / non-DOM fallbacks.\n  openText: 'Fold line',
+  closedText: 'Unfold line'
 })
 
 export { foldKeymap, FoldMarker }
