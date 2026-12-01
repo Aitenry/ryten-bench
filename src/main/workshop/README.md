@@ -1,487 +1,499 @@
-# 插件工坊（Plugin Workshop）
+# Plugin Workshop
 
-> 「和助手对话，把插件做出来」——助手写代码，工坊负责**构建 → 自动验收 → 装进应用**，
-> 用户只在设置页看结果。功能入口：**侧栏「插件」模式** 与 **设置 → 助手 → 插件工坊**。
+> "Talk to the assistant and get the plugin built" — the assistant writes the code, and the workshop handles **build → automatic verification → install into the app**;
+> the user only looks at the result on the settings page. Entry points: the **sidebar "Plugins" mode** and **Settings → Assistant → Plugin Workshop**.
 
-## 它解决什么
+## What it solves
 
-外部插件（`userData/plugins/<id>/`）的失败模式几乎都发生在「写好了但装不上 / 装上了但界面不出来」：
+The failure modes of external plugins (`userData/plugins/<id>/`) almost all fall into "it was written, but it won't install / it installs, but the UI never shows up":
 
-- 主进程引了宿主运行时表里没有的 `@host/main/**` 键 → 整个插件主模块装载失败，
-  表现是「菜单还在、所有调用都报无处理器」；
-- 渲染层引了宿主 UI 表里没有的模块、或把宿主说明符留在 chunk 里 → 白屏 / 解析失败；
-- 通道名没落在自己的命名空间 → 宿主在装载期直接抛错；
-- `install()` 第一行就抛（读文件/读设置）→ 插件「装上了但全哑」；
-- 用了 Tailwind 类名却没带 `plugin.css` → **界面变形**（2026-09-26 的真实事故）。
+- The main process references a `@host/main/**` key that isn't in the host runtime table → the whole plugin main module fails to load,
+  and the symptom is "the menu is still there, but every call reports no handler";
+- The renderer references a module that isn't in the host UI table, or leaves a host specifier in a chunk → white screen / resolution failure;
+- The channel name doesn't fall under its own namespace → the host throws at load time;
+- The first line of `install()` throws (reading a file / reading settings) → the plugin "is installed but completely mute";
+- Tailwind class names are used without `plugin.css` → **the UI is deformed** (a real incident on 2026-09-26).
 
-这些错误靠「看一眼代码」很难发现，靠「装上去试试」又要用户自己承担。工坊把这条链路自动化：
-**构建期能查出来的在构建期查，查不出来的用真实装载冒烟查，仍然查不出来的让真界面跑一遍。**
+These errors are hard to find by "glancing at the code", and "install it and see" pushes the risk onto the user. The workshop automates this chain:
+**check at build time what can be checked at build time, check with a real load smoke test what can't, and run whatever still can't be caught through the real UI once.**
 
-## 两个入口
+## Two entry points
 
-| 入口                                      | 面向       | 做什么                                                                                                                                             |
-| ----------------------------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **侧栏模式开关（工作 / 插件，胶囊滑块）** | 日常使用   | 工作 = 工作区 → 会话；插件 = 插件清单（名称 + 状态），点一行打开它的工坊详情；行内「⋯ / ＋」见下；右上角 ＋ 先确保存放路径已配置，再弹「新建草稿」 |
-| **设置 → 助手 → 插件工坊**                | 管理与排查 | 插件存放路径 + 插件列表 + 构建/验收/安装/停用/卸载/导出/删除 + 逐项验收报告 + 文件树只读预览                                                       |
+| Entry point                                        | For                        | What it does                                                                                                                                                                                                                                                                                 |
+| -------------------------------------------------- | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Sidebar mode switch (Work / Plugins, capsule slider)** | Daily use                  | Work = workspace → session; Plugins = plugin list (name + status), click a row to open its workshop details; the inline "⋯ / ＋" is described below; the top-right ＋ first ensures the storage path is configured, then opens "New draft"                                                     |
+| **Settings → Assistant → Plugin Workshop**          | Management and troubleshooting | Plugin storage path + plugin list + build/verify/install/disable/uninstall/export/delete + per-item verification report + read-only file tree preview                                                                                                                                        |
 
-### 插件行的行内操作（与工作区行对齐）
+### Inline actions on a plugin row (aligned with workspace rows)
 
-用户口径（2026-09-27）：「插件并没有像工作里面的工作区一样的功能……重命名插件名称」。工作区行悬停出
-「⋯（重命名 / 删除）」+「＋（新建会话）」，插件行现在是同一套：
+User requirement (2026-09-27): "Plugins don't have the same features as the workspaces in Work… rename the plugin". Hovering a workspace row shows
+"⋯ (rename / delete)" + "＋ (new session)"; a plugin row now has the same set:
 
-| 行内动作                   | 做什么                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **⋯ → 构建 / 验收 / 安装** | 与设置页同一个 `useDraftActions`（`renderer/components/workshop/useDraftActions.ts`）：忙碌态按 id 记、失败显示主进程原话、成功自动重拉列表——两处入口的口径不会分叉                                                                                                                                                                                                                                                                                                                                                 |
-| **⋯ → 重命名插件**         | 只改**展示名**：草稿 `workshop.json` 的 `title` + 清单 `plugin.json` 的 `name`（应用里「插件管理」显示的是后者）。**不动目录名与 id**——id 同时是目录名、`plugin.json.id` 与 IPC 命名空间 `plugin:<id>:*`，改它等于换一个插件。改完产物比源码旧（`staleBuild`），要在应用里生效需重新构建/安装                                                                                                                                                                                                                       |
-| **⋯ → 删除插件**           | 只删 `<插件存放路径>/<id>/` 与它的产物/报告（确认框写明「已经装进应用的插件不受影响」）；「卸载」仍在设置页，两个动作不混                                                                                                                                                                                                                                                                                                                                                                                           |
-| **＋**                     | 针对这个插件开一个新会话：确保有活动工作区（没有就提示先配工作区）→ 新会话（空白）+ 把光标放进输入框（`harness-focus-input` → `HarnessInput` 的 `focus('end')`）。**一个字都不往输入框里写**（用户口径 2026-09-28「我需要的是不要显示：给插件「个人记账台账」（id: personal-ledger）这个玩意」——早先版本会预填「给插件「X」（id: y）」，已删除）：要做什么由用户自己打。**刻意不切模式**（用户口径 2026-09-27「为什么我在插件里面点击新建会话，会切换到工作」）：人还在挑插件，面板就别自己跳走，开关仍停在「插件」 |
+| Inline action                  | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **⋯ → Build / Verify / Install** | The same `useDraftActions` as the settings page (`renderer/components/workshop/useDraftActions.ts`): the busy state is tracked by id, failures show the main process's own wording, and success refetches the list automatically — the two entry points can never diverge                                                                                                                                                                                                                                                                                                              |
+| **⋯ → Rename plugin**          | Only changes the **display name**: the draft's `workshop.json` `title` + the manifest's `plugin.json` `name` (the app's "Plugin Management" shows the latter). **The directory name and the id are untouched** — the id is simultaneously the directory name, `plugin.json.id` and the IPC namespace `plugin:<id>:*`, so changing it is the same as swapping in a different plugin. After the rename the build output is older than the source (`staleBuild`), and taking effect in the app requires a rebuild/install                                                                                                                       |
+| **⋯ → Delete plugin**          | Only deletes `<plugin storage path>/<id>/` and its build output/reports (the confirmation dialog states "plugins already installed in the app are unaffected"); "Uninstall" still lives on the settings page, and the two actions are not mixed                                                                                                                                                                                                                                                                                                                                     |
+| **＋**                         | Opens a new session for this plugin: ensure there is an active workspace (if not, prompt to configure one first) → new (blank) session + put the cursor in the input box (`harness-focus-input` → `HarnessInput`'s `focus('end')`). **Not a single character is written into the input box** (user requirement 2026-09-28 "What I need is for it not to show: 'for the plugin "personal-ledger" (id: personal-ledger)' — that thing"; earlier versions prefilled 'for the plugin "X" (id: y)', which has been removed): what to do is typed by the user. **Deliberately does not switch modes** (user requirement 2026-09-27 "Why does clicking new session inside plugins switch me over to Work"): the user is still picking a plugin, so the panel shouldn't jump away by itself; the switch stays on "Plugins" |
 
-头部右上角的「新建插件草稿」与工作模式的「新建工作区」用**同一个图标**（`RiFoldersLine`，用户口径
-2026-09-27「这个按键的 icon 要和工作的 icon 保持一致」）：两个模式的头部因此完全同构
-（搜索 + 设置 + 新建），回归里直接比对两处按钮渲染出的 SVG path 是不是同一段。
+The top-right "New plugin draft" in the header uses **the same icon** as "New workspace" in Work mode (`RiFoldersLine`, user requirement
+2026-09-27 "this button's icon has to be consistent with Work's icon"): the headers of the two modes are therefore fully isomorphic
+(search + settings + new), and the regression directly compares whether the two buttons render the same SVG path segment.
 
-### 插件会话的记忆是独立的
+### Plugin session memory is independent
 
-用户口径（2026-09-28）：「插件里面的记忆应该是独立的，现在是直接使用工作里面之前选中的记忆上下文，
-会导致有问题」。做法见 `main/memory-scope.ts`：
+User requirement (2026-09-28): "Memory inside plugins should be independent; right now it directly uses the memory context previously selected in Work,
+which causes problems". The implementation is in `main/memory-scope.ts`:
 
-- 从插件行 ＋ 开出来的会话，记忆作用域是**这份插件**：`<memoryPath>/plugin-<插件 id>/`
-  （热记忆 USER.md / MEMORY.md、档案、记忆空间、子代理记忆都在里面），与工作记忆零交叉；
-- 作用域落在**话题行**上（`harness_topic.memory_scope = 'plugin:<id>'`，迁移 `0009` 加列；
-  空 = 跟工作区走，老数据不用回填）——重开这个会话、甚至重启应用都还认它，
-  不依赖渲染层记得住；
-- 主进程按话题解析（`ipc/harness.ts` 的 `resolveTurnMemoryScope`），HarnessService / 记忆整理
-  子代理 / Mnemon 单例都按作用域取目录；插件 id 会消毒（`/`、`..` 一律换 `-`），
-  绝不允许靠 id 跳出 `memoryPath`；
-- 工作记忆仍是 `<memoryPath>/workspace-<id>/`；两条线互不影响，卸载清数据（`purge.ts`）
-  会把 `plugin-*` 作用域目录一起删掉。
+- A session opened from the plugin row ＋ has the memory scope of **this plugin**: `<memoryPath>/plugin-<plugin id>/`
+  (hot memory USER.md / MEMORY.md, archive, memory space and sub-agent memory all live inside), with zero overlap with Work memory;
+- The scope lives on the **topic row** (`harness_topic.memory_scope = 'plugin:<id>'`, migration `0009` adds the column;
+  empty = follow the workspace, old data needs no backfill) — reopening this session, or even restarting the app, still respects it,
+  without relying on the renderer remembering it;
+- The main process resolves it by topic (`resolveTurnMemoryScope` in `ipc/harness.ts`); HarnessService / the memory-organization
+  sub-agent / the Mnemon singleton all take their directory by scope; the plugin id is sanitized (`/` and `..` are all replaced with `-`),
+  and it must never be possible to escape `memoryPath` through the id;
+- Work memory is still `<memoryPath>/workspace-<id>/`; the two lines don't affect each other, and uninstalling with data cleanup (`purge.ts`)
+  deletes the `plugin-*` scope directories along with everything else.
 
-### 插件会话的工作目录 = 插件自己的源码目录
+### A plugin session's working directory = the plugin's own source directory
 
-用户口径（2026-09-28）：「我进行对话的时候，在插件模式下新建会话，其工作区还是之前工作模式下
-选中的工作区，资源管理器也一样，还是工作模式下的工作区。解决这个bug」。
+User requirement (2026-09-28): "When I'm chatting, a new session created in plugin mode still has the workspace that was selected in Work mode,
+and the file explorer is the same, still the workspace from Work mode. Fix this bug".
 
-做法（`main/workshop/workspace.ts`）：插件行 ＋ 时先取（必要时创建）这份插件的**插件工作区**
-——一个路径为 `<插件存放路径>/<插件 id>/` 的普通工作区行——再像切换普通工作区一样切过去。
-**为什么要做成真正的工作区行**：AI 工作目录（Runtime 的 workspacePath）、资源管理器根、
-文件 IPC 的边界（`assertInsideWorkspace`）、文件改动审查，全都只认 `harness.workspacePath`
-+ `activeWorkspaceId`；让活动工作区真的指向插件目录，这一整条链路一行都不用改，
-而且话题行记着 `workspace_id`，重开这个会话、重启应用都还回到插件目录。
+Implementation (`main/workshop/workspace.ts`): pressing ＋ on a plugin row first fetches (creating it if necessary) this plugin's **plugin workspace**
+— an ordinary workspace row whose path is `<plugin storage path>/<plugin id>/` — and then switches to it the same way as switching to an ordinary workspace.
+**Why it has to be a real workspace row**: the AI working directory (Runtime's workspacePath), the file explorer root,
+the file IPC boundary (`assertInsideWorkspace`), and file-change review all only recognize `harness.workspacePath`
++ `activeWorkspaceId`; making the active workspace actually point at the plugin directory leaves that entire chain untouched — not one line changes —
+and the topic row records `workspace_id`, so reopening the session, or restarting the app, still returns to the plugin directory.
 
-- **不进「工作」列表**（用户口径同一天「插件目录不进『工作』列表，只属于那份插件」）：
-  清单由主进程给（`workshop-state.pluginWorkspaces`），侧栏据此把插件行和它自己的会话对上、
-  并把这些行从工作列表里滤掉；删工作区后自动切换也跳过它们。
-  **判据是行自己的 `workspace.kind = 'plugin'`**（0010 起）：此前靠「路径是插件存放路径的直接
-  子目录」现算，插件根一改配置、或用户恰好把工作区选在插件根下面，同一条记录就会被两个列表
-  都说成是自己那一类。老库里的插件工作区由启动迁移就地分类（`migrateWorkspaceData`
-  的 `classifyLegacyPluginWorkspaces`），**草稿删掉**的插件工作区照样算数（kind 不会因为
-  草稿没了而变）；同一列还用来把「对话」模式的工作区（`kind='chat'`）从工作列表里滤掉；
-- **插件行可以展开**：行首那个 16px 槽位里的折叠箭头（与工作区行的文件夹图标**同槽同 x**，
-  标题因此两模式都落在 30px）展开就是这份插件自己的会话，渲染走与工作区行
-  **同一个** `renderTopicList`；插件会话选中时开关停在「插件」（工作会话才切回「工作」）。
-  箭头**常驻**、两态不位移——用户口径 2026-09-28「折叠重复显示了…直接常驻在开头，
-  和工作模式要一致」：原先它夹在标题与状态文字之间，悬停时「⋯ ＋」顶掉状态文字、箭头左移 24px
-  （实测 x 156 → 132），同一个控件在两态出现在两个位置。回归 `test/probe-plugin-row-caret.mjs`
-  （实机量四个态 + 截图，10/10：常驻、行首、不漂移、收起后会话行消失、与工作区行同列）；
-- **老会话自动归位**：取插件工作区时会把这些会话收拢过来（`reparentPluginTopics`）——
-  插件工作目录上线前开的插件会话，话题上早就是 `plugin:<id>`，`workspace_id` 却还指着当时的
-  工作区（用户已有的那份插件会话就是这一类），归位后下次打开就落在插件目录上；
-- 生命周期：工作区**按需创建**（第一次给这份插件开会话），插件改名时同步工作区名；
-  **删除草稿不动这一行和它下面的会话**——删源码不等于删对话（与卸载插件「代码移除 / 数据保留」
-  同一口径），重建同名草稿后这些会话会重新出现在插件行下。
+- **Not in the "Work" list** (user requirement from the same day: "plugin directories don't go into the 'Work' list, they belong only to that plugin"):
+  the list is supplied by the main process (`workshop-state.pluginWorkspaces`), and the sidebar uses it to pair a plugin row with its own sessions
+  and to filter these rows out of the work list; automatic switching after deleting a workspace also skips them.
+  **The criterion is the row's own `workspace.kind = 'plugin'`** (since 0010): previously it was computed on the fly from "the path is a direct
+  subdirectory of the plugin storage path", so if the plugin root configuration changed, or the user happened to pick a workspace under the plugin root,
+  the same record would be claimed by both lists. Plugin workspaces in old databases are classified in place by the startup migration
+  (`classifyLegacyPluginWorkspaces` in `migrateWorkspaceData`), and a plugin workspace whose **draft has been deleted** still counts (kind doesn't
+  change just because the draft is gone); the same column is also used to filter "Chat" mode workspaces (`kind='chat'`) out of the work list;
+- **Plugin rows can be expanded**: the collapse arrow in the 16px slot at the start of the row (**same slot, same x** as the workspace row's folder icon,
+  which is why the title lands at 30px in both modes) expands to show this plugin's own sessions, rendered through **the same** `renderTopicList`
+  as workspace rows; when a plugin session is selected the switch stays on "Plugins" (only a work session switches back to "Work").
+  The arrow is **always present** and doesn't move between the two states — user requirement 2026-09-28 "the collapse showed duplicated… just keep it
+  permanently at the start, consistent with Work mode": it used to sit between the title and the status text, and on hover "⋯ ＋" pushed out the status
+  text and the arrow shifted left by 24px (measured x 156 → 132), the same control appearing in two positions across two states. Regression
+  `test/probe-plugin-row-caret.mjs` (measures four states on a real machine + screenshots, 10/10: always present, at the start of the row, no drift,
+  session rows disappear when collapsed, same column as the workspace row);
+- **Old sessions relocate automatically**: fetching the plugin workspace gathers these sessions in (`reparentPluginTopics`) —
+  plugin sessions opened before the plugin working directory shipped already had `plugin:<id>` on the topic, but `workspace_id` still pointed at the
+  workspace in effect at the time (the user's existing plugin session is exactly this case); after relocation the next open lands in the plugin directory;
+- Lifecycle: the workspace is **created on demand** (the first time a session is opened for this plugin), and the workspace name is kept in sync when the
+  plugin is renamed; **deleting the draft does not touch this row or the sessions under it** — deleting source isn't deleting conversations (the same
+  stance as uninstalling a plugin, "code removed / data retained"), and after a draft with the same name is recreated these sessions reappear under the plugin row.
 
-「新建草稿」弹窗（`renderer/components/workshop/NewDraftModal.tsx`）是**两处入口共用**的同一个组件：
-侧栏的 ＋ 与设置页的「新建草稿」按钮都直接弹它，框里**只有两件东西**——id、展示名
-（用户口径 2026-09-27「新建插件里面不要弄一个选择插件目录」）；建完侧栏留在原地刷新列表，
-设置页顺手展开它的详情。**选择存放路径的动作不在弹窗里，也不再摆空态按钮**——只有两个入口
-（一个功能一个入口，用户口径 2026-09-27「不要这种描述…要像没有设置任何工作区时显示的样式保持一致」）：
+The "New draft" modal (`renderer/components/workshop/NewDraftModal.tsx`) is **one single component shared by both entry points**:
+the sidebar ＋ and the settings page's "New draft" button both open it directly, and the dialog has **only two things** — id and display name
+(user requirement 2026-09-27 "Don't put a plugin directory picker in the new plugin flow"); after creation the sidebar stays put and refreshes the list,
+while the settings page also expands its details. **The action of choosing the storage path is not in the modal, and there is no longer a button placed
+in the empty state** — only two entry points (one feature, one entry point; user requirement 2026-09-27 "Don't use this description… keep it consistent
+with the style shown when no workspace is configured"):
 
-- 设置 → 助手 → 插件工坊 →「插件存放路径」那一行的按钮（有路径时是「更换文件夹」）；
-- 侧栏右上角的 ＋：没配路径时它**先**弹文件夹选择，选好才弹「新建草稿」。
+- Settings → Assistant → Plugin Workshop → the button on the "Plugin storage path" row (when a path exists it reads "Change folder");
+- The sidebar's top-right ＋: when no path is configured it **first** shows the folder picker, and only after a folder is chosen does it show "New draft".
 
-两侧的「还没配路径」空态**与「尚未配置工作区」逐字同一副样子**：一行居中的 12px 灰字
-（`text-xs text-center py-8` + `colorTextTertiary`），不写说明段落、不放按钮；工坊页的
-「新建草稿」此时置灰。文案统一成「尚未选择插件存放路径」（`harness.sidebar.needPluginsPath`
-与 `workshopSettings.list.needRoot` 同值），设置页那一行的说明两种状态共用一句话。
+The "no path configured yet" empty states on both sides **look word-for-word identical to "no workspace configured yet"**: a single centered line of
+12px gray text (`text-xs text-center py-8` + `colorTextTertiary`), with no explanatory paragraph and no button; the workshop page's
+"New draft" is grayed out at that point. The copy is unified to "No plugin storage path selected yet" (`harness.sidebar.needPluginsPath`
+has the same value as `workshopSettings.list.needRoot`), and the description on the settings page's row shares one sentence between the two states.
 
-模式开关跟着**内容**走（用户口径 2026-09-27「一进来，默认不能选中插件这个栏，要看当前是在工作的
-选中内容还是插件的选中内容」）：它表达的是**面板此刻在看哪一类内容**——选会话 / 新建会话 → 工作；
-进工坊页（`WorkshopSettings` 挂载时派发 `harness-workshop-focus`）或从侧栏点开某份插件（同一事件）→ 插件；
-点开「对话」模式里的会话 → 对话。三档的取值是 `work | chat | plugin`，**视觉顺序是
-「对话 / 工作 / 插件」**（`SIDEBAR_MODES` 数组即视觉顺序，滑块下标也取自它——用户口径
-2026-09-29「对话模式要放在最前面」）。
+The mode switch follows the **content** (user requirement 2026-09-27 "When I come in, Plugins shouldn't be selected by default; it should look at
+whether the currently selected content is Work's or the plugin's"): it expresses **which kind of content the panel is currently looking at** —
+selecting a session / creating a session → Work; entering the workshop page (`WorkshopSettings` dispatches `harness-workshop-focus` on mount) or
+opening a plugin from the sidebar (the same event) → Plugins; opening a session in "Chat" mode → Chat. The three values are `work | chat | plugin`,
+and **the visual order is "Chat / Work / Plugins"** (the `SIDEBAR_MODES` array is the visual order, and the slider index is taken from it too —
+user requirement 2026-09-29 "Put chat mode first").
 
-它**和各侧选中的会话一起落盘、下次进来恢复**（用户口径 2026-09-28「要记住工作模式和插件模式，
-选中的会话，下次进来可以记住」；覆盖 2026-09-27 的「不持久化」——那条口径的前提是内容恢复不了，
-现在各侧内容一起记，开关跟着恢复出来的内容走，不会出现「侧栏列着插件、内容是工作会话」）：
-设置键是 `harness.activeMode` / `harness.workContent` / `harness.chatContent` / `harness.pluginContent`
-（见 `src/main/types/settings.ts` 的 `HarnessContentRef`）。三条纪律写在 `HarnessSidebar` 的
-`restoreLastContent` 上：**三份清单都读完再恢复**（工作区 / 草稿 + 插件工作区 / 对话工作区，
-否则把在册内容误判成已删除）、**恢复跑完之前不写设置**（挂载时 mode 的初始值是「工作」，
-抢跑就把记住的「插件」冲掉）、**命中不了就退回默认落点**（删掉的会话 → 该侧的空白会话；
-没记住过插件 → 列表第一条）。
-⚠️ 盘上的历史值：`activeMode = 'chat'` 在「对话」模式上线**之前**是「工作」那一档的名字，
-读取时必须按 `'work'` 归一（判据 = 有没有 `chatContent`，老配置不可能有），否则升级后第一次
-打开会莫名其妙落到「对话」里。回归 `test/probe-session-restore.mjs`（三趟重启：工作/插件两侧
-各选一条 → 重启回插件那条 → 切工作侧那条还在 → 删掉它再重启 → 空白会话兜底，19/19）。
+It **persists together with the selected session on each side and is restored next time** (user requirement 2026-09-28 "Remember work mode and plugin
+mode, and the selected session, so that next time you come in it's remembered"; this supersedes the 2026-09-27 "don't persist" — that requirement's
+premise was that content couldn't be restored; now that content on each side is remembered together, the switch follows the restored content, and you
+never get "the sidebar lists plugins while the content is a work session"):
+the settings keys are `harness.activeMode` / `harness.workContent` / `harness.chatContent` / `harness.pluginContent`
+(see `HarnessContentRef` in `src/main/types/settings.ts`). Three rules live in `HarnessSidebar`'s
+`restoreLastContent`: **restore only after reading all three lists** (workspaces / drafts + plugin workspaces / chat workspaces,
+otherwise registered content is misjudged as deleted), **write no settings before restoration completes** (the initial value of mode on mount is "Work",
+and jumping the gun would overwrite the remembered "Plugins"), **fall back to the default landing spot when nothing matches** (a deleted session → that
+side's blank session; no plugin ever remembered → the first item in the list).
+⚠️ Historical value on disk: `activeMode = 'chat'` was the name of the "Work" slot **before** Chat mode shipped,
+so on read it must be normalized to `'work'` (the criterion = whether `chatContent` exists, which old configs can't have), otherwise the first
+launch after upgrading lands in "Chat" for no apparent reason. Regression `test/probe-session-restore.mjs` (three restart passes: select one on each of
+the Work/Plugins sides → restart and return to the plugin one → switch to the work one and it's still there → delete it and restart → blank session as
+the fallback, 19/19).
 
-### 切模式 = 同时切到那一侧「当前那一条内容」
+### Switching modes = also switching to that side's "current content"
 
-用户口径（2026-09-28）：「切换工作模式或者插件模式下，就默认切换到当前模式下的默认选中项的内容」。
-在此之前点开关只换侧栏，主区域还停在另一侧的会话上（侧栏列着工作区、内容却是一段插件会话），
-开关与内容打架。做法（`HarnessSidebar`）：
+User requirement (2026-09-28): "When switching to work mode or plugin mode, default to the content of the default selection under the current mode".
+Before this, clicking the switch only changed the sidebar while the main area stayed on a session from the other side (the sidebar listed workspaces
+while the content was a plugin session), and the switch fought with the content. Implementation (`HarnessSidebar`):
 
-- 三个模式各自记住「当前那一条内容」（`workContentRef` / `chatContentRef` / `pluginContentRef`：
-  工作区 + 话题 id，话题还没落库时为 null，表示那里的空白会话）+ 工作模式最后待过的用户工作区；
-  这三份记忆**同时落盘**（`rememberWork` / `rememberChat` / `rememberPlugin` 是唯一的写入口），
-  所以「切回去」和「重启回来」是同一套数据、同一套兜底；
-  切回去时**按 id 重读话题行**（标题可能改过），会话已被删就退回该侧的空白会话；
-- 切到「工作」：回到上次那条工作会话；没有就回到最后待过的用户工作区（一个都没有 → 回到
-  「尚未配置工作区」的空白态，不把插件目录 / 对话目录当工作区用）；
-- 切到「对话」：回到上次那条对话会话；没有就开一条干净的空白会话（目录由主进程按系统算，
-  见下面的「对话模式」一节）——那就是这个模式里的默认落点；
-- 切到「插件」：回到上次那条插件会话；这份插件还没开过会话就走「＋」那套（取插件工作区 +
-  空白会话 + 记忆作用域）——那就是插件模式里的默认选中项（还没用过任何插件时取列表第一条）；
-- 内容已经在那一侧就不动（`inWorkContent` / `inChatContent` / `inPluginContent` 判断）：
-  不重复切工作区、也不莫名其妙重开会话；
-- 切模式自动进入的空白会话**只带作用域、不抢光标**（`harness-focus-input` 的 `focus: false`）：
-  用户只是想看那一侧的内容，不该被夺走焦点（点 ＋ 才会聚焦）。
+- Each of the three modes remembers "its current content" (`workContentRef` / `chatContentRef` / `pluginContentRef`:
+  workspace + topic id, null while the topic isn't persisted yet, meaning the blank session there) + the user workspace Work mode was last in;
+  these three memories **persist together** (`rememberWork` / `rememberChat` / `rememberPlugin` are the only write entry points),
+  so "switch back" and "come back after a restart" use the same data and the same fallbacks;
+  when switching back the topic row is **re-read by id** (the title may have changed), and if the session has been deleted it falls back to that side's blank session;
+- Switching to "Work": return to the last work session; if there isn't one, return to the last user workspace visited (if there is none at all → the
+  blank "no workspace configured yet" state, and plugin / chat directories are not used as workspaces);
+- Switching to "Chat": return to the last chat session; if there isn't one, open a clean blank session (the directory is computed by the main process
+  per system, see the "Chat mode" section below) — that is the default landing spot in this mode;
+- Switching to "Plugins": return to the last plugin session; if this plugin has never had a session, run the "＋" path (fetch the plugin workspace +
+  blank session + memory scope) — that is the default selection in plugin mode (the first item in the list if no plugin has been used yet);
+- If the content is already on that side, do nothing (checked via `inWorkContent` / `inChatContent` / `inPluginContent`):
+  don't switch workspaces again, and don't reopen a session for no reason;
+- The blank session entered automatically by a mode switch **carries only the scope and doesn't grab the cursor** (`focus: false` on
+  `harness-focus-input`): the user just wants to look at that side's content and shouldn't have the focus taken away (only ＋ focuses).
 
-会话行带 `data-topic-selected` 稳定钩子，工装据此断言「切过去之后选中的确实换成了上一次那条」。
+Session rows carry a stable `data-topic-selected` hook, which the test rig asserts against: "after switching, the selected one really is the previous one".
 
-### 记忆跟着**当前会话**走（各模式都常驻）
+### Memory follows the **current session** (resident in every mode)
 
-用户口径（2026-09-28）：「插件的记忆，并没有像工作里面的记忆一样显示在侧边栏」。侧栏底部的
-「记忆」块因此不再按模式隐藏，也不再固定读工作区——它读的是**当前这条会话的**记忆：
+User requirement (2026-09-28): "Plugin memory isn't shown in the sidebar the way Work memory is". The "Memory" block at the bottom of the sidebar
+therefore no longer hides by mode, and no longer always reads the workspace — it reads the memory of **the current session**:
 
-- 插件会话（话题行上 `memory_scope = 'plugin:<id>'`）→ 这份插件自己的记忆
-  （`<memoryPath>/plugin-<id>/`）；插件行 ＋ 之后、话题还没落库的那一小段时间，
-  按挂起的插件 id 走（`harness-focus-input`）；
-- 「对话」模式的会话（话题行上 `memory_scope = 'chat'`）→ `<memoryPath>/chat/`，
-  **该模式自己的那一份**（它没有工作区，拿「当前工作区」当它的归属只会串味）；
-- 工作会话 / 空白会话 → 当前工作区那套；
-- 标题**只写「记忆」**，不缀作用域名（同一天用户口径「不需要（记忆 · 个人记账台账）这个内容」：
-  这块本来就在会话侧，读哪一套由当前会话决定）。**设置 → 记忆页**相反，它会标出
-  管的是哪份插件（`插件「番茄钟」`）或哪个模式（`对话`）——那一页脱离了会话上下文，
-  不标就等于不知道在改谁的记忆。
+- A plugin session (`memory_scope = 'plugin:<id>'` on the topic row) → this plugin's own memory
+  (`<memoryPath>/plugin-<id>/`); in the short window after ＋ on a plugin row and before the topic is persisted,
+  it goes by the pending plugin id (`harness-focus-input`);
+- A session in "Chat" mode (`memory_scope = 'chat'` on the topic row) → `<memoryPath>/chat/`,
+  **that mode's own copy** (it has no workspace, and using "the current workspace" as its owner would only cross-contaminate);
+- A work session / blank session → the current workspace's set;
+- The title **only says "Memory"**, with no scope name appended (same-day user requirement "No need for this (Memory · personal ledger) content":
+  this block is already on the session side, and which set is read is decided by the current session). **The Settings → Memory page** is the opposite:
+  it marks which plugin (`Plugin "Pomodoro"`) or which mode (`Chat`) it manages — that page sits outside the session context,
+  and without a label you wouldn't know whose memory you're editing.
 
-作用域在渲染层放在**模块级 store**（`renderer/memory-scope.ts`，订阅式）：侧栏记忆块和
-设置 → 记忆页必须显示同一份，而设置页由宿主设置弹窗渲染、**不在插件 Provider 之下**（拿不到
-props），只能靠这个单例对齐。两个读取方都按它调记忆通道；记忆通道（`ipc/mnemon.ts`）末尾收一个
-作用域参数，不传 = 当前工作区（老调用方行为不变），插件 id 仍然在主进程消毒。
-「分支会话」会把当前作用域带进新话题——从插件会话分出来的支不该掉回工作记忆。
-切会话的作用域以**话题行**为准（重开应用后点开会话也认，不靠渲染层记得住）。
+In the renderer the scope lives in a **module-level store** (`renderer/memory-scope.ts`, subscription-based): the sidebar memory block and the
+Settings → Memory page must show the same thing, and the settings page is rendered by the host settings modal and is **not under the plugin Provider**
+(it can't get props), so this singleton is the only way to align them. Both readers call the memory channel with it; the memory channel (`ipc/mnemon.ts`)
+takes a scope argument at the end, and omitting it = the current workspace (existing callers keep their behavior), while the plugin id is still sanitized
+in the main process. "Branch session" carries the current scope into the new topic — a branch forked from a plugin session must not fall back to work memory.
+The scope when switching sessions is decided by **the topic row** (reopening a session after an app restart respects it too; it doesn't rely on the renderer remembering it).
 
-### 「对话」模式：没有工作区，但有一个可写的文件目录
+### "Chat" mode: no workspace, but a writable directory
 
-用户口径（2026-09-29）：「增加一个对话模式切换，这个对话没有工作区概念，可以直接对话，
-其只有对话列表，根据不同系统初始化一个文件操作的目录给其使用，**避免出现文件内容不可操作**」。
+User requirement (2026-09-29): "Add a chat mode switch; this chat has no workspace concept, you can just chat,
+it only has a chat list, initialize a directory for file operations for it according to the different systems,
+**to avoid the situation where file contents can't be operated on**".
 
-最后那半句是这个模式的技术核心：模型的文件工具（read/write/edit/execute）、资源管理器的根、
-文件 IPC 的边界（`assertInsideWorkspace`）、文件改动审查，全都只认 `harness.workspacePath`
-+ `activeWorkspaceId`——**没有工作区就没有这些能力**（挂载表里连虚拟 `/` 都不存在，
-模型一调文件工具就是越界）。因此这个模式自带一根目录，并把它做成真正的工作区行：
-
-```
-<userData>/chat/            对话模式的根工作区（workspace 行 kind='chat'）
-  └── <话题 id>/            每条会话一个子目录 = 这条会话的工作目录
-```
-
-- **按系统解析**：`app.getPath('userData')` 在 Win / macOS / Linux 分别是
-  `%APPDATA%` / `Application Support` / `~/.config` 下的应用目录（发布版 `ryten-bench`、
-  开发态 `ryten-bench-dev`，见 `src/main/environment/`），逻辑只有一处
-  （`main/chat/workspace.ts` 的 `chatWorkspaceRoot()`），渲染层与工装都不自己拼路径；
-- **为什么不在「文档」目录**：应用刻意不自动创建用户可见的目录（历史上那个 Documents 下的
-  「RytenBench 工作区」已被 `workspace-migration` 回滚掉），对话目录属于运行数据；
-  用户要看文件就从右侧资源管理器打开，或点「打开目录」；
-- **按会话分目录**：换会话时模型看到的文件、资源管理器的根、改动审查的边界都是**这条会话的**，
-  共用一个目录会让两条会话互相踩对方的文件。话题 id 作目录名（自增整数，天然不含分隔符）；
-- **对话根目录不进资源管理器**：空白会话（还没有话题）的活动目录就是 `chat/`，而它的直接子目录
-  全是**别的会话**、名字就是话题 id——照实列出来等于把内部 id 当文件显示（2026-11-30 用户反馈
-  截图：资源编辑器里出现一个名为 `1` 的文件夹），还让一条会话能翻到另一条的目录。
-  `workspace-list-dir` 只在列的就是 `chat/` 根时滤掉「纯数字目录」这个形状
-  （`main/services/harness/chat/listing.ts`；根里的普通文件、会话目录里面的内容都不动），
-  空白会话的资源管理器因此是空态；渲染层不自己拼这条路径；
-- **目录跟着会话走的两条时机**：① 打开会话 / 重启恢复 → `chat-activate-topic`；
-  ② **话题一建好**（首条消息、分支会话）→ `harness-topic-create` 里就调
-  `main/chat/activation.ts` 切过去。② 不能只靠渲染层：那条路径还负责首轮模型的文件工具，
-  留在根目录会让这一轮写的文件在换会话后「消失」（2026-10-11 实测：文件真的落在 `chat/`，
-  切回来界面显示的是 `chat/<id>/`）；分支会话也是独立目录，否则两条会话共用一个根；
-- **两条纪律**：切到这个模式只走「写设置 + 广播 `workspace-changed`」那一条路（与插件会话切到
-  插件目录同一套机制，见 `main/ipc/chat.ts` / `main/chat/activation.ts`）；删话题时顺手删这条
-  会话的目录（`removeChatTopicDir`，两道闸：目标必须是对话根目录的**直接**子目录、名字必须是
-  纯数字，失败不影响删话题）。**删掉正在看的那条会话**时还要复位三样：活动目录退回对话根目录
-  （否则模型在已删目录上写文件）、`chatContent` 指向该模式的空白会话（否则下次启动按已删话题
-  恢复）、侧栏记忆作用域回到 `chat`（`onNewHarness` 会把它清成工作区）；
-- **作用域有主进程兜底**：渲染层「下一条新话题的作用域」是个挂起值，删会话 / 别处建话题时
-  可能为空；`harness-topic-create` 因此按**工作区行的 `kind`** 兜底（`chat` → `chat`，
-  `plugin` → `plugin:<目录名>`，`user` → 工作区），见 `main/topic-scope.ts` 的
-  `resolveTopicMemoryScope`。只信渲染层会让对话 / 插件会话的下一条话题悄悄掉回工作区记忆；
-- **不进「工作」列表**：靠行上的 `kind='chat'`（与插件工作区同一套分类，见上）；
-- 名单/空态与该模式的界面：三档开关（`work | chat | plugin`）、**扁平一份会话列表**
-  （没有工作区那一层）、右上角是「设置 + 新建会话」（该模式没有「新建工作区」这个动作）、
-  空态与工作区下的会话列表逐字同款（「暂无会话」）。
-
-回归：`test/verify-chat-mode.mjs`（离线 43 条：真迁移 + 真 mapper + 真 chat 模块，
-目录/分类/记忆作用域/建话题作用域兜底/删除闸门）、`test/probe-chat-mode.mjs`（真机 32 条：
-三档开关、切过去后活动目录 = `<userData>/chat/`、新建会话落到 `<userData>/chat/<话题 id>/`、
-**建话题即自动切目录**、在该目录里真写一个文件再读回来、切回工作不丢原工作区、
-最窄侧栏（200px）头部不溢出）、`test/probe-chat-restore.mjs`（真机 31 条，三趟重启：
-恢复会话与目录、行内「⋯」删掉正在看的会话后目录/记录/记忆复位、删后再建话题仍按 `kind` 兜底、
-空白对话会话重启后仍停在「对话」）。
-
-## 插件存放路径（用户配置，**没有默认值**）
-
-用户口径（2026-09-27）：「不要有默认目录，需要配置所有插件的存放路径」「不要在设置页面显示这个目录」。
-
-- 设置里新增 `HarnessSettings.pluginsPath`；**未配置时**工坊列不出插件、也不能新建
-  （空态一行灰字，配置入口见上面两个），助手侧 `plugin_draft create` 直接返回可读拒绝；
-- 每个插件占一个子目录：**`<插件存放路径>/<插件 id>/`**，根目录本身**永远不会被删**
-  （删除插件只删它自己那个子目录，里面的别的文件一概不动）；
-- 换路径不会替用户搬旧插件（源码在旧路径里原地不动，工坊只列当前路径下的）；
-- **首次配置时会把旧版目录搬过来**：早期版本把源码放在 `<userData>/plugin-workshop/drafts/<id>`，
-  配置路径那一刻自动迁移（同名子目录已存在则跳过，绝不覆盖）；
-- 工坊自己的东西（构建产物 / 验收报告 / 导出 zip / 那个旧目录）仍在
-  `<userData>/plugin-workshop/`，**刻意不出现在设置页上**。
-
-## 目录约定
+That last half-sentence is the technical core of this mode: the model's file tools (read/write/edit/execute), the file explorer root,
+the file IPC boundary (`assertInsideWorkspace`), and file-change review all only recognize `harness.workspacePath`
++ `activeWorkspaceId` — **no workspace, no such capabilities** (not even a virtual `/` exists in the mount table,
+so the moment the model calls a file tool it's out of bounds). This mode therefore ships its own directory and makes it a real workspace row:
 
 ```
-<插件存放路径>/<插件 id>/        插件源码（用户选定的文件夹；能进 git、能用编辑器打开）
+<userData>/chat/            Chat mode's root workspace (workspace row kind='chat')
+  └── <topic id>/           one subdirectory per session = that session's working directory
+```
+
+- **Resolved per system**: `app.getPath('userData')` is, on Win / macOS / Linux respectively, the app directory under
+  `%APPDATA%` / `Application Support` / `~/.config` (release `ryten-bench`, dev `ryten-bench-dev`, see `src/main/environment/`), and there is only one
+  implementation (`chatWorkspaceRoot()` in `main/chat/workspace.ts`) — neither the renderer nor the test rigs assemble paths themselves;
+- **Why not under "Documents"**: the app deliberately doesn't auto-create user-visible directories (the historical
+  "RytenBench Workspace" under Documents has already been rolled back by `workspace-migration`), and the chat directory is runtime data;
+  if users want to see files they open them from the file explorer on the right, or click "Open directory";
+- **One directory per session**: when switching sessions, the files the model sees, the file explorer root and the boundary of change review are all
+  **this session's**; sharing one directory would let two sessions step on each other's files. The topic id is the directory name (an auto-incrementing
+  integer, naturally free of separators);
+- **The chat root directory doesn't go into the file explorer**: a blank session (no topic yet) has `chat/` as its active directory, and its direct
+  subdirectories are all **other sessions**, named after topic ids — listing them faithfully would mean showing internal ids as files (a screenshot
+  from a user on 2026-11-30: a folder named `1` appeared in the file editor), and would also let one session browse into another's directory.
+  `workspace-list-dir` filters out the "purely numeric directory" shape only when what's being listed is exactly the `chat/` root
+  (`main/services/harness/chat/listing.ts`; ordinary files in the root and the contents of session directories are untouched),
+  so a blank session's file explorer is empty; the renderer doesn't assemble this path itself;
+- **Two moments when the directory follows the session**: ① opening a session / restoring after restart → `chat-activate-topic`;
+  ② **as soon as the topic is created** (first message, branch session) → `harness-topic-create` calls into
+  `main/chat/activation.ts` to switch over. ② can't rely on the renderer alone: that path is also responsible for the first turn's model file tools,
+  and staying in the root directory would make files written in that turn "disappear" after switching sessions (measured on 2026-10-11: the files
+  really did land in `chat/`, while switching back showed `chat/<id>/`); branch sessions get independent directories too, otherwise two sessions share one root;
+- **Two rules**: switching to this mode goes only through "write settings + broadcast `workspace-changed`" (the same mechanism as a plugin session
+  switching to the plugin directory, see `main/ipc/chat.ts` / `main/chat/activation.ts`); deleting a topic also deletes that
+  session's directory (`removeChatTopicDir`, two gates: the target must be a **direct** subdirectory of the chat root, and the name must be
+  purely numeric; failure doesn't affect deleting the topic). **Deleting the session you're currently viewing** also requires resetting three things:
+  the active directory goes back to the chat root (otherwise the model writes files into a deleted directory), `chatContent` points at that mode's
+  blank session (otherwise the next startup restores by the deleted topic), and the sidebar memory scope goes back to `chat` (`onNewHarness` clears it to the workspace);
+- **The scope has a main-process fallback**: the renderer's "scope for the next new topic" is a pending value and may be
+  empty when a session is deleted or a topic is created elsewhere; `harness-topic-create` therefore falls back by the **workspace row's `kind`** (`chat` → `chat`,
+  `plugin` → `plugin:<directory name>`, `user` → workspace), see `resolveTopicMemoryScope` in `main/topic-scope.ts`.
+  Trusting the renderer alone would let the next topic of a chat / plugin session quietly fall back to workspace memory;
+- **Not in the "Work" list**: by the row's `kind='chat'` (the same classification as plugin workspaces, see above);
+- List/empty state and this mode's UI: the three-position switch (`work | chat | plugin`), **a single flat session list**
+  (no workspace layer), the top right is "Settings + New session" (this mode has no "New workspace" action),
+  and the empty state is word-for-word the same as the session list under a workspace ("No sessions yet").
+
+Regressions: `test/verify-chat-mode.mjs` (43 offline cases: real migration + real mapper + real chat module,
+directory/classification/memory scope/topic-creation scope fallback/delete gates), `test/probe-chat-mode.mjs` (32 real-machine cases:
+three-position switch, active directory = `<userData>/chat/` after switching, new session landing in `<userData>/chat/<topic id>/`,
+**creating a topic switches the directory automatically**, really writing a file in that directory and reading it back, switching back to Work not losing
+the original workspace, the narrowest sidebar (200px) header not overflowing), `test/probe-chat-restore.mjs` (31 real-machine cases, three restart passes:
+restoring the session and directory, the inline "⋯" deleting the session being viewed after which the directory/record/memory reset, re-creating a topic
+after deletion still falling back by `kind`, the blank chat session still resting on "Chat" after a restart).
+
+## Plugin storage path (user-configured, **no default value**)
+
+User requirement (2026-09-27): "Don't have a default directory, the storage path for all plugins needs to be configured" "Don't show this directory on the settings page".
+
+- A new `HarnessSettings.pluginsPath` in settings; **when it isn't configured** the workshop can't list plugins and can't create one
+  (one line of gray text in the empty state, entry points above), and the assistant-side `plugin_draft create` returns a readable refusal directly;
+- Each plugin occupies one subdirectory: **`<plugin storage path>/<plugin id>/`**, and the root directory itself is **never deleted**
+  (deleting a plugin only deletes its own subdirectory; other files inside are untouched);
+- Changing the path doesn't move old plugins for the user (the source stays where it is in the old path, and the workshop only lists what's under the current path);
+- **The first time a path is configured, the legacy directory is moved over**: early versions put the source in `<userData>/plugin-workshop/drafts/<id>`,
+  and configuring a path migrates it automatically at that moment (a subdirectory with the same name is skipped, never overwritten);
+- The workshop's own things (build output / verification reports / exported zips / that legacy directory) still live in
+  `<userData>/plugin-workshop/` and **deliberately don't appear on the settings page**.
+
+## Directory conventions
+
+```
+<plugin storage path>/<plugin id>/   Plugin source (the folder the user chose; can go into git, can be opened in an editor)
   plugin.json / WORKSHOP.md / main/** / renderer/** / plugin.css / workshop.smoke.mjs
 
-<userData>/plugin-workshop/      工坊内部（界面上不展示）
-  dist/<id>/                     构建产物（= 可安装插件包，与插件中心里发布的包同构）
-  reports/<id>.json              最近一次验收报告
-  exports/<id>-<v>.zip           导出的可分发压缩包
-  drafts/<id>/                   旧版源码目录（只在首次配置时用于迁移）
+<userData>/plugin-workshop/      Workshop internals (not shown in the UI)
+  dist/<id>/                     Build output (= installable plugin package, isomorphic to the package published in the plugin hub)
+  reports/<id>.json              Most recent verification report
+  exports/<id>-<v>.zip           Exported distributable archive
+  drafts/<id>/                   Legacy source directory (used for migration only on first configuration)
 ```
 
-草稿里的文件：
+Files in a draft:
 
-| 文件                            | 作用                                                         |
+| File                            | Purpose                                                      |
 | ------------------------------- | ------------------------------------------------------------ |
-| `plugin.json`                   | 清单（entry 由构建写入，助手不手写）                         |
-| `WORKSHOP.md`                   | 契约单（生成时注入**运行期**的宿主模块白名单；第 5 节写明 `install` 会被重跑、升级热生效，第 9 节写明发布即换新代码） |
-| `main/index.ts`                 | 主进程入口（可缺省，产物仍会有一个空 main.cjs）              |
-| `renderer/plugin.tsx`           | 渲染层入口（必需）                                           |
-| `renderer/*.tsx`                | 页面/组件（被 `load()` 引用的会拆成懒加载 chunk）            |
-| `plugin.css`                    | 可选：手写样式（`workshop.json` 的 `css='file'` 时原样进包） |
-| `workshop.smoke.mjs`            | 可选：通道级冒烟用例                                         |
-| `plugin.json` / `workshop.json` | 清单与工坊元数据（模板/时间戳/css 模式）                     |
+| `plugin.json`                   | Manifest (entry is written by the build; the assistant doesn't hand-write it) |
+| `WORKSHOP.md`                   | Contract sheet (injects the **runtime** host module allowlist at generation time; section 5 states that `install` will be re-run and upgrades take effect hot, section 9 states that publishing swaps in new code) |
+| `main/index.ts`                 | Main process entry (may be omitted; the build output still gets an empty main.cjs) |
+| `renderer/plugin.tsx`           | Renderer entry (required)                                    |
+| `renderer/*.tsx`                | Pages/components (those referenced by `load()` are split into lazy-loaded chunks) |
+| `plugin.css`                    | Optional: hand-written styles (copied into the package as-is when `workshop.json`'s `css='file'`) |
+| `workshop.smoke.mjs`            | Optional: channel-level smoke cases                          |
+| `plugin.json` / `workshop.json` | Manifest and workshop metadata (template/timestamps/css mode) |
 
-生成这些文件的**模板正文不在 `templates.ts` 里**：
+The **template bodies that generate these files are not in `templates.ts`**:
 
 ```
-src/main/workshop/template-files/   按草稿真实布局、保留原扩展名（不改写成 ts 字符串）
-  _shared/WORKSHOP.md               契约单（五个模板共用；「模板 / 已注册」两行 + 宿主模块白名单随模板/运行期变）
-  _shared/main/context.ts           两个宿主上下文的最小类型声明
+src/main/workshop/template-files/   Follows the real draft layout, keeps original extensions (not rewritten as ts strings)
+  _shared/WORKSHOP.md               Contract sheet (shared by all five templates; the "template / registered" two lines + host module allowlist vary by template/runtime)
+  _shared/main/context.ts           Minimal type declarations for the two host contexts
   _shared/renderer/context.ts
-  full/ page/ panel/ tool/ minimal/ 各模板自己的文件（路径就是草稿里的路径）
+  full/ page/ panel/ tool/ minimal/ Each template's own files (the paths are the paths in the draft)
 ```
 
-- `template-files.ts` 用 `import.meta.glob('./template-files/**/*', { query: '?raw', eager: true })`
-  **统一按路径匹配**，并在构建期把文本内联进主进程产物（打包后的应用不依赖磁盘上的 src）；
-  `_shared` 先、模板目录后（同名文件由模板覆盖共享）；
-- 正文里的占位符只有一种：`${vars.<name>}`（id / title / titleJson / pascal / sqlName / toolName /
-  menuIcon / templateLabel / mainKeys …），由 `templates.ts` 的 `renderTemplate()` 提供取值；
-  生成代码自带的 `${...}` 与 i18n 的 `{{...}}` 原样保留；缺值直接抛错，不会产出半成品草稿；
-- 这些文件**带占位符、不是可解析源码**，已在 `tsconfig.node.json`（typecheck）、
-  `eslint.config.mjs`（lint）与 `.prettierignore` 里排除；
-- `plugin.json` 仍是**数据**，由 `templates.ts` 的 `manifestFile()` 生成（各模板的
-  inject / routes / menu 不同）。
+- `template-files.ts` uses `import.meta.glob('./template-files/**/*', { query: '?raw', eager: true })` to
+  **match everything by path**, and inlines the text into the main process build at build time (the packaged app doesn't depend on `src` on disk);
+  `_shared` first, template directories second (same-named files are overridden by the template);
+- There is only one kind of placeholder in the bodies: `${vars.<name>}` (id / title / titleJson / pascal / sqlName / toolName /
+  navIcon / templateLabel / mainKeys …), with values supplied by `renderTemplate()` in `templates.ts`;
+  `${...}` in generated code and `{{...}}` in i18n are kept as-is; a missing value throws immediately and never produces a half-finished draft;
+- These files **contain placeholders and aren't parseable source**, and are excluded in `tsconfig.node.json` (typecheck),
+  `eslint.config.mjs` (lint) and `.prettierignore`;
+- `plugin.json` is still **data**, generated by `manifestFile()` in `templates.ts` (each template's
+  inject / routes / navEntry differ).
 
-## 工作流（助手侧）
+## Workflow (assistant side)
 
 ```
-plugin_draft    create/list/tree/read/write/remove（插件与文件）
-plugin_build    构建 + 静态体检（宿主说明符、第三方依赖、语法、chunk 绝对化、样式覆盖）
-plugin_verify   构建 + 完整验收电池（含真实装载冒烟、渲染层探针、样式作用域与宿主安全）
-plugin_publish  install / disable / uninstall / export（装进应用并启用）
-plugin_release  id + version + changelog → 发到插件中心（安装包 + 源码包，需登录）
+plugin_draft    create/list/tree/read/write/remove (plugin and files)
+plugin_build    build + static health check (host specifiers, third-party dependencies, syntax, chunk absolutization, style coverage)
+plugin_verify   build + full verification battery (including real load smoke test, renderer probe, style scoping and host safety)
+plugin_publish  install / disable / uninstall / export (install into the app and enable)
+plugin_release  id + version + changelog → publish to the plugin hub (install package + source package, login required)
 ```
 
-工坊这四个工具刻意按**工作流的四步**切开，而不是把十几个动作塞进一个工具：每一步的失败都要给出
-「那一步专属」的可执行诊断（构建失败给 esbuild 的 `文件:行:列`，验收失败给逐项 PASS/FAIL 与建议）。
-**每次改完源码都必须重新 `plugin_verify`**：发布闸门按源码指纹核对，只重新构建不算
-（细节见「发布与回滚」）。留给用户的最后一步对外发版是 `plugin_release`（实现见
-`main/tools/harness/lattice.ts`）：它不装本机、只上传，本机安装仍然是 `plugin_publish install`。
+These four workshop tools are deliberately split along **the four steps of the workflow** rather than cramming a dozen actions into one tool: each step's
+failure must produce an actionable diagnosis **specific to that step** (a build failure gives esbuild's `file:line:column`, a verification failure gives
+per-item PASS/FAIL with suggestions).
+**Every source change must be followed by `plugin_verify` again**: the publish gate checks the source fingerprint, and a rebuild alone doesn't count
+(details in "Publishing and rollback"). The last step left to the user, publishing externally, is `plugin_release` (implementation in
+`main/tools/harness/lattice.ts`): it doesn't install locally, it only uploads; local installation is still `plugin_publish install`.
 
-前提：**切到插件模式**。这五个是模式工具，不进「设置 → 智能体 → 默认工具」的可选清单、
-也不用勾选——插件模式（会话的记忆作用域是 `plugin:<id>`）的每一轮自动挂载它们
-（用户口径 2026-09-29「不要在这里面选择工具才注册这些工具，当用户切换到插件模式下，自动注册」；
-名单与实现见 `shared/mcp.ts` 的 `PLUGIN_MODE_TOOL_NAMES`）。其中 `plugin_release` 还有一道
-**登录闸门**（`LATTICE_MODE_TOOL_NAMES`）：插件中心未登录时连名字都不追加——否则模型会去调一个
-必然 401 的工具，把「没登录」误当成「发布失败」。
-工坊**不提供**「一键启用」这类旁路入口——应用里所有工具都走同一条路径（2026-09-27 用户明确
-不需要设置页里那块内容）。
+Precondition: **switch to plugin mode**. These five are mode tools, they don't go into the "Settings → Agents → Default tools" selectable list
+and don't need to be checked — every turn in plugin mode (a session whose memory scope is `plugin:<id>`) mounts them automatically
+(user requirement 2026-09-29 "Don't make me select tools in there for these tools to be registered; when the user switches to plugin mode, register them
+automatically"; the names and implementation are in `PLUGIN_MODE_TOOL_NAMES` in `shared/mcp.ts`). `plugin_release` additionally has a
+**login gate** (`LATTICE_MODE_TOOL_NAMES`): when the plugin hub isn't logged in, not even its name is appended — otherwise the model would call a tool
+that is bound to return 401 and mistake "not logged in" for "publish failed".
+The workshop **doesn't offer** bypass entry points like "one-click enable" — every tool in the app goes through the same path (a user explicitly
+didn't want that block in the settings page on 2026-09-27).
 
-### 草稿模板：默认就是「全部内容」
+### Draft templates: the default is "everything"
 
-`full` 是**默认模板**（用户口径「不需要选择这些内容，默认是全部内容都要」），而且**按插件中心里
-真实插件（music-player / task-planner）的分层来铺**——用户 2026-09-28 拿生成的草稿和那两个比，
-指出「缺失了好多内容」，于是补齐了表、词条、通道封装、工具文案与组件拆分：
+`full` is **the default template** (user requirement "No need to choose these contents, the default is that all contents are needed"), and it's
+**laid out to match the layering of the real plugins in the plugin hub (music-player / task-planner)** — on 2026-09-28 a user compared the generated
+draft with those two and pointed out that it was "missing a lot of content", so tables, locale entries, channel wrappers, tool texts and component
+splits were filled in:
 
-| 面         | full 里对应的东西                                                                             |
-| ---------- | --------------------------------------------------------------------------------------------- |
-| 页面       | `renderer/Page.tsx` + 路由 + 侧栏菜单（列表 + 新建/编辑弹窗 + 删除确认）                      |
-| 设置页     | `renderer/Settings.tsx` + `settingsSection` 挂载点（卡片分组 + 改完即时落盘，与真实插件同款） |
-| 界面地基   | `renderer/components/ui.tsx`：`PageShell` / `pageTabsProps` / `formModalProps` / `usePluginPalette` / `SettingsCard` / `SettingRow` 等原语 |
-| 组件拆分   | `renderer/components/ItemForm.tsx`（表单单独一个组件，别塞进页面）                            |
-| 通道封装   | `renderer/api.ts`（组件不直接写通道名）+ `shared/types.ts`（跨进程 DTO）                      |
-| AI 工具    | `main/tools.ts`（`HARNESS_TOOL_CONTRIBUTION`，读本插件自己的 mapper）                         |
-| 工具文案   | `main/tool-texts.ts`（中/英，跟随界面语言）                                                   |
-| 自己的表   | `main/db/ddl.ts`（幂等建表 + `schemaReady`）+ `db/schema.ts` + `db/mapper.ts`（走 `withOrm`） |
-| 通道       | `main/ipc.ts`：`items-list/create/update/delete` + `settings-get/set` 六个                    |
-| 事件推送   | `registerEvent` + 宿主 `safe-send`（`items-changed`：设置页改开关，页面实时跟着变）           |
-| 词条       | `locales/{index,zh-CN,en-US}.ts`（英文逐键对齐中文，用 `typeof zhCN` 约束）                   |
-| 数据与清理 | 记录进表、设置进 `userData/plugin-state/<id>.json`；`main/purge.ts` 挂 `PLUGIN_PURGE`         |
-| 冒烟用例   | `workshop.smoke.mjs` 三条：建一条 → 列出来 → 设置存住（验收电池真的调用它们）                 |
+| Aspect     | What corresponds to it in full                                                                 |
+| ---------- | ---------------------------------------------------------------------------------------------- |
+| Page       | `renderer/Page.tsx` + route + sidebar menu (list + create/edit modal + delete confirmation)     |
+| Settings page | `renderer/Settings.tsx` + the `settingsSection` mount point (card grouping + instant persistence on change, same as real plugins) |
+| UI foundation | `renderer/components/ui.tsx`: primitives such as `PageShell` / `pageTabsProps` / `formModalProps` / `usePluginPalette` / `SettingsCard` / `SettingRow` |
+| Component split | `renderer/components/ItemForm.tsx` (the form is its own component; don't stuff it into the page) |
+| Channel wrapper | `renderer/api.ts` (components don't write channel names directly) + `shared/types.ts` (cross-process DTOs) |
+| AI tools   | `main/tools.ts` (`HARNESS_TOOL_CONTRIBUTION`, reading this plugin's own mapper)                  |
+| Tool texts | `main/tool-texts.ts` (Chinese/English, following the UI language)                              |
+| Own tables | `main/db/ddl.ts` (idempotent table creation + `schemaReady`) + `db/schema.ts` + `db/mapper.ts` (goes through `withOrm`) |
+| Channels   | `main/ipc.ts`: six — `items-list/create/update/delete` + `settings-get/set`                     |
+| Event push | `registerEvent` + the host's `safe-send` (`items-changed`: flip a switch on the settings page and the page follows live) |
+| Locale entries | `locales/{index,zh-CN,en-US}.ts` (English aligned key-for-key with Chinese, constrained by `typeof zhCN`) |
+| Data and cleanup | Records go into tables, settings into `userData/plugin-state/<id>.json`; `main/purge.ts` hooks `PLUGIN_PURGE` |
+| Smoke cases | `workshop.smoke.mjs`, three of them: create one → list it → settings persist (the verification battery really calls them) |
 
-**界面地基为什么必须自带**（2026-09-29）：模板早期版本让页面自己写根节点与弹窗样式，于是每个
-新插件都要把同样的坑再踩一遍——根节点带 `overflow-auto`（整页滚动条）、弹窗高度无上限（矮窗口下
-按钮点不到）、`dark:` 变体在暗色主题下画浅色、表格单元格叠到隔壁列。`ui.tsx` 把这些**正确写法**
-变成可 import 的原语（连同「为什么」写在注释里），`layout.scan` 再把它们变成验收项；
-`WORKSHOP.md` 第 6 节是给模型看的同一份规则的散文版。
+**Why the UI foundation must be shipped with the template** (2026-09-29): early versions of the template had pages write their own root node and modal
+styles, so every new plugin stepped on the same pitfalls again — a root node with `overflow-auto` (a page-level scrollbar), modals with no height cap
+(buttons unreachable in a short window), `dark:` variants painting light colors in a dark theme, table cells overlapping into the next column.
+`ui.tsx` turns these **correct forms** into importable primitives (with the "why" written in the comments), and `layout.scan` turns them into
+verification items; section 6 of `WORKSHOP.md` is the prose version of the same rules for the model to read.
 
-**界面上的新建入口只问 id 与展示名**，没有模板下拉；助手侧 `plugin_draft create` 仍可传
-`template`（`page` / `panel` / `tool` / `minimal`）做窄骨架，但默认同样是 `full`——
-在完整骨架上删比从零拼装可靠。
+**The create entry point in the UI only asks for id and display name**, with no template dropdown; the assistant-side `plugin_draft create` can still
+pass `template` (`page` / `panel` / `tool` / `minimal`) for a narrow skeleton, but the default is likewise `full` —
+deleting from a complete skeleton is more reliable than assembling from scratch.
 
-### 生成出来的草稿默认是「不伤宿主」的（2026-10-15）
+### Generated drafts are host-safe by default (2026-10-15)
 
-用户口径「插件不能影响系统运转」落到工坊这一侧，是四件具体的事（都有回归）：
+The user requirement "plugins must not affect how the system runs" lands on the workshop side as four concrete things (all with regressions):
 
-| 面 | 做法 |
-|----|------|
-| **重建不毁源码** | `overwrite=true` 先整份备份到 `<userData>/plugin-workshop/backups/<id>-<时间戳>/`（只留最近 3 份），再写 staging 目录、成功才 `rename` 到位；中途失败会把旧目录放回去（`scaffold.ts`） |
-| **契约单写明红线** | 每个模板的 `WORKSHOP.md` 第 8 节「不要影响宿主运转」：不许 `process.exit`/`abort`、不许直接 `ipcMain`、全局样式会被丢弃、后台任务要放 `ctx.effect` 且能停、只写自己的表与 `plugin-state/` |
-| **验收不污染数据** | 模板的 `workshop.smoke.mjs` 先读原值、再写、最后用 `cleanup` + `$result:<通道>#<字段>` 还原：验收不再往用户库里留 `smoke-item`，也不会把用户的设置改成 `false` |
-| **外观** | 设置页模板与真实插件同款（`global-time-zones` / `personal-ledger`）：`SettingsCard` 分组 + 一行一个字段 + 说明放标签下面（11px 灰字），开关/输入**改完即时落盘**（不再摆「保存」按钮），每个设置项都在页面里真的被读到（`hideDone` 过滤列表、`note` 进概览面板）；不再写「这一页由插件自己注册…」这类解释性段落；菜单图标按 id 散列挑（不再所有草稿都是笔记的图标） |
+| Aspect | Implementation |
+|--------|----------------|
+| **Rebuilding doesn't destroy source** | `overwrite=true` first backs up the whole thing to `<userData>/plugin-workshop/backups/<id>-<timestamp>/` (keeping only the 3 most recent), then writes a staging directory, and only on success does a `rename` into place; a failure midway puts the old directory back (`scaffold.ts`) |
+| **The contract sheet states the red lines** | Section 8 of every template's `WORKSHOP.md`, "don't affect how the host runs": no `process.exit`/`abort`, no direct `ipcMain`, global styles are discarded, background tasks must go in `ctx.effect` and be stoppable, write only your own tables and `plugin-state/` |
+| **Verification doesn't pollute data** | The template's `workshop.smoke.mjs` reads the original value first, then writes, and finally restores with `cleanup` + `$result:<channel>#<field>`: verification no longer leaves `smoke-item` in the user's database, nor flips the user's settings to `false` |
+| **Appearance** | The settings page template matches real plugins (`global-time-zones` / `personal-ledger`): `SettingsCard` grouping + one field per row + the description under the label (11px gray), switches/inputs **persist immediately on change** (no "Save" button anymore), and every setting is really read somewhere on the page (`hideDone` filters the list, `note` feeds the overview panel); no more explanatory paragraphs like "this page is registered by the plugin itself…"; menu icons are picked by hashing the id (no longer every draft getting the notes icon) |
 
-宿主侧的隔离（每个挂载点的错误边界、路由/菜单/设置页占位冲突、`plugin.css` 全局规则过滤、
-主进程 `process.exit` 拦截、`safety.scan`）见 `src/main/plugins/plugin-guard.ts` 与各挂载点源码；
-回归是 `node --experimental-strip-types test/verify-plugin-isolation.mjs`。
+Host-side isolation (per-mount-point error boundaries, route/menu/settings page placeholder conflicts, `plugin.css` global rule filtering,
+main process `process.exit` interception, `safety.scan`) is in `src/main/plugins/plugin-guard.ts` and the source of each
+mount point; the regression is `node --experimental-strip-types test/verify-plugin-isolation.mjs`.
 
-## 验收电池（`verify.ts`）
+## Verification battery (`verify.ts`)
 
-| id               | 检查                                                             | 致命 | 说明                                                                        |
-| ---------------- | ---------------------------------------------------------------- | ---- | --------------------------------------------------------------------------- |
-| `pkg.manifest`   | 清单字段齐备、id 与目录一致                                      | ✅   | 语义错误给「改哪个字段」级别的提示                                          |
-| `pkg.build`      | 构建产物（esbuild 诊断）                                         | ✅   | 第三方依赖错误直接列出宿主可用的 vendor                                     |
-| `pkg.entries`    | `plugin.json` / `main.cjs` / `renderer.mjs` 存在且非空           | ✅   |                                                                             |
-| `pkg.identity`   | 不是保留 id / 别人占用的命名空间                                 | ✅   | 命名空间撞车按 `plugin.<ns>` 与 `<ns>` 同源判定                             |
-| `pkg.host-main`  | 主进程引的 `@host/**` 都在运行时表里、裸依赖能解析               | ✅   | 与 `test/audit-plugin-host-contract.mjs` 同源口径                           |
-| `pkg.host-ui`    | 渲染层引的宿主键都在宿主 UI 表里，且产物里没有残留裸说明符       | ✅   |                                                                             |
-| `pkg.chunks`     | 产物里没有相对说明符（blob import 会取不到）                     | ✅   |                                                                             |
-| `main.smoke`     | **真的 require `main.cjs` 并用真实 `install(ctx)` 契约驱动一遍** | ✅   | 记录版上下文：不碰 ipcMain；跑完 LIFO 回滚 + dispose 幂等 + 清 require 缓存 |
-| `renderer.probe` | 真渲染进程里 fetch → blob import → `install` → 挂载一次          | ❌   | 插件未安装时 SKIP（发布后会自动复验）                                       |
-| `style.coverage` | `className` 用到的类名在 `plugin.css` 里都有规则                 | ❌   | 只查 `className` 位置（loose 字面量只用于喂 Tailwind，避免误报）            |
-| `style.safety`   | `plugin.css` 里没有会波及宿主的全局规则                          | ❌   | `html`/`body`/`#root`/`*`/宿主外壳类名会在运行期被丢弃，`:root` 只允许变量  |
-| `safety.scan`    | 破坏宿主运转的调用（`process.exit` / `abort` / 直接 `ipcMain`）  | ✅   | 命中即不许发布；运行期还有进程保护兜底                                      |
-| `layout.scan`    | 布局与主题反模式（源码级，见下）                                 | ❌   | `warn`：不拦发布，但每条都点名「文件:行号 + 改法」                          |
-| `risk.scan`      | 危险 API 清单（child_process / eval / shell…）                   | ❌   | 插件在主进程有完整权限，发布前提示用户                                      |
+| id               | Check                                                            | Fatal | Notes                                                                       |
+| ---------------- | ---------------------------------------------------------------- | ----- | --------------------------------------------------------------------------- |
+| `pkg.manifest`   | Manifest fields complete, id matches the directory                | ✅    | Semantic errors get a hint at the level of "which field to change"          |
+| `pkg.build`      | Build output (esbuild diagnostics)                                | ✅    | Third-party dependency errors list the host's available vendors directly    |
+| `pkg.entries`    | `plugin.json` / `main.cjs` / `renderer.mjs` exist and are non-empty | ✅    |                                                                             |
+| `pkg.identity`   | Not a reserved id / a namespace someone else occupies             | ✅    | Namespace collisions are judged as the same origin via `plugin.<ns>` and `<ns>` |
+| `pkg.host-main`  | Every `@host/**` referenced by the main process is in the runtime table, bare dependencies resolve | ✅    | Same criterion as `test/audit-plugin-host-contract.mjs`                     |
+| `pkg.host-ui`    | Every host key referenced by the renderer is in the host UI table, and no bare specifiers remain in the build output | ✅    |                                                                             |
+| `pkg.chunks`     | No relative specifiers in the build output (blob import can't resolve them) | ✅    |                                                                             |
+| `main.smoke`     | **Really `require`s `main.cjs` and drives it once with the real `install(ctx)` contract** | ✅    | Recording context: doesn't touch ipcMain; afterwards LIFO rollback + dispose idempotence + clearing the require cache |
+| `renderer.probe` | In the real renderer process: fetch → blob import → `install` → mount once | ❌    | SKIP when the plugin isn't installed (automatically re-verified after publishing) |
+| `style.coverage` | Every class name used in `className` has a rule in `plugin.css`   | ❌    | Only checks `className` positions (loose literals only feed Tailwind, to avoid false positives) |
+| `style.safety`   | No global rules in `plugin.css` that leak into the host           | ❌    | `html`/`body`/`#root`/`*`/host shell class names are discarded at runtime; `:root` may only hold variables |
+| `safety.scan`    | Calls that break how the host runs (`process.exit` / `abort` / direct `ipcMain`) | ✅    | Any hit blocks publishing; there's also a process guard at runtime as a fallback |
+| `layout.scan`    | Layout and theme anti-patterns (source level, see below)          | ❌    | `warn`: doesn't block publishing, but each item names "file:line + how to fix" |
+| `risk.scan`      | Dangerous API list (child_process / eval / shell…)                | ❌    | Plugins have full privileges in the main process; tell the user before publishing |
 
-致命项全过 = **装上去能用**；非致命项失败 = 能跑但不对。
+All fatal items passing = **it will work once installed**; a non-fatal item failing = it runs but isn't right.
 
-### `layout.scan`：为什么单独查这几类（`layout.ts`）
+### `layout.scan`: why these categories are checked separately (`layout.ts`)
 
-「编译能过、界面却是坏的」这一类问题，宿主契约表与类型检查都抓不到，但它们**都能在源码层判定**，
-而且每一条都对应一次真实事故（用户反馈 + 真机取证，判据与改法原样写在 `layout.ts` 的注释里）：
+The "it compiles but the UI is broken" class of problems can't be caught by the host contract table or the type checker, but **all of them can be decided
+at the source level**, and each one corresponds to a real incident (user reports + real-machine evidence; the criteria and fixes are written verbatim in
+the comments in `layout.ts`):
 
-| 命中                                    | 症状                                                 | 正确写法                                                 |
+| Hit                                     | Symptom                                              | Correct form                                             |
 | --------------------------------------- | ---------------------------------------------------- | -------------------------------------------------------- |
-| 撑满高度的容器带 `overflow-auto`        | 「整页滚动条」，标题/页签被滚出窗口                  | 根节点 `overflow-hidden`，要滚只滚内部内容块             |
-| Tabs 的 `styles.content` 写了 `display` | 访问过的页签全部叠在一起同时画（「内容都挤在一堆」） | `content` 只给 `position/inset/minHeight/overflow`       |
-| Tabs 的 `styles.content` 写了 `flex: 1` | 页签瓜分高度，当前页只剩 1/N                         | `position:absolute; inset:0` 铺满 body                   |
-| `className` 里出现 `dark:`              | 暗色主题仍画浅色（`dark:` 跟的是**系统**配色）       | antd token + 宿主 `useTheme().effectiveTheme` 两份语义色 |
-| `<Modal>` 没有高度上限                  | 矮窗口下滚动容器变成 `.ant-modal-wrap`，按钮滚出视口 | `formModalProps` / `createModalProps`                    |
+| A full-height container with `overflow-auto` | "Page-level scrollbar", the title/tabs are scrolled out of the window | Root node `overflow-hidden`; scroll only the inner content block |
+| `display` written in Tabs' `styles.content` | Every visited tab is painted at once, stacked ("all the content crammed together") | `content` only gets `position/inset/minHeight/overflow`   |
+| `flex: 1` written in Tabs' `styles.content` | Tabs split the height, the current page only gets 1/N | `position:absolute; inset:0` to fill the body            |
+| `dark:` appearing in `className`        | Still paints light colors in a dark theme (`dark:` follows the **system** color scheme) | Two semantic colors: antd tokens + the host's `useTheme().effectiveTheme` |
+| `<Modal>` with no height cap            | In a short window the scroll container becomes `.ant-modal-wrap`, and the buttons scroll out of the viewport | `formModalProps` / `createModalProps`                    |
 
-两个刻意设计：**只扫渲染层源码且先去掉注释**（模板与真插件都习惯在注释里贴反例，
-不去注释会把「教人别这么写」的文档本身判成违规）；**判据只收「确定是坑」而不收「看着可疑」**
-（拿不准的一律不报，否则整条检查会因为误报失去可信度——`body: { display: 'flex' }` 是撑满高度
-**必须**写的，按花括号配对逐块判定，不会被算进 `content`）。
+Two deliberate design choices: **only the renderer source is scanned, and comments are stripped first** (templates and real plugins alike like to put
+counter-examples in comments, and not stripping them would flag the very documentation that teaches you not to do it); **the criteria only include
+"definitely a pitfall", not "looks suspicious"** (anything uncertain isn't reported, otherwise false positives would destroy the check's credibility —
+`body: { display: 'flex' }` is **required** for full height, and it's judged block by block by brace matching, so it doesn't get counted as `content`).
 
-致命项全过 = **装上去能用**；非致命项失败 = 能跑但不对。
+All fatal items passing = **it will work once installed**; a non-fatal item failing = it runs but isn't right.
 
-### 渲染层探针为什么值得单独一条链路
+### Why the renderer probe deserves its own link in the chain
 
-主进程冒烟只能证明「主模块能装载」。外部插件最真实的失败是**渲染模块在宿主环境里 import 就炸**
-（宿主 UI 表没有那个键、桥的具名导出对不上、注册的组件一渲染就抛）。探针在真 React / 真 antd /
-真 `__RB_HOST_UI__` 表里跑一遍，并且：
+The main process smoke test only proves "the main module can load". The most real failure of an external plugin is **the renderer module blowing up on
+import inside the host environment** (the host UI table doesn't have that key, the bridge's named exports don't line up, a registered component throws
+as soon as it renders). The probe runs once inside real React / real antd / the real `__RB_HOST_UI__` table, and:
 
-- 上下文是**记录版**（注册进数组，不改动用户界面）；
-- `install` 之后把所有 effect 逆序回滚，顺手验证「插件可停用」；
-- 把插件声明的 `labelKey` 拿真 i18n `exists()` 逐个核对——**词条命名空间写错**（把语言当命名空间）
-  是外部插件最常见也最难自查的一类错，界面上的表现只是「菜单显示 `x.menu.title`」。
+- The context is **recording-only** (registrations go into arrays and don't modify the user's UI);
+- After `install`, all effects are rolled back in reverse order, which doubles as a check that "the plugin can be disabled";
+- Every `labelKey` the plugin declares is checked one by one with the real i18n `exists()` — **getting the locale entry namespace wrong** (treating
+  a language as a namespace) is the most common and hardest-to-self-diagnose error in external plugins, and the only symptom in the UI is that the
+  entry shows `x.nav.title`.
 
-## 发布与回滚
+## Publishing and rollback
 
-- 发布走**宿主既有的安装链路**（`installPackageDir` → `setEnabledOverride` → `loadExternalMain`
-  → `broadcastPluginStateChanged`），与设置页里的「从本地安装」「从插件中心安装」是同一批函数；
-  工坊不另造一条，否则升级清理、卸载记账、渲染层重载迟早分叉。
-- **装完立刻复验**：安装后自动跑一次渲染层探针；失败就**自动卸载回滚**并报原因——
-  用户机器上不会留下「点了就白屏」的插件。通过（或界面没开而 SKIP）时把结论**回写最近一次验收报告**
-  （`renderer.probe`），面板看到的才是「装完真的验过」，而不是安装前那句「插件尚未安装」。
-- **启用失败不留给用户发现**：新装启用失败 → 回滚卸载；升级启用失败 → 保留新装目录但收敛成
-  「已安装·停用」并明确提示去面板重试（产物已被覆盖，卸载旧版只会让用户少一个插件）。
-  `plugin_publish enable` 让助手能直接重新启用已装好的插件（启用后再跑一次渲染层探针，
-  失败自动停用），不必让用户去点开关。
-- `plugin_publish install` 的发布闸门按**内容指纹**核对三份证据（2026-11-23 事故后）：
-  验收报告 `ok`、报告的 `sourceHash`、产物的 `sourceHash` 都必须等于**当前源码指纹**。
-  「没验过 / 验过之后又改了源码（哪怕重新构建过）/ 构建之后又改了源码」一律拒绝，
-  拒绝语直接说明下一步（通常就是 `plugin_verify`），不要重复同一个调用。
-  **不能用 mtime 判新鲜度**：构建结束后工坊还要回写 `workshop.json`（`builtAt`），它永远比
-  产物新——旧口径因此每次构建完都判「产物比源码旧」，`plugin_publish install` 永久拒绝安装。
-- 卸载分两件事（与全应用口径一致）：**卸载插件代码**（`plugin_publish uninstall`）与
-  **删除草稿**（`plugin_draft remove`）互不影响；数据是否一起删由宿主卸载确认框的勾选项决定，
-  工坊模板都会带一份 `PLUGIN_PURGE` 贡献，把「删什么」写清楚。
+- Publishing goes through **the host's existing install chain** (`installPackageDir` → `setEnabledOverride` → `loadExternalMain`
+  → `broadcastPluginStateChanged`), the same set of functions as "Install from local" / "Install from plugin hub" on the settings page;
+  the workshop doesn't build a second one, otherwise upgrade cleanup, uninstall accounting and renderer reload would eventually diverge.
+- **Re-verify immediately after installing**: after installation the renderer probe runs automatically; on failure it **automatically uninstalls and
+  rolls back** and reports why — no plugin that "white-screens the moment you click it" is left on the user's machine. When it passes (or SKIPs because
+  the UI isn't open), the conclusion is **written back into the most recent verification report** (`renderer.probe`), so the panel shows "this really was
+  verified after installing" instead of the pre-install "plugin not installed yet".
+- **Enable failures aren't left for the user to discover**: a fresh install whose enable fails → rollback uninstall; an upgrade whose enable fails →
+  keep the newly installed directory but converge to "Installed · Disabled" with an explicit prompt to retry from the panel (the build output has already
+  been overwritten, and uninstalling the old version would just leave the user with one fewer plugin).
+  `plugin_publish enable` lets the assistant re-enable an already installed plugin directly (after enabling, the renderer probe runs again,
+  and failure disables it automatically), without making the user go flip the switch.
+- `plugin_publish install`'s publish gate checks three pieces of evidence by **content fingerprint** (after the 2026-11-23 incident):
+  the verification report's `ok`, the report's `sourceHash`, and the build output's `sourceHash` must all equal **the current source fingerprint**.
+  "Never verified / source changed after verifying (even if rebuilt) / source changed after building" is always rejected,
+  and the refusal states the next step directly (usually `plugin_verify`) instead of repeating the same call.
+  **mtime can't be used to judge freshness**: after a build finishes the workshop still writes back `workshop.json` (`builtAt`), which is always newer
+  than the build output — so the old criterion judged "build output is older than source" after every build, and `plugin_publish install` refused to
+  install forever.
+- Uninstalling is two separate things (consistent with the rest of the app): **uninstalling the plugin code** (`plugin_publish uninstall`) and
+  **deleting the draft** (`plugin_draft remove`) don't affect each other; whether data is deleted along with it is decided by the checkbox in the host's
+  uninstall confirmation, and the workshop's templates all ship a `PLUGIN_PURGE` contribution that states what gets deleted.
 
-## 实现要点（踩过的坑，改之前先读）
+## Implementation notes (pitfalls hit before; read before changing)
 
-1. **宿主依赖是注入的**：`main/workshop/host.ts` 定义 `WorkshopHost`，`main/workshop/wiring.ts`
-   是**唯一** import electron / core 的地方，其余模块只依赖 node 内置模块 —— 因此离线工装
-   （`test/verify-plugin-publish-flow.mjs`）能用临时目录 + 假宿主 + 假 esbuild 把
-   「构建 → 验收 → 发布」整条链路跑真（本沙箱禁 spawn，真 esbuild 起不来）。
-2. **渲染层的宿主说明符必须在构建期改写成 `plugin://host/ui.js?m=<键>`**：
-   懒加载 chunk 是浏览器按 `plugin://<id>/chunk-x.mjs` 自己取回来的，那条路径**没有**任何运行期
-   改写机会（宿主 `external-loader.ts` 只改入口）。2026-09-27 真机实测：chunk 里残留 `from "react"`
-   → `Failed to resolve module specifier "react"`。
-3. **宿主运行时表的这三类键要懒加载**（`runtime.ts` 的 `lazyHostModule`）：
-   `plugins/host.ts` import 了 `runtime.ts`（`installHostRuntime`），而工坊要的
-   `plugins/{host,lifecycle,package-install,scanner,store}` 与 `ipc/plugins` 又（直接或间接）
-   import 回 `host.ts` —— 静态 import 会成环，先求值的一侧拿到「函数还没挂上」的半成品命名空间，
-   表现是 `isBundledPluginId is not a function`。懒加载代理的描述符必须报 `configurable: true`，
-   否则 esbuild 的 `__toESM` 会撞 Proxy 不变量。
-4. **发布必须广播 `plugin-state-changed`**（`wiring.notify`）：渲染层靠它重新拉清单、
-   去 `plugin://` 取新插件的 `renderer.mjs` 并注册菜单/路由。少了这一句，插件装上了、
-   通道也能用，但侧栏永远不出现 —— 极易误判成「没装上」。
-5. **词条 API 是 `addResources(命名空间, { 语言: 词条树 })`**（见 `plugin-host/host.ts`）：
-   写成 `addResources('zh-CN', …)` 是把语言当命名空间，界面显示原始键名。模板与 WORKSHOP.md
-   都按正确形态生成，探针也会点名。
-6. **样式生成用 Tailwind 的 JS API**（`css.ts`）：候选由我们自己给（`compile().build(candidates)`），
-   完全不触发 Tailwind 的文件扫描 —— 打包后的应用里 `@tailwindcss/oxide`（原生模块）未必可用。
-   Tailwind 装不上时降级为「不带样式」，由 `style.coverage` 如实点名。
-7. **构建需要 esbuild**：从应用根 / `app.asar.unpacked` 逐个基准解析（`createNodeLoader`）。
-   打包后的应用若要支持工坊构建，需把 esbuild 放进 `dependencies` 并加进 `asarUnpack`
-   （拿不到时给的是可读错误，不是崩溃）。
+1. **Host dependencies are injected**: `main/workshop/host.ts` defines `WorkshopHost`, and `main/workshop/wiring.ts`
+   is the **only** place that imports electron / core; every other module depends only on Node built-in modules — which is why the offline test rig
+   (`test/verify-plugin-publish-flow.mjs`) can run the whole "build → verify → publish" chain for real with a temporary directory + a fake host + a fake
+   esbuild (this sandbox forbids spawning, so real esbuild can't start).
+2. **The renderer's host specifiers must be rewritten at build time to `plugin://host/ui.js?m=<key>`**:
+   lazy-loaded chunks are fetched by the browser itself as `plugin://<id>/chunk-x.mjs`, and that path has **no** opportunity
+   for a runtime rewrite (the host's `external-loader.ts` only rewrites the entry). Measured on a real machine on 2026-09-27: a chunk still contained `from "react"`
+   → `Failed to resolve module specifier "react"`.
+3. **These three categories of keys in the host runtime table must be lazily loaded** (`lazyHostModule` in `runtime.ts`):
+   `plugins/host.ts` imports `runtime.ts` (`installHostRuntime`), while the workshop's
+   `plugins/{host,lifecycle,package-install,scanner,store}` and `ipc/plugins` import `host.ts` back (directly or indirectly) — a static import would
+   form a cycle, and whichever side evaluates first gets a half-built namespace where "the function isn't attached yet", showing up as
+   `isBundledPluginId is not a function`. The lazy proxy's descriptors must report `configurable: true`,
+   otherwise esbuild's `__toESM` hits a Proxy invariant.
+4. **Publishing must broadcast `plugin-state-changed`** (`wiring.notify`): the renderer relies on it to refetch the list,
+   fetch the new plugin's `renderer.mjs` from `plugin://` and register menus/routes. Without this one call, the plugin is installed and the
+   channels work, but it never appears in the sidebar — very easy to misdiagnose as "not installed".
+5. **The locale entry API is `addResources(namespace, { language: entry tree })`** (see `plugin-host/host.ts`):
+   writing `addResources('zh-CN', …)` treats the language as the namespace, and the UI shows raw key names. Both the templates and WORKSHOP.md
+   generate the correct form, and the probe names it too.
+6. **Styles are generated with Tailwind's JS API** (`css.ts`): we supply the candidates ourselves (`compile().build(candidates)`),
+   which doesn't trigger Tailwind's file scanning at all — `@tailwindcss/oxide` (a native module) may not be available in the packaged app.
+   When Tailwind can't be installed it degrades to "no styles", and `style.coverage` names that honestly.
+7. **Building requires esbuild**: resolved by probing from the app root / `app.asar.unpacked` one by one (`createNodeLoader`).
+   For a packaged app to support workshop builds, esbuild must be in `dependencies` and added to `asarUnpack`
+   (when it's unavailable you get a readable error, not a crash).
 
-## 回归
+## Regression
 
-> `test/verify-plugin-workshop.mjs`（280 条）是 harness 拍平进 `src/main` 之前的
-> 工装：它 import 的是旧目录树，拍平后已不可运行，保留在原处只作历史参考。当前工坊回归是下面
-> 两条离线工装 + 真机探针。
+> `test/verify-plugin-workshop.mjs` (280 cases) is the test rig from before harness was flattened into `src/main`:
+> it imports the old directory tree, is no longer runnable after the flattening, and is kept in place only as a historical reference. The current workshop
+> regressions are the two offline test rigs below + the real-machine probes.
 
-| 工装                                                              | 覆盖                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `node --experimental-strip-types test/verify-plugin-publish-flow.mjs` | 离线 43 条（假宿主 + 假 esbuild）：**构建后不再误判过期**（旧实现回写 `workshop.json` 后必然为 true）、源码指纹口径、只改元数据不过期 / 改源码才过期、**发布闸门**（没验收 / 没通过 / 验后改源码 / 只重新构建没重新验收 / 旧报告缺指纹逐条拒绝并给下一步）、发布 = 安装 + 启用 + 真界面复验 + **报告回写**（`renderer.probe` 从 SKIP 变 PASS）、重复发布升级、停用保留目录、**enable 重新启用并在复验失败时自动停用**、复验失败回滚卸载、新装启用失败回滚、升级启用失败收敛成「已安装·停用」、工具层拒绝语/成功语/enable、按模板重建草稿清掉旧产物与旧报告 |
-| `node --experimental-strip-types test/verify-repeat-guard.mjs`    | 离线 20 条：**防循环护栏按「有没有进展」判定**——同参数同结果第 3 次后拦截、结果变化即重置（10 轮构建全部放行，旧实现第 3 轮就误伤）、交替 publish/verify 且结果不变会被拦、**只有耗时/时间戳/溢出文件 UUID 变化不算进展**、真变化（失败项变了）会解除、连续同调用兜底、提示语点名工坊的下一步 |
-| `node test/probe-plugin-workshop-live.mjs`                        | 真机 113 条：工坊通道与设置页、**助手工具是模式工具**（「默认工具」可选清单里没有工坊 4 个、真回合日志 `本轮工具 pluginMode=true …plugin_draft…` 说明插件模式自动挂载、`pluginMode=false` 那一轮不挂）、建草稿 → 构建 → 验收（含真界面探针）→ 发布 → 菜单出现 → 通道可用 → **侧栏工作/插件胶囊开关**（一进来停在「工作」、跟着内容切、空态与「尚未配置工作区」逐字同款）→ **插件行行内操作**（⋯ 菜单五项、重命名落盘到 workshop.json/plugin.json、＋ 新建会话**保持输入框干净**并聚焦、删除只删自己那个子目录）→ **插件会话的记忆作用域**（话题上写 `plugin:<id>`、工作会话仍是 null 不泄漏、运行时日志 `memoryScope=plugin-…`、`<memoryPath>/plugin-<id>/mnemon` 真的建出来）→ **记忆显示跟着会话**（插件模式下记忆块仍在、插件会话里标题仍只写「记忆」且条目数与 `plugin:live-demo` 作用域一致、卡片点开 `/memories/...` 按作用域各读各的、设置 → 记忆页标出「插件「Live Demo」」、切回工作会话跟回工作区那套）→ **插件会话的工作目录**（插件行 ＋ 之后活动工作区 = 插件源码目录、工作区名 = 插件名、话题挂在它下面、资源管理器能列出插件源码而旧工作区已越界、插件工作区不出现在「工作」列表、插件行展开能看到自己的会话、老插件会话自动归位、切回工作会话后活动工作区与越界边界都还原、切模式来回各回各的会话）→ 卸载（保留数据）→ 删草稿 |
-| `node --experimental-strip-types test/verify-mode-tools.mjs`     | 离线 17 条：**工坊 4 个 + 插件中心发布版本是模式工具**——`listAvailableTools()`（设置页下拉的真源）里没有它们、也没误伤天气/时间；`effectiveMainAgentTools` 非插件模式不带、插件模式自动追加在末尾、历史配置里残留的名字去重后不重复挂；**`plugin_release` 的登录闸门**（已登录才追加、未登录/缺省都不追加）；真注册表（`main/tools/builders.ts` + `workshop.ts` + `lattice.ts`，只替身 electron/electron-store/electron-log/模板文本加载器四个环境模块）在插件模式下**真的构造出** 5 个带 schema 的实例，并真调一次 `plugin_draft list`（未接工坊时返回可读说明而非抛错） |
-| `node --experimental-strip-types test/verify-chat-mode.mjs`      | 离线 43 条（**真 PGlite + 真 drizzle 迁移 + 真 mapper + 真 chat 模块**，只替身 electron / electron-log / database-instance）：`workspace.kind` 列与默认值真的落到库上；对话根目录 = `<userData>/chat`、空白会话用根目录、每条会话一个 `<话题 id>/` 子目录；删会话目录的两道闸（只认直接的数字子目录，根目录删不掉，0/负数/NaN 全拒）；插件工作区 `kind='plugin'` 且与对话工作区互不串类；启动分类把历史插件工作区从默认 `'user'` 认领成 `'plugin'` 且不动名字/路径；记忆作用域 `chat` → `<memoryPath>/chat`（不是 `plugin-chat`）、`plugin:<id>` 与空值口径不变；**建话题的作用域按工作区种类兜底**（对话→`chat`、插件→`plugin:<目录名>`、用户→null；显式值优先、不存在的行不抛错，且真话题落库就是 `chat`）；切到对话目录后活动工作区路径落在它里面（模型文件工具的边界） |
-| `node test/probe-chat-mode.mjs`                                  | 真机 32 条：侧栏三档开关（**对话 / 工作 / 插件**，「对话」在最前）；切到「对话」不需要工作区、活动工作区被主进程指到 `<userData>/chat/`；该模式只有一份扁平会话列表（空态「暂无会话」）；新建会话落在对话工作区、话题记 `memory_scope='chat'`；**不传作用域建话题也落成 `chat`，并立刻把活动目录切到 `<userData>/chat/<话题 id>/`**（第一条消息写的文件就属于这条会话）；点开会话后活动目录 = 它自己的子目录、`chatContent` 落盘；**在该目录里真写一个文件再读回来**（「文件内容不可操作」那条口径的正向验收）；切回工作不丢原工作区且对话目录不进工作列表；最窄侧栏（200px）下三档头部不溢出 |
-| `node test/probe-chat-restore.mjs`                               | 真机 31 条（三趟重启，同一个 user-data）：**对话会话的重启恢复**（胶囊停在「对话」、选中那条会话、活动目录 = `chat/<话题 id>/`、`chatContent` 落盘）；从行内「⋯」**删掉正在看的会话**后活动目录退回对话根目录、会话目录真的被删、列表回空态、`chatContent` 变成该模式的空白会话（`topicId=null` 且不能是 null 对象——老配置的 `activeMode='chat'` 等于工作）、`activeMode` 仍是 chat；删完点 ＋ 再发消息不会在已删目录上写文件；删后再建话题仍按工作区种类兜底成 `chat`；第三趟重启仍停在「对话」的空白会话（不会被当成老配置的 `chat=工作`） |
-| `node test/probe-plugin-load-db-race.mjs`                       | 真机 9 条：插件主模块在**数据库初始化之前**被装载（`initPluginHost` 早于 `createLoadingWindow`）时，装载期建表不能失败——装一份「装载即建表」的插件 → 重启应用 → 断言启动日志有「表结构已就绪」、没有 `Database has not been initialized yet`、插件表通道可读。改前 6/9（复现用户的报错），改后 9/9 |
-| `node --experimental-strip-types test/verify-topic-pending.mjs` | 离线 19 条（jsdom + 真实 antd Modal）：**挂起类弹窗按会话隔离**——提问/审批/换模型三个弹窗只显示当前这条会话挂起的那一条，切走收起、点回来按话题重拉（harness-question-get / harness-approval-get）；别的会话的广播不弹、别的会话的流结束不误关；提交/拒绝回写的是本会话的 requestId。改前 11/19（提问永远收不到 = 一直卡住、空白会话弹出别人的审批），改后 19/19 |
-| `node test/audit-plugin-host-contract.mjs`                        | 构建产物里的 `@host/**` 说明符与宿主表一致（工坊新增的 7 个键在这里兜底）                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `node --experimental-strip-types test/verify-plugin-isolation.mjs` | 离线 86 条：**插件不能影响宿主运转**的每一层——`plugin.css` 全局规则过滤（html/body/#root/*/宿主外壳类名/antd 全局类/:root 真声明/@import 全丢；真实插件中心里四个插件的 plugin.css **一条不误伤**；幂等、无命中时逐字节不变）、主进程进程保护（exit/abort 被拦成带插件 id 的可读错误，异步派生任务仍带上下文）、模板安全约束（第 8 节红线、cleanup + `$result:` 还原、设置页无解释段落、按 id 散列图标）、草稿重建（先备份、原子 rename、无 staging 残留、createdAt 保留、备份只留 3 份、Windows 设备名被拒）、渲染层隔离（真实 React：路由崩溃宿主仍在 + 卡片带重试/停用、Provider 崩溃只跳过自己、重试恢复；注册表拒绝跨插件路由/菜单/设置页占位、内核页签与 `*` 兜底路由） |
+| Test rig                                                          | Coverage                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `node --experimental-strip-types test/verify-plugin-publish-flow.mjs` | Offline 43 cases (fake host + fake esbuild): **no more false "stale" verdict after a build** (in the old implementation it was bound to be true after writing back `workshop.json`), the source fingerprint criterion, metadata-only changes not expiring / source changes expiring, **the publish gate** (never verified / didn't pass / source changed after verifying / rebuilt without re-verifying / old report missing the fingerprint — each rejected with the next step), publish = install + enable + real UI re-verification + **report write-back** (`renderer.probe` goes from SKIP to PASS), repeated publish upgrading, disable keeping the directory, **enable re-enabling and auto-disabling when re-verification fails**, rollback uninstall on re-verification failure, rollback on a fresh install's enable failure, converging an upgrade's enable failure to "Installed · Disabled", the tool layer's refusal/success messages/enable, rebuilding a draft from a template clearing old build output and old reports |
+| `node --experimental-strip-types test/verify-repeat-guard.mjs`    | Offline 20 cases: **the loop guard judges by "was there progress"** — intercepting after the 3rd identical call with an identical result, resetting as soon as the result changes (10 build rounds all pass; the old implementation misfired on the 3rd), alternating publish/verify with an unchanged result gets intercepted, **only the duration/timestamp/overflow-file UUID changing doesn't count as progress**, a real change (the failing item changed) lifts the interception, consecutive identical calls as a fallback, and the prompt names the workshop's next step |
+| `node test/probe-plugin-workshop-live.mjs`                        | Real machine, 113 cases: the workshop channels and the settings page, **the assistant tools are mode tools** (the workshop's 4 aren't in the "Default tools" selectable list; the real turn log `turn tools pluginMode=true …plugin_draft…` shows plugin mode mounts them automatically, and the `pluginMode=false` turn doesn't mount them), create draft → build → verify (including the real UI probe) → publish → menu appears → channels work → **the sidebar Work/Plugins capsule switch** (opens resting on "Work", follows the content, empty state word-for-word the same as "no workspace configured yet") → **inline actions on a plugin row** (the ⋯ menu's five items, rename persisting to workshop.json/plugin.json, ＋ creating a session **leaving the input box clean** and focused, delete only removing its own subdirectory) → **the plugin session's memory scope** (`plugin:<id>` written on the topic, work sessions still null and not leaking, runtime log `memoryScope=plugin-…`, `<memoryPath>/plugin-<id>/mnemon` actually created) → **memory display follows the session** (the memory block still present in plugin mode, the title still just "Memory" in a plugin session while the entry count matches the `plugin:live-demo` scope, cards opening `/memories/...` reading their own scope each, Settings → Memory labeling `Plugin "Live Demo"`, switching back to a work session following the workspace's set) → **the plugin session's working directory** (after ＋ on a plugin row the active workspace = the plugin source directory, the workspace name = the plugin name, the topic hangs under it, the file explorer can list the plugin source while the old workspace is now out of bounds, the plugin workspace isn't in the "Work" list, expanding a plugin row shows its own sessions, old plugin sessions relocate automatically, switching back to a work session restores both the active workspace and the out-of-bounds boundary, switching modes back and forth returns to each side's own session) → uninstall (data retained) → delete draft |
+| `node --experimental-strip-types test/verify-mode-tools.mjs`     | Offline 17 cases: **the workshop's 4 + the plugin hub's publish version are mode tools** — they're absent from `listAvailableTools()` (the real source of the settings page dropdown) and weather/time aren't hit by mistake; `effectiveMainAgentTools` doesn't include them outside plugin mode, appends them automatically at the end in plugin mode, and names left over in historical configs are deduplicated rather than mounted twice; **`plugin_release`'s login gate** (appended only when logged in, not appended when logged out or unset); the real registry (`main/tools/builders.ts` + `workshop.ts` + `lattice.ts`, with only four environment modules — electron/electron-store/electron-log/template text loader — stubbed) **really constructs** 5 schema-bearing instances in plugin mode, and really calls `plugin_draft list` once (returns a readable explanation rather than throwing when the workshop isn't wired up) |
+| `node --experimental-strip-types test/verify-chat-mode.mjs`      | Offline 43 cases (**real PGlite + real drizzle migrations + real mapper + real chat module**, with only electron / electron-log / database-instance stubbed): the `workspace.kind` column and its default really land in the database; the chat root = `<userData>/chat`, blank sessions use the root, each session gets one `<topic id>/` subdirectory; the two gates for deleting a session directory (only direct numeric subdirectories, the root can't be deleted, 0/negative/NaN all rejected); plugin workspaces are `kind='plugin'` and don't cross-classify with chat workspaces; startup classification claims legacy plugin workspaces from the default `'user'` to `'plugin'` without touching names/paths; memory scope `chat` → `<memoryPath>/chat` (not `plugin-chat`), and `plugin:<id>` and the empty-value criterion are unchanged; **topic creation's scope falls back by workspace kind** (chat→`chat`, plugin→`plugin:<directory name>`, user→null; explicit values win, a non-existent row doesn't throw, and a topic persisted for real is `chat`); after switching to the chat directory the active workspace path lands inside it (the boundary for the model's file tools) |
+| `node test/probe-chat-mode.mjs`                                  | Real machine, 32 cases: the sidebar's three-position switch (**Chat / Work / Plugins**, with "Chat" first); switching to "Chat" needs no workspace and the main process points the active workspace at `<userData>/chat/`; the mode has only one flat session list (empty state "No sessions yet"); a new session lands in the chat workspace and the topic records `memory_scope='chat'`; **creating a topic without a scope still lands as `chat`, and immediately switches the active directory to `<userData>/chat/<topic id>/`** (the file written by the first message belongs to this session); after opening a session its active directory = its own subdirectory, and `chatContent` is persisted; **really writing a file in that directory and reading it back** (the positive verification of the "file contents can't be operated on" requirement); switching back to Work doesn't lose the original workspace and the chat directory doesn't enter the work list; the three-position header doesn't overflow in the narrowest sidebar (200px) |
+| `node test/probe-chat-restore.mjs`                               | Real machine, 31 cases (three restart passes, same user-data): **restart restoration of a chat session** (the capsule rests on "Chat", that session selected, active directory = `chat/<topic id>/`, `chatContent` persisted); after **deleting the session being viewed** from the inline "⋯", the active directory goes back to the chat root, the session directory is really deleted, the list returns to its empty state, `chatContent` becomes that mode's blank session (`topicId=null`, and it must not be a null object — an old config's `activeMode='chat'` equals Work), and `activeMode` is still chat; pressing ＋ and sending a message after the deletion doesn't write files into the deleted directory; creating a topic after the deletion still falls back to `chat` by workspace kind; the third restart still rests on "Chat"'s blank session (it isn't treated as an old config's `chat=Work`) |
+| `node test/probe-plugin-load-db-race.mjs`                       | Real machine, 9 cases: when the plugin main module is loaded **before database initialization** (`initPluginHost` earlier than `createLoadingWindow`), table creation at load time must not fail — install a "creates tables on load" plugin → restart the app → assert the startup log says "Schema ready", that there's no `Database has not been initialized yet`, and that the plugin's table channel is readable. 6/9 before the change (reproducing the user's error), 9/9 after |
+| `node --experimental-strip-types test/verify-topic-pending.mjs` | Offline 19 cases (jsdom + real antd Modal): **pending dialogs are isolated per session** — the question/approval/model-switch dialogs each show only the one entry pending for the current session, collapse when switching away, and refetch by topic when switching back (harness-question-get / harness-approval-get); broadcasts from other sessions don't pop up, and stream end from other sessions doesn't close them by mistake; submit/reject write back this session's requestId. 11/19 before the change (the question was never received = stuck forever, and blank sessions popped other sessions' approvals), 19/19 after |
+| `node test/audit-plugin-host-contract.mjs`                        | The `@host/**` specifiers in the build output match the host table (the 7 keys the workshop added are covered here)                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `node --experimental-strip-types test/verify-plugin-isolation.mjs` | Offline 86 cases: every layer of **plugins can't affect how the host runs** — `plugin.css` global rule filtering (html/body/#root/*/host shell class names/antd global classes/`:root` real declarations/`@import` all dropped; the plugin.css of the four plugins in the real plugin hub is **not hit by a single false positive**; idempotent, byte-for-byte unchanged when nothing matches), main process process protection (exit/abort intercepted as readable errors carrying the plugin id, async derived tasks still carry the context), template safety constraints (section 8 red lines, cleanup + `$result:` restoration, no explanatory paragraphs on the settings page, icons hashed by id), draft rebuild (backup first, atomic rename, no staging leftovers, createdAt preserved, only 3 backups kept, Windows device names rejected), renderer isolation (real React: a route crash keeps the host alive + the card offers retry/disable, a Provider crash only skips itself, retry recovers; the registry rejects cross-plugin routes/menus/settings page placeholders, kernel tabs and the `*` fallback route) |

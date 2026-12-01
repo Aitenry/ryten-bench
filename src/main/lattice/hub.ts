@@ -329,19 +329,22 @@ interface CollectedPackageFile {
 
 /**
  * Brand icon from the manifest: prefer `icon` (external plugins may use plugin:// or data:),
- * falling back to `menu.icon` when `icon` is absent (built-in and older plugins declare an icon only there).
+ * falling back to the legacy `menu.icon` name that already-published plugins still carry.
  *
  * The platform's `hub_plugins.icon` is a single field read by both cards and the detail page; taking only
- * `manifest.icon` would turn every plugin that only has `menu.icon` into the default puzzle piece in the hub
- * (user feedback 2026-11-21).
+ * `manifest.icon` would turn every plugin that declares an icon only in a legacy field into the
+ * default puzzle piece in the hub (user feedback 2026-11-21).
+ *
+ * Legacy: plugins published before the sidebar-menu removal still carry `menu.icon`; those
+ * manifests live on the platform and cannot be migrated, so keep reading the old field.
  */
 function manifestIcon(manifest: LocalPackageManifest): string {
   const direct = typeof manifest.icon === 'string' ? manifest.icon.trim() : ''
   if (direct) return direct
   const menu = manifest.menu
   if (menu && typeof menu === 'object') {
-    const menuIcon = (menu as { icon?: unknown }).icon
-    if (typeof menuIcon === 'string') return menuIcon.trim()
+    const icon = (menu as { icon?: unknown }).icon
+    if (typeof icon === 'string' && icon.trim()) return icon.trim()
   }
   return ''
 }

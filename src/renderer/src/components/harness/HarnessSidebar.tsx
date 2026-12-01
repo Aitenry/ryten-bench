@@ -48,6 +48,7 @@ import type { HarnessTopicRow, WorkspaceRow } from '../../../../shared/harness/t
 import type { WorkshopDraftSummary } from '../../../../shared/harness/workshop'
 import { harnessApi, type WorkspaceSearchResult } from '../../api/harness'
 import { useMemoryScope } from '../../utils/harness/memory-scope'
+import { OPEN_TOPIC_EVENT, type OpenTopicDetail } from '../../utils/harness/open-topic-request'
 import { resolveTopicRunStatus } from '../../hooks/harness/useTopicRunStatus'
 
 interface HarnessSidebarProps {
@@ -1410,6 +1411,27 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
       rememberWork
     ]
   )
+
+  /**
+   * External "open this conversation" request (schedules run panel, notification target).
+   *
+   * Goes through `handleOpenTopic` — the same chain as a click on a sidebar row — so the mode tab
+   * and the active workspace follow the conversation. Selecting the topic directly in the harness
+   * provider used to leave both on the previous side (see `open-topic-request`).
+   */
+  useEffect(() => {
+    const handler = (event: Event): void => {
+      const topic = (event as CustomEvent<OpenTopicDetail>).detail?.topic
+      if (!topic || typeof topic.id !== 'number') return
+      // Taken: the caller may fall back to plain navigation only when no sidebar is mounted
+      event.preventDefault()
+      void handleOpenTopic(topic.workspace_id, topic).catch((err) => {
+        console.error('Failed to open the requested conversation:', err)
+      })
+    }
+    window.addEventListener(OPEN_TOPIC_EVENT, handler)
+    return () => window.removeEventListener(OPEN_TOPIC_EVENT, handler)
+  }, [handleOpenTopic])
 
   /** Create a conversation in the given workspace: switch workspaces first when crossing workspaces */
   const handleCreateSession = useCallback(

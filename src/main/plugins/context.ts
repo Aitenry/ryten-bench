@@ -2,9 +2,22 @@ import { ipcMain } from 'electron'
 import logger from 'electron-log'
 import { addContribution, listContributions, removeContributions } from './contributions'
 import { withPluginScope } from './plugin-guard'
+import { onAppEvent as onHostAppEvent } from './app-events'
+import { pluginNetFetch } from './plugin-net'
 import { notifyPlugin } from '../notifications/notify-events'
 import type { PluginManifest } from '../../shared/plugin/types'
 import type { PluginNotificationInput } from '../../shared/notifications'
+import { sanitizeNotificationTarget } from '../../shared/notifications'
+import type { PluginInboxPushInput } from '../../shared/plugin/inbox'
+import { pushInboxMessage } from '../notifications/inbox'
+import {
+  getLatticePluginAccessToken,
+  getLatticePluginSessionView,
+  latticePluginRequest,
+  onLatticePluginSessionChanged,
+  type LatticePluginRequestOptions,
+  type LatticeSessionView
+} from '../lattice/plugin-api'
 import { createPluginClipboard } from './clipboard-service'
 import type { PluginClipboardApi } from '../../shared/plugin/clipboard'
 
@@ -127,18 +140,39 @@ export interface MainPluginContext {
   requestSync(): void
 
   /**
-   * Abstract **system-level capability** exposed to plugins: show an OS notification.
+   * Subscribe to a **host lifecycle event** (`app.window-focus` / `app.window-blur` /
+   * `app.power-resume` / `app.power-suspend` / `app.workspace-changed` / `app.plugin-data-purged`).
    *
-   * Same policy as host notifications (master + per-kind switches, "only when the user is not
-   * looking at the window"), so a plugin cannot bypass the user's notification preferences. The
-   * plugin must declare `permissions: ["notifications"]` in `plugin.json`; without it the call
-   * throws a readable error (this is the first permission that is actually enforced).
+   * Returns an unsubscribe function; the subscription is also dropped automatically when the
+   * plugin is disabled or uninstalled. Handlers run inside the plugin's guard scope, so a throw is
+   * contained to the plugin (it cannot break the host or other plugins).
+   */
+  onAppEvent(name: string, handler: (payload: unknown) => void): () => void
+
+  /**
+   * Abstract **system-level capability** exposed to plugins: notifications and the in-app message
+   * center. Both require `permissions: ["notifications"]`.
    *
-   * Plugins cannot impersonate host events: the notification kind is always `plugin` and the
-   * title is prefixed with the plugin's display name.
+   * Two different things on purpose:
+   * - `show(...)` raises a transient **OS notification** (the operating system shows it once and
+   *   stores nothing). Same policy as host notifications (master + per-kind switches, "only when
+   *   the user is not looking at the window"), so a plugin cannot bypass the user's preferences.
+   *   Plugins cannot impersonate host events: the kind is always `plugin` and the title is
+   *   prefixed with the plugin's display name.
+   * - `push(...)` adds a **persisted row** to the shell's message center ("消息" panel) with unread
+   *   state; it survives a restart and is the right call when the user should find it later.
+   *   Clicking a row follows `target`.
+   *
+   * `target` decides where a click lands: omit it for "no navigation", pass
+   * `{ kind: 'harness-topic', topicId }` to open an assistant session, or
+   * `{ kind: 'plugin-route', pluginId: <own id>, path: '/<route>' }` to open the plugin's own page
+   * (a plugin may only target its own id).
    */
   readonly notifications: {
+    /** OS toast: transient, nothing stored */
     show(input: PluginNotificationInput): Promise<void>
+    /** In-app message: persisted, unread state, appears in the shell message center */
+    push(input: PluginInboxPushInput): Promise<string>
   }
 
   /**
@@ -157,9 +191,55 @@ export interface MainPluginContext {
 
 export class MainPluginContextImpl implements MainPluginContext {
   readonly namespace: string
-  /** OS-notification capability (see the interface docs): permission-gated abstract host service */
+  /** Notification capability (see the interface docs): permission-gated abstract host service */
   readonly notifications: {
     show(input: PluginNotificationInput): Promise<void>
+    push(input: PluginInboxPushInput): Promise<string>
+  }
+
+  /**
+   * Sanctioned outbound HTTP for plugins that call their own backend.
+   *
+   * Requires permissions: ["network"]. Prefer this over global `fetch` in plugin code: the host
+   * enforces an abort timeout and an 8 MiB response cap so one plugin cannot wedge the shared main
+   * process. Returns a plain `{ ok, status, headers, body, truncated }` object instead of a
+   * `Response` (the body is already read, and the cap is reported explicitly).
+   */
+  readonly net: {
+    fetch(
+      url: string,
+      init?: {
+        method?: string
+        headers?: Record<string, string>
+        body?: string
+        timeoutMs?: number
+      }
+    ): Promise<{
+      ok: boolean
+      status: number
+      headers: Record<string, string>
+      body: string
+      truncated: boolean
+    }>
+  }
+
+  /**
+   * **Lattice IM capability** (permission-gated, see `plugin.json.permissions`).
+   *
+   * - `session` / `getAccessToken` / `onSessionChanged` need `lattice-session`: a plugin reuses the
+   *   host login instead of asking the user for a second password. The view never contains the
+   *   refresh token; the access token is a short-lived JWT for the plugin's own `/v1/ws` handshake.
+   * - `request` needs `lattice-request`: proxies REST calls through the host transport
+   *   (Authorization + 401 refresh/retry) and only allows the IM/user-facing path families.
+   *
+   * The host enforces the allowlist and the permission on every call, so a missing permission is a
+   * readable error rather than a silent 401.
+   */
+  readonly lattice: {
+    session(): LatticeSessionView
+    getAccessToken(): Promise<string | null>
+    onSessionChanged(listener: (view: LatticeSessionView) => void): () => void
+    request<T>(pathname: string, options?: LatticePluginRequestOptions): Promise<T>
   }
 
   /** Clipboard capability (see the interface docs): permission-gated abstract host service */
@@ -178,9 +258,69 @@ export class MainPluginContextImpl implements MainPluginContext {
     this.namespace = channelNamespace(id)
     claimNamespace(id, this.namespace)
     this.notifications = {
-      show: (input) => this.showNotification(input)
+      show: (input) => this.showNotification(input),
+      push: async (input) => {
+        this.assertPermission('notifications', 'ctx.notifications.push()')
+        const target = sanitizeNotificationTarget(input?.target)
+        if (target?.kind === 'plugin-route' && target.pluginId !== this.id) {
+          throw new Error(
+            `ctx.notifications.push 的 target.pluginId 必须是本插件 '${this.id}'（插件只能把自己的消息指到自己的页面）`
+          )
+        }
+        return pushInboxMessage(this.id, this.manifest?.name ?? this.id, {
+          title: input?.title,
+          description: input?.description,
+          type: input?.type,
+          target
+        }).id
+      }
+    }
+    this.net = {
+      fetch: async (url, init) => {
+        this.assertPermission('network', 'ctx.net.fetch()')
+        return await pluginNetFetch(url, init)
+      }
+    }
+    this.lattice = {
+      session: () => {
+        this.assertPermission('lattice-session', 'ctx.lattice.session()')
+        return getLatticePluginSessionView()
+      },
+      getAccessToken: async () => {
+        this.assertPermission('lattice-session', 'ctx.lattice.getAccessToken()')
+        return await getLatticePluginAccessToken()
+      },
+      onSessionChanged: (listener) => {
+        this.assertPermission('lattice-session', 'ctx.lattice.onSessionChanged()')
+        const unsubscribe = onLatticePluginSessionChanged(listener)
+        // Registered like any other reversible effect: the listener is dropped on disable/uninstall
+        this.effects.push(unsubscribe)
+        return unsubscribe
+      },
+      request: async <T>(pathname: string, options?: LatticePluginRequestOptions) => {
+        this.assertPermission('lattice-request', 'ctx.lattice.request()')
+        return await latticePluginRequest<T>(pathname, options)
+      }
     }
     this.clipboard = createPluginClipboard(id, this.manifest?.permissions)
+  }
+
+  /**
+   * Permission gate for abstract capabilities.
+   *
+   * `ctx.lattice.*` is enforced the same way as `ctx.notifications` / `ctx.clipboard`: declare the
+   * permission in `plugin.json`; otherwise the call fails with a readable message instead of
+   * misbehaving silently.
+   */
+  private assertPermission(permission: string, api: string): void {
+    if (this.disposed) {
+      throw new Error(`插件 '${this.id}' 已停用，不能再调用 ${api}`)
+    }
+    if (!this.manifest?.permissions?.includes(permission)) {
+      throw new Error(
+        `插件 '${this.id}' 没有 ${permission} 权限：在 plugin.json 的 permissions 里声明 "${permission}" 后才能调用 ${api}`
+      )
+    }
   }
 
   /** Channels currently owned (IPC handlers + event channels; used for logging/whitelist push) */
@@ -291,9 +431,31 @@ export class MainPluginContextImpl implements MainPluginContext {
     }
   }
 
+  /**
+   * Subscribe to a host app event (see the interface docs).
+   *
+   * The subscription is a reversible effect: disabling the plugin unsubscribes it, so a stale
+   * listener can never keep firing (the usual leak with `app.on(...)` in plugin code).
+   */
+  onAppEvent(name: string, handler: (payload: unknown) => void): () => void {
+    if (this.disposed) {
+      throw new Error(`插件 '${this.id}' 已停用，不能再订阅应用事件`)
+    }
+    if (typeof name !== 'string' || name.trim() === '') {
+      throw new Error('ctx.onAppEvent 需要事件名')
+    }
+    if (typeof handler !== 'function') {
+      throw new Error('ctx.onAppEvent 需要处理函数')
+    }
+    const unsubscribe = onHostAppEvent(name, (payload: unknown) => {
+      withPluginScope({ id: this.id, surface: `app-event:${name}` }, () => handler(payload))
+    })
+    this.effects.push(unsubscribe)
+    return unsubscribe
+  }
+
   /** OS notification through the host capability (permission-gated; see `notifications`) */
-  private async showNotification(input: PluginNotificationInput): Promise<void> {
-    if (this.disposed) throw new Error(`插件 '${this.id}' 已停用，不能再发送通知`)
+  private async showNotification(input: PluginNotificationInput): Promise<void> {    if (this.disposed) throw new Error(`插件 '${this.id}' 已停用，不能再发送通知`)
     if (!this.manifest?.permissions?.includes('notifications')) {
       throw new Error(
         `插件 '${this.id}' 没有通知权限：在 plugin.json 的 permissions 里声明 "notifications" 后再调用 ctx.notifications.show(...)`
@@ -305,9 +467,17 @@ export class MainPluginContextImpl implements MainPluginContext {
     const title = input.title.trim()
     const body = input.body.trim()
     if (!title || !body) throw new Error('ctx.notifications.show 的 title / body 不能为空')
+    const target = sanitizeNotificationTarget(input.target)
+    if (target?.kind === 'plugin-route' && target.pluginId !== this.id) {
+      throw new Error(
+        `ctx.notifications.show 的 target.pluginId 必须是本插件 '${this.id}'（插件只能把自己的通知指到自己的页面）`
+      )
+    }
     await notifyPlugin(this.id, this.manifest?.name ?? this.id, {
       title,
       body,
+      // `target` is the current API; `topicId` stays supported for already-published plugins
+      target,
       topicId: typeof input.topicId === 'number' ? input.topicId : undefined,
       dedupeKey: typeof input.dedupeKey === 'string' ? input.dedupeKey : undefined,
       silent: input.silent === true

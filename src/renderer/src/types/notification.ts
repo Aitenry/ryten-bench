@@ -1,20 +1,21 @@
+import type { NotificationTarget } from '@shared/notifications'
+
 /**
- * **Generic** notification type for the notification center (core service, consumable by plugins).
+ * **Generic** notification type for the message center (shell service + plugin inbox).
  *
- * Ownership boundary: the "carrier" of notifications belongs to the shell (the bell list lives in
- * `NotificationList`), while the "concrete shape" of a notification belongs to the plugin that
- * produces it (for example, graph build progress belongs to notes). Core therefore declares only
- * the minimal generic contract: locatable, classifiable, clickable, and able to show a title and
- * description.
+ * Two sources share the panel:
+ * - `source: 'host'` — a feature compiled into the app (today: notes graph build progress) pushes
+ *   through `NotificationProvider.addNotification`;
+ * - `source: 'plugin'` — a plugin called `ctx.notifications.push(...)` in the main process; the row
+ *   is persisted by the host inbox store and arrives through the preload bridge.
  *
- * Plugins extend it in their own modules (notes defines `BuildProgressNotification` in
- * `providers/build-progress.ts`), and the extension fields exist on this type as optional fields;
- * the list reads them by field name — so core never needs to import any plugin's notification type.
+ * The **carrier** (the bell list, unread badge) belongs to the shell; the **concrete shape** of a
+ * row belongs to whoever produced it. Core reads only the generic fields plus known extension
+ * fields by name (e.g. `overallProgress` for build progress).
  */
 export interface NotificationItem {
   id: string
-  /** Notification category (currently only 'build_progress'; future plugin categories just widen
-   * this to a string) */
+  /** Notification category (e.g. 'build_progress', or a plugin-defined type) */
   type: string
   title: string
   description: string
@@ -23,8 +24,16 @@ export interface NotificationItem {
   read: boolean
   onClick?: () => void
 
-  /** Plugin extension fields (e.g. wikiId / overallProgress / completed for build progress), read
-   * by core as needed */
+  /** Where the row came from (absent = host feature) */
+  source?: 'host' | 'plugin'
+  /** Set when `source === 'plugin'` */
+  pluginId?: string
+  /** Plugin display name captured when the message was pushed */
+  pluginName?: string
+  /** Click destination for plugin messages */
+  target?: NotificationTarget
+
+  /** Plugin extension fields (e.g. wikiId / overallProgress / completed for build progress), read by core as needed */
   [key: string]: unknown
 }
 

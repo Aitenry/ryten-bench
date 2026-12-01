@@ -28,7 +28,7 @@ import {
   IPC_PLUGINS_SET_ENABLED,
   IPC_PLUGINS_UNINSTALL
 } from '../../shared/plugin/protocol'
-import type { PluginListEntry } from '../../shared/plugin/types'
+import type { PluginListEntry, PluginManifest } from '../../shared/plugin/types'
 import { setHostUiExports } from '../plugins/host-ui-bridge'
 import { installPluginFromLocalPath, pickLocalPluginSource } from '../plugins/local-install'
 
@@ -81,18 +81,38 @@ function listEntries(): PluginListEntry[] {
       version: ext.manifest.version,
       description: ext.manifest.description,
       icon: ext.manifest.icon,
+      // Legacy manifests declare the glyph only as `menu.icon` (a remixicon name); normalize it so
+      // every surface can draw the same icon without re-implementing the fallback
+      iconName: iconNameOf(ext.manifest),
       enabled,
       state: enabled ? 'active' : 'inactive',
       entry: ext.manifest.entry,
       // Package content stamp: the renderer uses it to decide whether to reload this plugin (see packageStamp)
       stamp: packageStamp(ext.dir, ext.manifest.entry),
-      // Route/menu metadata from the manifest: the renderer pre-registers it declaratively on the first frame (see shared/plugin/types.ts)
+      // Route metadata from the manifest: the renderer pre-registers it declaratively on the first frame (see shared/plugin/types.ts)
       routes: ext.manifest.routes,
-      menu: ext.manifest.menu,
       // "What uninstall would delete": the plugin's own plugin.purge contribution (unavailable while disabled/unloaded; the panel has fallback copy)
       purgeLabel: pluginPurge(ext.id)?.label
     }
   })
+}
+
+/** Remixicon export naming (`RiPuzzleLine`); anything else is an image URL / data URI */
+const REMIXICON_NAME_RE = /^Ri[A-Za-z0-9]+$/
+
+/**
+ * Normalize "which glyph should the card draw" from a manifest.
+ *
+ * Order: an `icon` that is a remixicon **name** → legacy `menu.icon` name. URL-ish icons
+ * (`plugin://`, `data:`) are handled by the renderer as images and return undefined here.
+ */
+function iconNameOf(manifest: PluginManifest): string | undefined {
+  if (typeof manifest.icon === 'string' && REMIXICON_NAME_RE.test(manifest.icon)) {
+    return manifest.icon
+  }
+  const legacy = (manifest as { menu?: { icon?: unknown } }).menu?.icon
+  if (typeof legacy === 'string' && REMIXICON_NAME_RE.test(legacy)) return legacy
+  return undefined
 }
 
 /**

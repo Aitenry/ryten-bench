@@ -190,7 +190,7 @@ export function installWorkshopHost(): void {
     // "Workshop state changed" is broadcast by ipc/workshop.ts (panel refresh); here we
     // broadcast the **host** `plugin-state-changed` — that is what makes the renderer refetch
     // the plugin list, grab the new plugin's renderer.mjs from plugin:// and register its
-    // menu/route. Miss this line and the plugin installs and its channels work, but the
+    // route. Miss this line and the plugin installs and its channels work, but the
     // sidebar/settings page never appears (seen on a real machine 2026-09-27, easily mistaken
     // for "the plugin was not installed").
     notify: () => broadcastPluginStateChanged(),

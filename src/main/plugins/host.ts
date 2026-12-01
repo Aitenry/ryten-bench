@@ -9,6 +9,7 @@ import { registerCoreIpc } from '../ipc'
 import { startSystemModules, SYSTEM_MODULE_IDS_SET } from '../system'
 import { MainPluginContextImpl } from './context'
 import { installPluginProcessGuard, withPluginScope } from './plugin-guard'
+import { wirePluginAppEvents } from './app-event-wiring'
 import { IPC_PLUGIN_CHANNELS_SYNC, IPC_PLUGIN_CHANNELS_UPDATED } from '../../shared/plugin/protocol'
 
 /**
@@ -83,6 +84,8 @@ export function initPluginHost(): void {
   installHostRuntime()
   installPluginProcessGuard()
   registerCoreIpc()
+  // Lifecycle notifications (focus/blur/resume/suspend) for plugins that hold their own connections
+  wirePluginAppEvents()
   // System-level features (AI assistant / docs library) are part of core: they start directly,
   // not through the plugin host. They must complete before the preload channel sync, otherwise the
   // renderer's first subscriptions hit "main process has not mounted the channel yet".

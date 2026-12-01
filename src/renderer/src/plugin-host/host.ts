@@ -12,13 +12,10 @@ import {
 } from './plugin-css'
 import type {
   AppProviderRegistration,
-  BottomBarItemRegistration,
-  GlobalComponentRegistration,
   HostServiceKey,
   HostServices,
   Plugin,
   PluginDeclaration,
-  RegisteredMenuItem,
   RegisteredRoute,
   SettingsSectionRegistration
 } from './types'
@@ -46,6 +43,16 @@ type FiberState = PluginState
  * plugin's enable fails outright.
  */
 const CORE_SETTINGS_TABS: ReadonlySet<string> = new Set(['general', 'model', 'system', 'plugins'])
+
+/**
+ * Context keys that were **removed** but are still accepted at runtime so that plugin bundles
+ * built against the old contract keep loading (deprecated, not supported).
+ *
+ * `menu` — removed entirely (its registry had no renderer consumer). It is accepted at runtime so
+ * old plugin bundles still load, but it registers nothing and produces no UI. Remove this shim when
+ * the plugin API version next bumps.
+ */
+const DEPRECATED_CONTEXT_KEYS: ReadonlySet<string> = new Set(['menu'])
 
 /** A registry wrapped with pluginId: register returns an unregister function; the host can clear a whole group */
 class ScopedRegistry<T extends { pluginId: string }> {
@@ -101,29 +108,28 @@ export class PluginHost {
   private readonly provides = new Map<string, { pluginId: string; value: unknown }>()
 
   /**
-   * Declarative pre-registration table (id → routes/menu metadata from the manifest), **not** the
-   * real registry.
+   * Declarative pre-registration table (id → route metadata from the manifest), **not** the real
+   * registry.
    *
    * See `declare()`: a disk plugin's renderer module installs only after an async import, so this
-   * declaration makes its menu/routes available on the first frame; once real registrations appear
-   * they override the declaration by key/path (`getMenus`/`getRoutes`).
+   * declaration makes its routes available on the first frame; once real registrations appear they
+   * override the declaration by path (`getRoutes`).
    */
   private readonly declarations = new Map<string, PluginDeclaration>()
 
   private readonly routeRegistry = new ScopedRegistry<RegisteredRoute>()
-  private readonly menuRegistry = new ScopedRegistry<RegisteredMenuItem>()
   private readonly settingsRegistry = new ScopedRegistry<SettingsSectionRegistration>()
   private readonly providerRegistry = new ScopedRegistry<AppProviderRegistration>()
-  private readonly globalRegistry = new ScopedRegistry<GlobalComponentRegistration>()
-  private readonly bottomBarRegistry = new ScopedRegistry<BottomBarItemRegistration>()
   private readonly eventHandlers = new Map<string, Set<EventHandler>>()
+  /** Unread badge per plugin (set through `ctx.use('badge').set()`, cleared when the plugin unloads) */
+  private readonly badges = new Map<string, number>()
 
   constructor(plugins: Plugin[], initialEnabled?: Record<string, boolean>) {
     plugins.forEach((p) => this.registerPlugin(p))
     // Startup race fix: plugins marked "enabled" in the manifest are pre-installed synchronously in
-    // the constructor — routes/menus are registered before the first frame renders. Otherwise
-    // usePluginRoutes/usePluginMenus are empty on the first frame, and clicking a menu early in
-    // startup navigates to a route-less location ("No routes matched", click does nothing).
+    // the constructor — routes/navigation entries are registered before the first frame renders.
+    // Otherwise usePluginRoutes/useNavEntries are empty on the first frame, and clicking an entry
+    // early in startup navigates to a route-less location ("No routes matched", click does nothing).
     for (const p of plugins) {
       if (initialEnabled?.[p.manifest.id] === true) this.syncInstall(p.manifest.id)
     }
@@ -189,18 +195,6 @@ export class PluginHost {
   /** Register an external plugin (entry point once runtime loading completes; the enabled state is still driven by applyEnabled) */
   addExternal(plugin: Plugin): void {
     this.registerPlugin(plugin)
-  }
-
-  /** Remove an external plugin (unload first, then unregister) */
-  async removeExternal(id: string): Promise<void> {
-    const plugin = this.plugins.find((p) => p.manifest.id === id)
-    if (!plugin) return
-    await this.disable(id).catch(() => undefined)
-    this.declarations.delete(id)
-    this.plugins = this.plugins.filter((p) => p.manifest.id !== id)
-    this.states.delete(id)
-    this.errors.delete(id)
-    this.bump()
   }
 
   /**
@@ -298,8 +292,49 @@ export class PluginHost {
     }
   }
 
+  /**
+   * Deprecated context-key shim (see `DEPRECATED_CONTEXT_KEYS`).
+   *
+   * Semantics: **load, do not render**. Old plugin bundles still call `ctx.use('menu').register(...)`;
+   * that registration is accepted (so the plugin installs instead of failing with
+   * SERVICE_MISSING) but it produces **no UI and no registry entry** — the removed `menu` registry
+   * had no renderer consumer, and there is deliberately **no replacement slot**: plugins have no
+   * sidebar entry at all (their pages are opened from the plugin repository or the Ctrl/Cmd+K
+   * quick switcher), so legacy calls are simply ignored.
+   */
+  private deprecatedService(key: string, pluginId: string): unknown {
+    if (key === 'menu') {
+      this.warnDeprecated(
+        pluginId,
+        "ctx.use('menu')",
+        '(no replacement injection point: plugins no longer have a sidebar entry)'
+      )
+      return {
+        register: (): (() => void) => () => undefined
+      }
+    }
+    throw new PluginError(PLUGIN_ERROR.SERVICE_MISSING, `未知宿主服务键 '${key}'`)
+  }
+
+  /** Warn once per plugin about a removed context key */
+  private warnDeprecated(pluginId: string, oldKey: string, migration: string): void {
+    const marker = `${pluginId}:${oldKey}`
+    if (this.deprecatedWarned.has(marker)) return
+    this.deprecatedWarned.add(marker)
+    console.warn(
+      `[plugin-host] plugin '${pluginId}' still calls the removed ${oldKey}: ignored this time (no entry will be shown). ${migration}`
+    )
+  }
+
+  private readonly deprecatedWarned = new Set<string>()
+
   /** Build the scoped service for a given key for one plugin only (registered via an effect by default, rolled back on unload) */
   serviceFor<K extends HostServiceKey>(key: K, pluginId: string): HostServices[K] {
+    // Deprecated key shim (see DEPRECATED_CONTEXT_KEYS): old plugin bundles still calling
+    // ctx.use('menu') are accepted but render nothing, instead of failing to load.
+    if (DEPRECATED_CONTEXT_KEYS.has(key as string)) {
+      return this.deprecatedService(key as string, pluginId) as HostServices[K]
+    }
     switch (key) {
       case 'route':
         return {
@@ -329,19 +364,9 @@ export class PluginHost {
             return this.routeRegistry.register(pluginId, item, () => this.bump())
           }
         } as HostServices[K]
-      case 'menu':
+      case 'badge':
         return {
-          register: (m) => {
-            const item = m as Omit<RegisteredMenuItem, 'pluginId'>
-            this.claimSlot(
-              this.menuRegistry,
-              pluginId,
-              '菜单键',
-              item.key,
-              (x) => x.key === item.key
-            )
-            return this.menuRegistry.register(pluginId, item, () => this.bump())
-          }
+          set: (count: number) => this.setBadge(pluginId, count)
         } as HostServices[K]
       case 'settingsSection':
         return {
@@ -369,24 +394,6 @@ export class PluginHost {
             this.providerRegistry.register(
               pluginId,
               p as Omit<AppProviderRegistration, 'pluginId'>,
-              () => this.bump()
-            )
-        } as HostServices[K]
-      case 'globalComponent':
-        return {
-          register: (g) =>
-            this.globalRegistry.register(
-              pluginId,
-              g as Omit<GlobalComponentRegistration, 'pluginId'>,
-              () => this.bump()
-            )
-        } as HostServices[K]
-      case 'bottomBar':
-        return {
-          register: (b) =>
-            this.bottomBarRegistry.register(
-              pluginId,
-              b as Omit<BottomBarItemRegistration, 'pluginId'>,
               () => this.bump()
             )
         } as HostServices[K]
@@ -454,26 +461,24 @@ export class PluginHost {
   // ---------- Declarative pre-registration (first-frame placeholder) ----------
 
   /**
-   * Pre-register a plugin's menu and routes from **manifest metadata** (synchronously, independent of
+   * Pre-register a plugin's routes from **manifest metadata** (synchronously, independent of
    * whether the plugin's renderer module has loaded).
    *
    * Why needed: a disk plugin's renderer module installs only after `fetch` + `import` +
-   * `install(ctx)`, so on the first frame the sidebar had only the three static built-in menus and
-   * the music menu "popped in" a few hundred milliseconds later (measured 2026-09-26: the early menu
-   * assertions in the workshop harness failed outright). The main-process manifest
-   * (`PluginListEntry.routes/menu`) already carries this metadata, so the host declares it during
-   * construction and the first frame is complete; once the plugin module finishes loading, its real
-   * registrations override the declaration by `key`/`path` (the `getMenus`/`getRoutes` merging
-   * rules), so **a declaration is always just a placeholder**.
+   * `install(ctx)`, so on the first frame its route would be missing (measured 2026-09-26: the
+   * early route assertions in the workshop harness failed outright). The main-process manifest
+   * (`PluginListEntry.routes`) already carries this metadata, so the host declares it during
+   * construction and the first frame is complete; once the plugin module finishes loading, its
+   * real registrations override the declaration by `path` (the `getRoutes` merging rule), so
+   * **a declaration is always just a placeholder**.
    *
    * Metadata only, no components or loaders: declared routes land in `PluginRouteView` of
    * `MainRoutes` through the "neither `load` nor `Component`" branch, rendering `<RouteSkeleton/>`
-   * (the skeleton variant comes from the manifest's `skeleton`). Menu icons are resolved by the
-   * caller with `declaredMenuIcon()` first.
+   * (the skeleton variant comes from the manifest's `skeleton`).
    *
    * Cleanup: `disable()` (including withdrawal-driven unloads) and
-   * `forgetPlugin()`/`removeExternal()` all delete that id's declarations; otherwise menus would
-   * linger until the next launch after disable/uninstall.
+   * `forgetPlugin()` all delete that id's declarations; otherwise skeleton routes would linger
+   * until the next launch after disable/uninstall.
    */
   declare(id: string, declaration: PluginDeclaration): void {
     // Declarations come from plugin.json on disk (no TS type validation), so they cannot be
@@ -486,10 +491,7 @@ export class PluginHost {
         !route.path.includes('*') &&
         !route.path.includes(':')
     )
-    this.declarations.set(id, {
-      ...(declaration.menu ? { menu: declaration.menu } : {}),
-      ...(routes.length > 0 ? { routes } : {})
-    })
+    this.declarations.set(id, routes.length > 0 ? { routes } : {})
     this.bump()
   }
 
@@ -511,11 +513,6 @@ export class PluginHost {
     this.provides.set(key, { pluginId, value })
   }
 
-  /** Get the value currently provided for a custom key (undefined when not provided) */
-  getProvided<T>(key: string): T | undefined {
-    return this.provides.get(key)?.value as T | undefined
-  }
-
   private removeAllProvides(pluginId: string): void {
     for (const [key, entry] of [...this.provides]) {
       if (entry.pluginId === pluginId) this.provides.delete(key)
@@ -534,7 +531,12 @@ export class PluginHost {
   private checkDeps(plugin: Plugin): string[] {
     const inject = plugin.manifest.inject ?? []
     return inject.filter(
-      (k) => !(HOST_KEYS as readonly string[]).includes(k) && !this.provides.has(k)
+      (k) =>
+        !(HOST_KEYS as readonly string[]).includes(k) &&
+        // Removed keys still count as satisfied: old plugin bundles declare them in `inject`, and
+        // the service shim maps them (warned once in `deprecatedService`)
+        !DEPRECATED_CONTEXT_KEYS.has(k) &&
+        !this.provides.has(k)
     )
   }
 
@@ -594,11 +596,24 @@ export class PluginHost {
   private removeAllRegistrations(id: string): void {
     const noop = (): void => {}
     this.routeRegistry.removeAll(id, noop)
-    this.menuRegistry.removeAll(id, noop)
     this.settingsRegistry.removeAll(id, noop)
     this.providerRegistry.removeAll(id, noop)
-    this.globalRegistry.removeAll(id, noop)
-    this.bottomBarRegistry.removeAll(id, noop)
+    // The unread count belongs to the plugin: it must not survive the plugin that set it
+    this.badges.delete(id)
+  }
+
+  /** Current unread badges by plugin id (used by the quick switcher; empty ids omitted) */
+  getBadges(): Record<string, number> {
+    return this.cached('badges', () => Object.fromEntries(this.badges))
+  }
+
+  /** Set this plugin's unread badge (0 clears it); clamped to a non-negative integer */
+  setBadge(pluginId: string, count: number): void {
+    const next = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0
+    if ((this.badges.get(pluginId) ?? 0) === next) return
+    if (next === 0) this.badges.delete(pluginId)
+    else this.badges.set(pluginId, next)
+    this.bump()
   }
 
   /**
@@ -781,35 +796,6 @@ export class PluginHost {
     return this.cached('routes', () => this.mergeDeclaredRoutes(this.routeRegistry.getAll()))
   }
 
-  getMenus(): RegisteredMenuItem[] {
-    return this.cached('menus', () => this.mergeDeclaredMenus(this.menuRegistry.getAll()))
-  }
-
-  /**
-   * Merge real registrations + declarations: for the same `key`/`path`, **real registrations win**.
-   *
-   * Once a plugin's renderer module finishes loading it registers its own entry, so the declaration
-   * is filtered out here by the same key/path check; order still follows `order` (then key as a
-   * tiebreaker), so declarations never disturb sidebar ordering.
-   */
-  private mergeDeclaredMenus(real: RegisteredMenuItem[]): RegisteredMenuItem[] {
-    const seen = new Set(real.map((m) => m.key))
-    const merged = [...real]
-    for (const [pluginId, declaration] of this.declarations) {
-      const d = declaration.menu
-      if (!d || seen.has(d.key)) continue
-      seen.add(d.key)
-      merged.push({
-        pluginId,
-        key: d.key,
-        labelKey: d.labelKey,
-        icon: d.icon,
-        order: d.order ?? 0
-      })
-    }
-    return merged.sort((a, b) => a.order - b.order || a.key.localeCompare(b.key))
-  }
-
   /** Route version of the merge rule (same `path`: real registration wins); declared routes have no load/Component and land on the skeleton screen */
   private mergeDeclaredRoutes(real: RegisteredRoute[]): RegisteredRoute[] {
     const seen = new Set(real.map((r) => r.path))
@@ -822,10 +808,6 @@ export class PluginHost {
       }
     }
     return merged
-  }
-
-  getMenuKeys(): string[] {
-    return this.cached('menuKeys', () => this.getMenus().map((m) => m.key))
   }
 
   getSettingsSections(): SettingsSectionRegistration[] {
@@ -841,19 +823,6 @@ export class PluginHost {
       this.providerRegistry
         .getAll()
         .sort((a, b) => a.order - b.order || a.pluginId.localeCompare(b.pluginId))
-    )
-  }
-
-  getGlobalComponents(slot: string): GlobalComponentRegistration[] {
-    return this.cached(`globalComponents:${slot}`, () =>
-      this.globalRegistry.getAll().filter((g) => g.slot === slot)
-    )
-  }
-
-  /** Bottom bar slot items (sorted by order; the host only sorts and does not decide visibility) */
-  getBottomBarItems(): BottomBarItemRegistration[] {
-    return this.cached('bottomBarItems', () =>
-      this.bottomBarRegistry.getAll().sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))
     )
   }
 
@@ -913,18 +882,5 @@ export class PluginHost {
       if (on)
         await this.enable(id).catch((err) => console.error(`[plugin-host] Failed to enable ${id}:`, err))
     }
-  }
-
-  isEnabled(id: string): boolean {
-    return this.enabled.has(id)
-  }
-
-  /** Whether every registered plugin has finished loading per its enabled state (used by the Provider for first-screen decisions) */
-  hasLoaded(): boolean {
-    for (const p of this.plugins) {
-      const st = this.states.get(p.manifest.id)
-      if (st === 'reloading' || st === 'unloading') return false
-    }
-    return true
   }
 }

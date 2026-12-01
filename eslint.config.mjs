@@ -54,13 +54,9 @@ export default defineConfig(
             'usePluginHost',
             'usePlugins',
             'usePluginRoutes',
-            'usePluginMenus',
-            'usePluginMenuKeys',
+            'usePluginBadges',
             'usePluginSettingsSections',
-            'usePluginProviders',
-            'useGlobalComponents',
-            'useBottomBarItems',
-            'useIsPluginEnabled'
+            'usePluginProviders'
           ]
         }
       ],

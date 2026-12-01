@@ -5,7 +5,7 @@ import { useTranslation } from '@renderer/i18n'
 import { usePlugins } from './PluginHostContext'
 
 /** Which part of the UI the plugin occupies that failed (used to locate it in logs and on the card) */
-export type PluginSurface = 'route' | 'settings' | 'provider' | 'bottomBar' | 'global'
+export type PluginSurface = 'route' | 'settings' | 'provider'
 
 export interface PluginCrashCardProps {
   pluginId: string

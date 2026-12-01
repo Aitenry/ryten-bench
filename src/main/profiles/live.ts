@@ -235,7 +235,7 @@ function scheduleRendererReload(reason: string): void {
   if (!win || win.isDestroyed()) return
   setTimeout(() => {
     if (win.isDestroyed()) return
-    logger.info(`[Profiles] 账号数据空间已切换，刷新界面（不重启应用）：${reason}`)
+    logger.info(`[Profiles] Account data space switched, refreshing the renderer (no app restart): ${reason}`)
     win.webContents.reload()
   }, 60)
 }
@@ -269,7 +269,7 @@ export async function switchAccountProfile(
     return { ok: true, key: desired, from: current, reason }
   }
   if (!canSwitchInPlace()) {
-    logger.info(`[Profiles] 初始化未完成，改为重启切换账号数据空间：${reason}`)
+    logger.info(`[Profiles] Initialization not finished, restarting to switch the account data space: ${reason}`)
     requestProfileRestart(reason)
     return { ok: false, key: desired, from: current, reason, restarted: true }
   }
@@ -277,7 +277,7 @@ export async function switchAccountProfile(
   switching = true
   setProfileSwitchInProgress(true)
   logger.info(
-    `[Profiles] 原地切换账号数据空间：${current ?? 'null'} -> ${desired}（${reason}），不重启应用`
+    `[Profiles] Switching the account data space in place: ${current ?? 'null'} -> ${desired} (${reason}), no app restart`
   )
   try {
     await quiesceForSwitch()
@@ -292,12 +292,12 @@ export async function switchAccountProfile(
     scheduleRendererReload(reason)
 
     logger.info(
-      `[Profiles] 账号数据空间已在运行中切换完成：${current ?? 'null'} -> ${desired}（${reason}）`
+      `[Profiles] In-place account data space switch completed: ${current ?? 'null'} -> ${desired} (${reason})`
     )
     return { ok: true, key: desired, from: result.from ?? current, reason }
   } catch (err) {
     logger.error(
-      '[Profiles] 原地切换失败，回退为重启应用（数据没有删除；启动时会按 journal 续做/回滚）:',
+      '[Profiles] In-place switch failed, falling back to an app restart (no data was deleted; on startup the journal resumes/rolls back the switch):',
       err
     )
     requestProfileRestart(`switch failed: ${reason}`)

@@ -7,6 +7,7 @@ import type {
   SystemSettings
 } from '../main/types/settings'
 import type { PluginListEntry } from '../shared/plugin/types'
+import type { PluginInboxMessage } from '../shared/plugin/inbox'
 import type { AppUpdateState } from '../shared/update/types'
 import type {
   HubDetail,
@@ -222,6 +223,23 @@ interface Api {
     tableCounts: (tables: string[]) => Promise<Record<string, number>>
     /** Report the host UI table's "key → export name" (used to generate the `plugin://host/ui.js` bridge) */
     reportHostUi: (names: Record<string, string[]>) => void
+  }
+  /**
+   * Plugin **message center** (in-app inbox).
+   *
+   * Shell-only bridge: rows are created by plugins through `ctx.notifications.push(...)` in the
+   * main process (permission- and ownership-checked there), never through this bridge. The renderer
+   * reads the list, marks rows read and clears them.
+   */
+  pluginInbox: {
+    /** All rows, oldest first */
+    list: () => Promise<PluginInboxMessage[]>
+    /** Mark the given ids read (omit = mark everything read); returns the updated list */
+    markRead: (ids?: string[]) => Promise<PluginInboxMessage[]>
+    /** Remove one plugin's rows (omit = clear all); returns the updated list */
+    clear: (pluginId?: string) => Promise<PluginInboxMessage[]>
+    /** Subscribe to inbox changes; returns an unsubscribe function */
+    onChanged: (callback: (messages: PluginInboxMessage[]) => void) => () => void
   }
   /**
    * Lattice plugin hub (core channels, bypassing the plugin allowlist).

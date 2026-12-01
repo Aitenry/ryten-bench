@@ -8,9 +8,6 @@ export interface PluginRenderContext {
   use(key: 'route'): {
     register(route: { path: string; skeleton?: string; load: () => Promise<unknown> }): void
   }
-  use(key: 'menu'): {
-    register(item: { key: string; labelKey: string; icon: unknown; order?: number }): void
-  }
   use(key: 'settingsSection'): {
     register(section: {
       tabKey: string
@@ -23,9 +20,16 @@ export interface PluginRenderContext {
   }
   use(key: 'appProvider'): { register(provider: { Provider: unknown; order?: number }): void }
   /**
+   * Unread badge on this plugin's navigation entry (0 clears it; the host clears it on unload).
+   * Re-render the shell by calling `set` — no manual subscription is needed.
+   */
+  use(key: 'badge'): {
+    set(count: number): void
+  }
+  /**
    * Locale registration. The first argument is the **i18next namespace** (host UI always uses 'translation'),
    * the second is "language → locale tree"; calling addResources('zh-CN', …) treats 'zh-CN' as the namespace,
-   * so menus show raw key names (x.menu.title) — see addResources in
+   * so navigation entries show raw key names (x.nav.title) — see addResources in
    * src/renderer/src/plugin-host/host.ts for the host API definition.
    */
   use(key: 'i18n'): {

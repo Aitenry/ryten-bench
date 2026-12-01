@@ -32,7 +32,10 @@ interface Props {
   task: ScheduleView | null
   run: ScheduleRunView | null
   onClose: () => void
-  /** Open the conversation this run executed in (the page owns topic lookup + navigation) */
+  /**
+   * Open the conversation this run executed in. The page resolves the row and hands it to the
+   * assistant sidebar, which switches the mode tab / workspace and navigates.
+   */
   onOpenConversation?: (topicId: number) => void
   /** Switch the panel to another record of the same task (keeps the panel open) */
   onSelectRun?: (run: ScheduleRunView) => void

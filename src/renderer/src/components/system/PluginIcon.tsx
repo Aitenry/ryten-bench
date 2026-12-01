@@ -8,9 +8,9 @@ import { declaredIconGlyph } from '@renderer/plugin-host/declared-icons'
  *
  * The icon source has two forms depending on the manifest (see `PluginManifest.icon` in
  * `shared/plugin/types.ts`):
- * - `menu.icon` / built-in plugins' `icon`: a **remixicon name** (e.g. `RiTiktokFill`) —
+ * - `menu.icon` (legacy manifests) / a **remixicon name** (e.g. `RiTiktokFill`) —
  *   name -> component resolution lives in `plugin-host/declared-icons.tsx` (first-frame allowlist
- *   + brand supplement table), so the same glyph is used here and the card and the sidebar menu
+ *   + brand supplement table), so the same glyph is used here and the sidebar entry
  *   show the same plugin;
  * - external plugins' `icon`: `plugin://<id>/icon.svg` or a `data:` URI — rendered directly as an
  *   image; the `plugin://` protocol only serves installed plugins (discoverable entries that are
@@ -49,13 +49,17 @@ export interface PluginIconProps {
   id: string
   /** Manifest `icon` field: a remixicon name, or `plugin://<id>/icon.svg` / a `data:` URI */
   icon?: string
-  /** Manifest `menu.icon`: used when `icon` is absent, the same one as in the sidebar menu */
-  menuIcon?: string
+  /**
+   * Host-normalized glyph name (`PluginListEntry.iconName`): used when `icon` is absent or is an
+   * image that fails to load. Legacy plugins only declare `menu.icon`, so this keeps their card
+   * glyph identical to what they had before the menu field was removed.
+   */
+  iconName?: string
   /** Icon edge length (px), default 42 (repository card); the detail page header uses 54 */
   size?: number
 }
 
-const PluginIcon: React.FC<PluginIconProps> = ({ id, icon, menuIcon, size = 42 }) => {
+const PluginIcon: React.FC<PluginIconProps> = ({ id, icon, iconName, size = 42 }) => {
   const { token } = theme.useToken()
   const url = imageUrlOf(icon)
   const [broken, setBroken] = useState(false)
@@ -67,7 +71,7 @@ const PluginIcon: React.FC<PluginIconProps> = ({ id, icon, menuIcon, size = 42 }
   const [from, to] = colorFor(id)
   const radius = size >= 50 ? 15 : 12
   const glyphSize = size >= 50 ? 24 : 19
-  const glyph = declaredIconGlyph(url ? menuIcon : (icon ?? menuIcon), glyphSize)
+  const glyph = declaredIconGlyph(iconName ?? icon, glyphSize)
 
   if (url && !broken) {
     return (

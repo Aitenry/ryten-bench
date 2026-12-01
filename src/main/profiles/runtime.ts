@@ -96,7 +96,7 @@ export function initAccountProfile(): boolean {
     activeKey = null
     ready = false
     logger.error(
-      '[Profiles] 账号数据空间初始化失败：为避免串号，本次运行会暂停云同步。请检查 userData/profiles 权限或磁盘空间。',
+      '[Profiles] Failed to initialize the account data space: to avoid mixing accounts, cloud sync is paused for this run. Check permissions and free space under userData/profiles.',
       err
     )
     // When the data directory swap fails, do not continue starting: otherwise the UI may open with
@@ -124,7 +124,7 @@ export function logApplyResult(result: ApplyProfileResult, key: string): void {
   if (result.recovered) parts.push('recovered=1')
   if (result.moved.length > 0) parts.push(`moved=${result.moved.join(',')}`)
   if (result.conflicts.length > 0) parts.push(`conflicts=${result.conflicts.join(',')}`)
-  logger.info(`[Profiles] 账号本地数据空间：${parts.join(' ')}`)
+  logger.info(`[Profiles] Account local data space: ${parts.join(' ')}`)
 }
 
 /** Update "the data space this process is using" after a successful in-place switch (called by `profiles/live.ts`) */
@@ -199,14 +199,16 @@ export function sessionIsAnonymous(): boolean {
 export function requestProfileRestart(reason: string): void {
   if (restartScheduled) return
   restartScheduled = true
-  logger.info(`[Profiles] 需要重启以切换账号数据空间：${reason}（原地切换不可用或失败）`)
+  logger.info(
+    `[Profiles] Restart required to switch the account data space: ${reason} (in-place switch unavailable or failed)`
+  )
   // Leave a little time for the IPC response / logs to hit disk, then restart (dev and packaged
   // builds take the same path)
   setTimeout(() => {
     try {
       app.relaunch()
     } catch (err) {
-      logger.warn('[Profiles] app.relaunch() 失败，将直接退出（请手动重新打开应用）:', err)
+      logger.warn('[Profiles] app.relaunch() failed, quitting directly (reopen the app manually):', err)
     }
     app.exit(0)
   }, 600)
@@ -220,7 +222,7 @@ export function isProfileRestartScheduled(): boolean {
 /** Verify identity after a session refresh (e.g. the user id only arrives from /v1/me after an old session started) */
 export function ensureProfileMatchesSession(reason: string): boolean {
   if (profileMatchesSession()) return true
-  logger.info(`[Profiles] 当前数据空间 ${activeKey ?? 'null'} 与登录身份不一致（${reason}）`)
+  logger.info(`[Profiles] Current data space ${activeKey ?? 'null'} does not match the signed-in identity (${reason})`)
   requestProfileRestart(reason)
   return false
 }

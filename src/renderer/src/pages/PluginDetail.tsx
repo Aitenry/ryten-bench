@@ -294,7 +294,6 @@ const PluginDetail: React.FC = () => {
   const description = entry?.description ?? hubDetail?.description ?? ''
   const version = localVersion ?? hubLatestVersion ?? '—'
   const icon = entry?.icon ?? hubDetail?.icon
-  const menuIcon = entry?.menu?.icon
   const publishedOnHub = Boolean(hubDetail)
   const hubConfirmedNotPublished = hubDetailState === 'notFound'
   const versions = hubDetail?.versions ?? []
@@ -1124,7 +1123,7 @@ const PluginDetail: React.FC = () => {
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 15 }}>
-            <PluginIcon id={pluginId} icon={icon} menuIcon={menuIcon} size={54} />
+            <PluginIcon id={pluginId} icon={icon} iconName={entry?.iconName} size={54} />
             <div style={{ minWidth: 0, flex: 1 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <h1

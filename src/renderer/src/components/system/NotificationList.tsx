@@ -4,10 +4,12 @@ import {
   RiCheckDoubleLine,
   RiCheckboxCircleLine,
   RiLoader4Line,
-  RiNotification3Line
+  RiNotification3Line,
+  RiPlugLine
 } from '@remixicon/react'
 import { useNotification } from '@renderer/hooks/useNotification'
 import { useTranslation } from '@renderer/i18n'
+import { useOpenNotificationTarget } from '@renderer/notifications/openTarget'
 import SpinningIcon from '@renderer/components/SpinningIcon'
 import type { NotificationItem } from '@renderer/types/notification'
 
@@ -49,6 +51,7 @@ const NotificationList: React.FC<NotificationListProps> = ({ onClose }) => {
   const { token } = theme.useToken()
   const { notifications, unreadCount, markAllRead } = useNotification()
   const { t } = useTranslation()
+  const openTarget = useOpenNotificationTarget()
   const [hoveredId, setHoveredId] = useState<string | null>(null)
 
   /** Notification time: "just now" within a minute, N minutes ago within an hour, N hours ago within 24 hours, otherwise month/day */
@@ -69,9 +72,15 @@ const NotificationList: React.FC<NotificationListProps> = ({ onClose }) => {
   const handleItemClick = useCallback(
     (item: NotificationItem) => {
       item.onClick?.()
+      // Plugin messages may carry a click target; reuse the same opener as OS notification clicks
+      if (item.target) {
+        void openTarget(item.target).catch((err) => {
+          console.error('[notifications] Failed to open the message target:', err)
+        })
+      }
       onClose()
     },
-    [onClose]
+    [openTarget, onClose]
   )
 
   const emptyState = (
@@ -156,7 +165,7 @@ const NotificationList: React.FC<NotificationListProps> = ({ onClose }) => {
         >
           {notifications.map((item) => {
             const progress: ProgressNotificationFields | null =
-              item.type === 'build_progress'
+              item.type === 'build_progress' && item.source !== 'plugin'
                 ? (item as unknown as ProgressNotificationFields)
                 : null
             const percent = Math.max(0, Math.min(100, Math.round(progress?.overallProgress ?? 0)))
@@ -217,6 +226,8 @@ const NotificationList: React.FC<NotificationListProps> = ({ onClose }) => {
                     <SpinningIcon size={16}>
                       <RiLoader4Line size={16} />
                     </SpinningIcon>
+                  ) : item.source === 'plugin' ? (
+                    <RiPlugLine size={15} />
                   ) : (
                     <RiNotification3Line size={15} />
                   )}
@@ -274,6 +285,23 @@ const NotificationList: React.FC<NotificationListProps> = ({ onClose }) => {
                   >
                     {item.description}
                   </div>
+
+                  {/* Plugin rows are labeled with their source so a message never looks like a
+                      host/system event (the OS notification is a separate mechanism) */}
+                  {item.source === 'plugin' && item.pluginName ? (
+                    <div
+                      style={{
+                        marginTop: 4,
+                        fontSize: 10.5,
+                        color: token.colorTextQuaternary,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap'
+                      }}
+                    >
+                      {t('shell.notificationList.fromPlugin', { name: item.pluginName })}
+                    </div>
+                  ) : null}
 
                   {(isBuilding || isDone) && (
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>

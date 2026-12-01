@@ -9,7 +9,6 @@ import type { ${vars.pascal}ZhCN } from './zh-CN'
  */
 export const ${vars.pascal}EnUS: typeof ${vars.pascal}ZhCN = {
   '${vars.id}': {
-    menu: { title: ${vars.titleJson} },
     settings: { title: ${vars.titleJson} },
     page: {
       title: ${vars.titleJson},
