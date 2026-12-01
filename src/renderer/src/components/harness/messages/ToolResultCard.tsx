@@ -95,8 +95,10 @@ const CardShell: React.FC<{
   icon: React.ReactNode
   primary: string
   meta?: React.ReactNode
-  /** Having an onClick means it can be opened: hovering changes the background and shows the right arrow */
-  onClick?: () => void
+  /** Having an onClick means it can be opened: hovering changes the background and shows the right arrow.
+   *  Takes the event because image cards must ignore clicks that bubble out of the image preview
+   *  portal (see `fromImagePreview`). */
+  onClick?: (event: React.MouseEvent<HTMLDivElement>) => void
   actionTitle?: string
   primaryColor?: string
   /** Tool name (written to a data attribute for offline fixtures to check "which tool cards actually rendered") */
@@ -398,6 +400,21 @@ const ToolCardMeta: React.FC<{
   }
 }
 
+/**
+ * Whether a click originated inside antd's image preview.
+ *
+ * The preview is rendered through a React portal, but React still bubbles its events **through
+ * the component tree**: it is mounted under this card's `<Image>`, so a click on the preview's
+ * close button / mask / toolbar also reaches the card row's onClick and the thumbnail frame's
+ * onClick. Without this guard those handlers set `open` back to true in the very same click, so
+ * the preview closes and immediately reopens — reported as "这个关闭按钮失效，点击没有反应"
+ * (2026-12-01).
+ */
+function fromImagePreview(event: React.MouseEvent): boolean {
+  const target = event.target
+  return target instanceof Element && target.closest('[class*="ant-image-preview"]') !== null
+}
+
 /** Completed-state card: click behavior depends on tool semantics */
 export const ToolResultCard: React.FC<{
   tool: ToolCall
@@ -455,11 +472,14 @@ export const ToolResultCard: React.FC<{
   const callId = tool.id
   const canDetail = Boolean(card.detail && callId && topicId != null)
 
-  let onClick: (() => void) | undefined
+  let onClick: ((event: React.MouseEvent<HTMLDivElement>) => void) | undefined
   let actionTitle: string | undefined
   if (hasImages) {
-    // Image card: the whole row (and each thumbnail) opens the preview instead of the file
-    onClick = () => {
+    // Image card: the whole row (and each thumbnail) opens the preview instead of the file.
+    // Preview-originated clicks are ignored (see fromImagePreview), otherwise the close button
+    // would reopen the preview it just closed.
+    onClick = (event) => {
+      if (fromImagePreview(event)) return
       setPreviewCurrent(0)
       setPreviewOpen(true)
     }
@@ -509,7 +529,9 @@ export const ToolResultCard: React.FC<{
           key={`${image.path}-${index}`}
           onClick={(event) => {
             // The frame itself is part of the preview entry: stop the row handler so it does not
-            // also reopen the preview at index 0
+            // also reopen the preview at index 0. Clicks coming back from the preview portal are
+            // ignored entirely (closing the preview must not reopen it).
+            if (fromImagePreview(event)) return
             event.stopPropagation()
             setPreviewCurrent(index)
             setPreviewOpen(true)

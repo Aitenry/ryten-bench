@@ -1,6 +1,6 @@
 import React, { useMemo, useState, useCallback, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
-import { App, Button, Input, Modal, Popover, Switch, Tooltip, theme } from 'antd'
+import { App, Button, Image, Input, Modal, Popover, Switch, Tooltip, theme } from 'antd'
 import type { InputRef } from 'antd'
 import {
   RiArrowUpLine,
@@ -2911,11 +2911,29 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
             {attachments.map((att, idx) =>
               att.isImage ? (
                 <div key={idx} className="relative group">
-                  <img
+                  {/*
+                    Pasted / picked image: an antd `<Image>`, so clicking the chip opens the same
+                    preview component as the chat images (wheel zoom + drag) instead of doing
+                    nothing (user 2026-12-01: "输入框里面粘贴这个图片点击没有预览"). The remove
+                    button stays a sibling: hovering the chip shows it, clicking it delists the
+                    attachment without opening the preview.
+                  */}
+                  <Image
                     src={att.dataUrl}
-                    alt={`upload-${idx}`}
-                    className="w-16 h-16 object-cover rounded-lg"
-                    style={{ border: `1px solid ${colorBorderSecondary}` }}
+                    alt={att.fileName || `upload-${idx}`}
+                    width={64}
+                    height={64}
+                    style={{
+                      width: 64,
+                      height: 64,
+                      objectFit: 'cover',
+                      borderRadius: 8,
+                      border: `1px solid ${colorBorderSecondary}`
+                    }}
+                    preview={{
+                      src: att.dataUrl,
+                      mask: <span style={{ fontSize: 12 }}>{att.fileName}</span>
+                    }}
                   />
                   <button
                     onClick={() => onAttachmentsChange(attachments.filter((_, i) => i !== idx))}
