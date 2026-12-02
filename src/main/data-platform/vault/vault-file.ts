@@ -14,6 +14,9 @@
  *       "wrap": { "algorithm": "aes-256-gcm", "nonce": "<base64>", "ciphertext": "<base64>" } },
  *     { "id": "<uuid>", "kind": "recovery-code",
  *       "kdf": { "name": "hkdf-sha256", "salt": "<base64>", "info": "rytenbench/vault/v1/recovery", "keyLength": 32 },
+ *       "wrap": { "algorithm": "aes-256-gcm", "nonce": "<base64>", "ciphertext": "<base64>" } },
+ *     { "id": "<uuid>", "kind": "webauthn-prf", "credentialId": "<base64url>",
+ *       "kdf": { "name": "hkdf-sha256", "salt": "<base64>", "info": "rytenbench/vault/v1/prf", "keyLength": 32 },
  *       "wrap": { "algorithm": "aes-256-gcm", "nonce": "<base64>", "ciphertext": "<base64>" } }
  *   ]
  * }
@@ -21,10 +24,14 @@
  *
  * Design rules:
  * - every slot is self-describing (KDF parameters are stored beside its wrapped key), so a new
- *   unlock factor such as WebAuthn PRF is a new `kind` and does not change the file format;
+ *   unlock factor is a new `kind` and does not change the file format;
  * - the master key is 32 bytes and its wrapped ciphertext is exactly 48 bytes (32 + 16-byte GCM
  *   tag), which is validated on read;
  * - the wrap is bound to `kind` and slot `id` through AAD, so a slot cannot be moved or renamed;
+ * - unknown slot kinds are preserved and stay loadable as long as their generic structure is valid,
+ *   so a vault written by a newer build (or a build with a factor this one does not know) is not
+ *   invalidated. Extension fields such as the `webauthn-prf` slot's `credentialId` are preserved
+ *   verbatim;
  * - parsing is strict: unknown versions are rejected, the two required slots must exist, base64
  *   must be canonical, and KDF parameters must be within safe bounds (a vault.json edited to
  *   request a 4 GiB scrypt allocation is rejected instead of freezing the main process).
@@ -47,6 +54,14 @@ const SALT_MIN_BYTES = 8
 const SALT_MAX_BYTES = 64
 const SCRYPT_MAX_MEMORY_BYTES = 512 * 1024 * 1024
 const UNSAFE_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+/**
+ * Slot kind of the WebAuthn PRF unlock factor. Its credential id is stored as an extension field so
+ * the generic slot shape (id/kind/kdf/wrap) stays the same as for every other factor.
+ */
+export const PRF_SLOT_KIND = 'webauthn-prf'
+/** WebAuthn caps the credential id at 1023 bytes; the base64url form is therefore at most 1364 characters. */
+const CREDENTIAL_ID_MAX_LENGTH = 1364
 
 /** KDF parameters of a passphrase slot (scrypt, per-vault random salt). */
 export interface ScryptKdfParameters {
@@ -228,6 +243,26 @@ function parseWrap(value: unknown, field: string): WrappedMasterKey {
   }
 }
 
+/**
+ * Validates the extension fields of the slot kinds this build knows. Other (future) kinds are
+ * accepted with only the generic structure checked: rejecting them would make a vault written by a
+ * newer build unreadable here, which is exactly what the slot-extension design is meant to avoid.
+ */
+function assertKnownSlotExtras(slot: VaultKeySlot, field: string): void {
+  if (slot.kind !== PRF_SLOT_KIND) return
+  const credentialId = slot['credentialId']
+  if (
+    typeof credentialId !== 'string' ||
+    credentialId.length === 0 ||
+    credentialId.length > CREDENTIAL_ID_MAX_LENGTH
+  ) {
+    fail(
+      `${field}.credentialId`,
+      `must be a non-empty string of at most ${CREDENTIAL_ID_MAX_LENGTH} characters`
+    )
+  }
+}
+
 function parseSlot(value: unknown, field: string): VaultKeySlot {
   const record = asRecord(value, field)
   const id = requireString(record, 'id', field)
@@ -237,7 +272,9 @@ function parseSlot(value: unknown, field: string): VaultKeySlot {
   const kdf = parseKdf(record['kdf'], `${field}.kdf`)
   const wrap = parseWrap(record['wrap'], `${field}.wrap`)
   const extras = copyExtras(record, ['id', 'kind', 'kdf', 'wrap'], field)
-  return { ...extras, id, kind, kdf, wrap }
+  const slot: VaultKeySlot = { ...extras, id, kind, kdf, wrap }
+  assertKnownSlotExtras(slot, field)
+  return slot
 }
 
 /**

@@ -3,9 +3,9 @@
  * key (MK).
  *
  * The vault format is deliberately provider-agnostic: every slot stores its KDF parameters and the
- * MK wrapped under that KDF's output. Adding WebAuthn PRF later therefore means adding a provider
- * that writes a slot of a new `kind` (with the PRF salt and credential id in its extension fields);
- * the file format, the required passphrase/recovery slots and existing vaults stay unchanged.
+ * MK wrapped under that KDF's output. WebAuthn PRF therefore is just another provider that writes a
+ * slot of its own `kind` (with the credential id in its extension fields); the file format, the
+ * required passphrase/recovery slots and existing vaults stay unchanged.
  *
  * Implementations must:
  * - accept only the factor kinds they declare via `supports`;
@@ -28,7 +28,21 @@ export interface RecoveryCodeUnlockFactor {
   readonly code: string
 }
 
-export type UnlockFactor = PassphraseUnlockFactor | RecoveryCodeUnlockFactor
+/**
+ * A WebAuthn platform-authenticator PRF unlock factor.
+ *
+ * Both values come from the renderer after the user completed a real platform-authenticator
+ * assertion: `credentialId` is the base64url credential id chosen at enrollment and `prfOutput` is
+ * the 32-byte PRF result (base64 or base64url) for the vault's fixed PRF evaluation salt. The PRF
+ * output is secret-equivalent, so it is only held while unwrapping and never persisted.
+ */
+export interface PrfUnlockFactor {
+  readonly kind: 'webauthn-prf'
+  readonly credentialId: string
+  readonly prfOutput: string
+}
+
+export type UnlockFactor = PassphraseUnlockFactor | RecoveryCodeUnlockFactor | PrfUnlockFactor
 
 /** Convenience constructors; the literal objects are equally valid. */
 export function passphraseFactor(passphrase: string): PassphraseUnlockFactor {
@@ -49,6 +63,12 @@ export interface CreatedKeySlot {
 export interface KeyProvider {
   /** Slot kind written into vault.json; unique per provider. */
   readonly kind: string
+  /**
+   * False for providers whose slot can only be created with an interactive factor coming from the
+   * renderer (WebAuthn PRF): `VaultService.initialize` must not enroll them, their slot is added
+   * later by asking the user for that factor. Omitted means "enroll at initialization".
+   */
+  readonly enrollsAtInitialization?: boolean
   /** True when this provider can use `factor` to unwrap a slot of its kind. */
   supports(factor: UnlockFactor): boolean
   /**
