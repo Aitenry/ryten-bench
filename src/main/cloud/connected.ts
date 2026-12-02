@@ -5,19 +5,17 @@
  * data-space / plugin-center IPC modules). Selecting the edition through the `@cloud` alias means a
  * pristine build never traverses any of it.
  */
-import type { StructuredToolInterface } from '../ai/tools'
 import { installDataPlatformSync } from './data-platform-sync'
 import { registerLatticeIpc } from '../ipc/lattice'
 import { hasLatticeSession } from '../lattice/session'
 import { pluginLatticeCapability } from '../lattice/plugin-api'
 import { setPluginLatticeCapability } from '../plugins/lattice-capability'
-import type { ToolInfo } from '../plugins/tool-contract'
 import {
   initAccountProfile,
   isProfileSwitchInProgress,
   profileMatchesSession
 } from '../profiles/runtime'
-import { latticeToolBuilders, latticeToolInfos } from '../tools/harness/lattice'
+import { cloudToolBuilders, cloudToolInfos } from './tools-connected'
 import type { CloudMainSeam } from './contract'
 
 /**
@@ -44,8 +42,7 @@ export function isCloudSignedIn(): boolean {
 
 export { isProfileSwitchInProgress, profileMatchesSession }
 
-export const cloudToolBuilders: Record<string, () => StructuredToolInterface> = latticeToolBuilders
-export const cloudToolInfos: ToolInfo[] = latticeToolInfos
+export { cloudToolBuilders, cloudToolInfos }
 
 /** Contract check: a missing or wrongly typed export fails `pnpm typecheck`. */
 export const cloudMainSeam: CloudMainSeam = {

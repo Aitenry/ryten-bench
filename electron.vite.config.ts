@@ -33,7 +33,8 @@ export default defineConfig({
     resolve: {
       alias: {
         '@shared': resolve('src/shared'),
-        '@cloud': cloudMainSeam
+        '@cloud': cloudMainSeam,
+        '@cloud-tools': resolve('src/main/cloud/tools-' + edition.edition)
       }
     },
     build: {

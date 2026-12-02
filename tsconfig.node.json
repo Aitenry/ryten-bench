@@ -20,6 +20,7 @@
     "baseUrl": ".",
     "paths": {
       "@shared/*": ["src/shared/*"],
+      "@cloud-tools": ["src/main/cloud/tools-connected.ts"],
       "@cloud": ["src/main/cloud/connected"],
       "@cloud-preload": ["src/preload/cloud/connected"]
     }

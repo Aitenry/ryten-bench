@@ -38,7 +38,7 @@ import {
 } from './mcp-resources'
 import { getMcpToolTexts } from '../../i18n/tool-results-mcp'
 import { workshopToolBuilders, workshopToolInfos } from './workshop'
-import { cloudToolBuilders, cloudToolInfos } from '@cloud'
+import { cloudToolBuilders, cloudToolInfos } from '@cloud-tools'
 import { buildListCapabilitiesTool } from './capabilities'
 
 // ============================================================================
