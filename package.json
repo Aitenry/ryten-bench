@@ -25,6 +25,7 @@
     "test:recorder": "node --no-warnings tests/data-platform-recorder.test.mts",
     "test:recorder-wiring": "node --no-warnings tests/recorder-wiring.test.mts",
     "test:backup": "node --no-warnings tests/backup-core.test.mts",
+    "test:data-platform-ipc": "node --no-warnings tests/data-platform-ipc.test.mts",
     "test:queue": "node --no-warnings tests/queue-store.test.mts",
     "test:drain": "node --no-warnings tests/turn-drain.test.mts",
     "test:turn-guard": "node --no-warnings tests/turn-guard.test.mts",

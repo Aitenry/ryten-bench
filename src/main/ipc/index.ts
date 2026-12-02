@@ -6,13 +6,14 @@ import { registerDialogIpc } from './dialog'
 import { registerPluginsIpc } from './plugins'
 import { registerUpdateIpc } from './update'
 import { registerPluginInboxIpc } from './inbox'
+import { registerDataPlatformIpc } from './data-platform'
 import { installCloud } from '@cloud'
 
 /**
  * core (shell) IPC: window misc / system settings / lock screen / model providers / dialogs /
- * plugin management / system updates. The connected edition additionally registers the Lattice
- * plugin center (login, catalog, upload, download-install, data sync) through `installCloud()`,
- * which is provided by the `@cloud` seam (`src/main/cloud/connected.ts`).
+ * plugin management / system updates / data platform. The connected edition additionally registers
+ * the Lattice plugin center (login, catalog, upload, download-install, data sync) through
+ * `installCloud()`, which is provided by the `@cloud` seam (`src/main/cloud/connected.ts`).
  *
  * Ownership boundary:
  * - **only** shell capabilities live here;
@@ -21,6 +22,10 @@ import { installCloud } from '@cloud'
  *   `src/main/system/` — they are part of core, not plugins;
  * - third-party plugin channels go through the plugin's own `main/index.ts` `install(ctx)` +
  *   `ctx.registerIpc`, registered and removed by the plugin host according to enabled state.
+ *
+ * The data-platform channels (`data-platform:*`) are edition-independent: the vault, local backups
+ * and the sync scope/status surface exist in both editions; only the cloud transport behind them
+ * belongs to the connected edition.
  *
  * Ownership change log:
  * - `workspace-*` (9 channels) moved into the AI assistant together with
@@ -40,6 +45,9 @@ export function registerCoreIpc(): void {
   // App updates: snapshot / check / download / restart. The source (GitHub now, Lattice later) is
   // resolved in the main-process service, never by the renderer.
   registerUpdateIpc()
+  // Data platform: vault lifecycle, local backups and the per-dataset sync scope. Local-only by
+  // design; the connected cloud transport is a separate concern behind the `@cloud` seam.
+  registerDataPlatformIpc()
   // Edition-specific shell capabilities (connected: plugin center / account / cloud sync IPC;
   // pristine: no-op). Kept behind the `@cloud` seam so the pristine bundle contains none of it.
   installCloud()
