@@ -1,0 +1,111 @@
+/**
+ * The cloud transport port: everything the sync engine needs from an account backend, and nothing
+ * else. The Lattice adapter implements it over HTTP; tests implement it in memory.
+ *
+ * The contract is documented in `docs/design/2026-12-data-platform-and-editions.md` §5:
+ * - push is idempotent per `opId` and ordered per device (`deviceSeq` must increase by one);\n *   replaying a processed `deviceSeq` returns the stored outcome (acks, duplicates **and**\n *   conflicts), so an acknowledgement lost after commit cannot lose a conflict;
+ * - pull returns the **global** stream, ordered by `seq` with a contiguous cursor; the client
+ *   filters what it applies, so out-of-scope datasets cannot create holes in the cursor;
+ * - `minCursor` reports the oldest retained change so a client can fall back to a snapshot.
+ */
+import type { DatasetId } from '../../../shared/data-platform/datasets'
+
+export type RemoteChangeOp = 'upsert' | 'delete'
+
+/** One change as stored by the account. */
+export interface RemoteChange {
+  seq: number
+  dataset: DatasetId
+  entityId: string
+  op: RemoteChangeOp
+  hlc: string
+  payload: string
+  payloadHash: string
+}
+
+/** A local change to push. `baseCursor` is the server cursor the edit was based on. */
+export interface PushChange {
+  opId: string
+  dataset: DatasetId
+  entityId: string
+  op: RemoteChangeOp
+  baseCursor: number
+  hlc: string
+  payload: string
+  payloadHash: string
+}
+
+export interface PushConflict {
+  opId: string
+  dataset: DatasetId
+  entityId: string
+  /** The account's current version of the entity. */
+  remote: RemoteChange
+}
+
+export interface PushRequest {
+  deviceId: string
+  /** One-based, strictly consecutive batch number per device. */
+  deviceSeq: number
+  changes: readonly PushChange[]
+}
+
+export interface PushResult {
+  /** Changes stored by the server. */
+  acked: readonly string[]
+  /** Changes the server had already stored for the same `opId` (safe retry). */
+  duplicates: readonly string[]
+  conflicts: readonly PushConflict[]
+  cursor: number
+}
+
+export interface PullRequest {
+  cursor: number
+  limit: number
+}
+
+export interface PullResult {
+  changes: readonly RemoteChange[]
+  cursor: number
+  hasMore: boolean
+  /** Oldest change still retained; a client below this must request a snapshot. */
+  minCursor: number
+}
+
+export interface SnapshotRequest {
+  datasets: readonly DatasetId[]
+}
+
+export interface SnapshotResult {
+  /** Latest state per dataset; deletions are omitted because a snapshot has no history. */
+  entities: Readonly<Record<string, readonly RemoteChange[]>>
+  cursor: number
+}
+
+export interface CloudCapabilities {
+  /** Version of the `/v1/data` contract; 0 means the endpoint does not support it. */
+  dataApiVersion: number
+}
+
+export interface CloudTransport {
+  capabilities(): Promise<CloudCapabilities>
+  push(request: PushRequest): Promise<PushResult>
+  pull(request: PullRequest): Promise<PullResult>
+  snapshot(request: SnapshotRequest): Promise<SnapshotResult>
+}
+
+export type CloudErrorCode =
+  'network' | 'unauthorized' | 'device-sequence-gap' | 'cursor-too-old' | 'unsupported' | 'server'
+
+export class CloudTransportError extends Error {
+  readonly code: CloudErrorCode
+  /** When true the same request may be retried as-is. */
+  readonly retryable: boolean
+
+  constructor(code: CloudErrorCode, message: string, retryable = false) {
+    super(message)
+    this.name = 'CloudTransportError'
+    this.code = code
+    this.retryable = retryable
+  }
+}
