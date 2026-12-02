@@ -2,9 +2,25 @@ import { resolve } from 'path'
 import { defineConfig } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import { loadEditionConfig } from './src/shared/edition/node'
+
+/**
+ * The edition is resolved once from `rytenbench.config.json` and injected as a literal into every
+ * bundle. Keeping it a build-time constant is what lets the bundler drop the unused edition's
+ * module graph (see `src/shared/edition/runtime.ts`).
+ */
+const edition = loadEditionConfig({ rootDir: process.cwd() })
+for (const warning of edition.warnings) {
+  console.warn(`[edition] ${warning}`)
+}
+console.log(`[edition] building "${edition.edition}" from ${edition.sourcePath ?? 'defaults'}`)
+const editionDefine = {
+  __RBT_EDITION__: JSON.stringify(edition.edition)
+}
 
 export default defineConfig({
   main: {
+    define: editionDefine,
     resolve: {
       alias: {
         '@shared': resolve('src/shared')
@@ -20,11 +36,13 @@ export default defineConfig({
     }
   },
   preload: {
+    define: editionDefine,
     build: {
       externalizeDeps: true
     }
   },
   renderer: {
+    define: editionDefine,
     resolve: {
       alias: {
         '@renderer': resolve('src/renderer/src'),
