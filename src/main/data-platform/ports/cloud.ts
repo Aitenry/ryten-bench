@@ -6,7 +6,9 @@
  * - push is idempotent per `opId` and ordered per device (`deviceSeq` must increase by one);\n *   replaying a processed `deviceSeq` returns the stored outcome (acks, duplicates **and**\n *   conflicts), so an acknowledgement lost after commit cannot lose a conflict;
  * - pull returns the **global** stream, ordered by `seq` with a contiguous cursor; the client
  *   filters what it applies, so out-of-scope datasets cannot create holes in the cursor;
- * - `minCursor` reports the oldest retained change so a client can fall back to a snapshot.
+ * - `minCursor` reports the oldest retained change so a client can fall back to a snapshot;
+ * - `forgetEntity` purges one entity and its history from the account so a removal is final on every
+ *   device, not only on the one that deleted it.
  */
 import type { DatasetId } from '../../../shared/data-platform/datasets'
 
@@ -87,11 +89,28 @@ export interface CloudCapabilities {
   dataApiVersion: number
 }
 
+/**
+ * Request to purge one entity from the account ("forget"): the entity and its change history are
+ * removed so it can never be resurrected on this or any other device. The call carries no payload,
+ * so it needs no encryption; the server endpoint is addressed by dataset and entity id.
+ */
+export interface ForgetEntityRequest {
+  readonly dataset: DatasetId
+  readonly entityId: string
+}
+
 export interface CloudTransport {
   capabilities(): Promise<CloudCapabilities>
   push(request: PushRequest): Promise<PushResult>
   pull(request: PullRequest): Promise<PullResult>
   snapshot(request: SnapshotRequest): Promise<SnapshotResult>
+  /**
+   * Purges one entity from the account. Optional because older/fake transports predate the
+   * endpoint: when it is absent the local tombstone still wins, and the caller reports the purge
+   * as pending instead of failing the local removal. A `404` is success (the entity is already
+   * gone), because a retried forget must be idempotent.
+   */
+  forgetEntity?(request: ForgetEntityRequest): Promise<void>
 }
 
 export type CloudErrorCode =

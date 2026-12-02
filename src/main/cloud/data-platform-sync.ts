@@ -34,6 +34,10 @@
  *    listener (cleared on stop), so an edit schedules a debounced push instead of waiting a tick.
  * 8. The Data Platform page reads the live scheduler and data-API state from the `syncStatus` DTO;
  *    this module registers the runtime-status provider with the edition-independent IPC layer.
+ * 9. Removing one synced item also purges it from the account: while a loop runs and the vault is
+ *    unlocked, this module registers the loop's transport as the forget transport, so
+ *    `data-platform:entity:forget` can call `DELETE /v1/data/entities/{dataset}/{id}` after the
+ *    local tombstone commits. Without it the forget stays local and reports `pending`.
  *
  * Failure model
  * -------------
@@ -71,7 +75,11 @@ import {
   type SyncRuntimeStatus
 } from '../data-platform/ipc/service.ts'
 import { getDataPlatformDeviceId, hlcClock, setLocalChangeListener } from '../data-platform/live.ts'
-import { getDataPlatformService, setSyncRuntimeStatusProvider } from '../ipc/data-platform.ts'
+import {
+  getDataPlatformService,
+  setEntityForgetTransportProvider,
+  setSyncRuntimeStatusProvider
+} from '../ipc/data-platform.ts'
 import { getLatticeSessionSnapshot } from '../lattice/session.ts'
 import { isLatticeLoggedIn } from '../lattice/client.ts'
 import { onLatticePluginSessionChanged, type LatticeSessionView } from '../lattice/plugin-api.ts'
@@ -123,6 +131,11 @@ let availability: DataPlatformSyncAvailability = Object.freeze({
   reason: NOT_SIGNED_IN
 })
 let scheduler: SyncScheduler | null = null
+/**
+ * The transport of the running loop, used by the per-entity forget purge. Null whenever the loop is
+ * not running, so a forget stays local (`pending: true`) instead of calling the account.
+ */
+let forgetTransport: CloudTransport | null = null
 let starting: Promise<void> | null = null
 let sessionUnsubscribe: (() => void) | null = null
 let settingsUnsubscribe: (() => void) | null = null
@@ -194,6 +207,21 @@ function readSyncRuntimeStatus(): SyncRuntimeStatus {
   }
 }
 
+/**
+ * Transport available for a per-entity account purge.
+ *
+ * The purge is only attempted while all three hold: a sync loop exists (signed in and the account
+ * server advertises the data API), the session is still the active one, and the vault is unlocked.
+ * The local half of a forget never depends on this: when it returns null the IPC result reports
+ * `pending: true` and the queued tombstone converges on a later cycle.
+ */
+function readForgetTransport(): CloudTransport | null {
+  const current = forgetTransport
+  if (current === null) return null
+  if (!isLatticeLoggedIn() || !isVaultUnlocked()) return null
+  return current
+}
+
 function identityOf(view: LatticeSessionView): string {
   return view.user?.id || view.user?.username || 'lattice-session'
 }
@@ -217,6 +245,7 @@ export function installDataPlatformSync(): void {
   // Registered once for the connected lifetime: the provider reads the current globals, so it also
   // reports "signed out" / "unsupported" before a loop exists. A pristine build never gets here.
   setSyncRuntimeStatusProvider({ read: readSyncRuntimeStatus })
+  setEntityForgetTransportProvider({ read: readForgetTransport })
   sessionUnsubscribe = onLatticePluginSessionChanged(handleSessionChanged)
   const snapshot = getLatticeSessionSnapshot()
   const userId = snapshot.loggedIn
@@ -343,6 +372,9 @@ async function startLoop(userId: string): Promise<void> {
     log: (message, error) => logger.warn(message, error)
   })
   scheduler = nextScheduler
+  // Expose the same transport to the per-entity forget purge. It is only read while the loop exists
+  // and the vault is unlocked (`readForgetTransport`); `stopLoop()` clears it.
+  forgetTransport = transport
   // Wake the loop after every recorded local write (debounced by the scheduler). Registered only
   // while a loop exists; `stopLoop()` clears it so a stale scheduler is never poked.
   setLocalChangeListener(() => nextScheduler.requestPush())
@@ -375,9 +407,10 @@ function handleSettingsChanged(): void {
 }
 
 async function stopLoop(reason: string): Promise<void> {
-  // Clear the local-write hook before stopping: a write that lands during shutdown must not poke a
-  // scheduler that is about to disappear.
+  // Clear the local-write hook and the forget transport before stopping: a write or a forget that
+  // lands during shutdown must not reach a transport that is about to disappear.
   setLocalChangeListener(null)
+  forgetTransport = null
   if (settingsUnsubscribe !== null) {
     settingsUnsubscribe()
     settingsUnsubscribe = null

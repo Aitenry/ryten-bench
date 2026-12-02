@@ -9,8 +9,10 @@
  *   `uninitialized` before any vault exists and the backup store can be built before unlock;
  * - **backups** (`BackupManager`) — encrypted, content-addressed snapshots; the manager is injected
  *   with `createVaultEncryption(vaultService)` and reads the live lock state on every operation;
- * - **sync** — a read-only status snapshot and the per-dataset scope switches, both behind small
- *   ports so this module stays Electron-free and unit-testable in plain Node.
+ * - **sync** — a read-only status snapshot, the per-dataset scope switches and the per-entity
+ *   removal surface, all behind small ports so this module stays Electron-free and unit-testable in
+ *   plain Node. Removing one synced item works without the account: the local tombstone commits
+ *   first, and only the account purge waits for a connected + unlocked transport.
  *
  * ## Injected ports
  *
@@ -40,7 +42,9 @@ import type {
   DataPlatformFailure,
   DataPlatformResult,
   EnrollPrfRequest,
+  ForgetEntityResultDto,
   SyncAvailabilityDto,
+  SyncEntitySummaryDto,
   SyncSchedulerStatusDto,
   SyncScope,
   SyncStatusDto,
@@ -57,6 +61,12 @@ import {
   type RestoredDataset
 } from '../backup/index.ts'
 import { isDatasetAdapterError } from '../adapters/local/errors.ts'
+import type { ForgetEntityRequest as CloudForgetEntityRequest } from '../ports/cloud.ts'
+import {
+  isSyncedEntityError,
+  type SyncedEntityStore,
+  type SyncedEntitySummary
+} from '../ports/synced-entities.ts'
 import {
   PRF_OUTPUT_BYTES,
   VaultService,
@@ -227,6 +237,26 @@ export interface SyncStatusReader {
   read(): Promise<SyncStatusCounters>
 }
 
+/**
+ * Connected account transport as seen by the forget path: just the optional per-entity purge call,
+ * so a pristine build never needs the cloud port and an older transport simply omits it.
+ */
+export interface EntityForgetTransport {
+  forgetEntity?(request: CloudForgetEntityRequest): Promise<void>
+}
+
+/**
+ * Resolves the connected account transport for a forget request.
+ *
+ * Same delegation pattern as {@link SyncRuntimeStatusProvider}: the connected composition registers
+ * a provider (in `src/main/cloud/data-platform-sync.ts`) and a pristine build registers none. The
+ * provider reads the live signed-in / unlocked state on every call: forgetting locally must work
+ * offline or while locked, only the account purge is skipped (`pending: true`).
+ */
+export interface EntityForgetTransportProvider {
+  read(): EntityForgetTransport | null
+}
+
 // ---------------------------------------------------------------------------------------------
 // Pure scope helpers (shared with the production wiring and covered directly by the tests)
 // ---------------------------------------------------------------------------------------------
@@ -306,6 +336,16 @@ export interface DataPlatformServiceOptions {
    * connected sync wiring; omitted (or `null` halves) in a pristine build.
    */
   readonly syncRuntimeStatus?: SyncRuntimeStatusProvider
+  /**
+   * Local per-entity removal store (list + forget). The composition root wires the PGlite
+   * implementation; unit tests may inject a fake. Omitted means the entity surface is unavailable.
+   */
+  readonly syncedEntities?: SyncedEntityStore
+  /**
+   * Connected transport used to purge a forgotten entity from the account. Omitted in a pristine
+   * build, where forgetting still deletes locally and reports the purge as `pending`.
+   */
+  readonly entityForgetTransport?: EntityForgetTransportProvider
   /** Injectable clock for deterministic tests. */
   readonly now?: () => number
   /** Injectable backup id generator for deterministic tests. */
@@ -472,6 +512,23 @@ function isBackupId(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= 128
 }
 
+/** Portable sync ids are UUIDs (`data_entity_map.sync_id`); validate the shape before any query. */
+const ENTITY_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+function isEntityId(value: unknown): value is string {
+  return typeof value === 'string' && ENTITY_ID_RE.test(value)
+}
+
+/** Maps a local synced-entity failure onto the stable IPC union. */
+function syncedEntityFailure(error: unknown): DataPlatformResult<never> {
+  if (isSyncedEntityError(error)) return failure(error.code, error.message)
+  return failure('internal', `The entity operation failed: ${errorMessage(error)}`)
+}
+
+function toEntitySummaryDto(entity: SyncedEntitySummary): SyncEntitySummaryDto {
+  return { entityId: entity.entityId, title: entity.title, updatedAt: entity.updatedAt }
+}
+
 export class DataPlatformService {
   private readonly vaultDir: string
   private readonly backupsDir: string
@@ -480,6 +537,8 @@ export class DataPlatformService {
   private readonly importer: DatasetImporter
   private readonly syncStatusReader: SyncStatusReader
   private readonly syncRuntimeStatus: SyncRuntimeStatusProvider | null
+  private readonly syncedEntities: SyncedEntityStore | null
+  private readonly entityForgetTransport: EntityForgetTransportProvider | null
   private readonly now: (() => number) | undefined
   private readonly generateId: (() => string) | undefined
   /** The shared process-wide vault, or the private lazily constructed one in unit tests. */
@@ -518,6 +577,8 @@ export class DataPlatformService {
         }
       })
     this.syncRuntimeStatus = options.syncRuntimeStatus ?? null
+    this.syncedEntities = options.syncedEntities ?? null
+    this.entityForgetTransport = options.entityForgetTransport ?? null
     this.now = options.now
     this.generateId = options.generateId
   }
@@ -863,6 +924,87 @@ export class DataPlatformService {
     } catch (error) {
       return failure('io-error', `Failed to persist the sync scope: ${errorMessage(error)}`)
     }
+  }
+
+  // ── Synced entities (remove one item from sync) ─────────────────────────────────────────────
+
+  /**
+   * Lists the mapped entities of one dataset for the "Synced items" picker.
+   *
+   * Only documents and todos are supported in this build; the store enforces the same list and caps
+   * the result, so an IPC reply never grows with the database size. Plugin datasets are refused
+   * (`unsupported-dataset`) rather than leaking arbitrary tables into the renderer.
+   */
+  async listSyncedEntities(request: unknown): Promise<DataPlatformResult<SyncEntitySummaryDto[]>> {
+    if (!isPlainRecord(request)) {
+      return failure('invalid-argument', 'An entity list request is required')
+    }
+    const dataset = request['dataset']
+    if (typeof dataset !== 'string' || !isDatasetId(dataset)) {
+      return failure('invalid-argument', 'The request must name a registry dataset id')
+    }
+    const store = this.syncedEntities
+    if (!store) return failure('internal', 'The synced entity store is not wired in this build')
+    try {
+      const entities = await store.list(dataset)
+      return success(entities.map(toEntitySummaryDto))
+    } catch (error) {
+      return syncedEntityFailure(error)
+    }
+  }
+
+  /**
+   * Removes one item from sync: deletes the local row, queues the delete change and writes the
+   * forgotten marker in one transaction, then asks the account to purge the entity.
+   *
+   * The local half never depends on the account: when no transport is available (pristine build,
+   * signed out, locked vault, older server) the result is still `ok` with `pending: true`. The
+   * queued change is pushed later and the local tombstone ignores inbound upserts meanwhile. When
+   * the account purge succeeds the queued tombstone is acknowledged instead of pushed, because the
+   * server already removed the entity and its history.
+   */
+  async forgetEntity(request: unknown): Promise<DataPlatformResult<ForgetEntityResultDto>> {
+    if (!isPlainRecord(request)) {
+      return failure('invalid-argument', 'A forget request is required')
+    }
+    const dataset = request['dataset']
+    const entityId = request['entityId']
+    if (typeof dataset !== 'string' || !isDatasetId(dataset)) {
+      return failure('invalid-argument', 'The request must name a registry dataset id')
+    }
+    if (!isEntityId(entityId)) {
+      return failure('invalid-argument', 'entityId must be a portable sync id (UUID)')
+    }
+    const store = this.syncedEntities
+    if (!store) return failure('internal', 'The synced entity store is not wired in this build')
+
+    try {
+      await store.forget(dataset, entityId)
+    } catch (error) {
+      return syncedEntityFailure(error)
+    }
+
+    // From here on the removal is already durable locally; a cloud failure must never surface as a
+    // failed removal, only as "the account purge is still pending".
+    const transport = this.entityForgetTransport?.read() ?? null
+    const purge = transport?.forgetEntity
+    if (!transport || typeof purge !== 'function') {
+      return success({ dataset, entityId, pending: true })
+    }
+    try {
+      await purge.call(transport, { dataset, entityId })
+    } catch {
+      return success({ dataset, entityId, pending: true })
+    }
+    try {
+      await store.confirmForgotten(dataset, entityId)
+    } catch (error) {
+      return failure(
+        'internal',
+        `The entity was purged but its local queue could not settle: ${errorMessage(error)}`
+      )
+    }
+    return success({ dataset, entityId, pending: false })
   }
 
   // ── Internals ───────────────────────────────────────────────────────────────────────────────

@@ -17,6 +17,7 @@ import { useTranslation } from '@renderer/i18n'
 import { DATASETS, type DatasetId } from '@shared/data-platform/datasets'
 import type {
   DataPlatformFailure,
+  SyncEntitySummaryDto,
   SyncScope,
   SyncStatusDto
 } from '@shared/data-platform/api'
@@ -29,7 +30,7 @@ import {
 import { DataFailureAlert } from './DataFailureAlert'
 import { datasetLabelKey, mergePolicyKey } from './datasetLabels'
 import { failureFromError } from './errors'
-import { formatCount, formatEpochTime } from './format'
+import { formatCount, formatDateTime, formatEpochTime } from './format'
 import { useDataResource } from './useDataResource'
 
 /** One sync counter tile. */
@@ -84,8 +85,148 @@ const CountGrid: React.FC<{ status: SyncStatusDto | null }> = ({ status }) => {
   )
 }
 
-const SyncView: React.FC = () => {
+/**
+ * "Synced items" list of one dataset: the picker behind "remove one item from sync".
+ *
+ * The list is read from the main process (local rows joined through the sync-id map); Remove asks for
+ * confirmation and then calls `forgetEntity`, which deletes locally, queues the tombstone and asks
+ * the account to purge the entity. A `pending` result is not a failure: the local row is already
+ * gone and the account purge continues on a later sync.
+ */
+const SyncedItemsGroup: React.FC<{
+  dataset: DatasetId
+  /** Called after a successful removal so the page can refresh the outbox counters. */
+  onRemoved: () => void
+}> = ({ dataset, onRemoved }) => {
   const { t } = useTranslation()
+  const { token } = theme.useToken()
+  const { message, modal } = App.useApp()
+  const [actionFailure, setActionFailure] = useState<DataPlatformFailure | null>(null)
+  const [removing, setRemoving] = useState<string | null>(null)
+  const resource = useDataResource(
+    useCallback(() => window.api.dataPlatform.listSyncedEntities({ dataset }), [dataset])
+  )
+  const { data, failure, loading, reload } = resource
+  const items = data ?? []
+  const labelKey = datasetLabelKey(dataset)
+  const label = labelKey ? t(labelKey as never) : dataset
+
+  const handleRemove = useCallback(
+    (item: SyncEntitySummaryDto): void => {
+      const name = item.title || t('data.sync.entityUntitled')
+      modal.confirm({
+        title: t('data.sync.removeConfirmTitle'),
+        content: t('data.sync.removeConfirmBody', { title: name }),
+        okText: t('data.sync.removeConfirmOk'),
+        okButtonProps: { danger: true },
+        cancelText: t('data.common.cancel'),
+        onOk: async () => {
+          setRemoving(item.entityId)
+          setActionFailure(null)
+          try {
+            const result = await window.api.dataPlatform.forgetEntity({
+              dataset,
+              entityId: item.entityId
+            })
+            if (result.ok) {
+              message.success(
+                result.data.pending
+                  ? t('data.sync.entityRemovedPending')
+                  : t('data.sync.entityRemoved')
+              )
+              reload()
+              onRemoved()
+            } else {
+              setActionFailure(result)
+            }
+          } catch (error) {
+            setActionFailure(failureFromError(error))
+          } finally {
+            setRemoving(null)
+          }
+        }
+      })
+    },
+    [dataset, message, modal, onRemoved, reload, t]
+  )
+
+  return (
+    <div style={{ padding: '2px 18px 12px' }}>
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          padding: '8px 0',
+          borderBottom: `1px solid ${token.colorBorderSecondary}`,
+          fontSize: 12,
+          fontWeight: 600,
+          color: token.colorTextSecondary
+        }}
+      >
+        <span>{label}</span>
+        <span style={{ fontWeight: 400, color: token.colorTextTertiary }}>
+          {t('data.sync.entitiesCount', { count: String(items.length) })}
+        </span>
+      </div>
+      {loading && !data ? (
+        <div style={{ padding: '10px 0' }}>
+          <Skeleton active paragraph={{ rows: 2 }} title={false} />
+        </div>
+      ) : items.length === 0 ? (
+        <div style={{ padding: '8px 0' }}>
+          <SettingBlock>{t('data.sync.entitiesEmpty')}</SettingBlock>
+        </div>
+      ) : (
+        items.map((item) => (
+          <div
+            key={item.entityId}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 12,
+              padding: '9px 0',
+              borderBottom: `1px solid ${token.colorBorderSecondary}`
+            }}
+          >
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div
+                style={{
+                  fontSize: 12.5,
+                  color: token.colorText,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap'
+                }}
+              >
+                {item.title || t('data.sync.entityUntitled')}
+              </div>
+              <div style={{ fontSize: 11.5, color: token.colorTextTertiary, marginTop: 2 }}>
+                {t('data.sync.entityUpdatedAt', { time: formatDateTime(item.updatedAt) })}
+              </div>
+            </div>
+            <Button
+              size="small"
+              danger
+              loading={removing === item.entityId}
+              disabled={removing !== null}
+              aria-label={t('data.sync.entitiesRemoveAria', {
+                name: item.title || t('data.sync.entityUntitled')
+              })}
+              onClick={() => handleRemove(item)}
+            >
+              {t('data.sync.entitiesRemove')}
+            </Button>
+          </div>
+        ))
+      )}
+      <DataFailureAlert failure={failure} onRetry={reload} />
+      <DataFailureAlert failure={actionFailure} />
+    </div>
+  )
+}
+
+const SyncView: React.FC = () => {  const { t } = useTranslation()
   const { token } = theme.useToken()
   const { message } = App.useApp()
 
@@ -342,6 +483,15 @@ const SyncView: React.FC = () => {
             })}
           </div>
         )}
+      </SettingsSection>
+
+      {/* ── Remove individual synced items (per-entity forget) ────────────────── */}
+      <SettingsSection
+        title={t('data.sync.entitiesTitle')}
+        description={t('data.sync.entitiesDescription')}
+      >
+        <SyncedItemsGroup dataset="notes.documents" onRemoved={status.reload} />
+        <SyncedItemsGroup dataset="notes.todos" onRemoved={status.reload} />
       </SettingsSection>
 
       {/* ── Per-dataset switches (the write surface) ─────────────────────────── */}

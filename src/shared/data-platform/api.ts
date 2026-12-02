@@ -62,7 +62,22 @@ export const DATA_PLATFORM_IPC = {
   /** invoke() → `DataPlatformResult<SyncScope>` */
   syncScopeGet: 'data-platform:sync-scope-get',
   /** invoke(scope: SyncScope) → `DataPlatformResult<SyncScope>` (normalised round-trip) */
-  syncScopeSet: 'data-platform:sync-scope-set'
+  syncScopeSet: 'data-platform:sync-scope-set',
+  /**
+   * invoke(request: ListSyncEntitiesRequest) → `DataPlatformResult<SyncEntitySummaryDto[]>`
+   *
+   * Lists the mapped entities of one dataset for the "Synced items" picker (documents / todos only,
+   * capped by the main process). Plugin data is never listed.
+   */
+  entityList: 'data-platform:entity:list',
+  /**
+   * invoke(request: ForgetEntityRequest) → `DataPlatformResult<ForgetEntityResultDto>`
+   *
+   * Removes one item from sync: deletes it locally, queues the delete change and asks the account to
+   * purge the entity. Without the account endpoint the local removal still succeeds with
+   * `pending: true` and a later push converges.
+   */
+  entityForget: 'data-platform:entity:forget'
 } as const
 
 export type DataPlatformChannel = (typeof DATA_PLATFORM_IPC)[keyof typeof DATA_PLATFORM_IPC]
@@ -323,6 +338,46 @@ export interface SetSyncScopeRequest {
   readonly scope: SyncScope
 }
 
+/**
+ * One synced entity in the "Synced items" list.
+ *
+ * Contains no payload: only the portable id, a display title from the local domain table and the
+ * row's last-updated timestamp. Only documents and todos are ever listed.
+ */
+export interface SyncEntitySummaryDto {
+  /** Portable `sync_id`; pass it back verbatim to `forgetEntity`. */
+  readonly entityId: string
+  readonly title: string
+  /** Stored timestamp of the local row, or `null` when the table has none. */
+  readonly updatedAt: string | null
+}
+
+/** Request of the entity picker: exactly one dataset (ids are validated against the registry). */
+export interface ListSyncEntitiesRequest {
+  readonly dataset: DatasetId
+}
+
+/** Request of "remove one item from sync". */
+export interface ForgetEntityRequest {
+  readonly dataset: DatasetId
+  /** Portable `sync_id` returned by the entity list. */
+  readonly entityId: string
+}
+
+/**
+ * Result of "remove one item from sync".
+ *
+ * `pending` is true when the local deletion (row, outbox tombstone and forgotten marker) committed
+ * but the account purge could not run — offline, signed out, vault locked, or an older account
+ * server without the forget endpoint. The queued delete change converges later, and the local
+ * tombstone keeps the entity from being resurrected in the meantime.
+ */
+export interface ForgetEntityResultDto {
+  readonly dataset: DatasetId
+  readonly entityId: string
+  readonly pending: boolean
+}
+
 // ---------------------------------------------------------------------------------------------
 // Result unions
 // ---------------------------------------------------------------------------------------------
@@ -352,6 +407,10 @@ export type DataPlatformErrorCode =
   | 'backup-invalid'
   /** Deleting a pinned backup was refused; unpin it first. */
   | 'backup-pinned'
+  /** The dataset is registered but this build cannot list/remove its entities. */
+  | 'unsupported-dataset'
+  /** The entity id is not mapped to a local row (already removed or never synced). */
+  | 'entity-not-found'
   /** A path/id could escape the store (defense in depth; the renderer never controls paths). */
   | 'unsafe-path'
   /** An operating-system file operation failed. */

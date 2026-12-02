@@ -73,7 +73,8 @@ export const zhCNData = {
     unsafePath: '操作被拒绝：路径不安全。',
     ioError: '文件读写失败，请检查磁盘空间或权限后重试。',
     internal: '数据平台内部错误，请稍后重试。',
-    unsupportedDataset: '当前版本不支持该数据集，无法完成操作。'
+    unsupportedDataset: '当前版本不支持该数据集，无法完成操作。',
+    entityNotFound: '找不到要移除的条目，它可能已被删除。'
   },
   overview: {
     vaultTitle: '保险库',
@@ -205,7 +206,21 @@ export const zhCNData = {
     unsaved: '有未保存的修改',
     revert: '放弃修改',
     toggleAria: '切换「{{name}}」的同步',
-    datasetDescription: '{{id}} · {{merge}}'
+    datasetDescription: '{{id}} · {{merge}}',
+    entitiesTitle: '已同步的项目',
+    entitiesDescription: '按条目移除：删除会同时作用于本机与账户，且无法撤销。',
+    entitiesEmpty: '没有可移除的项目。',
+    entitiesCount: '{{count}} 项',
+    entitiesRemove: '移除',
+    entitiesRemoveAria: '从同步中移除「{{name}}」',
+    entityUntitled: '（无标题）',
+    entityUpdatedAt: '更新于 {{time}}',
+    removeConfirmTitle: '从同步中移除这一项？',
+    removeConfirmBody:
+      '「{{title}}」会从本机删除并排队推送删除，同时从账户中清除；其他设备会在下次同步时删除它。此操作无法撤销。',
+    removeConfirmOk: '移除',
+    entityRemoved: '已从同步中移除',
+    entityRemovedPending: '已在本机删除；账户清除将在联网并解锁后继续。'
   },
   vault: {
     refresh: '刷新',

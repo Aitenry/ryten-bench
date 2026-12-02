@@ -5,6 +5,10 @@
  * adds the two atomic data operations. Those need a dataset applier because only the domain knows
  * where a remote change lands (documents, todos, messages …); the store owns the transaction and
  * the cursor, the applier owns the row.
+ *
+ * Both data operations honour the `data_forgotten` tombstone ("remove one synced item"): an inbound
+ * upsert — including a snapshot entry — for a forgotten `(dataset, sync_id)` is skipped, so a stale
+ * change stream can never resurrect an entity the user purged.
  */
 import { eq, inArray, sql } from 'drizzle-orm'
 import type { PgliteDatabase } from 'drizzle-orm/pglite'
@@ -29,6 +33,7 @@ import {
   readSyncState,
   resetSyncState
 } from './change-log.ts'
+import { forgottenEntityIds, isEntityForgotten } from './forgotten.ts'
 
 /** The transaction handle passed to a dataset applier. */
 type TransactionCallback = Parameters<PgliteDatabase<typeof schema>['transaction']>[0]
@@ -137,6 +142,14 @@ export class PgliteSyncStore implements SyncStore {
   applyRemote(changes: readonly RemoteChange[], cursor: number): Promise<void> {
     return this.db.transaction(async (tx) => {
       for (const change of changes) {
+        // A forgotten entity must never be resurrected by a pull. Deletes still flow through: they
+        // only remove local traces (a later tombstone of an old change stream is harmless).
+        if (
+          change.op === 'upsert' &&
+          (await isEntityForgotten(tx, change.dataset, change.entityId))
+        ) {
+          continue
+        }
         await this.writeViaApplier(tx, change)
       }
       await tx
@@ -149,7 +162,13 @@ export class PgliteSyncStore implements SyncStore {
   applySnapshot(snapshot: SnapshotResult, datasets: readonly DatasetId[]): Promise<void> {
     return this.db.transaction(async (tx) => {
       for (const dataset of datasets) {
-        const entities = snapshot.entities[dataset] ?? []
+        // Snapshot entries are upserts; drop the forgotten ones before the applier can recreate
+        // them (a snapshot is the fallback path after a retention gap, so it must obey the same
+        // tombstone as the incremental pull).
+        const forgotten = await forgottenEntityIds(tx, dataset)
+        const entities = (snapshot.entities[dataset] ?? []).filter(
+          (entity) => !forgotten.has(entity.entityId)
+        )
         await this.replaceViaApplier(tx, dataset, entities)
       }
       await tx

@@ -22,25 +22,16 @@ const KNOWN_ERROR_KEYS: Record<DataPlatformErrorCode, string> = {
   'backup-not-found': 'data.errors.backupNotFound',
   'backup-invalid': 'data.errors.backupInvalid',
   'backup-pinned': 'data.errors.backupPinned',
+  'unsupported-dataset': 'data.errors.unsupportedDataset',
+  'entity-not-found': 'data.errors.entityNotFound',
   'unsafe-path': 'data.errors.unsafePath',
   'io-error': 'data.errors.ioError',
   internal: 'data.errors.internal'
 }
 
-/**
- * Codes the main process may report that are not part of the current shared union yet (dataset
- * support arrives through the exporter/importer error mapping). Kept here so the UI still shows
- * localized copy when that mapping starts using them.
- */
-const EXTRA_ERROR_KEYS: Record<string, string> = {
-  'unsupported-dataset': 'data.errors.unsupportedDataset'
-}
-
 /** i18n key for a failure code, or `null` when the code has no translation (render `message`). */
 export function errorMessageKey(code: string): string | null {
-  const known = (KNOWN_ERROR_KEYS as Record<string, string>)[code]
-  if (known) return known
-  return EXTRA_ERROR_KEYS[code] ?? null
+  return (KNOWN_ERROR_KEYS as Record<string, string>)[code] ?? null
 }
 
 /**

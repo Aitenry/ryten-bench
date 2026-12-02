@@ -74,7 +74,8 @@ export const enUSData: typeof zhCNData = {
     ioError: 'A file operation failed; check disk space and permissions and try again.',
     internal: 'An internal data platform error occurred. Try again later.',
     unsupportedDataset:
-      'This build does not support that dataset, so the operation cannot complete.'
+      'This build does not support that dataset, so the operation cannot complete.',
+    entityNotFound: 'The entity to remove could not be found; it may already have been deleted.'
   },
   overview: {
     vaultTitle: 'Vault',
@@ -214,7 +215,23 @@ export const enUSData: typeof zhCNData = {
     unsaved: 'Unsaved changes',
     revert: 'Discard changes',
     toggleAria: 'Toggle syncing for "{{name}}"',
-    datasetDescription: '{{id}} · {{merge}}'
+    datasetDescription: '{{id}} · {{merge}}',
+    entitiesTitle: 'Synced items',
+    entitiesDescription:
+      'Remove individual items: the deletion applies to this machine and the account and cannot be undone.',
+    entitiesEmpty: 'No items to remove.',
+    entitiesCount: '{{count}} items',
+    entitiesRemove: 'Remove',
+    entitiesRemoveAria: 'Remove "{{name}}" from sync',
+    entityUntitled: '(untitled)',
+    entityUpdatedAt: 'Updated {{time}}',
+    removeConfirmTitle: 'Remove this item from sync?',
+    removeConfirmBody:
+      '"{{title}}" will be deleted on this machine, queued for deletion and purged from the account; other devices delete it on their next sync. This cannot be undone.',
+    removeConfirmOk: 'Remove',
+    entityRemoved: 'Removed from sync',
+    entityRemovedPending:
+      'Deleted on this machine; the account purge continues once online and unlocked.'
   },
   vault: {
     refresh: 'Refresh',
