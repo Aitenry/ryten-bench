@@ -167,6 +167,17 @@ export interface TraySettings {
  */
 export type NotificationSettings = import('../../shared/notifications').NotificationPreferences
 
+/**
+ * Vault / local-profile encryption preferences.
+ *
+ * `sealOnLock` is the profile-sealing master switch: when on (the default), the local profile
+ * directory is sealed into the vault container when the app locks or quits and opened again on the
+ * next successful unlock. Turning it off restores the historical plaintext-profile behaviour.
+ */
+export interface VaultSettings {
+  sealOnLock?: boolean
+}
+
 export interface SystemSettings {
   ip?: Record<string, unknown>
   lock: Lock
@@ -182,6 +193,8 @@ export interface SystemSettings {
   tray?: TraySettings
   /** OS notifications (permission/question/plan/complete/plugin) */
   notifications?: NotificationSettings
+  /** Vault / local-profile sealing preferences */
+  vault?: VaultSettings
   /** Cached weather data */
   weatherData?: Record<string, unknown>
   /** Automatic weather refresh interval in minutes, default 60 */

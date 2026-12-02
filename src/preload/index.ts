@@ -26,6 +26,7 @@ import {
   type InitializeVaultRequest,
   type InitializeVaultResultDto,
   type ListSyncEntitiesRequest,
+  type ProfileVaultStatusDto,
   type SetSyncScopeRequest,
   type SyncEntitySummaryDto,
   type SyncScope,
@@ -277,6 +278,11 @@ const baseApi = {
     lockVault: () =>
       ipcRenderer.invoke(DATA_PLATFORM_IPC.vaultLock) as Promise<
         DataPlatformResult<VaultStatusDto>
+      >,
+    /** At-rest state of the local profile (plaintext / sealed / in progress / error). */
+    getProfileVaultStatus: () =>
+      ipcRenderer.invoke(DATA_PLATFORM_IPC.vaultProfileStatus) as Promise<
+        DataPlatformResult<ProfileVaultStatusDto>
       >,
     /**
      * Enroll a WebAuthn PRF unlock factor on an unlocked vault. The renderer performs the platform
@@ -596,6 +602,7 @@ const loadingAPI = {
     ipcRenderer.invoke('init-state') as Promise<{
       complete: boolean
       error: string | null
+      vaultUnlockRequired: boolean
       currentTask: string
       progress: number
       taskIndex: number
@@ -633,6 +640,16 @@ const loadingAPI = {
     const handler = (_event: Electron.IpcRendererEvent, message: string): void => callback(message)
     ipcRenderer.on('init-error', handler)
     return () => ipcRenderer.off('init-error', handler)
+  },
+
+  /**
+   * The startup flow is parked at the vault gate: the local profile is sealed and must be unlocked
+   * before the database may be opened. The splash page renders the unlock form when this fires.
+   */
+  onVaultUnlockRequired: (callback: () => void) => {
+    const handler = (): void => callback()
+    ipcRenderer.on('init-vault-unlock-required', handler)
+    return () => ipcRenderer.off('init-vault-unlock-required', handler)
   }
 }
 // Use `contextBridge` APIs to expose Electron APIs to

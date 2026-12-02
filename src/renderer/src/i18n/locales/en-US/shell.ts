@@ -113,7 +113,11 @@ export const enUSShell: typeof zhCNShell = {
   startup: {
     title: 'RytenBench, I got you',
     preparing: 'Preparing your workspace…',
-    failed: 'Startup failed'
+    failed: 'Startup failed',
+    vaultUnlockTitle: 'Unlock your vault',
+    vaultUnlockDescription:
+      'Local data is encrypted at rest. Enter your vault passphrase or recovery code to continue starting up.',
+    vaultUnlockFailed: 'Unlock failed: the passphrase or recovery code is incorrect. Try again.'
   },
   notificationList: {
     title: 'Notifications',

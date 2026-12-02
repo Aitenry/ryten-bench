@@ -141,6 +141,32 @@ export interface BackupInspection {
   readonly perDataset: readonly DatasetInspection[]
 }
 
+/**
+ * Exact on-disk usage of the whole backup store, measured by walking the store rather than by
+ * summing manifest totals.
+ *
+ * `manifest.totalStoredBytes` counts the unique chunk files *one backup references*, but chunk files
+ * are shared by every backup that contains the same payload. Summing the manifest totals over all
+ * backups therefore overstates the store usage; this snapshot walks the actual files instead:
+ *
+ * - `chunkBytes` / `chunkCount` — every unique `chunks/<prefix>/<hash>.bin` file on disk;
+ * - `manifestBytes` — every `manifest.json.enc` file inside a backup directory (including the
+ *   manifests of backups that are too corrupt to decrypt, because they still occupy disk);
+ * - `totalBytes = chunkBytes + manifestBytes`;
+ * - `backupCount` / `invalidCount` — catalog validity, matching `list()`.
+ *
+ * Pin markers and other stray files are not counted: they are not part of the backup payload and
+ * the user-facing "storage used by backups" figure should only report the manifests plus chunks.
+ */
+export interface BackupStoreUsage {
+  readonly totalBytes: number
+  readonly chunkBytes: number
+  readonly manifestBytes: number
+  readonly chunkCount: number
+  readonly backupCount: number
+  readonly invalidCount: number
+}
+
 export interface RestoredEntity {
   readonly entityId: string
   readonly payload: BackupPayload
@@ -488,6 +514,67 @@ export class BackupManager {
     })
     invalid.sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))
     return [...valid, ...invalid]
+  }
+
+  /**
+   * Measures the whole store by walking it: the unique chunk files on disk plus the encrypted
+   * manifest file of every backup directory (valid or not).
+   *
+   * This is deliberately different from summing `manifest.totalStoredBytes`: chunks are shared, so
+   * that sum counts the same file once per backup. Here every chunk file is counted once and every
+   * manifest byte once, which is the number the storage UI must show.
+   */
+  async getStoreUsage(): Promise<BackupStoreUsage> {
+    this.requireUnlocked('measure the backup store usage')
+    const entries = await this.list()
+    const chunkFiles = await this.chunks.list()
+    let chunkBytes = 0
+    for (const chunk of chunkFiles) chunkBytes += chunk.bytes
+    const manifestBytes = await this.measureManifestBytes()
+    const backupCount = entries.filter((entry) => entry.valid).length
+    return {
+      totalBytes: chunkBytes + manifestBytes,
+      chunkBytes,
+      manifestBytes,
+      chunkCount: chunkFiles.length,
+      backupCount,
+      invalidCount: entries.length - backupCount
+    }
+  }
+
+  /**
+   * Returns the bytes a `delete()` followed by `garbageCollect()` would actually free for one
+   * backup: the backup directory's own files (its manifest and pin marker) plus the chunk files only
+   * this backup references.
+   *
+   * Chunks shared with another live backup are not counted, exactly like GC would keep them. The
+   * figure is only meaningful while every other backup is readable: `garbageCollect()` defers when
+   * the catalog contains an unreadable backup, so in that case the real reclaimable amount is the
+   * directory size alone (the unreadable backup may still reference any chunk).
+   */
+  async backupBytes(id: string): Promise<number> {
+    this.requireUnlocked('measure the storage of a backup')
+    if (!isSafeBackupId(id)) {
+      throw new BackupError('unsafe-path', 'Invalid backup id: expected a single safe path segment')
+    }
+    const manifest = await this.readManifest(id)
+    const referencedByOthers = new Set<string>()
+    for (const entry of await this.list()) {
+      if (!entry.valid || entry.id === manifest.id) continue
+      for (const dataset of entry.manifest.datasets) {
+        for (const hash of dataset.chunks) referencedByOthers.add(hash)
+      }
+    }
+    const ownChunks = new Set<string>()
+    for (const dataset of manifest.datasets) {
+      for (const hash of dataset.chunks) ownChunks.add(hash)
+    }
+    let exclusiveChunkBytes = 0
+    for (const hash of ownChunks) {
+      if (referencedByOthers.has(hash)) continue
+      exclusiveChunkBytes += await this.chunks.size(hash)
+    }
+    return exclusiveChunkBytes + (await this.directoryBytes(this.backupDir(id)))
   }
 
   /**
@@ -922,6 +1009,47 @@ export class BackupManager {
         () => undefined
       )
     }
+  }
+
+  /**
+   * On-disk size of every manifest file under a backup directory. Unreadable manifests still count:
+   * they occupy disk even though `list()` reports them as invalid.
+   */
+  private async measureManifestBytes(): Promise<number> {
+    let total = 0
+    for (const dirent of await this.readBackupsDirectory()) {
+      if (dirent.name === CHUNKS_DIR_NAME || dirent.name.endsWith(STAGING_SUFFIX)) continue
+      if (!dirent.isDirectory()) continue
+      const info = await this.statOrNull(this.manifestPath(join(this.backupsDir, dirent.name)))
+      if (info !== null && info.isFile()) total += info.size
+    }
+    return total
+  }
+
+  /** Total size of the regular files below `directory` (the per-backup manifest and pin marker). */
+  private async directoryBytes(directory: string): Promise<number> {
+    let total = 0
+    let dirents
+    try {
+      dirents = await readdir(directory, { withFileTypes: true })
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 0
+      throw new BackupError(
+        'io-error',
+        `Failed to measure the backup directory ${directory}: ${describeError(error)}`
+      )
+    }
+    for (const dirent of dirents) {
+      const path = join(directory, dirent.name)
+      if (dirent.isDirectory()) {
+        total += await this.directoryBytes(path)
+        continue
+      }
+      if (!dirent.isFile()) continue
+      const info = await this.statOrNull(path)
+      if (info !== null) total += info.size
+    }
+    return total
   }
 
   private async statOrNull(path: string): Promise<Stats | null> {

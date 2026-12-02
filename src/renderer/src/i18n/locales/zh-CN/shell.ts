@@ -117,7 +117,10 @@ export const zhCNShell = {
   startup: {
     title: 'RytenBench，我帮你',
     preparing: '正在准备你的工作台…',
-    failed: '启动失败'
+    failed: '启动失败',
+    vaultUnlockTitle: '解锁保险库',
+    vaultUnlockDescription: '本地数据已加密保存，输入保险库口令或恢复码后继续启动。',
+    vaultUnlockFailed: '解锁失败：口令或恢复码不正确，请重试。'
   },
   notificationList: {
     title: '消息',

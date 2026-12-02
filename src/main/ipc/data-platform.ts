@@ -22,6 +22,7 @@ import {
   type DataPlatformFailure,
   type DataPlatformResult,
   type EnrollPrfRequest,
+  type ProfileVaultStatusDto,
   type SetSyncScopeRequest,
   type VaultUnlockFactor
 } from '../../shared/data-platform/api.ts'
@@ -30,7 +31,9 @@ import { settingsStore } from '../context.ts'
 import { getOrm } from '../database/orm.ts'
 import { DatasetApplierRegistry } from '../data-platform/adapters/local/appliers/registry.ts'
 import { DocumentsApplier } from '../data-platform/adapters/local/appliers/documents.ts'
+import { ImagesApplier } from '../data-platform/adapters/local/appliers/images.ts'
 import { TodoApplier } from '../data-platform/adapters/local/appliers/todos.ts'
+import { WikisApplier } from '../data-platform/adapters/local/appliers/wiki.ts'
 import { createPgliteBackupImporter } from '../data-platform/adapters/local/backup-importer.ts'
 import { createPgliteDatasetExporter } from '../data-platform/adapters/local/dataset-exporter.ts'
 import { createPgliteSyncedEntityStore } from '../data-platform/adapters/local/synced-entities.ts'
@@ -50,6 +53,11 @@ import {
   type SyncStatusCounters
 } from '../data-platform/ipc/service.ts'
 import { getVaultService } from '../data-platform/vault/runtime.ts'
+import {
+  getProfileVaultStatus,
+  openProfileAfterUnlock
+} from '../data-platform/vault/profile-vault-runtime.ts'
+import { resumeStartupAfterVaultUnlock } from '../windows/startup.ts'
 
 /** `settings.json` section that holds the Data Platform preferences (RFC §7). */
 const SETTINGS_SECTION = 'dataPlatform'
@@ -187,6 +195,8 @@ export function createDataPlatformService(): DataPlatformService {
   const userDataDir = app.getPath('userData')
   const appliers = new DatasetApplierRegistry()
     .register('notes.documents', new DocumentsApplier())
+    .register('notes.images', new ImagesApplier())
+    .register('notes.wikis', new WikisApplier())
     .register('notes.todos', new TodoApplier())
   return new DataPlatformService({
     vaultDir: join(userDataDir, 'vault'),
@@ -376,11 +386,38 @@ export function registerDataPlatformIpc(): void {
     return getDataPlatformService().initializeVault(passphrase)
   })
 
-  register(DATA_PLATFORM_IPC.vaultUnlock, (request) => {
+  register(DATA_PLATFORM_IPC.vaultUnlock, async (request) => {
     if (!isPlainRecord(request)) return invalidArgument('An unlock factor is required')
     const factor = parseUnlockFactor(request['factor'])
     if (!factor) return invalidArgument('The unlock factor is malformed or unsupported')
-    return getDataPlatformService().unlockVault(factor)
+    const result = await getDataPlatformService().unlockVault(factor)
+    if (!result.ok) return result
+    // The master key is available again: extract the sealed profile (a no-op when it is already
+    // open) before telling the caller the unlock succeeded. This is what makes the startup vault
+    // gate and a runtime Vault-page unlock bring the database back.
+    const opened = await openProfileAfterUnlock()
+    if (!opened.ok) {
+      logger.error(
+        '[DataPlatform] The vault unlocked but the profile could not be opened:',
+        opened.reason
+      )
+      try {
+        getDataPlatformService().lockVault()
+      } catch (error) {
+        logger.warn(
+          '[DataPlatform] Failed to re-lock the vault after a profile open failure:',
+          error
+        )
+      }
+      return {
+        ok: false,
+        code: 'io-error',
+        message: opened.reason ?? 'The sealed profile could not be opened'
+      } satisfies DataPlatformFailure
+    }
+    // Resumes the startup flow when this unlock satisfied the startup vault gate.
+    resumeStartupAfterVaultUnlock()
+    return result
   })
 
   register(DATA_PLATFORM_IPC.vaultEnrollPrf, (request) => {
@@ -389,7 +426,19 @@ export function registerDataPlatformIpc(): void {
     return getDataPlatformService().enrollPrf(parsed)
   })
 
+  // Locking the vault only drops the in-memory master key; it does NOT seal the profile. Sealing
+  // closes the database and the UI has no vault-unlock gate outside startup, so wiring it here
+  // would leave navigation broken until the user returns to the Vault page. The profile is sealed
+  // by the lock screen / quit lifecycle instead (see `profile-vault-runtime.ts`).
   register(DATA_PLATFORM_IPC.vaultLock, () => getDataPlatformService().lockVault())
+
+  register(DATA_PLATFORM_IPC.vaultProfileStatus, () => {
+    const status = getProfileVaultStatus()
+    return {
+      ok: true,
+      data: { mode: status.mode, lastError: status.lastError } satisfies ProfileVaultStatusDto
+    } satisfies DataPlatformResult<ProfileVaultStatusDto>
+  })
 
   register(DATA_PLATFORM_IPC.backupList, () => getDataPlatformService().listBackups())
 

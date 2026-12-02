@@ -9,6 +9,8 @@ import type { DatasetId } from '../../../../shared/data-platform/datasets.ts'
 
 export const SUPPORTED_BACKUP_DATASETS: readonly DatasetId[] = Object.freeze([
   'notes.documents',
+  'notes.images',
+  'notes.wikis',
   'notes.todos'
 ])
 

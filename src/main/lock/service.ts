@@ -1,6 +1,10 @@
 import { BrowserWindow, powerMonitor } from 'electron'
 import logger from 'electron-log'
 import { settingsStore } from '../context'
+import {
+  openProfileAfterUnlock,
+  sealProfileForLock
+} from '../data-platform/vault/profile-vault-runtime'
 import { safeSend } from '../safe-send'
 import { getMainWindow } from '../windows/window-manager'
 import type {
@@ -137,11 +141,17 @@ function applyContentProtection(on: boolean): void {
   }
 }
 
-/** Enters the lock screen; returns whether it actually locked (does nothing when disabled / no unlock code) */
-export function lockNow(reason: string): boolean {
+/**
+ * Enters the lock screen and returns whether it actually locked (does nothing when disabled / no
+ * unlock code). This is the synchronous state flip; the profile is sealed **before** it by
+ * {@link lockNow} so the lock screen never covers a still-open plaintext profile for longer than
+ * the database close takes.
+ */
+function enterLocked(reason: string): boolean {
   const lock = readStoredLock()
   if (locked) return false
-  // Never lock without an unlock code: better that Esc does nothing than locking someone into an inaccessible screen
+  // Never lock without an unlock code: better that Esc does nothing than locking someone into an
+  // inaccessible screen
   if (!lock.view || !lock.code) return false
 
   locked = true
@@ -158,6 +168,39 @@ export function lockNow(reason: string): boolean {
   logger.info(`[LockScreen] Locked (${reason})`)
   broadcast()
   return true
+}
+
+/** In-flight lock operation; concurrent lock triggers (idle + minimize + system) share one seal. */
+let pendingLock: Promise<boolean> | null = null
+
+/**
+ * Locks the app and seals the local profile first.
+ *
+ * The seal must complete (at least the database quiesce) before the lock screen is shown, so the
+ * plaintext profile is not left open underneath the overlay. A **failed** seal does not prevent
+ * locking: the controller keeps/reopens the plaintext, so the code unlock still leads to a usable
+ * app; the failure is logged and surfaced in the Vault settings page (`vault-profile-status`).
+ */
+export function lockNow(reason: string): Promise<boolean> {
+  if (pendingLock) return pendingLock
+  pendingLock = performLock(reason).finally(() => {
+    pendingLock = null
+  })
+  return pendingLock
+}
+
+async function performLock(reason: string): Promise<boolean> {
+  const lock = readStoredLock()
+  if (locked) return false
+  if (!lock.view || !lock.code) return false
+
+  const sealed = await sealProfileForLock()
+  if (!sealed.ok) {
+    logger.warn(
+      `[LockScreen] Profile sealing failed (${sealed.reason ?? 'unknown reason'}); locking anyway with the plaintext profile kept usable`
+    )
+  }
+  return enterLocked(reason)
 }
 
 /** Wait after consecutive failures: no wait for the first 3, then 5s → 10s → 20s … up to 5 minutes */
@@ -234,6 +277,19 @@ export async function unlockWithCode(code: string): Promise<LockUnlockResult> {
     }
   }
   usingDefaultCode = normalized === DEFAULT_LOCK_CODE
+
+  // The verified code opens the lock screen; the vault master key stays in memory while the app is
+  // locked (the lock screen is the convenience gate, the vault is the security boundary), so the
+  // sealed profile can be extracted again before the UI resumes. A failure keeps the screen
+  // locked rather than revealing an app whose database could not be reopened.
+  const opened = await openProfileAfterUnlock()
+  if (!opened.ok) {
+    logger.error(
+      '[LockScreen] The local profile could not be opened after a successful unlock:',
+      opened.reason
+    )
+    return { ok: false, reason: 'unavailable' }
+  }
 
   failedAttempts = 0
   blockedUntil = 0
@@ -334,7 +390,7 @@ function checkIdleLock(): void {
   if (locked || !lock.view || !lock.code || lock.autoLockMinutes <= 0) return
   try {
     const idleSeconds = powerMonitor.getSystemIdleTime()
-    if (idleSeconds >= lock.autoLockMinutes * 60) lockNow('idle')
+    if (idleSeconds >= lock.autoLockMinutes * 60) void lockNow('idle')
   } catch (error) {
     // Some platforms / headless sessions cannot read idle time: auto-lock degrades to off, manual locking is unaffected
     logger.debug('[LockScreen] getSystemIdleTime unavailable:', error)
@@ -355,7 +411,11 @@ function checkIdleLock(): void {
  * before the overlay covers it.
  */
 export function lockOnStartup(): boolean {
-  return lockNow('startup')
+  // Synchronous on purpose: the first frame of every launch must already be behind the lock
+  // screen. No sealing happens here — the database has not been opened yet, and a profile that was
+  // sealed by the previous run is handled by the startup vault gate (the splash page asks for the
+  // vault unlock before the database is opened).
+  return enterLocked('startup')
 }
 
 /** Starts the auto-lock watcher (idempotent; registerLockIpc calls it once after the app is ready) */
@@ -373,8 +433,12 @@ export function startLockScreenWatcher(): void {
 
   // System lock / suspend: clear signals that the user left, lock immediately
   try {
-    powerMonitor.on('lock-screen', () => lockNow('system-lock'))
-    powerMonitor.on('suspend', () => lockNow('suspend'))
+    powerMonitor.on('lock-screen', () => {
+      void lockNow('system-lock')
+    })
+    powerMonitor.on('suspend', () => {
+      void lockNow('suspend')
+    })
   } catch (error) {
     logger.debug('[LockScreen] powerMonitor system events unavailable:', error)
   }
@@ -407,10 +471,10 @@ export function attachLockScreen(win: BrowserWindow): void {
   })
 
   win.on('minimize', () => {
-    lockNow('minimize')
+    void lockNow('minimize')
   })
   win.on('hide', () => {
-    lockNow('hide')
+    void lockNow('hide')
   })
 
   win.webContents.on('before-input-event', (event, input) => {

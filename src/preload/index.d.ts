@@ -25,6 +25,7 @@ import type {
   InitializeVaultRequest,
   InitializeVaultResultDto,
   ListSyncEntitiesRequest,
+  ProfileVaultStatusDto,
   SetSyncScopeRequest,
   SyncEntitySummaryDto,
   SyncScope,
@@ -169,6 +170,8 @@ interface Api {
     unlockVault: (request: UnlockVaultRequest) => Promise<DataPlatformResult<VaultStatusDto>>
     /** Drop the in-memory master key. */
     lockVault: () => Promise<DataPlatformResult<VaultStatusDto>>
+    /** At-rest state of the local profile (plaintext / sealed / in progress / error). */
+    getProfileVaultStatus: () => Promise<DataPlatformResult<ProfileVaultStatusDto>>
     /**
      * Enroll a WebAuthn PRF unlock factor on the unlocked vault. The PRF output is used once in the
      * main process to wrap the master key and is never persisted or logged.
@@ -433,6 +436,8 @@ declare global {
     getInitState: () => Promise<{
       complete: boolean
       error: string | null
+      /** The profile is sealed and the vault must be unlocked before the database may be opened. */
+      vaultUnlockRequired: boolean
       currentTask: string
       progress: number
       taskIndex: number
@@ -451,6 +456,11 @@ declare global {
     onInitComplete: (callback: () => void) => () => void
     /** Initialization failed (returns an unsubscribe function) */
     onInitError: (callback: (errorMessage: string) => void) => () => void
+    /**
+     * The startup flow is parked at the vault gate: the local profile is sealed and the splash page
+     * must ask the user to unlock the vault. Returns an unsubscribe function.
+     */
+    onVaultUnlockRequired: (callback: () => void) => () => void
   }
 
   interface Window {

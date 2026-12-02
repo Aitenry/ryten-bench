@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { theme } from 'antd'
+import { Button, Input, Segmented, theme } from 'antd'
 import { useTranslation } from '@renderer/i18n'
 import { useTheme } from '@renderer/hooks/useTheme'
 import logo from '@renderer/assets/logo.png'
@@ -17,6 +17,11 @@ import logo from '@renderer/assets/logo.png'
  * sweeps across it, with sparkles around it; the background is drifting warm soft glows + a dot
  * grid + floating dust.
  * Default minimum display is 2s; only on init failure is a single error line added below the logo.
+ *
+ * Vault gate: when the previous run sealed the local profile (`vault-profile.bin`), the startup flow
+ * waits for a vault unlock before it may open the database. The splash renders that unlock form
+ * here; a successful unlock resumes initialization in the main process and the normal
+ * `init-complete` event dismisses this page.
  */
 interface StartupSplashProps {
   /** Notify the root component to remove the splash once the fade-out finishes */
@@ -39,6 +44,41 @@ const StartupSplash: React.FC<StartupSplashProps> = ({ onDone }) => {
   const [leaving, setLeaving] = useState(false)
   const mountedAtRef = useRef(performance.now())
   const finishedRef = useRef(false)
+
+  // ── Startup vault gate ─────────────────────────────────────────────────────────────────────
+  /** True while the profile is sealed and the database may not be opened before the vault unlock. */
+  const [vaultUnlockRequired, setVaultUnlockRequired] = useState(false)
+  const [unlockMode, setUnlockMode] = useState<'passphrase' | 'recovery-code'>('passphrase')
+  const [unlockValue, setUnlockValue] = useState('')
+  const [unlocking, setUnlocking] = useState(false)
+  const [unlockError, setUnlockError] = useState<string | null>(null)
+
+  /** Submits one vault unlock factor; on success the main process resumes initialization. */
+  const handleVaultUnlock = useCallback(async (): Promise<void> => {
+    const value = unlockValue.trim()
+    if (value.length === 0 || unlocking) return
+    setUnlocking(true)
+    setUnlockError(null)
+    try {
+      const factor =
+        unlockMode === 'passphrase'
+          ? ({ kind: 'passphrase', passphrase: unlockValue } as const)
+          : ({ kind: 'recovery-code', code: value } as const)
+      const result = await window.api.dataPlatform.unlockVault({ factor })
+      if (result.ok) return
+      if (result.code === 'invalid-factor') {
+        setUnlockError(t('shell.startup.vaultUnlockFailed'))
+      } else if (result.code === 'io-error') {
+        setUnlockError(t('data.errors.ioError'))
+      } else {
+        setUnlockError(t('data.errors.internal'))
+      }
+    } catch {
+      setUnlockError(t('data.errors.internal'))
+    } finally {
+      setUnlocking(false)
+    }
+  }, [t, unlockMode, unlockValue, unlocking])
 
   /** Splash palette follows the app theme: cream base + warm gold sparks in light, dark base + brighter gold in dark */
   const splashVars = useMemo(
@@ -86,6 +126,11 @@ const StartupSplash: React.FC<StartupSplashProps> = ({ onDone }) => {
     const offError = loading.onInitError((message) => {
       if (!disposed) setError(message)
     })
+    // The main process pauses before opening the database when the profile is sealed; it pushes
+    // this once the pause is in effect (the snapshot below covers a late-mounting splash).
+    const offVaultGate = loading.onVaultUnlockRequired(() => {
+      if (!disposed) setVaultUnlockRequired(true)
+    })
     // The splash may mount after init started (or even after it finished in rare cases): take one snapshot first
     void loading
       .getInitState()
@@ -95,6 +140,7 @@ const StartupSplash: React.FC<StartupSplashProps> = ({ onDone }) => {
           setError(snapshot.error)
           return
         }
+        if (snapshot.vaultUnlockRequired) setVaultUnlockRequired(true)
         if (snapshot.complete) finish()
       })
       .catch(() => {})
@@ -102,6 +148,7 @@ const StartupSplash: React.FC<StartupSplashProps> = ({ onDone }) => {
       disposed = true
       offComplete?.()
       offError?.()
+      offVaultGate?.()
     }
   }, [finish, onDone])
 
@@ -141,6 +188,74 @@ const StartupSplash: React.FC<StartupSplashProps> = ({ onDone }) => {
             <span className="startup-splash-spark startup-splash-spark-c" aria-hidden="true" />
           </div>
         </div>
+        {vaultUnlockRequired && !error ? (
+          <div
+            style={{
+              position: 'relative',
+              zIndex: 1,
+              marginTop: 26,
+              width: 'min(420px, calc(100vw - 48px))',
+              padding: '18px 20px',
+              borderRadius: 14,
+              border: `1px solid ${token.colorBorderSecondary}`,
+              background: token.colorBgElevated,
+              boxShadow: `0 12px 32px ${token.colorBgMask ?? 'rgba(0,0,0,0.18)'}`,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+              textAlign: 'start'
+            }}
+          >
+            <div style={{ fontSize: 15, fontWeight: 600, color: token.colorText }}>
+              {t('shell.startup.vaultUnlockTitle')}
+            </div>
+            <div style={{ fontSize: 12.5, color: token.colorTextSecondary }}>
+              {t('shell.startup.vaultUnlockDescription')}
+            </div>
+            <Segmented
+              value={unlockMode}
+              onChange={(value) => {
+                setUnlockMode(value as 'passphrase' | 'recovery-code')
+                setUnlockValue('')
+                setUnlockError(null)
+              }}
+              options={[
+                { value: 'passphrase', label: t('data.vault.factorPassphrase') },
+                { value: 'recovery-code', label: t('data.vault.factorRecovery') }
+              ]}
+              style={{ alignSelf: 'flex-start' }}
+            />
+            <Input.Password
+              value={unlockValue}
+              autoFocus
+              autoComplete={unlockMode === 'passphrase' ? 'current-password' : 'off'}
+              placeholder={
+                unlockMode === 'passphrase'
+                  ? t('data.vault.passphraseHint')
+                  : t('data.vault.recoveryPlaceholder')
+              }
+              onChange={(event) => {
+                setUnlockValue(event.target.value)
+                setUnlockError(null)
+              }}
+              onPressEnter={() => void handleVaultUnlock()}
+            />
+            {unlockError ? (
+              <div style={{ fontSize: 12, color: token.colorError }}>{unlockError}</div>
+            ) : null}
+            <div>
+              <Button
+                type="primary"
+                block
+                loading={unlocking}
+                disabled={unlocking || unlockValue.trim().length === 0}
+                onClick={() => void handleVaultUnlock()}
+              >
+                {unlocking ? t('data.vault.unlocking') : t('data.vault.unlock')}
+              </Button>
+            </div>
+          </div>
+        ) : null}
         {error ? <div className="startup-splash-error">{error}</div> : null}
       </div>
     </div>

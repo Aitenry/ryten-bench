@@ -4,7 +4,7 @@
  * Kept out of `datasetLabels.ts` because these describe the vault, not the dataset registry; a
  * total map for `VaultState` makes a new state a compile error until it can be rendered.
  */
-import type { VaultState } from '@shared/data-platform/api'
+import type { ProfileVaultMode, VaultState } from '@shared/data-platform/api'
 
 const VAULT_STATE_KEYS: Record<VaultState, string> = {
   uninitialized: 'data.vault.stateUninitialized',
@@ -15,6 +15,19 @@ const VAULT_STATE_KEYS: Record<VaultState, string> = {
 /** i18n key of a vault state. */
 export function vaultStateKey(state: VaultState): string {
   return VAULT_STATE_KEYS[state]
+}
+
+const PROFILE_MODE_KEYS: Record<ProfileVaultMode, string> = {
+  plaintext: 'data.vault.profileModePlaintext',
+  sealed: 'data.vault.profileModeSealed',
+  sealing: 'data.vault.profileModeSealing',
+  unsealing: 'data.vault.profileModeUnsealing',
+  error: 'data.vault.profileModeError'
+}
+
+/** i18n key of the at-rest profile mode. */
+export function profileModeKey(mode: ProfileVaultMode): string {
+  return PROFILE_MODE_KEYS[mode]
 }
 
 const SLOT_KIND_KEYS: Record<string, string> = {

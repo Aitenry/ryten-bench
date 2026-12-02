@@ -296,6 +296,24 @@ export const enUSData: typeof zhCNData = {
     prfInsecureContext: 'WebAuthn requires a secure context (HTTPS or localhost).',
     prfAlreadyRegistered: 'This device already has a fingerprint credential for this account.',
     prfUnavailable: 'WebAuthn is not available in this environment.',
-    prfFailed: 'The fingerprint operation failed. Please try again.'
+    prfFailed: 'The fingerprint operation failed. Please try again.',
+    sealingTitle: 'Local data at rest',
+    sealingDescription:
+      'When the app locks or quits, the local profile directory is sealed into the vault container and opened again after a successful unlock. Available once the vault is initialized.',
+    sealOnLockTitle: 'Seal local data when locked',
+    sealOnLockDescription:
+      'Encrypt the local profile directory when the app locks or quits, and restore it after unlock. Turning this off keeps the profile plaintext on disk (not recommended).',
+    sealOnLockEnabled: 'Enabled: local data is sealed when locked or quitting',
+    sealOnLockDisabled: 'Disabled: local data stays plaintext on disk',
+    sealOnLockSaveFailed: 'Failed to save the setting. Please try again.',
+    profileTitle: 'Local profile state',
+    profileMode: 'Current state',
+    profileModePlaintext: 'Plaintext (open)',
+    profileModeSealed: 'Sealed',
+    profileModeSealing: 'Sealing…',
+    profileModeUnsealing: 'Restoring…',
+    profileModeError: 'Error',
+    profileErrorTitle: 'The last local profile seal/restore failed',
+    profileRefresh: 'Refresh state'
   }
 }

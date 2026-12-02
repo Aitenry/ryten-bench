@@ -103,6 +103,7 @@ export function registerSettingsIpc(): void {
         language: all.language,
         tray: all.tray,
         notifications: all.notifications,
+        vault: all.vault,
         weatherRefreshInterval: all.weatherRefreshInterval,
         weatherLastFetched: all.weatherLastFetched,
         weatherData: all.weatherData
@@ -129,6 +130,9 @@ export function registerSettingsIpc(): void {
         'language',
         'tray',
         'notifications',
+        // Vault preferences are plain booleans validated by the Vault settings page (`sealOnLock`);
+        // no key material or unlock state is ever written through this channel.
+        'vault',
         'weatherRefreshInterval',
         'weatherLastFetched',
         'weatherData'

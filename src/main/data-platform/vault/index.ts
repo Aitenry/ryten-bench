@@ -70,12 +70,14 @@ export {
   openProfile,
   sealProfile,
   validateProfileEntries,
+  verifyProfile,
   type OpenContainerResult,
   type ProfileEntry,
   type ProfileManifestEntry,
   type SealContainerOptions,
   type SealContainerResult,
-  type SealProgress
+  type SealProgress,
+  type VerifyContainerResult
 } from './container.ts'
 export {
   VAULT_FILE_NAME,

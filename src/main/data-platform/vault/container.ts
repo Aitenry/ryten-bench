@@ -122,6 +122,15 @@ export interface OpenContainerResult {
   manifest: ProfileManifestEntry[]
 }
 
+/** Authenticated, content-free summary of a container read back by `verifyProfile`. */
+export interface VerifyContainerResult {
+  containerPath: string
+  files: number
+  chunks: number
+  totalBytes: number
+  manifest: ProfileManifestEntry[]
+}
+
 interface SourceEntry {
   path: string
   type: 'file' | 'dir'
@@ -926,6 +935,78 @@ async function extractEntries(
   return { files, chunks: chunkIndex, totalBytes }
 }
 
+/** Fully validated container metadata: header/footer consistency, authenticated manifest, keys. */
+interface InspectedContainer {
+  readonly header: HeaderFields
+  readonly footer: FooterFields
+  readonly entries: ProfileEntry[]
+  readonly keys: SealKeys
+}
+
+/**
+ * Validates a container's layout and authenticates its encrypted manifest, returning the manifest
+ * and the derived keys. The caller must zero `keys.chunkKey` / `keys.indexKey` when done.
+ *
+ * This is the shared read path of `openProfile` and `verifyProfile`: a container that fails here is
+ * rejected before any plaintext is produced.
+ */
+async function inspectContainer(
+  handle: FileHandle,
+  masterKey: Buffer
+): Promise<InspectedContainer> {
+  const info = await handle.stat()
+  const fileSize = info.size
+  if (!Number.isSafeInteger(fileSize) || fileSize < HEADER_SIZE + FOOTER_SIZE) {
+    corrupt('file is too small')
+  }
+  const header = parseHeader(await readAt(handle, 0, HEADER_SIZE, 'header'))
+  const footer = parseFooter(await readAt(handle, fileSize - FOOTER_SIZE, FOOTER_SIZE, 'footer'))
+  if (footer.totalSize !== header.totalSize) corrupt('header and footer sizes disagree')
+  if (footer.chunkCount * TAG_BYTES > fileSize) corrupt('declared chunk count is impossible')
+  if (footer.indexLength <= 0 || footer.indexLength > MAX_INDEX_BYTES) {
+    corrupt('invalid encrypted manifest length')
+  }
+  if (
+    footer.indexOffset < HEADER_SIZE ||
+    footer.indexOffset + footer.indexLength !== fileSize - FOOTER_SIZE
+  ) {
+    corrupt('encrypted manifest is not located where the footer says')
+  }
+  const keys = deriveSealKeys(masterKey, header.salt)
+  try {
+    const indexCiphertext = await readAt(
+      handle,
+      footer.indexOffset,
+      footer.indexLength,
+      'encrypted manifest'
+    )
+    const indexPlaintext = openChunk(
+      keys.indexKey,
+      counterNonce(0),
+      indexCiphertext,
+      indexAad(header.entryCount, footer.chunkCount, footer.totalSize),
+      'encrypted manifest'
+    )
+    const entries = parseIndex(indexPlaintext, {
+      chunkSize: header.chunkSize,
+      totalSize: header.totalSize,
+      entryCount: header.entryCount,
+      chunkCount: footer.chunkCount
+    })
+    // The bytes between the header and the index must be exactly the chunk ciphertexts the
+    // manifest describes; otherwise a truncated/reordered file could pass the index check.
+    const expectedDataBytes = footer.chunkCount * TAG_BYTES + header.totalSize
+    if (expectedDataBytes !== footer.indexOffset - HEADER_SIZE) {
+      corrupt('container data length does not match the manifest')
+    }
+    return { header, footer, entries, keys }
+  } catch (error) {
+    keys.chunkKey.fill(0)
+    keys.indexKey.fill(0)
+    throw error
+  }
+}
+
 /**
  * Opens a profile container into `targetDir`. The container is fully authenticated before the
  * target directory is populated, and extraction happens in a sibling staging directory that is
@@ -957,59 +1038,16 @@ export async function openProfile(
         `Cannot open the profile container ${resolvedContainer}: ${describeError(error)}`
       )
     }
-    const info = await handle.stat()
-    const fileSize = info.size
-    if (!Number.isSafeInteger(fileSize) || fileSize < HEADER_SIZE + FOOTER_SIZE) {
-      corrupt('file is too small')
-    }
-    const header = parseHeader(await readAt(handle, 0, HEADER_SIZE, 'header'))
-    const footer = parseFooter(await readAt(handle, fileSize - FOOTER_SIZE, FOOTER_SIZE, 'footer'))
-    if (footer.totalSize !== header.totalSize) corrupt('header and footer sizes disagree')
-    if (footer.chunkCount * TAG_BYTES > fileSize) corrupt('declared chunk count is impossible')
-    if (footer.indexLength <= 0 || footer.indexLength > MAX_INDEX_BYTES) {
-      corrupt('invalid encrypted manifest length')
-    }
-    if (
-      footer.indexOffset < HEADER_SIZE ||
-      footer.indexOffset + footer.indexLength !== fileSize - FOOTER_SIZE
-    ) {
-      corrupt('encrypted manifest is not located where the footer says')
-    }
-    const keys = deriveSealKeys(masterKey, header.salt)
+    const inspected = await inspectContainer(handle, masterKey)
     try {
-      const indexCiphertext = await readAt(
-        handle,
-        footer.indexOffset,
-        footer.indexLength,
-        'encrypted manifest'
-      )
-      const indexPlaintext = openChunk(
-        keys.indexKey,
-        counterNonce(0),
-        indexCiphertext,
-        indexAad(header.entryCount, footer.chunkCount, footer.totalSize),
-        'encrypted manifest'
-      )
-      const entries = parseIndex(indexPlaintext, {
-        chunkSize: header.chunkSize,
-        totalSize: header.totalSize,
-        entryCount: header.entryCount,
-        chunkCount: footer.chunkCount
-      })
-      // The bytes between the header and the index must be exactly the chunk ciphertexts the
-      // manifest describes; otherwise a truncated/reordered file could pass the index check.
-      const expectedDataBytes = footer.chunkCount * TAG_BYTES + header.totalSize
-      if (expectedDataBytes !== footer.indexOffset - HEADER_SIZE) {
-        corrupt('container data length does not match the manifest')
-      }
       staging = await prepareStaging(resolvedTarget)
       const extracted = await extractEntries(
         handle,
-        entries,
+        inspected.entries,
         staging.staging,
-        footer.indexOffset,
-        header.chunkSize,
-        keys.chunkKey
+        inspected.footer.indexOffset,
+        inspected.header.chunkSize,
+        inspected.keys.chunkKey
       )
       await commitStaging(staging, resolvedTarget)
       staging = null
@@ -1018,11 +1056,11 @@ export async function openProfile(
         files: extracted.files,
         chunks: extracted.chunks,
         totalBytes: extracted.totalBytes,
-        manifest: manifestOf(entries)
+        manifest: manifestOf(inspected.entries)
       }
     } finally {
-      keys.chunkKey.fill(0)
-      keys.indexKey.fill(0)
+      inspected.keys.chunkKey.fill(0)
+      inspected.keys.indexKey.fill(0)
     }
   } catch (error) {
     if (staging) {
@@ -1032,6 +1070,101 @@ export async function openProfile(
     throw new VaultError(
       'io-error',
       `Failed to open the profile container: ${describeError(error)}`
+    )
+  } finally {
+    if (handle) await handle.close().catch(() => undefined)
+  }
+}
+
+/**
+ * Authenticates every chunk and the manifest of a container without extracting any plaintext.
+ *
+ * This is the verification step of the seal lifecycle: the caller only removes the plaintext
+ * profile directory after the freshly written container has been proven readable with the live
+ * vault key. Reading the container back (instead of trusting the writer) also catches truncation,
+ * a failed fsync or a partially renamed file.
+ */
+export async function verifyProfile(
+  containerPath: string,
+  masterKey: Buffer
+): Promise<VerifyContainerResult> {
+  assertMasterKey(masterKey)
+  if (typeof containerPath !== 'string' || containerPath.length === 0) {
+    throw new VaultError('invalid-argument', 'A container path is required')
+  }
+  const resolvedContainer = resolve(containerPath)
+  let handle: FileHandle | null = null
+  try {
+    try {
+      handle = await open(resolvedContainer, 'r')
+    } catch (error) {
+      throw new VaultError(
+        'io-error',
+        `Cannot open the profile container ${resolvedContainer}: ${describeError(error)}`
+      )
+    }
+    const inspected = await inspectContainer(handle, masterKey)
+    try {
+      let position = HEADER_SIZE
+      let chunkIndex = 0
+      let files = 0
+      let totalBytes = 0
+      for (const entry of inspected.entries) {
+        if (entry.type === 'dir') continue
+        for (let within = 0; within < entry.chunkCount; within += 1) {
+          if (chunkIndex !== entry.chunkStart + within) {
+            corrupt(`chunk sequence is inconsistent at "${entry.path}"`)
+          }
+          const plaintextLength = Math.min(
+            inspected.header.chunkSize,
+            entry.size - within * inspected.header.chunkSize
+          )
+          const ciphertext = await readAt(
+            handle,
+            position,
+            plaintextLength + TAG_BYTES,
+            `chunk ${chunkIndex}`
+          )
+          position += ciphertext.length
+          const plaintext = openChunk(
+            inspected.keys.chunkKey,
+            counterNonce(chunkIndex),
+            ciphertext,
+            chunkAad(chunkIndex, inspected.header.chunkSize, entry.path, plaintextLength),
+            `chunk ${chunkIndex} for "${entry.path}"`
+          )
+          if (plaintext.length !== plaintextLength) {
+            corrupt(`chunk ${chunkIndex} decrypted to an unexpected length`)
+          }
+          // The point of verification is authenticity, not the content: never keep the plaintext.
+          plaintext.fill(0)
+          chunkIndex += 1
+        }
+        files += 1
+        totalBytes += entry.size
+      }
+      if (position !== inspected.footer.indexOffset) {
+        corrupt('container has trailing bytes before the encrypted manifest')
+      }
+      if (chunkIndex !== inspected.footer.chunkCount) {
+        corrupt('verified chunk count does not match the footer')
+      }
+      return {
+        containerPath: resolvedContainer,
+        files,
+        chunks: chunkIndex,
+        totalBytes,
+        manifest: manifestOf(inspected.entries)
+      }
+    } finally {
+      inspected.keys.chunkKey.fill(0)
+      inspected.keys.indexKey.fill(0)
+    }
+  } catch (error) {
+    if (isVaultError(error)) throw error
+    throw new VaultError(
+      'io-error',
+      `Failed to verify the profile container: ${describeError(error)}`
     )
   } finally {
     if (handle) await handle.close().catch(() => undefined)

@@ -27,8 +27,10 @@ export function registerLockIpc(): void {
    * Manual lock (Esc). When disabled / no unlock code is set, returns the current snapshot and does
    * nothing.
    */
-  ipcMain.handle('lock-screen-lock', () => {
-    lockNow('manual')
+  ipcMain.handle('lock-screen-lock', async () => {
+    // Seal the local profile before the lock screen is shown (the seal may take a moment for a
+    // large database); the renderer only receives the resulting snapshot.
+    await lockNow('manual')
     return getLockScreenSnapshot()
   })
 
