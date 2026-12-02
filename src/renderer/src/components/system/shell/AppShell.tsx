@@ -27,6 +27,7 @@ import { openPluginQuickSwitcher } from '@renderer/components/system/pluginQuick
 import { setWindowTitleSource } from '@renderer/window-title'
 import { rememberLoginReturn } from '@renderer/utils/login-return'
 import { useTranslation } from '@renderer/i18n'
+import { DATA_L1, dataWindowTitleKey } from '@renderer/navigation/dataNav'
 import { CloudAccountDock } from '@cloud-ui'
 import NotificationList from '../NotificationList'
 import { openSettingsModal } from '../settings/settings-modal-state'
@@ -177,6 +178,7 @@ const AppShell: React.FC = () => {
   const navigate = useNavigate()
   const pluginRoutes = usePluginRoutes()
   const plugins = usePlugins()
+  const DataNavIcon = DATA_L1.icon
 
   /**
    * The version number comes from the real version in the main process (`app-version` IPC), no
@@ -222,6 +224,11 @@ const AppShell: React.FC = () => {
     }
     if (path === '/notes' || path.startsWith('/notes/')) {
       setWindowTitleSource('route', t('shell.windowTitle.library'))
+      return
+    }
+    if (path === '/data' || path.startsWith('/data/')) {
+      // Data platform area: the L2 section name (from the shared nav model) is the title fragment.
+      setWindowTitleSource('route', t(dataWindowTitleKey(path) as never))
       return
     }
     if (path === '/plugins' || path.startsWith('/plugins/')) {
@@ -376,6 +383,13 @@ const AppShell: React.FC = () => {
             >
               <RiBook2Line size={16} />
               {t('shell.nav.library')}
+            </NavLink>
+            <NavLink
+              to={DATA_L1.path}
+              className={({ isActive }) => `shell-nav-item${isActive ? ' active' : ''}`}
+            >
+              <DataNavIcon size={16} />
+              {t(DATA_L1.labelKey as never)}
             </NavLink>
             <NavLink
               to="/plugins"

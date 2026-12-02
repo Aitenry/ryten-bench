@@ -22,6 +22,7 @@ const HarnessView = lazy(() => import('@renderer/pages/Harness'))
 const NotesView = lazy(() => import('@renderer/pages/Notes'))
 const MoreView = lazy(() => import('@renderer/pages/More'))
 const SchedulesView = lazy(() => import('@renderer/pages/Schedules'))
+const DataView = lazy(() => import('@renderer/pages/data/DataPage'))
 
 /**
  * One plugin route's view host.
@@ -124,6 +125,32 @@ const MainRoutes: React.FC = () => {
         element={
           <Suspense fallback={<RouteSkeleton variant="generic" />}>
             <SchedulesView />
+          </Suspense>
+        }
+      />
+      {/* Data platform area: L1 `/data`, L2 `/data/:section`, L3 `/data/backups/:backupId`.
+          The section model lives in `navigation/dataNav.ts`. */}
+      <Route
+        path="/data"
+        element={
+          <Suspense fallback={<RouteSkeleton variant="generic" />}>
+            <DataView />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/data/:section"
+        element={
+          <Suspense fallback={<RouteSkeleton variant="generic" />}>
+            <DataView />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/data/:section/:backupId"
+        element={
+          <Suspense fallback={<RouteSkeleton variant="generic" />}>
+            <DataView />
           </Suspense>
         }
       />
