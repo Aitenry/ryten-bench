@@ -14,11 +14,11 @@
  *
  * ## Injected ports
  *
- * The concrete profile paths, the settings-backed scope store, the entity exporter and the sync
- * status reader are **not** built here; the IPC registration (`src/main/ipc/data-platform.ts`) is
- * the composition root that supplies them. That keeps the service free of Electron/`settings.json`
- * imports and lets the tests inject a temporary directory, a fake settings store and a fake
- * exporter.
+ * The concrete profile paths, the settings-backed scope store, the entity exporter/importer and the
+ * sync status reader are **not** built here; the IPC registration (`src/main/ipc/data-platform.ts`)
+ * is the composition root that supplies them (the real PGlite exporter/importer). That keeps the
+ * service free of Electron/`settings.json` imports and lets the tests inject a temporary directory,
+ * a fake settings store and a fake exporter/importer.
  *
  * ## Failure model
  *
@@ -50,8 +50,10 @@ import {
   type BackupErrorCode,
   type BackupManager,
   type BackupManifest,
-  type BackupPayload
+  type BackupPayload,
+  type RestoredDataset
 } from '../backup/index.ts'
+import { isDatasetAdapterError } from '../adapters/local/errors.ts'
 import {
   VaultService,
   isVaultError,
@@ -102,18 +104,78 @@ export interface BackupSnapshot {
 /**
  * Port that produces the dataset payloads a backup should contain.
  *
- * The real implementation reads the domain tables (the "exporter" wiring task); until it lands,
- * `nullExporter` returns a valid empty snapshot so `createBackup()` still exercises the whole
- * encrypted store path instead of failing.
+ * The production implementation (`PgliteDatasetExporter`) reads the domain tables through the
+ * composition root's `getOrm`; `nullExporter` remains available as a test double that returns a
+ * valid empty snapshot so the encrypted store path can be exercised without a database.
  */
 export interface DatasetExporter {
   exportDatasets(datasets: readonly DatasetId[]): Promise<BackupSnapshot>
+  /**
+   * Whether this build can export the dataset. When present, the service narrows the *default*
+   * backup selection to the supported datasets (a default backup must not fail because a harness
+   * dataset is not wired yet); an explicit `datasetIds` request is still passed through and fails
+   * with `invalid-argument`.
+   */
+  supports?(dataset: DatasetId): boolean
 }
 
 /** Production placeholder until the entity exporter is wired: an empty snapshot at cursor 0. */
 export const nullExporter: DatasetExporter = Object.freeze({
   async exportDatasets(): Promise<BackupSnapshot> {
     return { cursor: 0, datasets: [] }
+  }
+})
+
+/** Options of one backup import; `replace` defaults to `false` (upsert-only). */
+export interface BackupImportOptions {
+  /**
+   * Delete mapped entities absent from the backup (a full restore instead of an upsert). The
+   * caller must have an explicit user confirmation before setting this: unlike a sync snapshot, a
+   * replacing restore may remove entities that still have unsent local changes.
+   */
+  readonly replace?: boolean
+}
+
+/** Per-dataset outcome of a restore; `entities` counts the backup payloads that were processed. */
+export interface BackupImportDatasetResult {
+  readonly id: string
+  readonly entities: number
+  /** Mapped entities deleted because `replace` was set and the backup does not contain them. */
+  readonly deleted: number
+}
+
+export interface BackupImportResult {
+  readonly datasets: readonly BackupImportDatasetResult[]
+  readonly totalEntities: number
+  readonly totalDeleted: number
+}
+
+/**
+ * Port that applies verified backup payloads into the domain tables.
+ *
+ * The production implementation is `PgliteBackupImporter`; `nullImporter` remains a test double
+ * that reports the payload counts without writing anything.
+ */
+export interface DatasetImporter {
+  importDatasets(
+    datasets: readonly RestoredDataset[],
+    options?: BackupImportOptions
+  ): Promise<BackupImportResult>
+}
+
+/** Test double: writes nothing and mirrors the verified backup's payload counts. */
+export const nullImporter: DatasetImporter = Object.freeze({
+  async importDatasets(datasets: readonly RestoredDataset[]): Promise<BackupImportResult> {
+    const results = datasets.map((dataset) => ({
+      id: dataset.id,
+      entities: dataset.entities.length,
+      deleted: 0
+    }))
+    return {
+      datasets: results,
+      totalEntities: results.reduce((total, dataset) => total + dataset.entities, 0),
+      totalDeleted: 0
+    }
   }
 })
 
@@ -196,8 +258,10 @@ export interface DataPlatformServiceOptions {
   readonly backupsDir: string
   /** Persisted scope switches (production: the app `settings.json` store). */
   readonly scopeStore: SyncScopeStore
-  /** Entity export port for backups; defaults to `nullExporter` until the wiring task lands. */
+  /** Entity export port for backups; defaults to `nullExporter` only when no database is wired. */
   readonly exporter?: DatasetExporter
+  /** Applies restored backup payloads; defaults to the non-writing `nullImporter`. */
+  readonly importer?: DatasetImporter
   /** Read-only sync snapshot; defaults to an empty snapshot until the sync engine is wired. */
   readonly syncStatusReader?: SyncStatusReader
   /** Injectable clock for deterministic tests. */
@@ -342,6 +406,15 @@ export interface CreateBackupOptions {
   readonly datasetIds?: readonly DatasetId[]
 }
 
+/** Options for `restoreBackup`. */
+export interface RestoreBackupOptions {
+  /**
+   * Replace dataset content instead of upserting: mapped entities absent from the backup are
+   * deleted. Defaults to `false`; the caller must confirm this explicitly with the user.
+   */
+  readonly replace?: boolean
+}
+
 function isBackupId(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= 128
 }
@@ -351,6 +424,7 @@ export class DataPlatformService {
   private readonly backupsDir: string
   private readonly scopeStore: SyncScopeStore
   private readonly exporter: DatasetExporter
+  private readonly importer: DatasetImporter
   private readonly syncStatusReader: SyncStatusReader
   private readonly now: (() => number) | undefined
   private readonly generateId: (() => string) | undefined
@@ -380,6 +454,7 @@ export class DataPlatformService {
     this.backupsDir = options.backupsDir
     this.scopeStore = options.scopeStore
     this.exporter = options.exporter ?? nullExporter
+    this.importer = options.importer ?? nullImporter
     this.syncStatusReader =
       options.syncStatusReader ??
       Object.freeze({
@@ -483,10 +558,11 @@ export class DataPlatformService {
   /**
    * Creates a backup of the selected datasets.
    *
-   * `datasets` is the explicit payload list used by the caller (tests, and the future exporter
-   * wiring). When it is omitted the configured `DatasetExporter` produces the snapshot; the
-   * production no-op exporter returns an empty snapshot until that wiring lands. The renderer never
-   * supplies payloads.
+   * `datasets` is the explicit payload list used by tests; when it is omitted the configured
+   * `DatasetExporter` reads the selected datasets from the database. The renderer never supplies
+   * payloads. Datasets the exporter does not support are dropped from the *default* selection (a
+   * backup covers what this build can produce); an explicit unsupported `datasetIds` entry fails
+   * with `invalid-argument`.
    */
   async createBackup(
     datasets?: readonly BackupDatasetPayload[],
@@ -543,26 +619,48 @@ export class DataPlatformService {
       })
       return success(toBackupManifestSummary(manifest))
     } catch (error) {
+      // A dataset this build cannot export is a bad request, not a storage failure.
+      if (isDatasetAdapterError(error)) {
+        return failure(
+          error.code === 'invalid-payload' ? 'backup-invalid' : 'invalid-argument',
+          error.message
+        )
+      }
       return backupFailure(error)
     }
   }
 
   /**
-   * Verifies and restores one backup.
+   * Verifies one backup and applies its payloads into the domain tables.
    *
-   * Every chunk hash and AEAD tag is verified before anything is returned, so a corrupt backup
-   * fails the whole restore. The restored payloads are **not** sent to the renderer: applying them
-   * into the domain tables is the restore/importer wiring task, and this method returns only the
-   * verified summary until then.
+   * Every chunk hash and AEAD tag is verified before anything is applied, so a tampered or
+   * incomplete backup fails before the first write. The restored payloads are **not** sent to the
+   * renderer: the injected `DatasetImporter` writes them locally and this method returns counts and
+   * sizes only.
+   *
+   * `options.replace` defaults to `false` (upsert-only). It must only be set after an explicit user
+   * confirmation, because a replacing restore also deletes mapped entities the backup no longer
+   * contains — including entities that still have unsent local changes.
    */
-  async restoreBackup(id: string): Promise<DataPlatformResult<BackupRestoreResultDto>> {
+  async restoreBackup(
+    id: string,
+    options: RestoreBackupOptions = {}
+  ): Promise<DataPlatformResult<BackupRestoreResultDto>> {
     if (!isBackupId(id)) {
       return failure('invalid-argument', 'A backup id is required')
+    }
+    const replace = options.replace ?? false
+    if (typeof replace !== 'boolean') {
+      return failure('invalid-argument', 'replace must be a boolean')
     }
     const locked = this.lockedFailure('restore a backup')
     if (locked) return locked
     try {
       const restored = await this.backupStore().restore(id)
+      const imported = await this.importer.importDatasets(restored, { replace })
+      const appliedByDataset = new Map(
+        imported.datasets.map((dataset) => [dataset.id, dataset.entities])
+      )
       let totalEntities = 0
       let totalUncompressedBytes = 0
       const datasets = restored.map((dataset) => {
@@ -570,16 +668,24 @@ export class DataPlatformService {
         for (const entity of dataset.entities) {
           bytesUncompressed += payloadByteLength(entity.payload)
         }
-        totalEntities += dataset.entities.length
+        const entities = appliedByDataset.get(dataset.id) ?? dataset.entities.length
+        totalEntities += entities
         totalUncompressedBytes += bytesUncompressed
         return {
           id: dataset.id,
-          entities: dataset.entities.length,
+          entities,
           bytesUncompressed
         }
       })
       return success({ id, datasets, totalEntities, totalUncompressedBytes })
     } catch (error) {
+      // A verified backup whose payloads cannot be applied is invalid for this build.
+      if (isDatasetAdapterError(error)) {
+        return failure(
+          error.code === 'invalid-argument' ? 'invalid-argument' : 'backup-invalid',
+          error.message
+        )
+      }
       return backupFailure(error)
     }
   }
@@ -696,9 +802,20 @@ export class DataPlatformService {
     return this.backupManager
   }
 
-  /** Datasets the exporter should read: the explicit selection or the registry's backup defaults. */
+  /**
+   * Datasets the exporter should read: the explicit selection or the registry's backup defaults.
+   *
+   * The default selection is narrowed by `exporter.supports()` when the exporter provides it, so a
+   * default backup only asks for datasets this build can actually produce. An explicit selection is
+   * passed through untouched: asking for a dataset that cannot be exported is a caller error.
+   */
   private selectedDatasetIds(options: CreateBackupOptions): DatasetId[] {
     if (options.datasetIds !== undefined) return [...options.datasetIds]
-    return DATASETS.filter((dataset) => dataset.backupByDefault).map((dataset) => dataset.id)
+    const defaults = DATASETS.filter((dataset) => dataset.backupByDefault).map(
+      (dataset) => dataset.id
+    )
+    const supports = this.exporter.supports?.bind(this.exporter)
+    if (!supports) return defaults
+    return defaults.filter((dataset) => supports(dataset))
   }
 }
