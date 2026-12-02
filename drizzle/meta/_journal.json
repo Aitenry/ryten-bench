@@ -190,6 +190,13 @@
       "when": 1795882843638,
       "tag": "0026_schedule_model",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796210698639,
+      "tag": "0027_tough_galactus",
+      "breakpoints": true
     }
   ]
 }

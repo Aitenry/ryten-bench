@@ -42,6 +42,5 @@ export * from './notes/document'
 export * from './notes/graph'
 export * from './provider'
 export * from './search'
-
-
-
+// Data platform (change log, sync state, sync-id map): independent of the edition, present in both
+export * from './data-platform'

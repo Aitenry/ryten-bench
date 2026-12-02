@@ -1,0 +1,78 @@
+import {
+  bigint,
+  bigserial,
+  index,
+  integer,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  unique,
+  uuid
+} from 'drizzle-orm/pg-core'
+
+/**
+ * Data-platform tables (edition-independent: they exist in both the pristine and connected builds).
+ *
+ * `data_change` is the transactional outbox described in
+ * `docs/design/2026-12-data-platform-and-editions.md` §4.4. A domain write and its change row are
+ * committed in one transaction; the sync engine drains `pending` rows and marks them `acked` only
+ * after the server confirmed the `op_id`.
+ *
+ * `payload` and `payload_hash` are opaque strings to the platform: the payload is the canonical,
+ * possibly encrypted, entity envelope and the hash is its SHA-256. Neither is interpreted by SQL,
+ * which keeps the schema unchanged when the vault is enabled.
+ */
+export const data_change = pgTable(
+  'data_change',
+  {
+    seq: bigserial({ mode: 'number' }).primaryKey().notNull(),
+    op_id: uuid().notNull(),
+    dataset: text().notNull(),
+    entity_id: uuid().notNull(),
+    op: text().notNull(),
+    base_cursor: bigint({ mode: 'number' }).notNull().default(0),
+    hlc: text().notNull(),
+    payload: text().notNull(),
+    payload_hash: text().notNull(),
+    state: text().notNull().default('pending'),
+    attempts: integer().notNull().default(0),
+    created_at: timestamp({ mode: 'string' }).defaultNow().notNull(),
+    updated_at: timestamp({ mode: 'string' }).defaultNow().notNull()
+  },
+  (table) => [
+    unique('data_change_op_id_key').on(table.op_id),
+    index('data_change_state_seq_idx').on(table.state, table.seq),
+    index('data_change_entity_idx').on(table.dataset, table.entity_id)
+  ]
+)
+
+/**
+ * Per-account synchronisation state. `id` is a stable key rather than a single logical row so the
+ * table can later hold one row per account data space without a migration.
+ */
+export const data_sync_state = pgTable('data_sync_state', {
+  id: text().primaryKey().notNull(),
+  cursor: bigint({ mode: 'number' }).notNull().default(0),
+  device_id: text().notNull(),
+  updated_at: timestamp({ mode: 'string' }).defaultNow().notNull()
+})
+
+/**
+ * Maps a local integer key (the historical primary-key shape of every domain table) to the portable
+ * `sync_id` used on the wire and by other devices. Rows are never deleted while a tombstone may
+ * still reference them, so `deleted_at` marks the local row's removal instead.
+ */
+export const data_entity_map = pgTable(
+  'data_entity_map',
+  {
+    dataset: text().notNull(),
+    local_id: text().notNull(),
+    sync_id: uuid().notNull(),
+    deleted_at: timestamp({ mode: 'string' })
+  },
+  (table) => [
+    primaryKey({ columns: [table.dataset, table.local_id] }),
+    unique('data_entity_map_sync_id_key').on(table.dataset, table.sync_id)
+  ]
+)
