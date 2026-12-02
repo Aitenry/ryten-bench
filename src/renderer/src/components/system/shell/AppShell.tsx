@@ -4,7 +4,6 @@ import type { MenuProps } from 'antd'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import {
   RiAiAgentLine,
-  RiApps2Line,
   RiBellLine,
   RiBook2Line,
   RiCalendar2Line,
@@ -28,6 +27,7 @@ import { setWindowTitleSource } from '@renderer/window-title'
 import { rememberLoginReturn } from '@renderer/utils/login-return'
 import { useTranslation } from '@renderer/i18n'
 import { DATA_L1, dataWindowTitleKey } from '@renderer/navigation/dataNav'
+import { PLUGIN_L1, pluginWindowTitleKey } from '@renderer/navigation/pluginNav'
 import { CloudAccountDock } from '@cloud-ui'
 import NotificationList from '../NotificationList'
 import { openSettingsModal } from '../settings/settings-modal-state'
@@ -179,6 +179,7 @@ const AppShell: React.FC = () => {
   const pluginRoutes = usePluginRoutes()
   const plugins = usePlugins()
   const DataNavIcon = DATA_L1.icon
+  const PluginNavIcon = PLUGIN_L1.icon
 
   /**
    * The version number comes from the real version in the main process (`app-version` IPC), no
@@ -232,7 +233,9 @@ const AppShell: React.FC = () => {
       return
     }
     if (path === '/plugins' || path.startsWith('/plugins/')) {
-      setWindowTitleSource('route', t('shell.windowTitle.pluginRepo'))
+      // Plugin hub area: the L2 section name (from the shared nav model) is the title fragment;
+      // the detail page overrides it with the plugin name.
+      setWindowTitleSource('route', t(pluginWindowTitleKey(path) as never))
       return
     }
     if (path === '/more' || path.startsWith('/more/')) {
@@ -252,7 +255,7 @@ const AppShell: React.FC = () => {
       .sort((a, b) => b.path.length - a.path.length)[0]
     if (matched) {
       const name = plugins.find((p) => p.manifest.id === matched.pluginId)?.manifest.name
-      setWindowTitleSource('route', name || t('shell.windowTitle.pluginRepo'))
+      setWindowTitleSource('route', name || t(PLUGIN_L1.windowTitleKey as never))
       return
     }
     setWindowTitleSource('route', '')
@@ -392,11 +395,11 @@ const AppShell: React.FC = () => {
               {t(DATA_L1.labelKey as never)}
             </NavLink>
             <NavLink
-              to="/plugins"
+              to={PLUGIN_L1.path}
               className={({ isActive }) => `shell-nav-item${isActive ? ' active' : ''}`}
             >
-              <RiApps2Line size={16} />
-              {t('shell.nav.pluginRepo')}
+              <PluginNavIcon size={16} />
+              {t(PLUGIN_L1.labelKey as never)}
             </NavLink>
             <NavLink
               to="/schedules"

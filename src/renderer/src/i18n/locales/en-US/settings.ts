@@ -91,15 +91,12 @@ export const enUSSettings: typeof zhCNSettings = {
     pluginSettings: 'Plugin settings',
     pluginSettingsDescription: 'Configuration owned by this plugin',
     noPluginSettings: 'This plugin does not provide a settings page',
-    /** Pristine (no cloud hub) plugin repository: local install / workshop / per-plugin settings only */
+    /** Plugin hub -> Installed section: local install hints only (the workshop is its own section) */
     localOnlyBadge: 'Local plugin',
-    localPageDescription:
-      'This build has no cloud plugin hub: install and manage plugins locally. Plugin data stays on this machine.',
     localInstallHint:
       'Accepts a plugin folder, the plugin.json inside it, or a .zip package. Installed plugins are enabled automatically.',
     noPlugins: 'No plugins installed yet',
-    noMatch: 'No matching plugins',
-    workshopTitle: 'Plugin workshop'
+    noMatch: 'No matching plugins'
   },
   general: {
     pageTitle: 'General',

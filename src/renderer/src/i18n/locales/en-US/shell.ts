@@ -11,7 +11,7 @@ export const enUSShell: typeof zhCNShell = {
   nav: {
     library: 'Library',
     data: 'Data',
-    pluginRepo: 'Plugin repository',
+    plugins: 'Plugins',
     schedules: 'Schedules',
     more: 'More'
   },
@@ -74,7 +74,7 @@ export const enUSShell: typeof zhCNShell = {
   windowTitle: {
     library: 'Library',
     data: 'Data',
-    pluginRepo: 'Plugin repository',
+    plugins: 'Plugins',
     schedules: 'Schedules',
     more: 'More',
     chatMode: 'Chat mode',
