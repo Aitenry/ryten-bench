@@ -23,7 +23,6 @@ import {
   type DataPlatformResult,
   type EnrollPrfRequest,
   type SetSyncScopeRequest,
-  type SyncStatusDto,
   type VaultUnlockFactor
 } from '../../shared/data-platform/api.ts'
 import { DATASET_IDS, isDatasetId, type DatasetId } from '../../shared/data-platform/datasets.ts'
@@ -40,9 +39,13 @@ import {
   DATA_PLATFORM_MAX_CONFLICT_ATTEMPTS,
   DATA_PLATFORM_SYNC_STATE_ID,
   DataPlatformService,
+  NO_SYNC_RUNTIME_STATUS,
   isPlainRecord,
   normalizeSyncScope,
-  type SyncScopeStore
+  type SyncRuntimeStatus,
+  type SyncRuntimeStatusProvider,
+  type SyncScopeStore,
+  type SyncStatusCounters
 } from '../data-platform/ipc/service.ts'
 import { getVaultService } from '../data-platform/vault/runtime.ts'
 
@@ -82,13 +85,13 @@ const settingsScopeStore: SyncScopeStore = {
 }
 
 /**
- * Sync snapshot for the IPC surface: the outbox summary and stalled counts from `getSyncStatus()`,
- * scoped to the datasets the user enabled.
+ * Database-backed sync counters for the IPC surface: the outbox summary and stalled counts from
+ * `getSyncStatus()`, scoped to the datasets the user enabled.
  *
- * `DATA_PLATFORM_SYNC_STATE_ID` is the profile's sync-state row; the sync-engine wiring must use the
- * same id (it is not wired yet, so a fresh profile reports zeros).
+ * The live scheduler / data-API halves are added by `DataPlatformService.syncStatus()` from the
+ * injected runtime-status provider, so this reader stays a plain database query.
  */
-async function readSyncStatus(): Promise<SyncStatusDto> {
+async function readSyncStatus(): Promise<SyncStatusCounters> {
   const scope = normalizeSyncScope(settingsScopeStore.readScope())
   const enabled: DatasetId[] = DATASET_IDS.filter((id) => scope[id])
   const db = await getOrm()
@@ -98,6 +101,39 @@ async function readSyncStatus(): Promise<SyncStatusDto> {
     enabled,
     DATA_PLATFORM_MAX_CONFLICT_ATTEMPTS
   )
+}
+
+/**
+ * Live sync-runtime status source, registered by the connected composition.
+ *
+ * `src/main/cloud/data-platform-sync.ts` registers its scheduler / data-API state through
+ * {@link setSyncRuntimeStatusProvider}; a pristine build never does, so {@link readSyncRuntimeStatus}
+ * reports both halves as `null`. The provider is read lazily (not captured at service creation):
+ * sign-in happens after the IPC service may already have been built.
+ */
+let syncRuntimeStatusProvider: SyncRuntimeStatusProvider | null = null
+
+/**
+ * Registers (or with `null` clears) the live sync-runtime status source for `syncStatus()`.
+ *
+ * Exported for the connected cloud composition only; the data-platform service itself stays
+ * edition-independent through the injected provider port.
+ */
+export function setSyncRuntimeStatusProvider(provider: SyncRuntimeStatusProvider | null): void {
+  syncRuntimeStatusProvider = provider
+}
+
+/** Current runtime status, or the pristine null halves when no connected loop is installed. */
+function readSyncRuntimeStatus(): SyncRuntimeStatus {
+  const provider = syncRuntimeStatusProvider
+  if (provider === null) return NO_SYNC_RUNTIME_STATUS
+  try {
+    return provider.read()
+  } catch (error) {
+    // The status page must never fail because the live probe did; report "no runtime" instead.
+    logger.warn('[DataPlatform] Failed to read the live sync runtime status:', error)
+    return NO_SYNC_RUNTIME_STATUS
+  }
 }
 
 let dataPlatformService: DataPlatformService | null = null
@@ -129,7 +165,10 @@ export function createDataPlatformService(): DataPlatformService {
       stateId: DATA_PLATFORM_SYNC_STATE_ID
     }),
     importer: createPgliteBackupImporter({ getDb: getOrm, appliers }),
-    syncStatusReader: { read: readSyncStatus }
+    syncStatusReader: { read: readSyncStatus },
+    // Delegating provider: the connected composition may register its live status before or after
+    // this service is created (sign-in happens later), and a pristine build leaves it null.
+    syncRuntimeStatus: { read: readSyncRuntimeStatus }
   })
 }
 

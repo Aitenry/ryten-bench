@@ -33,6 +33,13 @@ export function formatDateTime(iso: string | null | undefined): string {
   return value.isValid() ? value.format('YYYY-MM-DD HH:mm') : EMPTY
 }
 
+/** Local `YYYY-MM-DD HH:mm` rendering of an epoch-millisecond timestamp (scheduler state). */
+export function formatEpochTime(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined || !Number.isFinite(ms)) return EMPTY
+  const value = dayjs(ms)
+  return value.isValid() ? value.format('YYYY-MM-DD HH:mm') : EMPTY
+}
+
 /** Plain integer rendering; invalid input renders the placeholder. */
 export function formatCount(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return EMPTY

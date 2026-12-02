@@ -278,6 +278,42 @@ export interface SyncStatusDto {
   readonly stalled: number
   /** Per-dataset counts, only for datasets that have any row. */
   readonly datasets: readonly SyncDatasetStatus[]
+  /**
+   * Live scheduler snapshot from the connected sync runtime; timestamps are epoch milliseconds.
+   * `null` when no sync runtime is registered (a pristine build).
+   */
+  readonly scheduler: SyncSchedulerStatusDto | null
+  /**
+   * Whether the signed-in account supports the cloud data API, and if not, why.
+   * `null` when no sync runtime is registered (a pristine build).
+   */
+  readonly availability: SyncAvailabilityDto | null
+}
+
+/**
+ * Live scheduler state for the Data Platform page.
+ *
+ * `lastRunAt` / `nextRunAt` are epoch milliseconds; `null` means "never ran" / "no run scheduled"
+ * (for example after the loop was stopped). `lastError` is the English diagnostic of the latest
+ * failed cycle, or `null` after a successful one.
+ */
+export interface SyncSchedulerStatusDto {
+  readonly lastRunAt: number | null
+  readonly nextRunAt: number | null
+  readonly lastError: string | null
+  readonly running: boolean
+  /** Why a precondition paused the loop (`'vault-locked'`); `null` while running normally. */
+  readonly pausedReason: string | null
+}
+
+/** Cloud data-API support of the account server, as advertised through `/v1/data/capabilities`. */
+export interface SyncAvailabilityDto {
+  /** True while the scheduler exists and the account server supports the data API. */
+  readonly enabled: boolean
+  /** `/v1/data` contract version the server advertised; 0 when it does not support the API. */
+  readonly dataApiVersion: number
+  /** Why cloud sync is not running; `null` while enabled. */
+  readonly reason: string | null
 }
 
 /** Resolved per-dataset sync switches; every registry id has an explicit boolean. */

@@ -14,6 +14,12 @@
  *   outbox keeps accumulating; the next tick picks it up);
  * - a failed cycle is logged and the next attempt backs off exponentially up to 5 minutes; a
  *   success resets both the backoff and the recorded error;
+ * - a cycle that fails with the typed `cursor-too-old` transport error resets sync progress once and
+ *   retries immediately; the recovery is bounded to one reset per failure streak, so a server that
+ *   keeps rejecting the cursor surfaces a normal failure instead of looping. The reset is the
+ *   correct recovery because the server no longer retains the changes this device is based on (a
+ *   retention gap): the next pull rebuilds the enabled datasets from a snapshot, and the
+ *   transactional outbox replays the pending local changes against the new cursor;
  * - a cycle that fails with the typed `vault-locked` transport error is a **pause**, not a
  *   failure: it is not counted towards the backoff, the normal cadence resumes once the vault is
  *   unlocked, and {@link SchedulerState.pausedReason} reports the pause to the UI;
@@ -28,7 +34,7 @@
  * (mirrors the existing `onStateChanged` hooks used by the Lattice hub/sync modules).
  */
 import type { SyncReport } from './sync-engine.ts'
-import { isVaultLockedError } from '../ports/cloud.ts'
+import { isCursorTooOldError, isVaultLockedError } from '../ports/cloud.ts'
 
 export const DEFAULT_INTERVAL_MS = 60_000
 export const DEFAULT_PUSH_DEBOUNCE_MS = 5_000
@@ -131,6 +137,8 @@ export class SyncScheduler {
   private inFlight: Promise<void> | null = null
   /** One follow-up run requested while a cycle was in flight (never an unbounded queue). */
   private coalesced = false
+  /** True once progress was reset for the current failure streak; bounds cursor recovery to one. */
+  private cursorRecoveryAttempted = false
 
   constructor(options: SyncSchedulerOptions) {
     if (!options || typeof options.runner?.syncOnce !== 'function') {
@@ -156,6 +164,7 @@ export class SyncScheduler {
     this.failures = 0
     this.lastError = null
     this.pausedReason = null
+    this.cursorRecoveryAttempted = false
     this.emit()
     void this.runCycle('startup')
   }
@@ -208,6 +217,7 @@ export class SyncScheduler {
       await this.runner.resetSync()
       this.failures = 0
       this.lastError = null
+      this.cursorRecoveryAttempted = false
     } catch (error) {
       // A failed reset must not wedge the loop: report it and let the following cycle try.
       this.lastError = errorMessage(error)
@@ -270,10 +280,12 @@ export class SyncScheduler {
     this.emit()
     const task = (async (): Promise<void> => {
       try {
-        await this.runner.syncOnce()
+        await this.syncWithCursorRecovery(reason)
         this.failures = 0
         this.lastError = null
         this.pausedReason = null
+        // A successful cycle ends the cursor-retention failure streak: the next one may recover again.
+        this.cursorRecoveryAttempted = false
       } catch (error) {
         this.lastError = errorMessage(error)
         if (isVaultLockedError(error)) {
@@ -299,6 +311,35 @@ export class SyncScheduler {
     })()
     this.inFlight = task
     return task
+  }
+
+  /**
+   * Runs one cycle, recovering once from `cursor-too-old`.
+   *
+   * That error means the server no longer retains the changes this device's cursor is based on (a
+   * retention gap, for example after a long offline period). Resetting local sync progress is the
+   * only correct recovery: the next pull rebuilds the enabled datasets from a snapshot, and the
+   * transactional outbox replays pending local changes against the new cursor.
+   *
+   * The retry is bounded by {@link cursorRecoveryAttempted}: after a reset the flag stays set until a
+   * cycle finally succeeds, so a server that keeps rejecting the cursor surfaces a normal failure
+   * (logged, backed off, reported in {@link SchedulerState.lastError}) instead of resetting and
+   * retrying on every tick.
+   */
+  private async syncWithCursorRecovery(reason: SchedulerRunReason): Promise<void> {
+    try {
+      await this.runner.syncOnce()
+    } catch (error) {
+      if (!isCursorTooOldError(error) || this.cursorRecoveryAttempted) throw error
+      this.cursorRecoveryAttempted = true
+      this.log?.(
+        `[DataPlatformSync] Sync cycle (${reason}) cursor is too old; ` +
+          'resetting progress and resyncing from a snapshot',
+        error
+      )
+      await this.runner.resetSync()
+      await this.runner.syncOnce()
+    }
   }
 
   /** Schedules the next periodic tick, or the exponential retry backoff after a failure. */

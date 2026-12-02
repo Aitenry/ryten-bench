@@ -8,6 +8,10 @@
  * passes the edition-gated `record` option: a pristine build (no sync engine) writes only the
  * domain row, so `data_change` does not accumulate rows nobody will ever consume.
  *
+ * When a write recorded an outbox row it notifies the edition-neutral local-change hook
+ * (`data-platform/local-change.ts`) **after** the transaction commits, so the connected sync loop
+ * can schedule a debounced push. A pristine build registers no listener, so the notify is a no-op.
+ *
  * The recorded value mirrors the `notes.todos` payload contract parsed by `TodoApplier`
  * (`data-platform/adapters/local/appliers/todos.ts`), built from the exact row that was written
  * (the database may fill `created_at` / `updated_at` / `started_at` / `completed_at` itself).
@@ -18,6 +22,7 @@ import { todo_items } from '../../schema/notes/todo.ts'
 import type { Orm } from '../../orm'
 import type { ChangeRecorder } from '../../../data-platform/app/change-recorder.ts'
 import type { TodoPayload } from '../../../data-platform/adapters/local/appliers/todos.ts'
+import { notifyLocalChange } from '../../../data-platform/local-change.ts'
 
 const DATASET = 'notes.todos' as const
 
@@ -52,7 +57,8 @@ export async function addTodoItemTx(
   todoItem: Omit<TodoRow, 'id' | 'created_at' | 'updated_at'>,
   options: { record?: boolean } = {}
 ): Promise<number> {
-  return db.transaction(async (tx) => {
+  let recorded = false
+  const id = await db.transaction(async (tx) => {
     const { title, content, due_date, priority, status, category, started_at } = todoItem
     const rows = await tx
       .insert(todo_items)
@@ -67,9 +73,13 @@ export async function addTodoItemTx(
         value: todoPayloadFromRow(row),
         baseCursor: 0
       })
+      recorded = true
     }
     return row.id
   })
+  // Notify only after the commit: a rolled-back write must not request a push.
+  if (recorded) notifyLocalChange()
+  return id
 }
 
 /**
@@ -84,7 +94,8 @@ export async function updateTodoItemTx(
   updates: Partial<Omit<TodoRow, 'id' | 'created_at'>>,
   options: { record?: boolean } = {}
 ): Promise<boolean> {
-  return db.transaction(async (tx) => {
+  let recorded = false
+  const updated = await db.transaction(async (tx) => {
     // PgUpdateSetSource allows each field to hold either a literal value or a SQL expression (e.g. now())
     const patch: PgUpdateSetSource<typeof todo_items> = {}
 
@@ -123,9 +134,12 @@ export async function updateTodoItemTx(
         value: todoPayloadFromRow(row),
         baseCursor: 0
       })
+      recorded = true
     }
     return true
   })
+  if (recorded) notifyLocalChange()
+  return updated
 }
 
 /**
@@ -139,12 +153,13 @@ export async function deleteTodoItemTx(
   id: number,
   options: { record?: boolean } = {}
 ): Promise<boolean> {
-  return db.transaction(async (tx) => {
-    const deleted = await tx
+  let recorded = false
+  const deleted = await db.transaction(async (tx) => {
+    const rows = await tx
       .delete(todo_items)
       .where(eq(todo_items.id, id))
       .returning({ id: todo_items.id })
-    if (deleted.length === 0) return false
+    if (rows.length === 0) return false
 
     if (options.record !== false) {
       await recorder.recordDelete(tx, {
@@ -152,7 +167,10 @@ export async function deleteTodoItemTx(
         localId: String(id),
         baseCursor: 0
       })
+      recorded = true
     }
     return true
   })
+  if (recorded) notifyLocalChange()
+  return deleted
 }
