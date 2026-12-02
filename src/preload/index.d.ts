@@ -10,6 +10,24 @@ import type { PluginListEntry } from '../shared/plugin/types'
 import type { PluginInboxMessage } from '../shared/plugin/inbox'
 import type { AppUpdateState } from '../shared/update/types'
 import type {
+  BackupCreateRequest,
+  BackupCreateResultDto,
+  BackupDeleteResultDto,
+  BackupIdRequest,
+  BackupListEntryDto,
+  BackupPinRequest,
+  BackupPinResultDto,
+  BackupRestoreResultDto,
+  DataPlatformResult,
+  InitializeVaultRequest,
+  InitializeVaultResultDto,
+  SetSyncScopeRequest,
+  SyncScope,
+  SyncStatusDto,
+  UnlockVaultRequest,
+  VaultStatusDto
+} from '../shared/data-platform/api'
+import type {
   HubDetail,
   HubListResult,
   LatticeAutoInstallSettingResult,
@@ -132,6 +150,46 @@ interface Api {
     download: () => Promise<boolean>
     restart: () => Promise<boolean>
     onState: (callback: (state: AppUpdateState) => void) => () => void
+  }
+  /**
+   * Data platform: vault lifecycle, encrypted local backups and the sync status / scope switches.
+   *
+   * Exposed in both editions (a pristine build has the same local surface, without cloud controls).
+   * Every call resolves to the `DataPlatformResult` union: a locked vault is
+   * `{ ok: false, code: 'vault-locked' }`, never a thrown IPC error.
+   */
+  dataPlatform: {
+    /** Current vault state (`uninitialized` / `locked` / `unlocked`); safe before initialization. */
+    getVaultStatus: () => Promise<DataPlatformResult<VaultStatusDto>>
+    /** Create the vault from a new passphrase; resolves with the one-time recovery code. */
+    initializeVault: (
+      request: InitializeVaultRequest
+    ) => Promise<DataPlatformResult<InitializeVaultResultDto>>
+    /** Unlock with a passphrase, recovery code or WebAuthn PRF output. */
+    unlockVault: (request: UnlockVaultRequest) => Promise<DataPlatformResult<VaultStatusDto>>
+    /** Drop the in-memory master key. */
+    lockVault: () => Promise<DataPlatformResult<VaultStatusDto>>
+    /** Backup catalog, newest first (`valid` entries carry a manifest summary; invalid ones an error). */
+    listBackups: () => Promise<DataPlatformResult<BackupListEntryDto[]>>
+    /**
+     * Create a backup of the selected datasets. The renderer passes ids only; entity payloads are
+     * exported by the main process (no-op until the exporter wiring lands).
+     */
+    createBackup: (
+      request?: BackupCreateRequest
+    ) => Promise<DataPlatformResult<BackupCreateResultDto>>
+    /** Verify and restore a backup; applying the restored data stays in the main process. */
+    restoreBackup: (request: BackupIdRequest) => Promise<DataPlatformResult<BackupRestoreResultDto>>
+    /** Delete a backup; a pinned backup is refused (`backup-pinned`) until it is unpinned. */
+    deleteBackup: (request: BackupIdRequest) => Promise<DataPlatformResult<BackupDeleteResultDto>>
+    /** Pin / unpin a backup so the retention policy keeps it. */
+    pinBackup: (request: BackupPinRequest) => Promise<DataPlatformResult<BackupPinResultDto>>
+    /** Sync snapshot: cursor, outbox counts and stalled changes. */
+    getSyncStatus: () => Promise<DataPlatformResult<SyncStatusDto>>
+    /** Resolved per-dataset sync switches (missing persisted values fall back to the defaults). */
+    getScope: () => Promise<DataPlatformResult<SyncScope>>
+    /** Persist a complete scope record; a partial record is rejected. */
+    setScope: (request: SetSyncScopeRequest) => Promise<DataPlatformResult<SyncScope>>
   }
   window: {
     minimize: () => void

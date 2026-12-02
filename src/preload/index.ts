@@ -9,6 +9,25 @@ import { createCloudPreloadApi } from '@cloud-preload'
 import { APP_UPDATE_CHANNELS, type AppUpdateState } from '../shared/update/types'
 import type { PluginInboxMessage } from '../shared/plugin/inbox'
 import { PLUGIN_INBOX_IPC } from '../shared/plugin/inbox'
+import {
+  DATA_PLATFORM_IPC,
+  type BackupCreateRequest,
+  type BackupCreateResultDto,
+  type BackupDeleteResultDto,
+  type BackupIdRequest,
+  type BackupListEntryDto,
+  type BackupPinRequest,
+  type BackupPinResultDto,
+  type BackupRestoreResultDto,
+  type DataPlatformResult,
+  type InitializeVaultRequest,
+  type InitializeVaultResultDto,
+  type SetSyncScopeRequest,
+  type SyncScope,
+  type SyncStatusDto,
+  type UnlockVaultRequest,
+  type VaultStatusDto
+} from '../shared/data-platform/api'
 
 /**
  * Allowed prefixes for system-level feature channels.
@@ -225,6 +244,73 @@ const baseApi = {
         ipcRenderer.off(APP_UPDATE_CHANNELS.stateChanged, handler)
       }
     }
+  },
+  /**
+   * Data platform: vault lifecycle, encrypted local backups and the sync status / scope switches.
+   *
+   * Edition-independent — a pristine build exposes the same local surface (no cloud controls). All
+   * results use the union from `shared/data-platform/api.ts`; a locked vault is reported as
+   * `{ ok: false, code: 'vault-locked' }`, never as a thrown IPC error.
+   */
+  dataPlatform: {
+    /** Current vault state; works before the vault has been initialized. */
+    getVaultStatus: () =>
+      ipcRenderer.invoke(DATA_PLATFORM_IPC.vaultStatus) as Promise<
+        DataPlatformResult<VaultStatusDto>
+      >,
+    /** Create the vault from a new passphrase; resolves with the one-time recovery code. */
+    initializeVault: (request: InitializeVaultRequest) =>
+      ipcRenderer.invoke(DATA_PLATFORM_IPC.vaultInitialize, request) as Promise<
+        DataPlatformResult<InitializeVaultResultDto>
+      >,
+    /** Unlock with a passphrase, recovery code or WebAuthn PRF output. */
+    unlockVault: (request: UnlockVaultRequest) =>
+      ipcRenderer.invoke(DATA_PLATFORM_IPC.vaultUnlock, request) as Promise<
+        DataPlatformResult<VaultStatusDto>
+      >,
+    /** Drop the in-memory master key. */
+    lockVault: () =>
+      ipcRenderer.invoke(DATA_PLATFORM_IPC.vaultLock) as Promise<
+        DataPlatformResult<VaultStatusDto>
+      >,
+    /** Backup catalog, newest first; unreadable backups are flagged instead of failing the list. */
+    listBackups: () =>
+      ipcRenderer.invoke(DATA_PLATFORM_IPC.backupList) as Promise<
+        DataPlatformResult<BackupListEntryDto[]>
+      >,
+    /** Create a backup of the selected datasets (the main process exports the data). */
+    createBackup: (request?: BackupCreateRequest) =>
+      ipcRenderer.invoke(DATA_PLATFORM_IPC.backupCreate, request) as Promise<
+        DataPlatformResult<BackupCreateResultDto>
+      >,
+    /** Verify and restore a backup (payload application stays in the main process). */
+    restoreBackup: (request: BackupIdRequest) =>
+      ipcRenderer.invoke(DATA_PLATFORM_IPC.backupRestore, request) as Promise<
+        DataPlatformResult<BackupRestoreResultDto>
+      >,
+    /** Delete a backup; a pinned backup is refused (`backup-pinned`) until it is unpinned. */
+    deleteBackup: (request: BackupIdRequest) =>
+      ipcRenderer.invoke(DATA_PLATFORM_IPC.backupDelete, request) as Promise<
+        DataPlatformResult<BackupDeleteResultDto>
+      >,
+    /** Pin / unpin a backup so the retention policy keeps it. */
+    pinBackup: (request: BackupPinRequest) =>
+      ipcRenderer.invoke(DATA_PLATFORM_IPC.backupPin, request) as Promise<
+        DataPlatformResult<BackupPinResultDto>
+      >,
+    /** Sync snapshot: cursor, outbox counts and stalled changes. */
+    getSyncStatus: () =>
+      ipcRenderer.invoke(DATA_PLATFORM_IPC.syncStatus) as Promise<
+        DataPlatformResult<SyncStatusDto>
+      >,
+    /** Resolved per-dataset sync switches (missing persisted values fall back to the defaults). */
+    getScope: () =>
+      ipcRenderer.invoke(DATA_PLATFORM_IPC.syncScopeGet) as Promise<DataPlatformResult<SyncScope>>,
+    /** Persist a complete scope record; a partial record is rejected. */
+    setScope: (request: SetSyncScopeRequest) =>
+      ipcRenderer.invoke(DATA_PLATFORM_IPC.syncScopeSet, request) as Promise<
+        DataPlatformResult<SyncScope>
+      >
   },
   window: {
     minimize: () => ipcRenderer.send('window-minimize'),
@@ -465,7 +551,7 @@ const baseApi = {
         ipcRenderer.off(PLUGIN_INBOX_IPC.changed, handler)
       }
     }
-  },
+  }
 }
 
 /**

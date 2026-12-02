@@ -1,0 +1,283 @@
+/**
+ * Data-platform IPC (core, both editions).
+ *
+ * The renderer gets a small typed surface over the vault, the backup store and the sync status /
+ * scope switches. This module is the **composition root**: it resolves the profile paths, adapts
+ * the app settings store to the scope port and the database to the sync-status port, then delegates
+ * every operation to the Electron-free `DataPlatformService`.
+ *
+ * Edition independence: nothing here touches the `@cloud` seam, so a pristine build gets the same
+ * local vault/backup/sync-status surface with no Lattice code in the bundle.
+ *
+ * Conventions:
+ * - every request is validated with a small predicate before it reaches the service;
+ * - a handler never lets a raw exception cross the IPC boundary — all channels resolve to the
+ *   `{ ok, data } | { ok: false, code, message }` union from `shared/data-platform/api.ts`.
+ */
+import { app, ipcMain } from 'electron'
+import { join } from 'node:path'
+import logger from 'electron-log'
+import {
+  DATA_PLATFORM_IPC,
+  type DataPlatformFailure,
+  type DataPlatformResult,
+  type SetSyncScopeRequest,
+  type SyncStatusDto,
+  type VaultUnlockFactor
+} from '../../shared/data-platform/api.ts'
+import { DATASET_IDS, isDatasetId, type DatasetId } from '../../shared/data-platform/datasets.ts'
+import { settingsStore } from '../context.ts'
+import { getOrm } from '../database/orm.ts'
+import { getSyncStatus } from '../data-platform/adapters/local/sync-status.ts'
+import {
+  DATA_PLATFORM_MAX_CONFLICT_ATTEMPTS,
+  DATA_PLATFORM_SYNC_STATE_ID,
+  DataPlatformService,
+  isPlainRecord,
+  normalizeSyncScope,
+  nullExporter,
+  type SyncScopeStore
+} from '../data-platform/ipc/service.ts'
+
+/** `settings.json` section that holds the Data Platform preferences (RFC §7). */
+const SETTINGS_SECTION = 'dataPlatform'
+const SYNC_SECTION = 'sync'
+const SCOPE_KEY = 'scope'
+
+// ---------------------------------------------------------------------------------------------
+// Composition
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Scope switches stored as `settings.json` → `dataPlatform.sync.scope`.
+ *
+ * The value is read untrusted (the service normalises it against the registry) and written as a
+ * full replacement, preserving any other `dataPlatform.sync` keys a later feature may add.
+ */
+const settingsScopeStore: SyncScopeStore = {
+  readScope(): unknown {
+    const dataPlatform = settingsStore.get(SETTINGS_SECTION) as unknown
+    if (!isPlainRecord(dataPlatform)) return undefined
+    const sync = dataPlatform[SYNC_SECTION]
+    if (!isPlainRecord(sync)) return undefined
+    return sync[SCOPE_KEY]
+  },
+  writeScope(scope): void {
+    const dataPlatformValue = settingsStore.get(SETTINGS_SECTION) as unknown
+    const dataPlatform = isPlainRecord(dataPlatformValue) ? dataPlatformValue : {}
+    const syncValue = dataPlatform[SYNC_SECTION]
+    const sync = isPlainRecord(syncValue) ? syncValue : {}
+    settingsStore.set(SETTINGS_SECTION, {
+      ...dataPlatform,
+      [SYNC_SECTION]: { ...sync, [SCOPE_KEY]: scope }
+    })
+  }
+}
+
+/**
+ * Sync snapshot for the IPC surface: the outbox summary and stalled counts from `getSyncStatus()`,
+ * scoped to the datasets the user enabled.
+ *
+ * `DATA_PLATFORM_SYNC_STATE_ID` is the profile's sync-state row; the sync-engine wiring must use the
+ * same id (it is not wired yet, so a fresh profile reports zeros).
+ */
+async function readSyncStatus(): Promise<SyncStatusDto> {
+  const scope = normalizeSyncScope(settingsScopeStore.readScope())
+  const enabled: DatasetId[] = DATASET_IDS.filter((id) => scope[id])
+  const db = await getOrm()
+  return getSyncStatus(
+    db,
+    DATA_PLATFORM_SYNC_STATE_ID,
+    enabled,
+    DATA_PLATFORM_MAX_CONFLICT_ATTEMPTS
+  )
+}
+
+let dataPlatformService: DataPlatformService | null = null
+
+/**
+ * The profile-level service (lazily created; its vault and backup store are created on first use).
+ *
+ * Exported for a future wiring task (for example the real dataset exporter and the sync engine),
+ * which should receive the same instance rather than building a second vault.
+ */
+export function getDataPlatformService(): DataPlatformService {
+  if (dataPlatformService) return dataPlatformService
+  const userDataDir = app.getPath('userData')
+  dataPlatformService = new DataPlatformService({
+    vaultDir: join(userDataDir, 'vault'),
+    backupsDir: join(userDataDir, 'backups'),
+    scopeStore: settingsScopeStore,
+    // The real entity exporter lands with the domain wiring; until then a backup is a valid,
+    // empty snapshot so the whole encrypted store path is exercised.
+    exporter: nullExporter,
+    syncStatusReader: { read: readSyncStatus }
+  })
+  return dataPlatformService
+}
+
+// ---------------------------------------------------------------------------------------------
+// Request predicates
+// ---------------------------------------------------------------------------------------------
+
+type DataPlatformHandler<T> = (
+  request?: unknown
+) => DataPlatformResult<T> | Promise<DataPlatformResult<T>>
+
+function invalidArgument(message: string): DataPlatformFailure {
+  return { ok: false, code: 'invalid-argument', message }
+}
+
+function internalFailure(): DataPlatformFailure {
+  return { ok: false, code: 'internal', message: 'The data platform request failed' }
+}
+
+function parseUnlockFactor(value: unknown): VaultUnlockFactor | null {
+  if (!isPlainRecord(value)) return null
+  const kind = value['kind']
+  if (kind === 'passphrase') {
+    const passphrase = value['passphrase']
+    if (typeof passphrase !== 'string' || passphrase.length === 0) return null
+    return { kind, passphrase }
+  }
+  if (kind === 'recovery-code') {
+    const code = value['code']
+    if (typeof code !== 'string' || code.length === 0) return null
+    return { kind, code }
+  }
+  if (kind === 'webauthn-prf') {
+    const credentialId = value['credentialId']
+    const prfOutput = value['prfOutput']
+    if (typeof credentialId !== 'string' || credentialId.length === 0) return null
+    if (typeof prfOutput !== 'string' || prfOutput.length === 0) return null
+    return { kind, credentialId, prfOutput }
+  }
+  return null
+}
+
+function parseBackupId(request: unknown): string | null {
+  if (!isPlainRecord(request)) return null
+  const id = request['id']
+  if (typeof id !== 'string' || id.length === 0 || id.length > 128) return null
+  return id
+}
+
+function parseCreateRequest(
+  request: unknown
+): { ok: true; datasetIds?: DatasetId[] } | { ok: false; message: string } {
+  if (request === undefined || request === null) return { ok: true }
+  if (!isPlainRecord(request)) {
+    return { ok: false, message: 'The backup create request must be an object' }
+  }
+  const value = request['datasetIds']
+  if (value === undefined) return { ok: true }
+  if (!Array.isArray(value)) {
+    return { ok: false, message: 'datasetIds must be an array of registry dataset ids' }
+  }
+  const datasetIds: DatasetId[] = []
+  for (const entry of value) {
+    if (typeof entry !== 'string' || !isDatasetId(entry)) {
+      return { ok: false, message: `Unknown dataset id: ${String(entry)}` }
+    }
+    if (datasetIds.includes(entry)) {
+      return { ok: false, message: `Duplicate dataset id: ${entry}` }
+    }
+    datasetIds.push(entry)
+  }
+  return { ok: true, datasetIds }
+}
+
+function parsePinRequest(request: unknown): { id: string; pinned: boolean } | null {
+  if (!isPlainRecord(request)) return null
+  const id = request['id']
+  const pinned = request['pinned']
+  if (typeof id !== 'string' || id.length === 0 || id.length > 128) return null
+  if (typeof pinned !== 'boolean') return null
+  return { id, pinned }
+}
+
+function parseScopeRequest(request: unknown): SetSyncScopeRequest | null {
+  if (!isPlainRecord(request)) return null
+  const scope = request['scope']
+  if (!isPlainRecord(scope)) return null
+  return { scope: scope as SetSyncScopeRequest['scope'] }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Registration
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Registers one channel. The handler itself returns a result union; this wrapper exists so an
+ * unexpected throw (a bug, not a modelled failure) still resolves to a typed failure instead of
+ * surfacing an Electron "Error invoking remote method" string to the renderer.
+ */
+function register<T>(channel: string, handler: DataPlatformHandler<T>): void {
+  ipcMain.handle(channel, async (_event, request: unknown) => {
+    try {
+      return await handler(request)
+    } catch (error) {
+      logger.error(`[DataPlatform] ${channel} failed:`, error)
+      return internalFailure()
+    }
+  })
+}
+
+/** Registers the data-platform channels (called from `registerCoreIpc()` in both editions). */
+export function registerDataPlatformIpc(): void {
+  register(DATA_PLATFORM_IPC.vaultStatus, () => getDataPlatformService().status())
+
+  register(DATA_PLATFORM_IPC.vaultInitialize, (request) => {
+    if (!isPlainRecord(request)) return invalidArgument('A passphrase is required')
+    const passphrase = request['passphrase']
+    if (typeof passphrase !== 'string' || passphrase.length === 0) {
+      return invalidArgument('A non-empty passphrase is required')
+    }
+    return getDataPlatformService().initializeVault(passphrase)
+  })
+
+  register(DATA_PLATFORM_IPC.vaultUnlock, (request) => {
+    if (!isPlainRecord(request)) return invalidArgument('An unlock factor is required')
+    const factor = parseUnlockFactor(request['factor'])
+    if (!factor) return invalidArgument('The unlock factor is malformed or unsupported')
+    return getDataPlatformService().unlockVault(factor)
+  })
+
+  register(DATA_PLATFORM_IPC.vaultLock, () => getDataPlatformService().lockVault())
+
+  register(DATA_PLATFORM_IPC.backupList, () => getDataPlatformService().listBackups())
+
+  register(DATA_PLATFORM_IPC.backupCreate, (request) => {
+    const parsed = parseCreateRequest(request)
+    if (!parsed.ok) return invalidArgument(parsed.message)
+    return getDataPlatformService().createBackup(undefined, { datasetIds: parsed.datasetIds })
+  })
+
+  register(DATA_PLATFORM_IPC.backupRestore, (request) => {
+    const id = parseBackupId(request)
+    if (!id) return invalidArgument('A backup id is required')
+    return getDataPlatformService().restoreBackup(id)
+  })
+
+  register(DATA_PLATFORM_IPC.backupDelete, (request) => {
+    const id = parseBackupId(request)
+    if (!id) return invalidArgument('A backup id is required')
+    return getDataPlatformService().deleteBackup(id)
+  })
+
+  register(DATA_PLATFORM_IPC.backupPin, (request) => {
+    const parsed = parsePinRequest(request)
+    if (!parsed) return invalidArgument('A backup id and a boolean pinned flag are required')
+    return getDataPlatformService().pinBackup(parsed.id, parsed.pinned)
+  })
+
+  register(DATA_PLATFORM_IPC.syncStatus, () => getDataPlatformService().syncStatus())
+
+  register(DATA_PLATFORM_IPC.syncScopeGet, () => getDataPlatformService().getScope())
+
+  register(DATA_PLATFORM_IPC.syncScopeSet, (request) => {
+    const parsed = parseScopeRequest(request)
+    if (!parsed) return invalidArgument('A scope object is required')
+    return getDataPlatformService().setScope(parsed.scope)
+  })
+}
