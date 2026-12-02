@@ -39,6 +39,7 @@ import type {
   DataPlatformErrorCode,
   DataPlatformFailure,
   DataPlatformResult,
+  EnrollPrfRequest,
   SyncScope,
   SyncStatusDto,
   VaultStatusDto
@@ -55,8 +56,11 @@ import {
 } from '../backup/index.ts'
 import { isDatasetAdapterError } from '../adapters/local/errors.ts'
 import {
+  PRF_OUTPUT_BYTES,
   VaultService,
   isVaultError,
+  isValidPrfCredentialId,
+  isValidPrfOutput,
   type UnlockFactor,
   type VaultErrorCode,
   type VaultStatus
@@ -375,7 +379,12 @@ function toVaultStatusDto(status: VaultStatus): VaultStatusDto {
     state: status.state,
     initialized: status.initialized,
     version: status.version,
-    slotKinds: [...status.slotKinds]
+    slotKinds: [...status.slotKinds],
+    prf: {
+      available: status.prf.available,
+      enrolled: status.prf.enrolled,
+      credentialId: status.prf.credentialId
+    }
   }
 }
 
@@ -515,6 +524,37 @@ export class DataPlatformService {
     }
     try {
       await this.vault().unlock(factor)
+      return success(toVaultStatusDto(this.vault().status))
+    } catch (error) {
+      return vaultFailure(error)
+    }
+  }
+
+  /**
+   * Enrolls a WebAuthn PRF unlock factor on the unlocked vault.
+   *
+   * The renderer performs the platform-authenticator assertion and passes the 32-byte PRF output
+   * once; the vault wraps the live master key with a KEK derived from it and persists only the
+   * public credential id. Re-enrolling the same credential id is an idempotent success (`added:
+   * false` in the core), which makes a retried IPC call safe.
+   */
+  async enrollPrf(request: EnrollPrfRequest): Promise<DataPlatformResult<VaultStatusDto>> {
+    if (!isPlainRecord(request)) {
+      return failure('invalid-argument', 'A WebAuthn PRF enrollment request is required')
+    }
+    const credentialId = request['credentialId']
+    const prfOutput = request['prfOutput']
+    if (!isValidPrfCredentialId(credentialId)) {
+      return failure('invalid-argument', 'A non-empty WebAuthn credential id is required')
+    }
+    if (!isValidPrfOutput(prfOutput)) {
+      return failure(
+        'invalid-argument',
+        `A WebAuthn PRF output must be ${PRF_OUTPUT_BYTES} bytes encoded as base64 or base64url`
+      )
+    }
+    try {
+      await this.vault().addPrfSlot({ credentialId, prfOutput })
       return success(toVaultStatusDto(this.vault().status))
     } catch (error) {
       return vaultFailure(error)

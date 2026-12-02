@@ -254,8 +254,23 @@ export const enUSData: typeof zhCNData = {
     unlocking: 'Unlocking…',
     unlocked: 'Vault unlocked',
     prfTitle: 'Fingerprint unlock',
-    prfAvailable: 'This device supports WebAuthn PRF.',
-    prfPending: 'Coming soon (enrollment channel pending)',
-    prfComingSoon: 'Fingerprint unlock cannot be used yet: the enrollment IPC has not been wired.'
+    prfDescription: 'Unlock the vault with the platform biometric (Windows Hello / Touch ID).',
+    prfRegister: 'Register fingerprint',
+    prfRegistering: 'Registering…',
+    prfRegisterTitle: 'Register fingerprint unlock',
+    prfRegisterDescription:
+      'Confirm with your fingerprint in the system prompt. The unlock key stays on this machine and is never uploaded.',
+    prfEnrolled: 'Fingerprint unlock enrolled',
+    prfEnrolledSuccess: 'Fingerprint unlock enrolled',
+    prfCredentialHint: 'Credential: {{credentialId}}',
+    prfUnlock: 'Unlock with fingerprint',
+    prfUnlocking: 'Verifying…',
+    prfCancelled: 'The fingerprint prompt was cancelled. Please try again.',
+    prfUnsupported:
+      'This device or security key does not support the WebAuthn PRF extension required for fingerprint unlock.',
+    prfInsecureContext: 'WebAuthn requires a secure context (HTTPS or localhost).',
+    prfAlreadyRegistered: 'This device already has a fingerprint credential for this account.',
+    prfUnavailable: 'WebAuthn is not available in this environment.',
+    prfFailed: 'The fingerprint operation failed. Please try again.'
   }
 }

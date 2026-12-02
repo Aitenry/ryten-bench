@@ -21,7 +21,7 @@
  * `addPrfSlot` without changing vault.json's format.
  */
 import { randomBytes } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { writeFileAtomic } from './atomic-file.ts'
@@ -64,6 +64,20 @@ const MAX_VAULT_FILE_BYTES = 1024 * 1024
 
 export type VaultState = 'uninitialized' | 'locked' | 'unlocked'
 
+/** Read-only WebAuthn PRF state for the UI. Contains no key material. */
+export interface VaultPrfStatus {
+  /**
+   * Always `false`: whether the platform authenticator can produce PRF output is a renderer
+   * capability (`PublicKeyCredential.getClientCapabilities()` plus a real assertion), so the
+   * renderer combines this flag with its own probe. The main process never claims capability.
+   */
+  readonly available: boolean
+  /** True when the vault file has at least one `webauthn-prf` key slot. */
+  readonly enrolled: boolean
+  /** Credential id of the first enrolled PRF slot (public), or `null` when none is enrolled. */
+  readonly credentialId: string | null
+}
+
 /** Read-only vault state for the UI. Contains no key material. */
 export interface VaultStatus {
   readonly state: VaultState
@@ -72,6 +86,23 @@ export interface VaultStatus {
   readonly version: number | null
   /** Slot kinds currently enrolled; empty until the vault file has been read. */
   readonly slotKinds: readonly string[]
+  /** WebAuthn PRF enrollment state; readable while locked (it is public vault metadata). */
+  readonly prf: VaultPrfStatus
+}
+
+/**
+ * Reduces a parsed vault to the PRF status the UI needs. Only the public credential id leaves this
+ * function: the wrapped master key and the HKDF salt never become part of `VaultStatus`.
+ */
+function prfStatusOf(vault: VaultFile | null): VaultPrfStatus {
+  if (!vault) return { available: false, enrolled: false, credentialId: null }
+  const slot = vault.slots.find((candidate) => candidate.kind === PRF_SLOT_KIND)
+  const credentialId = slot?.['credentialId']
+  return {
+    available: false,
+    enrolled: slot !== undefined,
+    credentialId: typeof credentialId === 'string' && credentialId.length > 0 ? credentialId : null
+  }
 }
 
 export interface VaultServiceOptions {
@@ -140,6 +171,10 @@ export class VaultService {
     }
     this.now = settings.now ?? Date.now
     this.initialized = existsSync(this.vaultFilePath)
+    // Metadata-only read: `status` must report the enrolled slot kinds / PRF credential id while the
+    // vault is locked, including right after a process restart. This reads public vault.json fields
+    // only and never derives a key; a corrupt file is ignored here and fails on `unlock` instead.
+    if (this.initialized) this.loadVaultMetadata()
   }
 
   /** Current state; safe to call synchronously from IPC status handlers. */
@@ -150,7 +185,8 @@ export class VaultService {
       state,
       initialized,
       version: this.vault?.version ?? null,
-      slotKinds: this.vault ? this.vault.slots.map((slot) => slot.kind) : []
+      slotKinds: this.vault ? this.vault.slots.map((slot) => slot.kind) : [],
+      prf: prfStatusOf(this.vault)
     }
   }
 
@@ -374,6 +410,21 @@ export class VaultService {
       throw new VaultError('locked', 'The vault is locked; unlock it before using keys')
     }
     return this.masterKey
+  }
+
+  /**
+   * Loads the public vault metadata (`version`, slot kinds, PRF credential id) synchronously so the
+   * status getter can answer while locked. Never throws: a corrupt or oversized vault.json leaves
+   * the metadata empty and the explicit error surfaces on the next read that needs the vault.
+   */
+  private loadVaultMetadata(): void {
+    try {
+      const raw = readFileSync(this.vaultFilePath)
+      if (raw.length > MAX_VAULT_FILE_BYTES) return
+      this.vault = parseVaultFile(raw.toString('utf8'))
+    } catch {
+      this.vault = null
+    }
   }
 
   private async readVault(): Promise<VaultFile> {

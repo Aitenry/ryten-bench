@@ -20,6 +20,7 @@ import {
   type BackupPinResultDto,
   type BackupRestoreResultDto,
   type DataPlatformResult,
+  type EnrollPrfRequest,
   type InitializeVaultRequest,
   type InitializeVaultResultDto,
   type SetSyncScopeRequest,
@@ -271,6 +272,14 @@ const baseApi = {
     /** Drop the in-memory master key. */
     lockVault: () =>
       ipcRenderer.invoke(DATA_PLATFORM_IPC.vaultLock) as Promise<
+        DataPlatformResult<VaultStatusDto>
+      >,
+    /**
+     * Enroll a WebAuthn PRF unlock factor on an unlocked vault. The renderer performs the platform
+     * assertion and passes the 32-byte PRF output once; the main process never persists or logs it.
+     */
+    enrollPrf: (request: EnrollPrfRequest) =>
+      ipcRenderer.invoke(DATA_PLATFORM_IPC.vaultEnrollPrf, request) as Promise<
         DataPlatformResult<VaultStatusDto>
       >,
     /** Backup catalog, newest first; unreadable backups are flagged instead of failing the list. */

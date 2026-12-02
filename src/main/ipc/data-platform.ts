@@ -21,6 +21,7 @@ import {
   DATA_PLATFORM_IPC,
   type DataPlatformFailure,
   type DataPlatformResult,
+  type EnrollPrfRequest,
   type SetSyncScopeRequest,
   type SyncStatusDto,
   type VaultUnlockFactor
@@ -183,6 +184,17 @@ function parseUnlockFactor(value: unknown): VaultUnlockFactor | null {
   return null
 }
 
+function parseEnrollPrfRequest(request: unknown): EnrollPrfRequest | null {
+  if (!isPlainRecord(request)) return null
+  const credentialId = request['credentialId']
+  const prfOutput = request['prfOutput']
+  if (typeof credentialId !== 'string' || credentialId.length === 0) return null
+  // The exact 32-byte check belongs to the vault core (it decodes base64/base64url); the IPC layer
+  // only rejects a request that is not shaped like an enrollment at all.
+  if (typeof prfOutput !== 'string' || prfOutput.length === 0) return null
+  return { credentialId, prfOutput }
+}
+
 function parseBackupId(request: unknown): string | null {
   if (!isPlainRecord(request)) return null
   const id = request['id']
@@ -269,6 +281,12 @@ export function registerDataPlatformIpc(): void {
     const factor = parseUnlockFactor(request['factor'])
     if (!factor) return invalidArgument('The unlock factor is malformed or unsupported')
     return getDataPlatformService().unlockVault(factor)
+  })
+
+  register(DATA_PLATFORM_IPC.vaultEnrollPrf, (request) => {
+    const parsed = parseEnrollPrfRequest(request)
+    if (!parsed) return invalidArgument('A WebAuthn PRF enrollment request is required')
+    return getDataPlatformService().enrollPrf(parsed)
   })
 
   register(DATA_PLATFORM_IPC.vaultLock, () => getDataPlatformService().lockVault())

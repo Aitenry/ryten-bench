@@ -1,20 +1,24 @@
 /**
- * Vault section (`/data/vault`, L3): initialize, unlock, lock.
+ * Vault section (`/data/vault`, L3): initialize, unlock, lock and fingerprint (WebAuthn PRF).
  *
  * The vault is the local encryption boundary. This page is a convenience surface over the
  * `data-platform:vault-*` channels; the main process owns all key material.
  *
- * ## Fingerprint (WebAuthn PRF) — deliberately disabled
+ * ## Fingerprint (WebAuthn PRF)
  *
- * `isPrfAvailable()` only tells whether this Chromium build can evaluate the PRF extension. The
- * actual enrollment needs an IPC channel that persists the credential id into the vault file, and
- * `VaultStatusDto` deliberately does not expose it (the renderer must never see key material).
- * Without that channel there is no credential id to pass to `assertPrf()`, so the button is shown
- * as a disabled "coming soon" control on capable devices and hidden on incapable ones — no
- * `assertPrf` / `createPrfCredential` call is attempted outside a user gesture or at all.
+ * PRF capability is a renderer concern (`isPrfAvailable()`); enrollment state comes from the public
+ * `VaultStatusDto.prf` fields, so the page can decide what to show while the vault is still locked:
+ *
+ * - capable + unlocked + no PRF slot → "Register fingerprint": one user gesture runs
+ *   `createPrfCredential()` and forwards the credential id + 32-byte PRF output to
+ *   `data-platform:vault:enroll-prf`. The output is used once by the main process and is never
+ *   stored in component state or logged.
+ * - capable + locked + a PRF slot → "Unlock with fingerprint": `assertPrf()` then
+ *   `unlockVault({ kind: 'webauthn-prf', … })`.
+ * - capable + locked + no PRF slot, or an incapable device → the fingerprint control is hidden.
  */
 import React, { useCallback, useEffect, useState } from 'react'
-import { Alert, App, Button, Input, Segmented, Skeleton, Tag, theme, Tooltip } from 'antd'
+import { Alert, App, Button, Input, Segmented, Skeleton, Tag, theme } from 'antd'
 import {
   RiFileCopyLine,
   RiFingerprintLine,
@@ -30,7 +34,13 @@ import {
   SettingsPageHeader,
   SettingsSection
 } from '@renderer/components/system/settings/SettingsUI'
-import { isPrfAvailable } from '@renderer/vault/webauthn-prf'
+import {
+  PrfError,
+  assertPrf,
+  createPrfCredential,
+  isPrfAvailable,
+  type PrfErrorCode
+} from '@renderer/vault/webauthn-prf'
 import { DataFailureAlert } from './DataFailureAlert'
 import { failureFromError } from './errors'
 import { useDataResource } from './useDataResource'
@@ -39,8 +49,21 @@ import { slotKindKey, vaultStateKey } from './vaultLabels'
 /** Minimum passphrase length the setup form asks for (the core only rejects empty input). */
 const MIN_PASSPHRASE_LENGTH = 8
 
+/** Account name shown by the platform authenticator when the vault credential is registered. */
+const PRF_USER_NAME = 'RytenBench vault'
+
 type UnlockMode = 'passphrase' | 'recovery-code'
 type PrfState = 'checking' | 'available' | 'unavailable'
+
+/** Translated failure copy of the renderer-side WebAuthn flows. */
+const PRF_ERROR_KEYS: Record<PrfErrorCode, string> = {
+  cancelled: 'data.vault.prfCancelled',
+  unsupported: 'data.vault.prfUnsupported',
+  'insecure-context': 'data.vault.prfInsecureContext',
+  'already-registered': 'data.vault.prfAlreadyRegistered',
+  unavailable: 'data.vault.prfUnavailable',
+  unknown: 'data.vault.prfFailed'
+}
 
 /** Tag color for a vault state. */
 function vaultStateColor(state: VaultState): string | undefined {
@@ -48,6 +71,16 @@ function vaultStateColor(state: VaultState): string | undefined {
   if (state === 'locked') return 'orange'
   return undefined
 }
+
+/**
+ * Masks the opaque credential id for display. The id is not secret, but it is long and noisy; only
+ * enough characters to recognize the enrolled device are shown.
+ */
+function maskCredentialId(credentialId: string): string {
+  if (credentialId.length <= 12) return '••••••'
+  return `${credentialId.slice(0, 6)}…${credentialId.slice(-4)}`
+}
+
 
 const VaultView: React.FC = () => {
   const { t } = useTranslation()
@@ -86,8 +119,29 @@ const VaultView: React.FC = () => {
   const [actionFailure, setActionFailure] = useState<DataPlatformFailure | null>(null)
   const [locking, setLocking] = useState(false)
 
+  // ── Fingerprint (WebAuthn PRF) ──────────────────────────────────────────────────────────────
+  /** One in-flight platform-authenticator prompt (enrollment or unlock); avoids double prompts. */
+  const [prfBusy, setPrfBusy] = useState(false)
+  /** Translated renderer-side WebAuthn failure (cancel, unsupported, …). */
+  const [prfError, setPrfError] = useState<string | null>(null)
+
   const vaultStatus = status.data
   const state = vaultStatus?.state
+
+  // The main process cannot probe the authenticator, so its `available` flag stays false; the
+  // renderer's capability probe is combined with it here.
+  const prfSupported = prfState === 'available' || vaultStatus?.prf.available === true
+  const prfEnrolled = vaultStatus?.prf.enrolled === true
+  const prfCredentialId = vaultStatus?.prf.credentialId ?? null
+
+  /** Maps a renderer WebAuthn failure to the translated copy of its stable code. */
+  const prfErrorMessage = useCallback(
+    (error: unknown): string => {
+      const code: PrfErrorCode = error instanceof PrfError ? error.code : 'unknown'
+      return t(PRF_ERROR_KEYS[code] as never)
+    },
+    [t]
+  )
 
   const passphraseTooShort =
     passphrase.length > 0 && passphrase.length < MIN_PASSPHRASE_LENGTH
@@ -143,6 +197,62 @@ const VaultView: React.FC = () => {
       setUnlocking(false)
     }
   }, [message, status, t, unlockMode, unlockValue, unlocking])
+
+  const handleRegisterPrf = useCallback(async (): Promise<void> => {
+    if (prfBusy) return
+    setPrfBusy(true)
+    setActionFailure(null)
+    setPrfError(null)
+    try {
+      // Runs inside the click's user gesture: the platform authenticator prompt appears here.
+      const credential = await createPrfCredential({ userName: PRF_USER_NAME })
+      // The PRF output is secret-equivalent. It is forwarded to the main process exactly once and is
+      // never stored in component state, written to storage or logged; the reference dies with this
+      // invocation.
+      const result = await window.api.dataPlatform.enrollPrf({
+        credentialId: credential.credentialId,
+        prfOutput: credential.prfOutput
+      })
+      if (result.ok) {
+        message.success(t('data.vault.prfEnrolledSuccess'))
+        status.reload()
+      } else {
+        setActionFailure(result)
+      }
+    } catch (error) {
+      setPrfError(prfErrorMessage(error))
+    } finally {
+      setPrfBusy(false)
+    }
+  }, [message, prfBusy, prfErrorMessage, status, t])
+
+  const handleUnlockWithPrf = useCallback(async (): Promise<void> => {
+    if (prfBusy || !prfCredentialId) return
+    setPrfBusy(true)
+    setActionFailure(null)
+    setPrfError(null)
+    try {
+      // Same rule as enrollment: the assertion must run inside this click's user gesture.
+      const assertion = await assertPrf({ credentialId: prfCredentialId })
+      const result = await window.api.dataPlatform.unlockVault({
+        factor: {
+          kind: 'webauthn-prf',
+          credentialId: prfCredentialId,
+          prfOutput: assertion.prfOutput
+        }
+      })
+      if (result.ok) {
+        message.success(t('data.vault.unlocked'))
+        status.reload()
+      } else {
+        setActionFailure(result)
+      }
+    } catch (error) {
+      setPrfError(prfErrorMessage(error))
+    } finally {
+      setPrfBusy(false)
+    }
+  }, [message, prfBusy, prfCredentialId, prfErrorMessage, status, t])
 
   const handleLock = useCallback(async (): Promise<void> => {
     setLocking(true)
@@ -345,8 +455,8 @@ const VaultView: React.FC = () => {
           </Button>
         </div>
 
-        {/* PRF enrollment is not wired yet: show a disabled control on capable devices only. */}
-        {prfState === 'available' && (
+        {/* Fingerprint unlock: only shown when a PRF slot is enrolled and the device supports PRF. */}
+        {prfSupported && prfEnrolled && prfCredentialId && (
           <div
             style={{
               marginTop: 6,
@@ -365,14 +475,19 @@ const VaultView: React.FC = () => {
                 {t('data.vault.prfTitle')}
               </div>
               <div style={{ marginTop: 2, fontSize: 11.5, color: token.colorTextTertiary }}>
-                {t('data.vault.prfAvailable')} {t('data.vault.prfComingSoon')}
+                {t('data.vault.prfCredentialHint', {
+                  credentialId: maskCredentialId(prfCredentialId)
+                })}
               </div>
             </div>
-            <Tooltip title={t('data.vault.prfComingSoon')}>
-              <Button size="small" disabled icon={<RiFingerprintLine size={13} />}>
-                {t('data.vault.prfPending')}
-              </Button>
-            </Tooltip>
+            <Button
+              icon={<RiFingerprintLine size={13} />}
+              loading={prfBusy}
+              disabled={prfBusy}
+              onClick={() => void handleUnlockWithPrf()}
+            >
+              {prfBusy ? t('data.vault.prfUnlocking') : t('data.vault.prfUnlock')}
+            </Button>
           </div>
         )}
       </div>
@@ -437,6 +552,16 @@ const VaultView: React.FC = () => {
       )}
 
       <DataFailureAlert failure={actionFailure} />
+      {prfError && (
+        <Alert
+          type="error"
+          showIcon
+          closable
+          style={{ marginBottom: 14 }}
+          title={prfError}
+          onClose={() => setPrfError(null)}
+        />
+      )}
       <DataFailureAlert
         failure={status.failure}
         onRetry={status.failure ? status.reload : undefined}
@@ -450,9 +575,50 @@ const VaultView: React.FC = () => {
           {state === 'uninitialized' && initializeSection}
           {state === 'locked' && unlockSection}
           {state === 'unlocked' && (
-            <SettingsSection>
-              <SettingBlock>{t('data.vault.unlocked')}</SettingBlock>
-            </SettingsSection>
+            <>
+              <SettingsSection>
+                <SettingBlock>{t('data.vault.unlocked')}</SettingBlock>
+              </SettingsSection>
+              {/* Enrollment needs an unlocked vault (the live master key is wrapped into the slot).
+                  Unsupported devices and devices without a PRF slot while locked never see it. */}
+              {prfSupported && (
+                <SettingsSection
+                  icon={<RiFingerprintLine size={14} />}
+                  title={t('data.vault.prfTitle')}
+                  description={t('data.vault.prfDescription')}
+                >
+                  {prfEnrolled && prfCredentialId ? (
+                    <SettingRow
+                      title={t('data.vault.prfEnrolled')}
+                      description={t('data.vault.prfCredentialHint', {
+                        credentialId: maskCredentialId(prfCredentialId)
+                      })}
+                      control={
+                        <Tag color="green" style={{ marginInlineEnd: 0 }}>
+                          {t('data.vault.slotWebauthnPrf')}
+                        </Tag>
+                      }
+                    />
+                  ) : (
+                    <SettingRow
+                      title={t('data.vault.prfRegisterTitle')}
+                      description={t('data.vault.prfRegisterDescription')}
+                      control={
+                        <Button
+                          type="primary"
+                          icon={<RiFingerprintLine size={14} />}
+                          loading={prfBusy}
+                          disabled={prfBusy}
+                          onClick={() => void handleRegisterPrf()}
+                        >
+                          {prfBusy ? t('data.vault.prfRegistering') : t('data.vault.prfRegister')}
+                        </Button>
+                      }
+                    />
+                  )}
+                </SettingsSection>
+              )}
+            </>
           )}
         </>
       )}
