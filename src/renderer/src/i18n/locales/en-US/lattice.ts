@@ -161,12 +161,6 @@ export const enUSLattice: typeof zhCNLattice = {
       v2Unsupported:
         'This main process build does not support this capability yet (restart the updated app)',
       source: {
-        badge: 'Source',
-        hasSource: 'With source',
-        noSource: 'No source',
-        open: 'Open source',
-        size: 'Source {{size}}',
-        hint: 'Hub versions ship both the plugin package and a source package',
         downloadFailed: 'Package installed, but the source download failed: {{reason}}',
         backedUp: 'Your local source edits were backed up before the update: {{path}}'
       },
@@ -180,12 +174,9 @@ export const enUSLattice: typeof zhCNLattice = {
         title: 'Version history',
         version: 'Version',
         size: 'Size',
-        source: 'Source',
         publishedAt: 'Published',
         changelog: 'Changelog',
         actions: 'Actions',
-        downloadPackage: 'Download package',
-        downloadSource: 'Download source',
         installVersion: 'Install this version',
         currentVersion: 'Current',
         latest: 'Latest',
@@ -197,9 +188,7 @@ export const enUSLattice: typeof zhCNLattice = {
         latestVersion: 'Latest on hub',
         notPublished: 'Not published to the hub',
         localVersion: 'Local version',
-        sourcePath: 'Source path',
-        noSourcePath: 'Source not downloaded (this version has no source package)',
-        localSourcePath: 'Local install directory',
+        installHint: 'Download the package and install it on this device',
         downloads: '{{n}} downloads',
         downloadsLabel: 'Downloads',
         category: 'Category',
@@ -207,8 +196,6 @@ export const enUSLattice: typeof zhCNLattice = {
         publishedAt: 'Published',
         updateAvailable: 'New version on hub: v{{version}}',
         installVersion: 'Install v{{version}}',
-        openInChat: 'Edit in chat',
-        openInChatDesc: 'Open the source workspace and let the model modify this plugin',
         publishNewVersion: 'Publish new version',
         publishNewVersionDesc:
           'Read the local source folder, repackage the plugin and source, and publish to the hub',
@@ -216,10 +203,7 @@ export const enUSLattice: typeof zhCNLattice = {
         publishLocalDesc:
           'Publish the installed copy of this plugin directly (package and source are attached; no folder picking)',
         notPublishedHint:
-          'This plugin is not published to the hub yet; publish it so others can install it.',
-        workflowTitle: 'Source & publishing',
-        workflowDesc:
-          'Installing downloads the source to this machine. Edit it in chat, then use "Publish new version" to upload the new package and source together.'
+          'This plugin is not published to the hub yet; publish it so others can install it.'
       },
       publish: {
         title: 'Publish new version',
@@ -234,20 +218,6 @@ export const enUSLattice: typeof zhCNLattice = {
         success: 'Published v{{version}}',
         submitted: 'v{{version}} submitted — waiting for an administrator to approve it',
         fail: 'Publish failed: {{reason}}'
-      },
-      openSource: {
-        success: 'Source opened; you can ask the model to modify it in chat',
-        folderFallback: 'Source opened in the file manager (could not create a chat automatically)',
-        fail: 'Could not open the source: {{reason}}',
-        unsupported:
-          'This main process build does not support opening source (restart the updated app)',
-        noSource: 'This version has no source package to open'
-      },
-      download: {
-        success: 'Saved to {{path}}',
-        canceled: 'Download canceled',
-        fail: 'Download failed: {{reason}}',
-        unsupported: 'This main process build does not support downloads (restart the updated app)'
       },
       import: {
         success: 'Import finished: {{imported}} imported, {{skipped}} skipped',
@@ -326,9 +296,6 @@ export const enUSLattice: typeof zhCNLattice = {
         'The same plugin was changed on both this device and the cloud. Pick a side for each conflict, or merge both sides (plugins that support merging: local data is kept and cloud-only rows are added, deduplicated by natural keys).',
       localRev: 'Local rev {{n}}',
       serverRev: 'Cloud rev {{n}}',
-      localData: 'Local data',
-      serverData: 'Cloud data',
-      noData: '(no data)',
       useLocal: 'Keep local (overwrite cloud)',
       useCloud: 'Keep cloud (overwrite local)',
       merge: 'Merge both sides',

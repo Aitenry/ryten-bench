@@ -24,15 +24,10 @@ import type {
   HubEntry,
   HubListResult,
   HubVersion,
-  LatticeDownloadAssetKind,
-  LatticeDownloadAssetResult,
   LatticeImportLocalDirResult,
   LatticeInstallResult,
-  LatticeLocalSourcePathResult,
-  LatticeOpenSourceResult,
   LatticeRepublishInput,
   LatticeRepublishResult,
-  LatticeSourcePathResult,
   LatticeStatus,
   LatticeSyncResult,
   LatticeUploadResult
@@ -44,24 +39,18 @@ export type {
   HubListResult,
   HubVersion,
   LatticeAutoInstallSettingResult,
-  LatticeDownloadAssetKind,
-  LatticeDownloadAssetResult,
   LatticeImportLocalDirResult,
   LatticeImportLocalItem,
   LatticeImportLocalSkipped,
   LatticeInstallResult,
   LatticeInstallSummary,
   LatticeListQuery,
-  LatticeLocalSourcePathResult,
   LatticeLoginInput,
   LatticeLoginResult,
   LatticeMeResult,
-  LatticeOpenSourceResult,
   LatticeRepublishInput,
   LatticeRepublishResult,
   LatticeSetBaseUrlResult,
-  LatticeSourceManaged,
-  LatticeSourcePathResult,
   LatticeStatus,
   LatticeSyncAutoInstallFailure,
   LatticeSyncAutoInstallItem,
@@ -87,9 +76,9 @@ export type {
  * `src/main/lattice/types.ts`).
  *
  * This way the renderer does not hand-write a bridge interface: a preload signature change (for
- * example `sourcePath(pluginId)`) fails compilation here immediately instead of surfacing at
- * runtime. `getLatticeBridge()` handles runtime bridge detection (null when the main process has
- * not registered the channel / an older preload is running, and the UI degrades safely).
+ * example `republish(input)`) fails compilation here immediately instead of surfacing at runtime.
+ * `getLatticeBridge()` handles runtime bridge detection (null when the main process has not
+ * registered the channel / an older preload is running, and the UI degrades safely).
  */
 export type LatticeApi = Window['api']['lattice']
 
@@ -109,14 +98,8 @@ export type HubVersionV2 = HubVersion
 export type HubDetailV2 = HubDetail
 /** Catalog page result */
 export type HubListResultV2 = HubListResult
-/** Install result (v2 adds sourcePath / sourceManaged / sourceError; a source failure does not affect the install) */
+/** Install result (a source download failure does not affect the install and is reported as `sourceError`) */
 export type LatticeInstallResultV2 = LatticeInstallResult
-/** Asset kind to download (package / source archive) */
-export type LatticeDownloadKind = LatticeDownloadAssetKind
-/** Asset download result */
-export type LatticeDownloadResult = LatticeDownloadAssetResult
-/** Local install directory (`lattice:local-source-path`) */
-export type LatticeLocalSourceResult = LatticeLocalSourcePathResult
 
 /**
  * Incremental bridge methods for the v2 API (**optional shape, used only for runtime capability
@@ -130,20 +113,8 @@ export type LatticeLocalSourceResult = LatticeLocalSourcePathResult
 export interface LatticeV2Methods {
   /** Publish a locally installed plugin directly (package + source, no directory picker) */
   publishInstalled?: (pluginId: string) => Promise<LatticeUploadResult>
-  /** Local source directory (path/version/managed) */
-  sourcePath?: (pluginId: string) => Promise<LatticeSourcePathResult>
-  /** Local installed plugin package directory (userData/plugins/<id>) */
-  localSource?: (pluginId: string) => Promise<LatticeLocalSourceResult>
-  /** Open source: prefer a plugin conversation, falling back to the file manager */
-  openSource?: (pluginId: string) => Promise<LatticeOpenSourceResult>
   /** Read the local source directory, repackage (package + source), and publish a new version */
   republish?: (input: LatticeRepublishInput) => Promise<LatticeRepublishResult>
-  /** Download a version's package / source archive (the main process shows a save dialog) */
-  downloadAsset?: (
-    pluginId: string,
-    version: string,
-    kind: LatticeDownloadKind
-  ) => Promise<LatticeDownloadResult>
   /** Show a directory picker and publish every plugin.json plugin under it to the plugin center in bulk */
   importLocalDir?: () => Promise<LatticeImportLocalDirResult>
 }

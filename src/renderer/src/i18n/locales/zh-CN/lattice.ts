@@ -166,14 +166,8 @@ export const zhCNLattice = {
       openDetail: '打开插件详情',
       /** Generic message shown when the current main process has not implemented a channel of contract v2 yet */
       v2Unsupported: '当前主进程版本暂不支持该能力（请重启更新后的应用）',
-      /** Source package (contract v2: each platform version = install package + optional source package) */
+      /** Source package download state after install (management messages only; the source itself is never shown) */
       source: {
-        badge: '源码',
-        hasSource: '含源码',
-        noSource: '无源码',
-        open: '打开源码',
-        size: '源码 {{size}}',
-        hint: '平台版本同时提供安装包与源代码包',
         downloadFailed: '安装包已装好，但源码下载失败：{{reason}}',
         backedUp: '本机源码有改动，更新前已备份到：{{path}}'
       },
@@ -189,12 +183,9 @@ export const zhCNLattice = {
         title: '版本历史',
         version: '版本',
         size: '大小',
-        source: '源码',
         publishedAt: '发布时间',
         changelog: '更新说明',
         actions: '操作',
-        downloadPackage: '下载安装包',
-        downloadSource: '下载源码',
         installVersion: '安装此版本',
         currentVersion: '当前版本',
         latest: '最新',
@@ -206,9 +197,7 @@ export const zhCNLattice = {
         latestVersion: '插件中心最新版',
         notPublished: '尚未发布到插件中心',
         localVersion: '本机版本',
-        sourcePath: '源码路径',
-        noSourcePath: '未下载源码（该版本没有源码包）',
-        localSourcePath: '本机安装目录',
+        installHint: '下载安装包并安装到本机',
         downloads: '下载 {{n}}',
         downloadsLabel: '下载数',
         category: '分类',
@@ -216,16 +205,11 @@ export const zhCNLattice = {
         publishedAt: '发布时间',
         updateAvailable: '插件中心有新版 v{{version}}',
         installVersion: '安装 v{{version}}',
-        openInChat: '在对话中修改',
-        openInChatDesc: '打开源码工作区，让模型帮你改这个插件',
         publishNewVersion: '发布新版本',
         publishNewVersionDesc: '读取本机源码目录，重新打包安装包与源码并发布到插件中心',
         publishLocal: '发布到插件中心',
         publishLocalDesc: '直接发布本机已安装的这个插件（自动带安装包与源码，无需选择目录）',
-        notPublishedHint: '这个插件还没有发布到插件中心，发布的版本才会出现在插件目录里。',
-        workflowTitle: '源码与发布',
-        workflowDesc:
-          '安装时会把源码一起下载到本机；在对话中改完源码后，用「发布新版本」上传新的安装包与源码。'
+        notPublishedHint: '这个插件还没有发布到插件中心，发布的版本才会出现在插件目录里。'
       },
       /** "Publish new version" modal on the detail page */
       publish: {
@@ -241,21 +225,6 @@ export const zhCNLattice = {
         success: '已发布 v{{version}}',
         submitted: '已提交 v{{version}}，等待管理员审核通过',
         fail: '发布失败：{{reason}}'
-      },
-      /** "Open source" on the detail page / cards */
-      openSource: {
-        success: '已打开插件源码，可在对话中让模型修改',
-        folderFallback: '已在文件管理器打开源码（未能自动创建对话）',
-        fail: '打开源码失败：{{reason}}',
-        unsupported: '当前主进程版本不支持打开源码（请重启更新后的应用）',
-        noSource: '该版本没有源码包，无法打开'
-      },
-      /** Download actions in the version table (the main process shows a save dialog) */
-      download: {
-        success: '已保存到 {{path}}',
-        canceled: '已取消下载',
-        fail: '下载失败：{{reason}}',
-        unsupported: '当前主进程版本不支持下载（请重启更新后的应用）'
       },
       /** Top-bar "Import local plugin directory" bulk publish */
       import: {
@@ -339,9 +308,6 @@ export const zhCNLattice = {
         '云端与本机都改过同一个插件的数据。请逐个选择保留哪一边；支持合并的插件还可以「合并两边」（保留本机数据、把云端独有的行按自然键去重后加进来）。',
       localRev: '本机 rev {{n}}',
       serverRev: '云端 rev {{n}}',
-      localData: '本机数据',
-      serverData: '云端数据',
-      noData: '（无数据）',
       useLocal: '用本机覆盖云端',
       useCloud: '用云端覆盖本机',
       merge: '合并两边',

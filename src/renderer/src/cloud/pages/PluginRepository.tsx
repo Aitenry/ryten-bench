@@ -45,7 +45,6 @@ import { useLattice } from '@renderer/lattice/useLattice'
 import UploadProgressModal from '@renderer/lattice/UploadProgressModal'
 import { latticeErrorMessage } from '@renderer/lattice/api'
 import { formatCount, formatSyncTime } from '@renderer/lattice/format'
-import { isChatOpened, isFolderFallback } from '@renderer/lattice/source'
 import { isVersionNewer } from '@shared/plugin/version'
 import type {
   HubEntryV2,
@@ -72,13 +71,15 @@ let hubSnapshot: { account: string; list: HubListResultV2 } | null = null
  *
  * This page has **only the platform as a remote source**:
  * - The catalog comes from `lattice.list` (search/category are filtered locally); there is no second data source;
- * - Install, update, publish and source download all go through the `lattice.*` channels;
+ * - Install, update and publish all go through the `lattice.*` channels;
  * - Publish-related entries are grouped into the "Publish" dropdown in the top bar (user 2026-11-23: too many buttons with similar functions):
  *   publish plugin directory / publish .zip / publish installer + source directory / import local plugin directory;
  *   "Install from local" (install a local zip/directory into the app) is a different kind of action and stays separate.
  *
- * Cards show: version / author / description / tags / downloads / installed・update available / source marker;
- * Actions: install, update, open source (installed with source). Plugins installed locally but not published to the platform and catalog cards
+ * Cards show: version / author / description / tags / downloads / installed・update available; actions:
+ * install / update. A plugin's stored data and source are **opaque** and are never rendered, opened,
+ * downloaded or previewed here; management (install/update/enable/disable/uninstall/settings/workshop)
+ * is unaffected. Plugins installed locally but not published to the platform and catalog cards
  * sit in the **same grid** (user 2026-11-23: "don't show local and online separately, merge them"),
  * so the "publish to plugin hub" entry stays reachable.
  */
@@ -110,8 +111,6 @@ const PluginRepository: React.FC = () => {
     pickAndUploadWithSource,
     clearUploadProgress,
     capabilities,
-    openSource,
-    sourcePath,
     importLocalDir
   } = useLattice()
 
@@ -121,14 +120,6 @@ const PluginRepository: React.FC = () => {
     : ''
 
   const [entries, setEntries] = useState<PluginListEntry[]>([])
-  /**
-   * Set of plugin ids whose source **really exists locally**.
-   *
-   * The catalog's `has_source` must not be used instead: it says "the latest version ships a source package", while the local install may be
-   * an older version, or the source download failed during install (the source only lands in the installer directory). Relying on it would render a
-   * "source" button that only opens the file explorer window of the installer directory when clicked (user 2026-11-25).
-   */
-  const [localSourceIds, setLocalSourceIds] = useState<Set<string>>(() => new Set())
   /**
    * Whether the local list has come back at least once.
    *
@@ -150,7 +141,6 @@ const PluginRepository: React.FC = () => {
   const [uploadingWithSource, setUploadingWithSource] = useState(false)
   const [importing, setImporting] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
-  const [openBusy, setOpenBusy] = useState<string | null>(null)
   const [query, setQuery] = useState('')
 
   /**
@@ -207,32 +197,6 @@ const PluginRepository: React.FC = () => {
       setLocalLoaded(true)
     }
   }, [])
-
-  /** Ask the main process one by one whether each plugin has source locally (very few; recomputed with entries after install/uninstall) */
-  const loadLocalSources = useCallback(
-    async (list: PluginListEntry[]): Promise<void> => {
-      if (!capabilities.sourcePath || list.length === 0) {
-        setLocalSourceIds(new Set())
-        return
-      }
-      const results = await Promise.all(
-        list.map(async (entry) => {
-          try {
-            const info = await sourcePath(entry.id)
-            return info.path ? entry.id : null
-          } catch {
-            return null
-          }
-        })
-      )
-      setLocalSourceIds(new Set(results.filter((id): id is string => Boolean(id))))
-    },
-    [capabilities.sourcePath, sourcePath]
-  )
-
-  useEffect(() => {
-    void loadLocalSources(entries)
-  }, [entries, loadLocalSources])
 
   const loadHub = useCallback(async (): Promise<void> => {
     if (!latticeReady) {
@@ -682,7 +646,7 @@ const PluginRepository: React.FC = () => {
    */
   const handleUpdateAll = useCallback(async (): Promise<void> => {
     const targets = (hub?.items ?? []).filter((item) => hasLocalUpdate(item))
-    if (targets.length === 0 || bulkUpdating || busy !== null || openBusy !== null) return
+    if (targets.length === 0 || bulkUpdating || busy !== null) return
     setBulkUpdating(true)
     let ok = 0
     let fail = 0
@@ -727,58 +691,9 @@ const PluginRepository: React.FC = () => {
     installLatticePlugin,
     loadHub,
     message,
-    openBusy,
     refresh,
     t
   ])
-
-  /**
-   * Card "Open source": the main process creates/reuses a workspace and opens a plugin session first;
-   * when it can only fall back to the file manager, say so truthfully (do not pretend a chat was opened).
-   */
-  const handleOpenSource = useCallback(
-    async (pluginId: string): Promise<void> => {
-      if (!capabilities.openSource) {
-        message.info(t('plugins.hub.openSource.unsupported'))
-        return
-      }
-      setOpenBusy(pluginId)
-      try {
-        const result = await openSource(pluginId)
-        if (!result.ok) {
-          message.error(t('plugins.hub.openSource.fail', { reason: result.error }))
-          return
-        }
-        if (isFolderFallback(result)) {
-          message.info(t('plugins.hub.openSource.folderFallback'))
-          return
-        }
-        message.success(t('plugins.hub.openSource.success'))
-        if (isChatOpened(result)) {
-          // After receiving this event the sidebar switches to the plugin session by pluginId+topicId (the main process has already persisted the settings)
-          window.dispatchEvent(
-            new CustomEvent('lattice-open-source', {
-              detail: {
-                pluginId,
-                topicId: result.topicId,
-                workspaceId: result.workspaceId
-              }
-            })
-          )
-          window.dispatchEvent(
-            new CustomEvent('workspace-changed', { detail: { workspaceId: result.workspaceId } })
-          )
-          navigate('/harness')
-        }
-      } catch (err) {
-        message.error(t('plugins.hub.openSource.fail', { reason: latticeErrorMessage(err) }))
-        console.error('[lattice] Failed to open source:', err)
-      } finally {
-        setOpenBusy(null)
-      }
-    },
-    [capabilities.openSource, message, navigate, openSource, t]
-  )
 
   /**
    * Open "Sync details": fetch the auto-repair failures / orphan record details from the latest sync.
@@ -1152,8 +1067,6 @@ const PluginRepository: React.FC = () => {
             : Boolean(localEntry || item.installed)
           const hubEnabled = installed && Boolean(localEntry?.enabled)
           const localVersion = localEntry ? localEntry.version : undefined
-          const hasSource = Boolean(item.has_source)
-          const hasLocalSource = localSourceIds.has(item.plugin_id)
           // Update available = the hub's latest version is **strictly newer** than the local version (not "version strings differ")
           const updateAvailable = installed
             ? localVersion
@@ -1180,12 +1093,6 @@ const PluginRepository: React.FC = () => {
               ? t('plugins.hub.update')
               : ''
             : t('plugins.hub.install')
-          /**
-           * The "source" button: if the source exists locally, open the workspace directly; if it does not but the user is logged in and the platform
-           * says the source exists, allow one click (the main process downloads the version installed locally on demand), so "clicking only pops up the file explorer" no longer happens.
-           */
-          const sourceOpenable =
-            installed && capabilities.openSource && (hasLocalSource || (loggedIn && hasSource))
           return (
             <div
               key={item.plugin_id}
@@ -1271,9 +1178,7 @@ const PluginRepository: React.FC = () => {
                       }
                       loading={busyThis}
                       disabled={
-                        (busy !== null && busy !== item.plugin_id) ||
-                        openBusy === item.plugin_id ||
-                        bulkUpdating
+                        (busy !== null && busy !== item.plugin_id) || bulkUpdating
                       }
                       onClick={(e) => {
                         e.stopPropagation()
@@ -1282,26 +1187,6 @@ const PluginRepository: React.FC = () => {
                     >
                       {primaryLabel}
                     </Button>
-                  )}
-                  {sourceOpenable && (
-                    <Tooltip title={t('plugins.hub.source.open')}>
-                      <Button
-                        size="small"
-                        icon={<RiCodeSSlashLine size={13} />}
-                        loading={openBusy === item.plugin_id}
-                        disabled={
-                          (openBusy !== null && openBusy !== item.plugin_id) ||
-                          busy === item.plugin_id ||
-                          bulkUpdating
-                        }
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          void handleOpenSource(item.plugin_id)
-                        }}
-                      >
-                        {t('plugins.hub.source.badge')}
-                      </Button>
-                    </Tooltip>
                   )}
                 </div>
               </div>
@@ -1383,20 +1268,6 @@ const PluginRepository: React.FC = () => {
                     </>
                   )}
                 </span>
-                {hasSource && (
-                  <span
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 4,
-                      color: token.colorTextTertiary
-                    }}
-                    title={t('plugins.hub.source.hint')}
-                  >
-                    <RiCodeSSlashLine size={12} />
-                    {t('plugins.hub.source.hasSource')}
-                  </span>
-                )}
                 <span
                   style={{
                     marginLeft: 'auto',
@@ -1484,20 +1355,6 @@ const PluginRepository: React.FC = () => {
                     <span>{t('plugins.hub.local.desc')}</span>
                   </div>
                 </div>
-                {capabilities.openSource && localSourceIds.has(entry.id) && (
-                  <Tooltip title={t('plugins.hub.source.open')}>
-                    <Button
-                      size="small"
-                      icon={<RiCodeSSlashLine size={13} />}
-                      loading={openBusy === entry.id}
-                      disabled={openBusy !== null && openBusy !== entry.id}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        void handleOpenSource(entry.id)
-                      }}
-                    />
-                  </Tooltip>
-                )}
               </div>
               <div
                 className="lattice-hub-description"
@@ -1705,17 +1562,6 @@ const PluginRepository: React.FC = () => {
   const showContent = Boolean(latticeReady && loggedIn)
   /** Number of installed plugins with updates (top bar "update all" entry; hidden when 0; same rule as cards: installed locally + version differs) */
   const updatableCount = (hub?.items ?? []).filter((item) => hasLocalUpdate(item)).length
-
-  /** Data preview in the conflict modal: only the first 240 characters, so a 256KiB JSON does not blow up the modal */
-  const conflictPreview = (value: unknown): string => {
-    if (value === undefined) return t('sync.resolve.noData')
-    try {
-      const text = JSON.stringify(value)
-      return text.length > 240 ? `${text.slice(0, 240)}…` : text
-    } catch {
-      return String(value)
-    }
-  }
 
   return (
     <div
@@ -2037,55 +1883,6 @@ const PluginRepository: React.FC = () => {
                 <div style={{ marginTop: 3, fontSize: 11, color: token.colorTextTertiary }}>
                   {t('sync.resolve.localRev', { n: conflict.local_rev })} ·{' '}
                   {t('sync.resolve.serverRev', { n: conflict.server_rev })}
-                </div>
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: '1fr 1fr',
-                    gap: 8,
-                    marginTop: 8
-                  }}
-                >
-                  <div>
-                    <div style={{ fontSize: 11, color: token.colorTextSecondary }}>
-                      {t('sync.resolve.localData')}
-                    </div>
-                    <pre
-                      style={{
-                        margin: '4px 0 0',
-                        padding: 6,
-                        borderRadius: 6,
-                        background: token.colorFillQuaternary,
-                        fontSize: 11,
-                        whiteSpace: 'pre-wrap',
-                        wordBreak: 'break-all',
-                        maxHeight: 96,
-                        overflow: 'auto'
-                      }}
-                    >
-                      {conflictPreview(conflict.local_data)}
-                    </pre>
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 11, color: token.colorTextSecondary }}>
-                      {t('sync.resolve.serverData')}
-                    </div>
-                    <pre
-                      style={{
-                        margin: '4px 0 0',
-                        padding: 6,
-                        borderRadius: 6,
-                        background: token.colorFillQuaternary,
-                        fontSize: 11,
-                        whiteSpace: 'pre-wrap',
-                        wordBreak: 'break-all',
-                        maxHeight: 96,
-                        overflow: 'auto'
-                      }}
-                    >
-                      {conflictPreview(conflict.server_data)}
-                    </pre>
-                  </div>
                 </div>
                 <div style={{ marginTop: 8, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <Button

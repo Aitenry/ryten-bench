@@ -1,4 +1,4 @@
-import { app, dialog } from 'electron'
+import { dialog } from 'electron'
 import { createHash } from 'crypto'
 import * as fs from 'fs'
 import * as os from 'os'
@@ -44,18 +44,13 @@ import type {
   HubEntry,
   HubListResult,
   HubVersion,
-  LatticeDownloadAssetKind,
-  LatticeDownloadAssetResult,
   LatticeImportLocalDirResult,
   LatticeImportLocalItem,
   LatticeImportLocalSkipped,
   LatticeInstallResult,
   LatticeListQuery,
-  LatticeLocalSourcePathResult,
   LatticeRepublishInput,
   LatticeRepublishResult,
-  LatticeSourceManaged,
-  LatticeSourcePathResult,
   LatticeUploadProgress,
   LatticeUploadResult
 } from './types'
@@ -1117,10 +1112,8 @@ async function installLatticePluginInner(
       )
     }
 
-    // If the version ships source, download and extract it into the local source directory automatically (a failure does not fail the install)
-    let sourcePath: string | undefined
-    let sourceVersion: string | undefined
-    let sourceManaged: LatticeSourceManaged | undefined
+    // If the version ships source, download and extract it into the local source directory automatically (a failure does not fail the install).
+    // The source stays an internal plugin asset (used by republish and workshop authoring); its location is never returned to the renderer.
     let sourceError: string | undefined
     let sourceBackupPath: string | undefined
     if (versionHasSource(target)) {
@@ -1135,9 +1128,6 @@ async function installLatticePluginInner(
           expectedSourceSha &&
           existing.sha256 === expectedSourceSha
         ) {
-          sourcePath = existing.path
-          sourceVersion = target.version
-          sourceManaged = existing.managed
           logger.info(
             `[Lattice] ${installedId}@${target.version} source is already local, skipping duplicate download`
           )
@@ -1156,9 +1146,6 @@ async function installLatticePluginInner(
             sha256: actualSha,
             ...(target.source_asset_name ? { assetName: target.source_asset_name } : {})
           })
-          sourcePath = stored.path
-          sourceVersion = target.version
-          sourceManaged = stored.managed
           if (stored.backupPath) sourceBackupPath = stored.backupPath
           recordLatticeSourceCache(installedId, {
             path: stored.path,
@@ -1198,9 +1185,6 @@ async function installLatticePluginInner(
       id: info.id,
       name: info.name,
       version: info.version,
-      ...(sourcePath ? { sourcePath } : {}),
-      ...(sourceVersion ? { sourceVersion } : {}),
-      ...(sourceManaged ? { sourceManaged } : {}),
       ...(sourceError ? { sourceError } : {}),
       ...(sourceBackupPath ? { sourceBackupPath } : {})
     }
@@ -1418,27 +1402,9 @@ export async function restoreMissingLatticePluginSources(): Promise<LatticeSourc
   }
 }
 
-// ---------- Source path / asset download / republish / local directory import ----------
+// ---------- Republish / local directory import ----------
 
-/** `lattice:source-path`: the currently editable source directory of a plugin (null = no source on this machine) */
-export function getLatticePluginSource(pluginId: string): LatticeSourcePathResult {
-  const resolved = resolvePluginSource(pluginId)
-  if (!resolved) return { path: null }
-  return {
-    path: resolved.path,
-    ...(resolved.version ? { version: resolved.version } : {}),
-    managed: resolved.managed
-  }
-}
-
-/** `lattice:local-source-path`: the locally installed plugin package directory (`userData/plugins/<id>`, used to publish after a local install) */
-export function getLatticeLocalSourcePath(pluginId: string): LatticeLocalSourcePathResult {
-  const scanned = findExternalPlugin(String(pluginId ?? '').trim())
-  if (!scanned) return { path: null }
-  return { path: scanned.dir, version: scanned.manifest.version }
-}
-
-/** Resolve the source directory on republish: explicit argument → sourcePath → localSourcePath (installed package directory) */
+/** Resolve the source directory on republish: explicit argument → the last downloaded source, then the installed package directory */
 function resolveRepublishRoot(pluginId: string, sourceDir?: string): string {
   const explicit = typeof sourceDir === 'string' ? sourceDir.trim() : ''
   if (explicit) {
@@ -1686,71 +1652,6 @@ export async function republishLatticePlugin(
   } catch (err) {
     const message = latticeErrorMessage(err)
     logger.warn(`[Lattice] Republish failed: ${message}`)
-    return { ok: false, error: message }
-  }
-}
-
-/** Sanitize the download file name (prevents path traversal / invalid characters; the default name uses only the basename) */
-function sanitizeDownloadName(name: string): string {
-  const base = path.basename(String(name ?? '').replace(/\\/g, '/'))
-  // Filter Windows-invalid and control characters one by one (avoid the \x00-\x1f regex: eslint no-control-regex)
-  const cleaned = Array.from(base)
-    .filter((char) => {
-      const code = char.codePointAt(0) ?? 0
-      if (code < 32 || code === 127) return false
-      return !'<>:"/\\|?*'.includes(char)
-    })
-    .join('')
-    .trim()
-  if (cleaned === '') return 'plugin.zip'
-  return cleaned.toLowerCase().endsWith('.zip') ? cleaned : `${cleaned}.zip`
-}
-
-/** `lattice:download-asset`: install package / source package → save dialog → download (sha256 check) → write to disk */
-export async function downloadLatticeAsset(
-  pluginIdRaw: unknown,
-  versionRaw: unknown,
-  kindRaw: unknown
-): Promise<LatticeDownloadAssetResult> {
-  try {
-    const pluginId = typeof pluginIdRaw === 'string' ? pluginIdRaw.trim() : ''
-    if (!pluginId) throw new Error('缺少插件 id')
-    if (kindRaw !== 'package' && kindRaw !== 'source') {
-      throw new Error(`下载类型不合法：${String(kindRaw)}（只支持 package / source）`)
-    }
-    const kind: LatticeDownloadAssetKind = kindRaw
-    const detail = await getLatticeHubDetail(pluginId)
-    const requested = typeof versionRaw === 'string' ? versionRaw.trim() : ''
-    const target = pickVersion(detail, requested || undefined)
-    if (kind === 'source' && !versionHasSource(target)) {
-      throw new Error(`插件 '${pluginId}' v${target.version} 没有源码包（source_missing）`)
-    }
-    const expectedSha =
-      kind === 'package' ? target.sha256 || undefined : target.source_sha256 || undefined
-    const assetName =
-      kind === 'package'
-        ? target.asset_name || `${pluginId}-${target.version}.zip`
-        : target.source_asset_name || `${pluginId}-${target.version}-src.zip`
-    const endpoint = `/v1/hub/plugins/${encodeURIComponent(pluginId)}/versions/${encodeURIComponent(target.version)}/${kind === 'package' ? 'download' : 'source'}`
-    logger.info(
-      `[Lattice] Downloading ${kind === 'package' ? 'package' : 'source package'}: ${pluginId}@${target.version}`
-    )
-    const downloaded = await downloadLatticeFile(
-      endpoint,
-      expectedSha ? { expectedSha256: expectedSha } : {}
-    )
-    const saved = await dialog.showSaveDialog({
-      title: `保存 ${pluginId} v${target.version} ${kind === 'package' ? '安装包' : '源码包'}`,
-      defaultPath: path.join(app.getPath('downloads'), sanitizeDownloadName(assetName)),
-      filters: [{ name: 'Zip 压缩包 (*.zip)', extensions: ['zip'] }]
-    })
-    if (saved.canceled || !saved.filePath) return { ok: true, canceled: true, savedPath: '' }
-    fs.writeFileSync(saved.filePath, downloaded.bytes)
-    logger.info(`[Lattice] Saved to ${saved.filePath} (${downloaded.bytes.length}B)`)
-    return { ok: true, savedPath: saved.filePath }
-  } catch (err) {
-    const message = latticeErrorMessage(err)
-    logger.warn(`[Lattice] Failed to download plugin asset: ${message}`)
     return { ok: false, error: message }
   }
 }

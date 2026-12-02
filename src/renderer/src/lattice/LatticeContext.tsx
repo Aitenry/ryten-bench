@@ -6,17 +6,13 @@ import {
   type HubDetailV2,
   type HubListResultV2,
   type LatticeAutoInstallSettingResult,
-  type LatticeDownloadKind,
-  type LatticeDownloadResult,
   type LatticeImportLocalDirResult,
   type LatticeInstallResultV2,
   type LatticeListQuery,
   type LatticeLoginInput,
   type LatticeLoginResult,
-  type LatticeOpenSourceResult,
   type LatticeRepublishInput,
   type LatticeRepublishResult,
-  type LatticeSourcePathResult,
   type LatticeStatus,
   type LatticeSyncDetails,
   type LatticeSyncDirection,
@@ -82,7 +78,7 @@ export const LatticeProvider: React.FC<{ children: React.ReactNode }> = ({ child
   /**
    * v2 capability detection: the methods exposed by preload never change during the app
    * lifetime, so computing them once at init is enough. On an older main process
-   * `sourcePath/openSource/republish/...` are all undefined → entries disabled.
+   * `republish/importLocalDir/...` are undefined → entries disabled.
    */
   const [capabilities] = useState(() => detectLatticeV2Capabilities())
   /** No setState after unmount (async status reads / event pushes can outlive it) */
@@ -403,68 +399,12 @@ export const LatticeProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   // ---- v2 API ----
 
-  const readSourcePath = useCallback(async (pluginId: string): Promise<LatticeSourcePathResult> => {
-    const bridge = getLatticeV2Bridge()
-    if (!bridge?.sourcePath) return { path: null }
-    try {
-      return (await bridge.sourcePath(pluginId)) ?? { path: null }
-    } catch (error) {
-      console.warn('[lattice] Failed to read source path:', latticeErrorMessage(error))
-      return { path: null }
-    }
-  }, [])
-
-  const localSource = useCallback(async (pluginId: string): Promise<string | null> => {
-    const bridge = getLatticeV2Bridge()
-    if (!bridge?.localSource) return null
-    try {
-      const result = await bridge.localSource(pluginId)
-      if (typeof result === 'string') return result || null
-      return result?.path ?? null
-    } catch (error) {
-      console.warn('[lattice] Failed to read local install directory:', latticeErrorMessage(error))
-      return null
-    }
-  }, [])
-
-  const openSource = useCallback(async (pluginId: string): Promise<LatticeOpenSourceResult> => {
-    const bridge = getLatticeV2Bridge()
-    if (!bridge?.openSource) return { ok: false, error: LATTICE_BRIDGE_MISSING }
-    try {
-      return (await bridge.openSource(pluginId)) ?? { ok: false, error: LATTICE_BRIDGE_MISSING }
-    } catch (error) {
-      return { ok: false, error: latticeErrorMessage(error) }
-    }
-  }, [])
-
   const republish = useCallback(
     async (input: LatticeRepublishInput): Promise<LatticeRepublishResult> => {
       const bridge = getLatticeV2Bridge()
       if (!bridge?.republish) return { ok: false, error: LATTICE_BRIDGE_MISSING }
       try {
         return (await bridge.republish(input)) ?? { ok: false, error: LATTICE_BRIDGE_MISSING }
-      } catch (error) {
-        return { ok: false, error: latticeErrorMessage(error) }
-      }
-    },
-    []
-  )
-
-  const downloadAsset = useCallback(
-    async (
-      pluginId: string,
-      version: string,
-      kind: LatticeDownloadKind
-    ): Promise<LatticeDownloadResult> => {
-      const bridge = getLatticeV2Bridge()
-      if (!bridge?.downloadAsset) return { ok: false, error: LATTICE_BRIDGE_MISSING }
-      try {
-        return (
-          (await bridge.downloadAsset(pluginId, version, kind)) ?? {
-            ok: false,
-            error: LATTICE_BRIDGE_MISSING
-          }
-        )
       } catch (error) {
         return { ok: false, error: latticeErrorMessage(error) }
       }
@@ -515,11 +455,7 @@ export const LatticeProvider: React.FC<{ children: React.ReactNode }> = ({ child
       pickAndUploadWithSource,
       uploadSource,
       capabilities,
-      sourcePath: readSourcePath,
-      localSource,
-      openSource,
       republish,
-      downloadAsset,
       importLocalDir
     }),
     [
@@ -544,11 +480,7 @@ export const LatticeProvider: React.FC<{ children: React.ReactNode }> = ({ child
       pickAndUploadWithSource,
       uploadSource,
       capabilities,
-      readSourcePath,
-      localSource,
-      openSource,
       republish,
-      downloadAsset,
       importLocalDir
     ]
   )

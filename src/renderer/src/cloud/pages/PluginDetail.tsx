@@ -12,9 +12,7 @@ import type { TableProps } from 'antd'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
   RiArrowLeftLine,
-  RiChatSmile2Line,
   RiCloudLine,
-  RiCodeSSlashLine,
   RiDeleteBin6Line,
   RiDownloadLine,
   RiExternalLinkLine,
@@ -41,13 +39,7 @@ import { useLattice } from '@renderer/lattice/useLattice'
 import UploadProgressModal from '@renderer/lattice/UploadProgressModal'
 import { latticeErrorMessage } from '@renderer/lattice/api'
 import { formatBytes, formatCount } from '@renderer/lattice/format'
-import { isChatOpened, isFolderFallback } from '@renderer/lattice/source'
-import type {
-  HubDetailV2,
-  HubVersionV2,
-  LatticeDownloadKind,
-  LatticeSourcePathResult
-} from '@renderer/lattice/types'
+import type { HubDetailV2, HubVersionV2 } from '@renderer/lattice/types'
 import type { PluginListEntry } from '@shared/plugin/types'
 import { isVersionNewer } from '@shared/plugin/version'
 
@@ -68,13 +60,15 @@ function formatPublishedAt(value?: string): string {
 /**
  * Plugin detail page (system page `/plugins/:pluginId`).
  *
- * - Version table: version / size / source available + size / publish time / changelog / download installer / download source;
- * - When installed, show the local version and source path (`lattice.sourcePath`);
- * - "Modify in chat" → `lattice.openSource` (when it returns `opened:'folder'`, truthfully say only the folder was opened);
+ * - Version table: version / size / publish time / changelog / install this version;
  * - "Publish new version" → version + release notes Modal → `lattice.republish`, then refresh and notify on success;
  * - Local installer (not on the platform) → "Publish to plugin hub", reusing `lattice.pickAndUpload`;
  * - Uninstall / enable-disable / open plugin page / plugin settings keep their original capabilities;
  * - The only remote source is the plugin hub (Lattice platform); there is no extra external repository entry.
+ *
+ * Plugin data and the plugin's stored source are **opaque**: this page never renders, opens or
+ * downloads them. Plugin management (install/update/enable/disable/uninstall/publish/settings) is
+ * unaffected.
  */
 const PluginDetail: React.FC = () => {
   const { pluginId = '' } = useParams<{ pluginId: string }>()
@@ -91,9 +85,6 @@ const PluginDetail: React.FC = () => {
   const [busy, setBusy] = useState(false)
   /** The plugin's own settings modal (settings content always goes in a modal, never laid out in the page) */
   const [settingsOpen, setSettingsOpen] = useState(false)
-  /** Mutually exclusive busy state for open source / download / publish (button loading) */
-  const [openSourceBusy, setOpenSourceBusy] = useState(false)
-  const [downloadingKey, setDownloadingKey] = useState<string | null>(null)
   /** Version currently installing from the version table ("install this version"), separate from the main install button's busy so they do not block each other's loading */
   const [installingVersion, setInstallingVersion] = useState<string | null>(null)
   const [publishing, setPublishing] = useState(false)
@@ -130,11 +121,7 @@ const PluginDetail: React.FC = () => {
     clearUploadProgress,
     detailHub,
     installFromHub,
-    sourcePath,
-    localSource,
-    openSource,
     republish,
-    downloadAsset,
     capabilities
   } = useLattice()
   const [hubDetail, setHubDetail] = useState<HubDetailV2 | null>(null)
@@ -150,66 +137,37 @@ const PluginDetail: React.FC = () => {
     'idle' | 'loading' | 'loaded' | 'notFound' | 'error' | 'unauthenticated' | 'unavailable'
   >('idle')
   const [hubDetailError, setHubDetailError] = useState<string | null>(null)
-  const [sourceInfo, setSourceInfo] = useState<LatticeSourcePathResult>({ path: null })
-  const [localSourcePath, setLocalSourcePath] = useState<string | null>(null)
   /**
-   * Any install/uninstall/publish/download action is in progress (ref version, so callbacks read the latest value).
+   * Any install/uninstall/publish action is in progress (ref version, so callbacks read the latest value).
    *
-   * The detail page has a row of mutually exclusive actions: update, install specific version, enable/disable, uninstall, publish, download, open source.
-   * Previously each button only managed its own loading, so "click update → immediately uninstall" let the uninstall finish first while the install landed later,
+   * The detail page has a row of mutually exclusive actions: update, install specific version,
+   * enable/disable, uninstall, publish. Previously each button only managed its own loading, so
+   * "click update → immediately uninstall" let the uninstall finish first while the install landed later,
    * and the UI messages contradicted each other (uninstall succeeded, then the plugin auto-installed again seconds later).
    */
   const actionBusyRef = useRef(false)
   actionBusyRef.current =
-    busy ||
-    openSourceBusy ||
-    publishing ||
-    republishing ||
-    uninstalling ||
-    installingVersion !== null ||
-    downloadingKey !== null
+    busy || publishing || republishing || uninstalling || installingVersion !== null
   const anyActionBusy = actionBusyRef.current
 
   /** Install list → current plugin (null when not installed, but it may still be visible from the platform detail) */
-  const loadEntry = useCallback(async (): Promise<PluginListEntry | null> => {
+  const loadEntry = useCallback(async (): Promise<void> => {
     try {
       const list = await window.api.plugin.list()
-      const found = list.find((e) => e.id === pluginId) ?? null
-      setEntry(found)
-      return found
+      setEntry(list.find((e) => e.id === pluginId) ?? null)
     } catch (err) {
       console.error('[plugins] Failed to load plugin details:', err)
-      return null
     }
   }, [pluginId])
-
-  /** Local source path / local install directory: read once when installed (silently empty while the v2 channel is not ready) */
-  const loadSourceInfo = useCallback(
-    async (found: PluginListEntry | null): Promise<void> => {
-      if (!found) {
-        setSourceInfo({ path: null })
-        setLocalSourcePath(null)
-        return
-      }
-      const [info, local] = await Promise.all([
-        capabilities.sourcePath ? sourcePath(pluginId) : Promise.resolve({ path: null }),
-        capabilities.localSource ? localSource(pluginId) : Promise.resolve(null)
-      ])
-      setSourceInfo(info)
-      setLocalSourcePath(local)
-    },
-    [capabilities.localSource, capabilities.sourcePath, localSource, pluginId, sourcePath]
-  )
 
   const load = useCallback(async (): Promise<void> => {
     setLoading(true)
     try {
-      const found = await loadEntry()
-      await loadSourceInfo(found)
+      await loadEntry()
     } finally {
       setLoading(false)
     }
-  }, [loadEntry, loadSourceInfo])
+  }, [loadEntry])
 
   const loadHubDetail = useCallback(async (): Promise<void> => {
     if (!latticeReady) {
@@ -305,11 +263,6 @@ const PluginDetail: React.FC = () => {
   const publishedOnHub = Boolean(hubDetail)
   const hubConfirmedNotPublished = hubDetailState === 'notFound'
   const versions = hubDetail?.versions ?? []
-  /** The platform version list is in reverse chronological order; the entry `latest_version` points at is the "latest", otherwise take the first one */
-  const latestVersionEntry =
-    versions.find((item) => item.version === hubDetail?.latest_version) ?? versions[0]
-  const latestVersionHasSource = Boolean(hubDetail?.has_source || latestVersionEntry?.has_source)
-  const resolvedSourcePath = sourceInfo.path ?? null
   /**
    * "Runtime status" in one phrase: not installed / load failed / in use / disabled.
    *
@@ -488,50 +441,6 @@ const PluginDetail: React.FC = () => {
     t
   ])
 
-  /** Modify in chat: the main process creates/reuses the source workspace first and opens a plugin session; on failure falls back to the file manager */
-  const handleOpenSource = useCallback(async (): Promise<void> => {
-    if (actionBusyRef.current) return
-    if (!capabilities.openSource) {
-      message.info(t('plugins.hub.openSource.unsupported'))
-      return
-    }
-    setOpenSourceBusy(true)
-    try {
-      const result = await openSource(pluginId)
-      if (!result.ok) {
-        message.error(t('plugins.hub.openSource.fail', { reason: result.error }))
-        return
-      }
-      if (isFolderFallback(result)) {
-        // Truthfully report: only the folder was opened, no chat was created automatically
-        message.info(t('plugins.hub.openSource.folderFallback'))
-        return
-      }
-      message.success(t('plugins.hub.openSource.success'))
-      if (isChatOpened(result)) {
-        // After receiving this event the sidebar switches to the plugin session by pluginId+topicId (the main process has already persisted the settings)
-        window.dispatchEvent(
-          new CustomEvent('lattice-open-source', {
-            detail: {
-              pluginId,
-              topicId: result.topicId,
-              workspaceId: result.workspaceId
-            }
-          })
-        )
-        window.dispatchEvent(
-          new CustomEvent('workspace-changed', { detail: { workspaceId: result.workspaceId } })
-        )
-        navigate('/harness')
-      }
-    } catch (err) {
-      message.error(t('plugins.hub.openSource.fail', { reason: latticeErrorMessage(err) }))
-      console.error('[lattice] Failed to open source:', err)
-    } finally {
-      setOpenSourceBusy(false)
-    }
-  }, [capabilities.openSource, message, navigate, openSource, pluginId, t])
-
   const openRepublishModal = useCallback((): void => {
     if (actionBusyRef.current) return
     /**
@@ -585,36 +494,6 @@ const PluginDetail: React.FC = () => {
       setRepublishing(false)
     }
   }, [load, loadHubDetail, message, pluginId, republish, republishChangelog, republishVersion, t])
-
-  /** Download the installer / source package of a version (the main process opens a save dialog) */
-  const handleDownload = useCallback(
-    async (target: HubVersionV2, kind: LatticeDownloadKind): Promise<void> => {
-      if (actionBusyRef.current) return
-      if (!capabilities.downloadAsset) {
-        message.info(t('plugins.hub.download.unsupported'))
-        return
-      }
-      const key = `${target.version}:${kind}`
-      setDownloadingKey(key)
-      try {
-        const result = await downloadAsset(pluginId, target.version, kind)
-        if (!result.ok) {
-          message.error(t('plugins.hub.download.fail', { reason: result.error }))
-          return
-        }
-        if (result.canceled) {
-          message.info(t('plugins.hub.download.canceled'))
-          return
-        }
-        message.success(t('plugins.hub.download.success', { path: result.savedPath }))
-      } catch (err) {
-        message.error(t('plugins.hub.download.fail', { reason: latticeErrorMessage(err) }))
-      } finally {
-        setDownloadingKey(null)
-      }
-    },
-    [capabilities.downloadAsset, downloadAsset, message, pluginId, t]
-  )
 
   /** Open the uninstall confirmation: reset the checkbox on every open (default is to **keep** data) */
   const openUninstall = useCallback((): void => {
@@ -738,9 +617,8 @@ const PluginDetail: React.FC = () => {
     </div>
   )
 
-  /** Version table: version / size / source / publish time / release notes / download */
+  /** Version table: version / size / publish time / release notes / install this version */
   const versionColumns = useMemo<NonNullable<TableProps<HubVersionV2>['columns']>>(() => {
-    const downloadUnsupported = !capabilities.downloadAsset
     return [
       {
         title: t('plugins.hub.versionTable.version'),
@@ -775,37 +653,6 @@ const PluginDetail: React.FC = () => {
         )
       },
       {
-        title: (
-          <Tooltip title={t('plugins.hub.source.hint')}>
-            <span>{t('plugins.hub.versionTable.source')}</span>
-          </Tooltip>
-        ),
-        key: 'source',
-        width: 130,
-        render: (_: unknown, row: HubVersionV2) =>
-          row.has_source ? (
-            <Tooltip title={row.source_asset_name || t('plugins.hub.source.hasSource')}>
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 4,
-                  color: token.colorTextSecondary
-                }}
-              >
-                <RiCodeSSlashLine size={13} />
-                {row.source_size
-                  ? t('plugins.hub.source.size', { size: formatBytes(row.source_size) })
-                  : t('plugins.hub.source.hasSource')}
-              </span>
-            </Tooltip>
-          ) : (
-            <span style={{ color: token.colorTextQuaternary }}>
-              {t('plugins.hub.source.noSource')}
-            </span>
-          )
-      },
-      {
         title: t('plugins.hub.versionTable.publishedAt'),
         dataIndex: 'published_at',
         key: 'published_at',
@@ -837,10 +684,8 @@ const PluginDetail: React.FC = () => {
       {
         title: t('plugins.hub.versionTable.actions'),
         key: 'actions',
-        width: 272,
+        width: 180,
         render: (_: unknown, row: HubVersionV2) => {
-          const packageKey = `${row.version}:package`
-          const sourceKey = `${row.version}:source`
           const isCurrent = installed && localVersion === row.version
           return (
             <div style={{ display: 'flex', gap: 2, flexWrap: 'wrap' }}>
@@ -865,42 +710,6 @@ const PluginDetail: React.FC = () => {
                     : t('plugins.hub.versionTable.installVersion')}
                 </Button>
               </Tooltip>
-              <Tooltip
-                title={downloadUnsupported ? t('plugins.hub.download.unsupported') : undefined}
-              >
-                <Button
-                  size="small"
-                  type="link"
-                  style={{ paddingInline: 4, fontSize: 11 }}
-                  icon={<RiDownloadLine size={13} />}
-                  disabled={downloadUnsupported || anyActionBusy}
-                  loading={downloadingKey === packageKey}
-                  onClick={() => void handleDownload(row, 'package')}
-                >
-                  {t('plugins.hub.versionTable.downloadPackage')}
-                </Button>
-              </Tooltip>
-              <Tooltip
-                title={
-                  downloadUnsupported
-                    ? t('plugins.hub.download.unsupported')
-                    : !row.has_source
-                      ? t('plugins.hub.source.noSource')
-                      : undefined
-                }
-              >
-                <Button
-                  size="small"
-                  type="link"
-                  style={{ paddingInline: 4, fontSize: 11 }}
-                  icon={<RiCodeSSlashLine size={13} />}
-                  disabled={downloadUnsupported || !row.has_source || anyActionBusy}
-                  loading={downloadingKey === sourceKey}
-                  onClick={() => void handleDownload(row, 'source')}
-                >
-                  {t('plugins.hub.versionTable.downloadSource')}
-                </Button>
-              </Tooltip>
             </div>
           )
         }
@@ -908,20 +717,14 @@ const PluginDetail: React.FC = () => {
     ]
   }, [
     anyActionBusy,
-    capabilities.downloadAsset,
-    downloadingKey,
-    handleDownload,
     hubLatestVersion,
     installSpecificVersion,
     installed,
     installingVersion,
     localVersion,
     t,
-    token.colorBorderSecondary,
     token.colorPrimary,
-    token.colorPrimaryBg,
-    token.colorTextQuaternary,
-    token.colorTextSecondary
+    token.colorPrimaryBg
   ])
 
   /** Whole-page state card (loading / not logged in / network failure / not found share one skeleton) */
@@ -1031,29 +834,8 @@ const PluginDetail: React.FC = () => {
           )
         ]
       : []),
-    ...(installed
-      ? [
-          resolvedSourcePath
-            ? infoRow(
-                t('plugins.hub.detail.sourcePath'),
-                <span title={resolvedSourcePath}>{resolvedSourcePath}</span>
-              )
-            : localSourcePath
-              ? infoRow(
-                  t('plugins.hub.detail.localSourcePath'),
-                  <span title={localSourcePath}>{localSourcePath}</span>
-                )
-              : infoRow(t('plugins.hub.detail.sourcePath'), t('plugins.hub.detail.noSourcePath'))
-        ]
-      : []),
     ...(publishedOnHub
       ? [
-          infoRow(
-            t('plugins.hub.source.badge'),
-            latestVersionHasSource
-              ? t('plugins.hub.source.hasSource')
-              : t('plugins.hub.source.noSource')
-          ),
           infoRow(t('plugins.hub.detail.category'), hubDetail?.category || '—'),
           infoRow(
             t('plugins.hub.detail.tags'),
@@ -1299,19 +1081,9 @@ const PluginDetail: React.FC = () => {
                 actionRow(
                   <RiDownloadLine size={15} />,
                   loggedIn ? t('plugins.hub.install') : t('plugins.hub.goLogin'),
-                  t('plugins.hub.source.hint'),
+                  t('plugins.hub.detail.installHint'),
                   () => void installOrUpdate(),
                   anyActionBusy
-                )}
-              {installed &&
-                actionRow(
-                  <RiChatSmile2Line size={15} />,
-                  t('plugins.hub.detail.openInChat'),
-                  capabilities.openSource
-                    ? t('plugins.hub.detail.openInChatDesc')
-                    : t('plugins.hub.openSource.unsupported'),
-                  () => void handleOpenSource(),
-                  openSourceBusy || !capabilities.openSource || anyActionBusy
                 )}
               {installed &&
                 publishedOnHub &&
@@ -1367,38 +1139,6 @@ const PluginDetail: React.FC = () => {
                     () => setSettingsOpen(true)
                   )
                 : null}
-              {/* Source/publish flow explanation: install brings the source automatically → modify in chat → publish a new version */}
-              <div
-                style={{
-                  marginTop: 14,
-                  paddingTop: 12,
-                  borderTop: `1px solid ${token.colorBorderSecondary}`
-                }}
-              >
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    fontSize: 11,
-                    fontWeight: 600,
-                    color: token.colorTextSecondary
-                  }}
-                >
-                  <RiCodeSSlashLine size={13} />
-                  {t('plugins.hub.detail.workflowTitle')}
-                </div>
-                <div
-                  style={{
-                    marginTop: 6,
-                    fontSize: 10.5,
-                    lineHeight: 1.7,
-                    color: token.colorTextTertiary
-                  }}
-                >
-                  {t('plugins.hub.detail.workflowDesc')}
-                </div>
-              </div>
             </div>
           </section>
 
@@ -1500,7 +1240,7 @@ const PluginDetail: React.FC = () => {
           </section>
         ) : null}
 
-        {/* Version history (platform version management + installer/source package downloads) */}
+        {/* Version history (platform version management: install a specific version) */}
         {publishedOnHub && (
           <section
             style={{
@@ -1526,32 +1266,7 @@ const PluginDetail: React.FC = () => {
               <span style={{ fontWeight: 400, fontSize: 10.5, color: token.colorTextTertiary }}>
                 {t('plugins.hub.versions', { n: versions.length })}
               </span>
-              <Tooltip title={t('plugins.hub.source.hint')}>
-                <span
-                  style={{
-                    marginLeft: 'auto',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 4,
-                    fontWeight: 400,
-                    fontSize: 10,
-                    color: latestVersionHasSource
-                      ? token.colorTextTertiary
-                      : token.colorTextQuaternary
-                  }}
-                >
-                  <RiCodeSSlashLine size={12} />
-                  {latestVersionHasSource
-                    ? t('plugins.hub.source.hasSource')
-                    : t('plugins.hub.source.noSource')}
-                </span>
-              </Tooltip>
             </div>
-            {!capabilities.downloadAsset && (
-              <div style={{ marginTop: 6, fontSize: 10, color: token.colorTextTertiary }}>
-                {t('plugins.hub.download.unsupported')}
-              </div>
-            )}
             <div style={{ marginTop: 10 }}>
               <Table<HubVersionV2>
                 size="small"
