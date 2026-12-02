@@ -176,13 +176,22 @@ export async function readSyncState(db: ChangeLogDb, id: string): Promise<SyncSt
 }
 
 /** Inserts the state row once; later calls do not overwrite an existing cursor. */
-export async function ensureSyncState(db: ChangeLogDb, state: SyncStateRow): Promise<SyncStateRow> {
+export interface SyncStateInit {
+  id: string
+  cursor: number
+  deviceId: string
+}
+
+export async function ensureSyncState(
+  db: ChangeLogDb,
+  state: SyncStateInit
+): Promise<SyncStateRow> {
   await db
     .insert(data_sync_state)
     .values({ id: state.id, cursor: state.cursor, device_id: state.deviceId })
     .onConflictDoNothing({ target: data_sync_state.id })
   const stored = await readSyncState(db, state.id)
-  return stored ?? state
+  return stored ?? { ...state, deviceSeq: 0, openBatch: null }
 }
 
 /** Advances the cursor; the caller must have committed every change up to this point. */
