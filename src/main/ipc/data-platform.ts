@@ -28,14 +28,19 @@ import {
 import { DATASET_IDS, isDatasetId, type DatasetId } from '../../shared/data-platform/datasets.ts'
 import { settingsStore } from '../context.ts'
 import { getOrm } from '../database/orm.ts'
+import { DatasetApplierRegistry } from '../data-platform/adapters/local/appliers/registry.ts'
+import { DocumentsApplier } from '../data-platform/adapters/local/appliers/documents.ts'
+import { TodoApplier } from '../data-platform/adapters/local/appliers/todos.ts'
+import { createPgliteBackupImporter } from '../data-platform/adapters/local/backup-importer.ts'
+import { createPgliteDatasetExporter } from '../data-platform/adapters/local/dataset-exporter.ts'
 import { getSyncStatus } from '../data-platform/adapters/local/sync-status.ts'
+import { changeRecorder } from '../data-platform/live.ts'
 import {
   DATA_PLATFORM_MAX_CONFLICT_ATTEMPTS,
   DATA_PLATFORM_SYNC_STATE_ID,
   DataPlatformService,
   isPlainRecord,
   normalizeSyncScope,
-  nullExporter,
   type SyncScopeStore
 } from '../data-platform/ipc/service.ts'
 
@@ -96,23 +101,40 @@ async function readSyncStatus(): Promise<SyncStatusDto> {
 let dataPlatformService: DataPlatformService | null = null
 
 /**
- * The profile-level service (lazily created; its vault and backup store are created on first use).
+ * Builds the profile-level service with the real PGlite-backed backup adapters.
  *
- * Exported for a future wiring task (for example the real dataset exporter and the sync engine),
- * which should receive the same instance rather than building a second vault.
+ * This is the composition root: the vault/backup paths come from Electron's `userData`, the sync
+ * scope from `settings.json`, and the exporter/importer from `getOrm()`. The importer reuses the
+ * same dataset applier registry the sync engine uses for remote changes, so restore and sync write
+ * through one code path.
  */
-export function getDataPlatformService(): DataPlatformService {
-  if (dataPlatformService) return dataPlatformService
+export function createDataPlatformService(): DataPlatformService {
   const userDataDir = app.getPath('userData')
-  dataPlatformService = new DataPlatformService({
+  const appliers = new DatasetApplierRegistry()
+    .register('notes.documents', new DocumentsApplier())
+    .register('notes.todos', new TodoApplier())
+  return new DataPlatformService({
     vaultDir: join(userDataDir, 'vault'),
     backupsDir: join(userDataDir, 'backups'),
     scopeStore: settingsScopeStore,
-    // The real entity exporter lands with the domain wiring; until then a backup is a valid,
-    // empty snapshot so the whole encrypted store path is exercised.
-    exporter: nullExporter,
+    exporter: createPgliteDatasetExporter(getOrm, {
+      recorder: changeRecorder,
+      stateId: DATA_PLATFORM_SYNC_STATE_ID
+    }),
+    importer: createPgliteBackupImporter({ getDb: getOrm, appliers }),
     syncStatusReader: { read: readSyncStatus }
   })
+}
+
+/**
+ * The profile-level service (lazily created; its vault and backup store are created on first use).
+ *
+ * Exported so a future sync-engine wiring receives the same instance instead of building a second
+ * vault.
+ */
+export function getDataPlatformService(): DataPlatformService {
+  if (dataPlatformService) return dataPlatformService
+  dataPlatformService = createDataPlatformService()
   return dataPlatformService
 }
 
