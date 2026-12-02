@@ -3,6 +3,7 @@ import {
   bigserial,
   index,
   integer,
+  jsonb,
   pgTable,
   primaryKey,
   text,
@@ -54,6 +55,10 @@ export const data_change = pgTable(
 export const data_sync_state = pgTable('data_sync_state', {
   id: text().primaryKey().notNull(),
   cursor: bigint({ mode: 'number' }).notNull().default(0),
+  /** Last push batch the account accepted for this device. */
+  device_seq: bigint({ mode: 'number' }).notNull().default(0),
+  /** Batch persisted before sending; replayed verbatim after a crash or lost acknowledgement. */
+  open_batch: jsonb().$type<{ deviceSeq: number; changes: unknown[] }>(),
   device_id: text().notNull(),
   updated_at: timestamp({ mode: 'string' }).defaultNow().notNull()
 })
