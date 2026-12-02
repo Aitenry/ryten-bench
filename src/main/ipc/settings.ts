@@ -2,6 +2,7 @@ import { ipcMain } from 'electron'
 import logger from 'electron-log'
 import { settingsStore } from '../context'
 import { awaitInitialized } from '../database/instance'
+import { getOrm } from '../database/orm'
 import { HarnessSettings, SystemSettings } from '../types/settings'
 import { getPublicLockSettings } from '../lock/service'
 import { syncTrayState } from '../tray'
@@ -12,6 +13,12 @@ import { isSamePath, migrateChangedStoragePaths, storagePathOf } from '../storag
 import { remapWorkspacePathsUnderRoot } from '../storage/workspace-refs'
 import { getAllWorkspaces } from '../database/mapper/harness/harness'
 import { isUserSelectedRoot, workspacePathKey } from '../workspace/selected-roots'
+import {
+  createSettingsAppStorePort,
+  installSettingsAppSync,
+  recordSettingsAppChange
+} from '../data-platform/app/settings-sync'
+import { changeRecorder, notifyLocalChange, recordingEnabled } from '../data-platform/live'
 
 /** Current active workspace (read after settings are persisted; null/empty string when not configured) */
 function workspaceChangedPayload(): AppWorkspaceChangedPayload {
@@ -84,6 +91,16 @@ async function validateWorkspacePatch(
 
 /** System settings IPC (lock screen uses a dedicated channel, see ipc/lock.ts: the digest must not be sent or rewritten through the generic settings channel) */
 export function registerSettingsIpc(): void {
+  // `settings.app` is the only dataset backed by `settings.json` instead of PGlite: install the
+  // store port the dataset exporter/applier read, plus the recorder that appends the local outbox
+  // row after a portable write (see `data-platform/app/settings-sync.ts`). Idempotent by assignment.
+  installSettingsAppSync({
+    store: createSettingsAppStorePort(settingsStore),
+    getDb: getOrm,
+    recorder: changeRecorder,
+    recordingEnabled,
+    notifyLocalChange
+  })
   ipcMain.handle('system-settings-get-all', async () => {
     try {
       await awaitInitialized()
@@ -216,6 +233,15 @@ export function registerSettingsIpc(): void {
       // Third-party plugins can subscribe to the same event (see src/main/plugins/app-hooks.ts)
       if ('harness' in updates) {
         emitAppEvent(APP_EVENT_WORKSPACE_CHANGED, workspaceChangedPayload())
+      }
+      // Portable settings (theme / language / notifications) follow the user to another computer
+      // through the data platform. The settings file write above is already durable; the outbox row
+      // is appended best effort because the two cannot share a database transaction, so a failure
+      // here only means this one edit is not synced and must never fail the settings save.
+      try {
+        await recordSettingsAppChange(Object.keys(nextUpdates))
+      } catch (error) {
+        logger.warn('[Settings] Failed to record the portable settings change for sync:', error)
       }
       logger.info('System settings updated:', Object.keys(updates).join(', '))
       return true

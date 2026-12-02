@@ -17,7 +17,9 @@
  * ## Supported datasets
  *
  * `notes.documents`, `notes.todos`, `notes.wikis` and `notes.images` have an exporter (the datasets
- * whose appliers and canonical payloads exist). Requesting any other dataset throws
+ * whose appliers and canonical payloads exist). `settings.app` is supported only when a settings
+ * store reader is wired: it is a single entity read from `settings.json`, not a database table, so
+ * the exporter cannot produce it without the store port. Requesting any other dataset throws
  * `unsupported-dataset` instead of silently writing an empty dataset into a backup. The IPC service
  * narrows the *default* backup selection with `supports()`; an explicit request for an unsupported
  * dataset is the caller's error and surfaces as `invalid-argument`.
@@ -27,6 +29,12 @@
  * uses (`local_id` prefixed with `dir:`). For `notes.images` the identity is content-addressed: the
  * local key is the md5 of the data URL and the portable id is its deterministic UUIDv5, so no
  * random id is generated for an image.
+ *
+ * `notes.document-links` exports one entity per `directory_documents` row: its payload references
+ * the document's and directory's portable ids, and its entity id is the deterministic UUIDv5 of that
+ * pair. The exporter resolves both identities through `syncIdFor()` (creating a missing mapping for
+ * a link written before the platform was enabled) and repairs the link's own mapping, so a restore
+ * writes the same portable set members the sync layer would have sent.
  *
  * ## Cursor
  *
@@ -51,17 +59,22 @@ import type {
 } from '../../ipc/service.ts'
 import { canonicalJson } from '../../domain/change.ts'
 import { createHlcClock } from '../../domain/hlc.ts'
+import { getSettingsAppStore } from '../../app/settings-sync.ts'
 import { DatasetAdapterError } from './errors.ts'
 import { isSupportedBackupDataset } from './supported-datasets.ts'
 import {
   documentPayloadFromRow,
+  documentLinkPayload,
   imagePayloadFromRow,
+  settingsAppPayloadFromSettings,
   todoPayloadFromRow,
   wikiDirectoryPayloads,
   wikiPayloadFromRow,
   type WikiDirectorySourceRow
 } from './payloads.ts'
+import { documentLinkSyncId, ensureDocumentLinkMapping } from './appliers/document-links.ts'
 import { imageIdFromDataUrl, imageSyncIdFromImageId, parseImagePayload } from './appliers/images.ts'
+import { SETTINGS_APP_ENTITY_ID, SETTINGS_APP_LOCAL_ID } from './appliers/settings.ts'
 import { wikiDirectoryLocalId } from './appliers/wiki.ts'
 import type { PgliteTransaction } from './sync-store.ts'
 
@@ -83,6 +96,13 @@ export interface PgliteDatasetExporterOptions {
   readonly recorder?: ChangeRecorder
   /** Sync-state row whose cursor is recorded; defaults to `default`. */
   readonly stateId?: string
+  /**
+   * Snapshot of `settings.json` for the `settings.app` dataset. Production leaves this unset and the
+   * store port wired by `ipc/settings.ts` is used; tests inject a fake. Without either, `settings.app`
+   * is not offered in the default backup selection (`supports()` is false) so a default backup still
+   * succeeds in a composition that has no settings store.
+   */
+  readonly readSettings?: () => Record<string, unknown>
 }
 
 /** `documents` row joined with its body; every selected column is TEXT, so no type mapping needed. */
@@ -113,10 +133,19 @@ interface ImageExportRow {
   data: string
 }
 
+/** One `directory_documents` row; `sort_order` is nullable in the schema and defaults to 0. */
+interface DocumentLinkExportRow {
+  id: number
+  directory_id: number
+  doc_id: number
+  sort_order: number | null
+}
+
 export class PgliteDatasetExporter implements DatasetExporter {
   private readonly getDb: () => Promise<Orm>
   private readonly recorder: ChangeRecorder
   private readonly stateId: string
+  private readonly readSettings: (() => Record<string, unknown>) | undefined
 
   constructor(options: PgliteDatasetExporterOptions) {
     if (!options || typeof options !== 'object') {
@@ -125,16 +154,24 @@ export class PgliteDatasetExporter implements DatasetExporter {
     if (typeof options.getDb !== 'function') {
       throw new Error('PgliteDatasetExporter requires a getDb function')
     }
+    if (options.readSettings !== undefined && typeof options.readSettings !== 'function') {
+      throw new Error('PgliteDatasetExporter readSettings must be a function')
+    }
     this.getDb = options.getDb
     this.recorder =
       options.recorder ??
       new ChangeRecorder({ clock: createHlcClock({ deviceId: 'backup-export' }) })
     this.stateId = options.stateId ?? DEFAULT_DATASET_EXPORT_STATE_ID
+    this.readSettings = options.readSettings
   }
 
   /** Datasets this exporter can produce (used by the service to narrow the default selection). */
   supports(dataset: DatasetId): boolean {
-    return isSupportedBackupDataset(dataset)
+    if (!isSupportedBackupDataset(dataset)) return false
+    // Settings live outside the database: without a store port this composition cannot read them, so
+    // a default backup must not fail on a dataset it cannot produce.
+    if (dataset === 'settings.app') return this.settingsReader() !== null
+    return true
   }
 
   async exportDatasets(datasets: readonly DatasetId[]): Promise<BackupSnapshot> {
@@ -180,12 +217,16 @@ export class PgliteDatasetExporter implements DatasetExporter {
     switch (dataset) {
       case 'notes.documents':
         return this.exportDocuments(tx)
+      case 'notes.document-links':
+        return this.exportDocumentLinks(tx)
       case 'notes.todos':
         return this.exportTodos(tx)
       case 'notes.wikis':
         return this.exportWikis(tx)
       case 'notes.images':
         return this.exportImages(tx)
+      case 'settings.app':
+        return this.exportSettingsApp(tx)
       default:
         throw new DatasetAdapterError(
           'unsupported-dataset',
@@ -224,6 +265,44 @@ export class PgliteDatasetExporter implements DatasetExporter {
     for (const row of rows) {
       const { syncId } = await this.recorder.syncIdFor(tx, 'notes.todos', String(row.id))
       entities.push({ entityId: syncId, payload: canonicalJson(todoPayloadFromRow(row)) })
+    }
+    return entities
+  }
+
+  /**
+   * Exports one entity per `directory_documents` row (the `notes.document-links` set).
+   *
+   * The payload references the document's `notes.documents` sync id and the directory's
+   * `notes.wikis` `dir:` sync id; the entity id is the deterministic UUIDv5 of that pair, so the
+   * exporter does not invent an identity — it derives the same member id the sync recorder would.
+   * A missing reference mapping is created through `syncIdFor()` (a link written before the platform
+   * was enabled has no mapping yet), and the link's own mapping is repaired so a restore and a later
+   * local write reuse the same portable id.
+   */
+  private async exportDocumentLinks(tx: PgliteTransaction): Promise<BackupEntityPayload[]> {
+    const result = await tx.execute(sql`
+      select id, directory_id, doc_id, sort_order
+      from directory_documents
+      order by id
+    `)
+    const entities: BackupEntityPayload[] = []
+    for (const row of result.rows as unknown as DocumentLinkExportRow[]) {
+      const { syncId: documentId } = await this.recorder.syncIdFor(
+        tx,
+        'notes.documents',
+        String(row.doc_id)
+      )
+      const { syncId: directoryId } = await this.recorder.syncIdFor(
+        tx,
+        'notes.wikis',
+        wikiDirectoryLocalId(row.directory_id)
+      )
+      const entityId = documentLinkSyncId(documentId, directoryId)
+      await ensureDocumentLinkMapping(tx, String(row.id), entityId)
+      entities.push({
+        entityId,
+        payload: canonicalJson(documentLinkPayload(documentId, directoryId, row.sort_order ?? 0))
+      })
     }
     return entities
   }
@@ -316,6 +395,41 @@ export class PgliteDatasetExporter implements DatasetExporter {
       entities.push({ entityId: syncId, payload: imagePayloadFromRow(row) })
     }
     return entities
+  }
+
+  /**
+   * The settings snapshot reader: an explicitly injected one (tests) or the store port wired by
+   * `ipc/settings.ts`. `null` when neither exists, which makes `supports('settings.app')` false.
+   */
+  private settingsReader(): (() => Record<string, unknown>) | null {
+    if (this.readSettings !== undefined) return this.readSettings
+    const store = getSettingsAppStore()
+    return store === null ? null : () => store.readAll()
+  }
+
+  /**
+   * Exports the single `settings.app` entity from the settings store.
+   *
+   * The store is read through a callback (settings live in `settings.json`, not in the database the
+   * export transaction reads) before/independently of the transaction. The deterministic mapping is
+   * written inside the export transaction exactly like the image identity, so a restore can reuse the
+   * same portable id.
+   */
+  private async exportSettingsApp(tx: PgliteTransaction): Promise<BackupEntityPayload[]> {
+    const readSettings = this.settingsReader()
+    if (readSettings === null) {
+      throw new DatasetAdapterError(
+        'unsupported-dataset',
+        'No settings store is wired; the settings.app dataset cannot be exported'
+      )
+    }
+    const payload = settingsAppPayloadFromSettings(readSettings)
+    await tx.execute(sql`
+      insert into data_entity_map (dataset, local_id, sync_id)
+      values (${'settings.app'}, ${SETTINGS_APP_LOCAL_ID}, ${SETTINGS_APP_ENTITY_ID})
+      on conflict (dataset, local_id) do update set sync_id = excluded.sync_id
+    `)
+    return [{ entityId: SETTINGS_APP_ENTITY_ID, payload }]
   }
 }
 

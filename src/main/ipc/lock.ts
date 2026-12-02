@@ -1,21 +1,20 @@
 import { ipcMain } from 'electron'
 import logger from 'electron-log'
 import {
-  changeLockCode,
   configureLock,
   getLockScreenSnapshot,
   lockNow,
   startLockScreenWatcher,
-  unlockWithCode
+  unlockScreenAfterVaultUnlock
 } from '../lock/service'
 
 /**
  * Lock screen IPC (core).
  *
- * Channel boundary: **the unlock code digest never leaves the main process**.
- * The renderer only receives a snapshot (enabled / whether a code is set / whether it is still the
- * default code / auto-lock timeout / whether it is currently locked); unlocking, changing the code
- * and toggling are all validated and persisted by the main process.
+ * The lock screen is the vault gate: the only unlock channel releases the screen after the renderer
+ * unlocked the vault with a vault factor (`data-platform:vault-unlock`). The main process owns the
+ * toggle, the auto-lock duration and the current `locked` state; no secret material crosses this
+ * boundary.
  */
 export function registerLockIpc(): void {
   // The auto-lock watcher starts only once, independent of window recreation
@@ -24,8 +23,8 @@ export function registerLockIpc(): void {
   ipcMain.handle('lock-screen-state', () => getLockScreenSnapshot())
 
   /**
-   * Manual lock (Esc). When disabled / no unlock code is set, returns the current snapshot and does
-   * nothing.
+   * Manual lock (Esc). When disabled, or when no vault exists to unlock the screen with, returns
+   * the current snapshot and does nothing.
    */
   ipcMain.handle('lock-screen-lock', async () => {
     // Seal the local profile before the lock screen is shown (the seal may take a moment for a
@@ -34,11 +33,16 @@ export function registerLockIpc(): void {
     return getLockScreenSnapshot()
   })
 
-  ipcMain.handle('lock-screen-unlock', async (_event, code: unknown) => {
+  /**
+   * Merged lock/vault gate: the renderer calls this after a successful
+   * `data-platform:vault-unlock`; the lock service only clears the screen when the vault is unlocked
+   * now (a locked vault means no factor has been verified).
+   */
+  ipcMain.handle('lock-screen-unlock-vault', () => {
     try {
-      return await unlockWithCode(typeof code === 'string' ? code : '')
+      return unlockScreenAfterVaultUnlock()
     } catch (error) {
-      logger.error('[LockScreen] Unlock handler failed:', error)
+      logger.error('[LockScreen] Vault unlock handler failed:', error)
       return { ok: false, reason: 'unavailable' as const }
     }
   })
@@ -49,17 +53,5 @@ export function registerLockIpc(): void {
       enabled: typeof input.enabled === 'boolean' ? input.enabled : undefined,
       autoLockMinutes: typeof input.autoLockMinutes === 'number' ? input.autoLockMinutes : undefined
     })
-  })
-
-  ipcMain.handle('lock-screen-change-code', async (_event, oldCode: unknown, newCode: unknown) => {
-    try {
-      return await changeLockCode(
-        typeof oldCode === 'string' ? oldCode : '',
-        typeof newCode === 'string' ? newCode : ''
-      )
-    } catch (error) {
-      logger.error('[LockScreen] Change-code handler failed:', error)
-      return { ok: false, reason: 'unavailable' as const }
-    }
   })
 }

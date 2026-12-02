@@ -5,6 +5,7 @@ import * as fs from 'fs'
 import logger from 'electron-log'
 import { mainMessages } from '../../i18n'
 import { settingsStore } from '../../context'
+import { isDatabaseReady } from '../../database/instance'
 import { activeWorkspace, syncWorkspaceWatcher } from '../../workspace'
 import { isReallyInsideRoot, workspacePathKey } from '../../workspace/selected-roots'
 import { chatWorkspaceRoot } from '../../services/harness/chat/workspace'
@@ -339,6 +340,16 @@ export function workspaceIpcHandlers(): IpcHandlerMap {
       }
       return { ok: true, changes }
     } catch (error) {
+      // While the profile is sealed by the lock screen (the database is deliberately closed) or the
+      // database is still starting there is simply nothing to show. Report an empty list instead of
+      // a failure and skip the error log: the renderer polls this channel and used to fill the log
+      // with "Database has not been initialized yet" while locked.
+      if (!isDatabaseReady()) {
+        logger.debug(
+          'workspace-changes-pending: the local profile is unavailable (locked/starting)'
+        )
+        return { ok: true, changes: [] }
+      }
       logger.error('Error in workspace-changes-pending:', error)
       return { ok: false, message: (error as Error).message }
     }

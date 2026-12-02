@@ -425,7 +425,8 @@ from the hub or from a local package, and both paths end in the same host instal
 - **Weather** — local conditions and a three-day forecast from Open-Meteo, located through IP
   geolocation and cached by the main process (exposed through `window.api.weather`).
 - **Settings** — a single-group modal: General (interface language, theme, tray behaviour, lock
-  screen), Models, Graph and System. Plugin management lives on the Plugin repository's detail
+  screen), Models, Web search, Knowledge graph, System data (the local data platform: vault,
+  backups, sync scope) and System info. Plugin management lives on the Plugin repository's detail
   page; the plugin workshop and third-party plugin settings pages are dialogs inside Plugin
   repository; Settings itself only holds the app's own configuration.
 - **Localization** — Simplified Chinese and English, switchable at runtime without restart, and
@@ -464,27 +465,44 @@ from the hub or from a local package, and both paths end in the same host instal
   one. The edition is a compile-time constant: Vite aliases one `@cloud` module per process, so the
   unused edition's module graph is never bundled.
 - **What a pristine build excludes** — the Lattice sign-in route, the account dock and account
-  provider, the plugin-hub catalog (Discover; Installed and Workshop remain available in both
-  editions), the Lattice account/cloud-sync transport, the `window.api.lattice` preload surface and
-  every `lattice:*` IPC channel. Plugin calls
-  to `ctx.lattice` fail with an *unavailable capability* error instead of contacting a server; the
-  local features (notes, assistant, local plugin management, backups and the vault) work in both
-  editions. `pnpm verify:editions` builds both editions and scans `out/` for the Lattice markers
-  (`lattice:`, `/v1/hub`, `LatticeProvider`, `lattice-session`, `lattice-sync`): the connected
-  bundle must contain them and the pristine bundle must not.
-- **Data area (`/data`)** — `Overview` (vault state, backup storage usage and sync counters),
-  `Backups` (encrypted, content-addressed snapshots listing their datasets, entity counts and
-  stored/uncompressed bytes, with create / restore / pin / delete; the vault must be unlocked),
-  `Sync` (per-dataset switches plus a "remove one item from sync" list for documents and todos) and
-  `Vault` (passphrase and one-time recovery code; fingerprint enrolment through the WebAuthn PRF
-  extension when the platform authenticator supports it, otherwise passphrase only). The same area
-  exists in both editions; a pristine build simply has no account controls.
+  provider, the platform-backed part of the plugin repository (the local installed list, local
+  install and the workshop stay available in both editions), the Lattice account/cloud-sync
+  transport, the `window.api.lattice` preload surface and every `lattice:*` IPC channel. Plugin
+  calls to `ctx.lattice` fail with an *unavailable capability* error instead of contacting a
+  server; the local features (notes, assistant, local plugin management, backups and the vault)
+  work in both editions. `pnpm verify:editions` builds both editions and scans `out/` for the
+  Lattice markers (`lattice:`, `/v1/hub`, `LatticeProvider`, `lattice-session`, `lattice-sync`):
+  the connected bundle must contain them and the pristine bundle must not.
+- **System data lives in Settings** — there is no sidebar entry and no top-level `/data` route:
+  the data platform is a section of the Settings modal under **General → System data**
+  (`components/system/settings/SystemDataSettings.tsx`, registry `sections.tsx`) with a segmented
+  control for **Overview** (vault state, exact backup-store usage, maintenance and sync status),
+  **Backups** (encrypted, content-addressed snapshots that list their datasets, entity counts and
+  stored/uncompressed bytes, with create / restore / pin / delete and an inline detail view that
+  adds per-backup reclaimable bytes), **Sync** (per-dataset switches plus a "remove one item from
+  sync" picker) and **Vault** (passphrase, one-time recovery code and WebAuthn PRF fingerprint
+  enrolment/unlock). Old `/data/**` deep links open Settings on that section.
+- **Vault, backups and sync** — the local profile is sealed by the lock screen and on quit
+  (`vault.sealOnLock`, default on), and when the previous run left a sealed profile a startup vault
+  gate requires the passphrase / recovery code or a fingerprint before the database is opened; the
+  same PRF unlock is offered in System data → Vault. (The Vault section's "lock vault" control only
+  drops the in-memory key; sealing is driven by the app lock screen and the quit lifecycle.) Sealing
+  covers the PGlite profile directory only, and creating a vault is opt-in, so a profile that never
+  initialises one stays plaintext. Backups are encrypted and content-addressed; after every unlock
+  and daily at 03:00 a maintenance cycle verifies the newest backups, applies retention (last 10
+  plus one per week for three months; pinned backups survive) and garbage-collects unreferenced
+  chunks. Sync payloads are encrypted client-side with the vault data key, and a synced item can be
+  forgotten locally (tombstone plus account purge when the account is live). The same area exists in
+  both editions; a pristine build simply has no account controls.
 - **Scope in this build** — the data platform (transactional outbox, HLC clock, dataset registry,
   `data-platform:*` IPC, encrypted sync payloads and encrypted backups) is compiled into both
-  editions. The sync engine, backup exporter and restore path currently cover the
-  `notes.documents` and `notes.todos` datasets; the remaining registry entries are declared for
-  later wiring. Connected sync additionally requires the account server to advertise the
-  `/v1/data` API.
+  editions. The registry declares 13 datasets; `notes.documents`, `notes.images`, `notes.wikis`
+  and `notes.todos` are wired end to end (change recording, appliers, backup export/import), while
+  `notes.document-links` and `settings.app` are being wired in parallel and the remaining datasets
+  are declared only. Connected sync additionally requires the account server to advertise the
+  `/v1/data` API; until then the client reports "server too old" and the legacy `/v1/hub` plugin
+  sync still runs. Two-device convergence, backup restore and duplicate-free replay are covered by
+  an offline end-to-end suite against an in-memory fake account — not a live server.
 - **Docs** — design: `docs/design/2026-12-data-platform-and-editions.md`; acceptance report:
   `docs/acceptance/2026-12-data-platform-acceptance.md`.
 
@@ -1040,9 +1058,9 @@ flowchart LR
   into `plugin-source-backups/` before user-modified source is replaced, while plugin packages stay
   in `userData/plugins/<id>/`. The legacy hub path syncs install records and plugin data snapshots
   (plugin-provided JSON, or `userData/plugin-state/<id>.json` when a plugin contributes none;
-  ≤ 256 KiB). Separately, the data platform syncs its registered datasets (documents and todos
-  today) in a connected build through the `data-platform:*` surface; workspace files are never
-  synchronised.
+  ≤ 256 KiB). Separately, the data platform syncs the datasets it has wired (documents, images,
+  wikis and todos at this commit) in a connected build through the `data-platform:*` surface;
+  workspace files are never synchronised.
 - **Uninstall scope** — a plugin's tables live in the shared database, so removing plugin code and
   removing its data are always two separate decisions.
 - **Secrets** — API keys are stored encrypted with AES-256-GCM under a machine-specific key; the

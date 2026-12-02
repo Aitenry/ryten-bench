@@ -282,38 +282,6 @@ body {
   line-height: 18px;
 }
 
-/* ======== 6-digit numeric input (antd Input.OTP) ======== */
-
-/**
- * Make each OTP cell split the container width evenly.
- *
- * antd's OTP root is `inline-flex`, each cell is wrapped in `.ant-otp-input-wrapper`, and the
- * input itself only grows to about 50px from `htmlSize={1}` — in the settings modal the six
- * cells occupied just the left half, leaving a large blank on the right. The lock-screen card
- * and the change-password modal share this convention: the root takes the full width, cells
- * split it with `flex: 1`, and the input fills its cell.
- */
-.otp-fill {
-  width: 100%;
-}
-
-.otp-fill .ant-otp-input-wrapper {
-  flex: 1 1 0;
-  min-width: 0;
-}
-
-.otp-fill .ant-otp-input {
-  width: 100%;
-}
-
-/* Change-password modal: taller cells than antd's default (32px) are easier to click and closer to the lock screen's look */
-.settings-password-otp .ant-otp-input {
-  height: 42px;
-  font-size: 18px;
-  font-weight: 600;
-  border-radius: 10px;
-}
-
 /* ======== Lock screen (full-window frosted glass) ======== */
 
 /**
@@ -466,29 +434,6 @@ body.lock-screen-active > :not(#root):not(.lock-screen-overlay) {
   line-height: 1.6;
 }
 
-.lock-screen-otp-wrap {
-  display: flex;
-  justify-content: center;
-}
-
-.lock-screen-otp {
-  display: flex;
-  justify-content: center;
-  column-gap: 8px;
-}
-
-.lock-screen-otp .ant-otp-input {
-  height: 52px;
-  font-size: 20px;
-  font-weight: 600;
-  border-radius: 12px;
-  text-align: center;
-}
-
-.lock-screen-otp-wrap--error {
-  animation: lock-screen-shake 0.4s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
-}
-
 .lock-screen-status {
   min-height: 19px;
   margin-top: 14px;
@@ -531,31 +476,353 @@ body.lock-screen-active > :not(#root):not(.lock-screen-overlay) {
   }
 }
 
-@keyframes lock-screen-shake {
-  10%,
-  90% {
-    transform: translateX(-1px);
-  }
-  20%,
-  80% {
-    transform: translateX(2px);
-  }
-  30%,
-  50%,
-  70% {
-    transform: translateX(-3px);
-  }
-  40%,
-  60% {
-    transform: translateX(3px);
+@media (prefers-reduced-motion: reduce) {
+  .lock-screen-overlay,
+  .lock-screen-card {
+    animation: none;
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .lock-screen-overlay,
-  .lock-screen-card,
-  .lock-screen-otp-wrap--error {
-    animation: none;
+/* ======== Shared unlock panel (lock screen / startup gate / Vault settings) ======== */
+
+/**
+ * The panel is the single unlock surface of the app: the lock screen renders it as the full-window
+ * overlay, the startup splash and the Vault settings page render the same card inline. Only the
+ * frame changes with the variant; the card surface, emblem, heading, input and status area are
+ * shared so the three entry points cannot drift apart visually or behaviourally.
+ */
+.unlock-panel {
+  position: relative;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+
+.unlock-panel-card {
+  width: 100%;
+}
+
+.unlock-panel-card--overlay {
+  /* A little wider than the inline card: the vault factors add a fingerprint action and a
+     recovery-code switch on the same surface. */
+  width: 412px;
+}
+
+.unlock-panel-card--inline {
+  width: min(420px, 100%);
+  padding: 26px 26px 20px;
+  border-radius: 20px;
+}
+
+.unlock-panel-vault {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.unlock-panel-prf {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.unlock-panel-prf-hint {
+  font-size: 11.5px;
+  line-height: 1.6;
+  text-align: center;
+}
+
+.unlock-panel-submit {
+  height: 46px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.unlock-panel-input.ant-input-affix-wrapper {
+  height: 46px;
+  border-radius: 12px;
+}
+
+.unlock-panel-input .ant-input {
+  font-size: 14px;
+}
+
+/* "or use the passphrase" separator between the fingerprint action and the passphrase form. */
+.unlock-panel-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 2px 0;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.unlock-panel-divider::before,
+.unlock-panel-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, currentColor, transparent);
+  opacity: 0.2;
+}
+
+/* Secondary "forgot the passphrase? use a recovery code" action below the primary button. */
+.unlock-panel-alt {
+  display: flex;
+  justify-content: center;
+  margin-top: 2px;
+}
+
+.unlock-panel-alt .ant-btn {
+  height: auto;
+  padding: 0;
+  font-size: 12px;
+}
+
+/* Startup gate: the splash keeps its logo above and the shared card sits below it. */
+.startup-splash-gate {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  justify-content: center;
+  width: min(420px, calc(100vw - 48px));
+  margin-top: 26px;
+}
+
+/* ======== Vault settings panel (sibling of the lock screen) ======== */
+
+/**
+ * Settings -> System data -> Vault is a management page, but it must read as a sibling of the lock
+ * screen rather than a generic settings form. The hero mirrors the lock screen card (frosted
+ * surface, brand emblem with a state badge, soft brand glow, title + supporting copy) and the
+ * management sections keep the shared settings primitives underneath.
+ *
+ * Every color is injected by VaultView as a `--vault-*` variable from antd tokens, so light/dark
+ * follow the app theme without a separate palette.
+ */
+.vault-panel {
+  display: flex;
+  flex-direction: column;
+}
+
+.vault-hero {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin-bottom: 14px;
+  padding: 22px 24px;
+  overflow: hidden;
+  border: 1px solid var(--vault-hairline);
+  border-radius: 20px;
+  background: var(--vault-card);
+  -webkit-backdrop-filter: blur(18px) saturate(120%);
+  backdrop-filter: blur(18px) saturate(120%);
+}
+
+/* Thin top highlight, like the lock screen card, so the hero "floats" on the panel background. */
+.vault-hero::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.3), transparent);
+  pointer-events: none;
+}
+
+.vault-hero-glow {
+  position: absolute;
+  left: -70px;
+  top: -110px;
+  width: 340px;
+  height: 340px;
+  border-radius: 999px;
+  background: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--vault-accent) 20%, transparent) 0%,
+    transparent 70%
+  );
+  filter: blur(26px);
+  pointer-events: none;
+}
+
+.vault-hero-emblem {
+  position: relative;
+  flex-shrink: 0;
+  width: 58px;
+  height: 58px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--vault-hairline);
+  border-radius: 18px;
+  background: var(--vault-accent-soft);
+}
+
+.vault-hero-badge {
+  position: absolute;
+  right: -5px;
+  bottom: -5px;
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  box-shadow: 0 0 0 3px var(--vault-card);
+}
+
+.vault-hero-copy {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.vault-hero-eyebrow {
+  font-size: 10px;
+  line-height: 1.4;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--vault-text-3);
+}
+
+.vault-hero-copy h3 {
+  margin: 5px 0 0;
+  font-size: 20px;
+  line-height: 1.25;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--vault-text);
+}
+
+.vault-hero-copy p {
+  max-width: 560px;
+  margin: 7px 0 0;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--vault-text-2);
+}
+
+.vault-hero-actions {
+  position: relative;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.vault-hero-hint {
+  max-width: 190px;
+  font-size: 11px;
+  line-height: 1.5;
+  text-align: right;
+  color: var(--vault-text-3);
+}
+
+/* Facts as compact glass tiles instead of a plain list: same language as the lock screen card. */
+.vault-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.vault-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--vault-hairline);
+  border-radius: 14px;
+  background: var(--vault-card-head);
+}
+
+.vault-stat--wide {
+  grid-column: 1 / -1;
+}
+
+.vault-stat-label {
+  font-size: 10.5px;
+  line-height: 1.4;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--vault-text-3);
+}
+
+.vault-stat-value {
+  font-size: 15px;
+  line-height: 1.35;
+  font-weight: 600;
+  color: var(--vault-text);
+  overflow-wrap: anywhere;
+}
+
+.vault-stat-value--small {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--vault-text-2);
+}
+
+/* The rare locked state renders the shared unlock card inline, centered in the page. */
+.vault-panel-gate {
+  display: flex;
+  justify-content: center;
+  padding: 6px 0 18px;
+}
+
+.vault-panel-gate .unlock-panel-card {
+  width: min(460px, 100%);
+}
+
+/* Initialization form: same field rhythm as the lock screen inputs. */
+.vault-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 460px;
+  padding: 16px 18px;
+}
+
+.vault-form-label {
+  margin-top: 2px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--vault-text);
+}
+
+.vault-form-error {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--vault-error);
+}
+
+.vault-form-actions {
+  margin-top: 6px;
+}
+
+.vault-panel-alert {
+  padding: 12px 16px;
+}
+
+@media (max-width: 720px) {
+  .vault-hero {
+    flex-wrap: wrap;
+  }
+
+  .vault-hero-actions {
+    width: 100%;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-end;
+  }
+
+  .vault-hero-hint {
+    max-width: none;
+    text-align: left;
   }
 }
 

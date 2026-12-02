@@ -1,11 +1,6 @@
 import { ElectronAPI } from '@electron-toolkit/preload'
 import type { LlmProviderInput, LlmProviderConfig } from '../main/database/mapper/provider'
-import type {
-  LockCodeChangeResult,
-  LockScreenSnapshot,
-  LockUnlockResult,
-  SystemSettings
-} from '../main/types/settings'
+import type { LockScreenSnapshot, LockUnlockResult, SystemSettings } from '../main/types/settings'
 import type { PluginListEntry } from '../shared/plugin/types'
 import type { PluginInboxMessage } from '../shared/plugin/inbox'
 import type { AppUpdateState } from '../shared/update/types'
@@ -96,19 +91,20 @@ interface Api {
     getPathForFile: (file: File) => string
   }
   lock: {
-    /** Lock-screen snapshot held by the main process (**excluding** the unlock code digest) */
+    /** Lock-screen snapshot held by the main process (no secret material at all) */
     getState: () => Promise<LockScreenSnapshot>
     /** Lock manually (Esc) */
     lock: () => Promise<LockScreenSnapshot>
-    /** Unlock: verification is done in the main process */
-    unlock: (code: string) => Promise<LockUnlockResult>
+    /**
+     * Release the lock screen after a successful vault unlock with a vault factor (merged gate).
+     * Only clears the screen when the vault is unlocked now.
+     */
+    unlockWithVault: () => Promise<LockUnlockResult>
     /** Toggle / auto-lock duration */
     configure: (patch: {
       enabled?: boolean
       autoLockMinutes?: number
     }) => Promise<LockScreenSnapshot>
-    /** Change code: the old password is verified by the main process */
-    changeCode: (oldCode: string, newCode: string) => Promise<LockCodeChangeResult>
     /** Lock-state push (returns an unsubscribe function) */
     onChanged: (callback: (state: LockScreenSnapshot) => void) => () => void
   }

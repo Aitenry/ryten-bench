@@ -24,6 +24,7 @@ import { data_entity_map } from '../../../../database/schema/data-platform.ts'
 import type { DatasetId } from '../../../../../shared/data-platform/datasets.ts'
 import type { RemoteChange } from '../../../ports/cloud.ts'
 import type { DatasetApplier, PgliteTransaction } from '../sync-store.ts'
+import { replayDeferredDocumentLinks } from './document-links.ts'
 
 export interface DocumentPayload {
   title: string
@@ -114,6 +115,9 @@ export class DocumentsApplier implements DatasetApplier {
         where id = ${localId}
       `)
       await this.upsertContent(tx, localId, payload.content)
+      // A `notes.document-links` change may have arrived before this document; retry the deferred
+      // links now that the document exists, in the same transaction that created it.
+      await replayDeferredDocumentLinks(tx)
       return
     }
     const inserted = await tx.execute(sql`
@@ -128,6 +132,7 @@ export class DocumentsApplier implements DatasetApplier {
       .insert(data_entity_map)
       .values({ dataset: DATASET, local_id: String(row.id), sync_id: change.entityId })
       .onConflictDoNothing()
+    await replayDeferredDocumentLinks(tx)
   }
 
   async replace(

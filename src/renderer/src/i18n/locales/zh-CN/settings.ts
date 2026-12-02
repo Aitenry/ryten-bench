@@ -94,7 +94,8 @@ export const zhCNSettings = {
     noPluginSettings: '该插件没有提供设置页',
     /** Pristine (no cloud hub) plugin repository: local install / workshop / per-plugin settings only */
     localOnlyBadge: '本地插件',
-    localPageDescription: '本版本不包含云端插件中心：从本地安装并管理插件，插件数据只保存在这台机器上。',
+    localPageDescription:
+      '本版本不包含云端插件中心：从本地安装并管理插件，插件数据只保存在这台机器上。',
     localInstallHint: '支持插件目录、其中的 plugin.json 或 .zip 安装包；安装后会自动启用。',
     noPlugins: '还没有安装任何插件',
     noMatch: '没有匹配的插件',
@@ -102,7 +103,7 @@ export const zhCNSettings = {
   },
   general: {
     pageTitle: '通用设置',
-    pageDescription: '管理应用的界面语言、主题与安全配置',
+    pageDescription: '管理应用的界面语言、主题与通知',
     language: {
       sectionTitle: '界面语言',
       sectionDescription: '切换后立即生效，无需重启应用',
@@ -141,35 +142,6 @@ export const zhCNSettings = {
         'schedule-complete': '定时任务完成',
         plugin: '插件通知'
       }
-    },
-    lock: {
-      sectionTitle: '锁屏设置',
-      sectionDescription: '按 Esc 立即锁屏；每次启动、最小化都会锁定，系统空闲时按下方时长自动锁定',
-      enableTitle: '启用锁屏',
-      enableDescription: '关闭后启动锁屏、Esc、自动锁屏与最小化锁屏都不再生效',
-      autoLockTitle: '自动锁屏',
-      autoLockDescription: '系统空闲超过该时长后自动锁屏；最小化或隐藏到托盘时也会立即锁定',
-      autoLockOff: '不自动锁屏',
-      autoLockMinutes: '{{minutes}} 分钟',
-      passwordTitle: '锁屏密码',
-      passwordDescription: '6 位数字；仅保存加盐哈希，界面拿不到摘要',
-      changePassword: '修改密码',
-      defaultCodeWarning: '仍在使用初始密码 123456，等同于没有锁屏，请立即修改'
-    },
-    passwordModal: {
-      title: '修改锁屏密码',
-      setTitle: '设置锁屏密码',
-      oldPassword: '原密码',
-      newPassword: '新密码',
-      confirmPassword: '确认新密码',
-      oldPasswordRequired: '请输入原密码',
-      newPasswordRequired: '请输入新密码',
-      confirmPasswordRequired: '请再次输入新密码',
-      sixDigits: '密码必须为 6 位纯数字',
-      mismatch: '两次输入的密码不一致',
-      wrongOldPassword: '原密码错误',
-      changeFailed: '修改失败，请稍后重试',
-      changeSuccess: '锁屏密码已更新'
     }
   }
 }

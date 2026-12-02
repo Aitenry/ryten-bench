@@ -40,6 +40,7 @@ import { requestWorkshopModal } from './workshop/workshop-modal-request'
 import { useDraftActions } from './workshop/useDraftActions'
 import { useMessage } from '@renderer/hooks/useMessage'
 import { useTranslation } from '@renderer/i18n'
+import { markStartupContentReady, nextPaint } from '@renderer/startup-readiness'
 import { setWindowTitleSource } from '@renderer/window-title'
 import type { HarnessSettings } from '@renderer/types/settings'
 import type { MenuProps } from 'antd'
@@ -3428,6 +3429,14 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
     if (hydratedRef.current || !workspacesLoaded || !draftsLoaded || !chatWorkspacesLoaded) return
     hydratedRef.current = true
     void restoreLastContent()
+      .catch((error) => {
+        console.error('Failed to restore the remembered sidebar selection:', error)
+      })
+      .finally(() => {
+        // The remembered mode / workspace / session has been restored: once that selection has
+        // painted, the splash may reveal the app (otherwise the content jumps under the splash).
+        void nextPaint().then(markStartupContentReady)
+      })
   }, [workspacesLoaded, draftsLoaded, chatWorkspacesLoaded, restoreLastContent])
 
   /**

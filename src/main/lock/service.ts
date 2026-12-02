@@ -1,61 +1,81 @@
-import { BrowserWindow, powerMonitor } from 'electron'
+import { app, BrowserWindow, powerMonitor } from 'electron'
 import logger from 'electron-log'
-import { settingsStore } from '../context'
-import {
-  openProfileAfterUnlock,
-  sealProfileForLock
-} from '../data-platform/vault/profile-vault-runtime'
+import { activeHarnessStreams, settingsStore, streamAbortControllers } from '../context'
+import { stopProfileBackupMaintenance } from '../data-platform/app/backup-maintenance-job'
+import { sealProfileForLock } from '../data-platform/vault/profile-vault-runtime'
+import { getVaultService } from '../data-platform/vault/runtime'
 import { safeSend } from '../safe-send'
 import { getMainWindow } from '../windows/window-manager'
-import type {
-  Lock,
-  LockCodeChangeResult,
-  LockScreenSnapshot,
-  LockUnlockResult
-} from '../types/settings'
-import { DEFAULT_AUTO_LOCK_MINUTES, DEFAULT_LOCK_CODE, isAutoLockMinutes } from './constants'
-import { hashLockCode, isLockCode, verifyLockCode } from './credentials'
+import type { Lock, LockScreenSnapshot, LockUnlockResult } from '../types/settings'
+import { DEFAULT_AUTO_LOCK_MINUTES, isAutoLockMinutes } from './constants'
 
 /**
  * Lock-screen state machine (the main process is the **single source of truth**).
  *
- * The three fatal problems of the old implementation, and the root cause of "this feature cannot
- * protect the data":
- *  1. `locked` was only a renderer `useState`: pressing Ctrl+R to reload, or the main window being
- *     recreated after a renderer crash, made the lock disappear and content was exposed as-is;
- *  2. the unlock-code hash was sent to the renderer over IPC and verification happened there too —
- *     the hash could be read out, and the MD5 of a 6-digit number falls to a plain GPU in seconds;
- *  3. the only entry point was "press Esc", so leaving the desk never locked anything.
+ * The lock screen is implemented by the vault. When a vault exists, locking:
  *
- * Now:
- *  - `locked` is held by the main process; the window receives the current state on every
- *    `did-finish-load`, so reload/recreate never unlocks;
- *  - verification runs in the main process (salted scrypt + a fixed minimum latency); the hash never
- *    leaves the main process; consecutive failures back off exponentially;
+ *  1. seals the local profile with the live vault key,
+ *  2. drops the in-memory vault master key,
+ *  3. and flips the screen state, so the renderer presents the shared vault unlock panel
+ *     (fingerprint / passphrase / recovery code — see `components/system/UnlockPanel.tsx`).
+ *
+ * The legacy 6-digit app passcode (its digest, verification, throttling and settings UI) has been
+ * removed: the vault factors are the only unlock. A profile without a vault has no factor to offer,
+ * so the screen refuses to lock at all rather than showing a screen nobody can get past.
+ *
+ * The old fatal problems remain solved:
+ *  - `locked` lives in the main process (reload / window recreation never reveals content);
+ *  - verification runs in the main process (the vault service authenticates the factor; no secret
+ *    material ever reaches the renderer);
  *  - idle auto-lock (`powerMonitor.getSystemIdleTime`), minimize/hide, and system lock/suspend lock
  *    immediately;
- *  - while locked, window-level content protection is on: screenshots/recordings/shares show a black
- *    rectangle.
+ *  - while locked, window-level content protection is on: screenshots/recordings/shares show a
+ *    black rectangle.
  */
 
-/** How many failures are free before waiting (exponential backoff starts above that) */
-const FREE_ATTEMPTS = 3
-/** Backoff ceiling of 5 minutes */
-const MAX_RETRY_DELAY_MS = 5 * 60_000
-/** Even when verification fails fast, a single IPC call occupies at least this long, lowering automated brute-force rates */
-const MIN_VERIFY_MS = 180
 /** Idle check interval (second-level precision is enough; a tighter loop only wastes power) */
 const IDLE_TICK_MS = 15_000
+/** How long a lock waits for aborted AI turns to persist their partial output before sealing */
+const STREAM_ABORT_WAIT_MS = 3000
 
 let locked = false
-let failedAttempts = 0
-let blockedUntil = 0
-let usingDefaultCode = false
 let idleTimer: ReturnType<typeof setInterval> | null = null
 let watcherStarted = false
-let defaultCodeProbe: Promise<void> | null = null
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** Whether a harness turn (user, scheduled task or goal follow-up) is currently running. */
+function hasActiveHarnessTurn(): boolean {
+  return activeHarnessStreams.size > 0
+}
+
+/**
+ * Stops in-flight AI turns before the profile is sealed.
+ *
+ * Sealing closes the database, so a turn that is still reading/writing would fail mid-step (and a
+ * close could interrupt a write). Abort the turns and wait — bounded — for the turn pipeline to
+ * persist what it has, exactly like the quit path does, then let the seal close the database. This
+ * is why an explicit lock (Esc / minimize / system lock) interrupts AI work cleanly instead of
+ * leaving it to crash against a closed database.
+ */
+async function quiesceHarnessTurns(): Promise<void> {
+  if (activeHarnessStreams.size === 0) return
+  logger.info('[LockScreen] Aborting active AI turns before sealing the local profile')
+  for (const controller of streamAbortControllers.values()) {
+    try {
+      controller.abort()
+    } catch {
+      // A controller that is already settled must not stop the lock
+    }
+  }
+  await Promise.race([
+    Promise.allSettled([...activeHarnessStreams]).then(() => undefined),
+    sleep(STREAM_ABORT_WAIT_MS)
+  ])
+  if (activeHarnessStreams.size > 0) {
+    logger.warn('[LockScreen] Some AI turns did not settle before the profile was sealed')
+  }
+}
 
 /** Reads the persisted lock object (the settings file may have been hand-edited into a string/array; fall back to an empty object) */
 function readLockObject(): Partial<Lock> {
@@ -64,51 +84,53 @@ function readLockObject(): Partial<Lock> {
 }
 
 /** Reads from disk and falls back per field (the settings file may come from an older version or have been corrupted by hand) */
-function readStoredLock(): { code: string; view: boolean; autoLockMinutes: number } {
+function readStoredLock(): { view: boolean; autoLockMinutes: number } {
   const raw = readLockObject()
-  const code = typeof raw.code === 'string' ? raw.code : ''
   const view = raw.view === true
   const autoLockMinutes = isAutoLockMinutes(raw.autoLockMinutes)
     ? raw.autoLockMinutes
     : DEFAULT_AUTO_LOCK_MINUTES
-  return { code, view, autoLockMinutes }
+  return { view, autoLockMinutes }
 }
 
 /** Merge write-back (keep other fields, never overwrite the whole key) */
 function writeStoredLock(patch: Partial<Lock>): void {
-  const raw = { view: false, ...readLockObject() }
+  const raw: Record<string, unknown> = { view: false, ...readLockObject() }
+  // Older versions persisted a 6-digit passcode digest here; the vault is the only unlock now, so
+  // drop that residual field whenever the section is rewritten.
+  delete raw.code
   settingsStore.set('lock', { ...raw, ...patch })
 }
 
-/** Lock-screen snapshot held by the main process (the renderer gets it via `lock-screen-state` / `lock-screen-changed`) */
+/**
+ * Reads the current vault state without unlocking anything (metadata only).
+ *
+ * The lock screen may only appear while a vault exists (and is locked), because the vault factors
+ * are the only unlock. A failed read is treated as "uninitialized", which refuses locking.
+ */
+function readVaultState(): 'uninitialized' | 'locked' | 'unlocked' {
+  try {
+    return getVaultService(app.getPath('userData')).status.state
+  } catch (error) {
+    logger.debug('[LockScreen] Vault state unavailable:', error)
+    return 'uninitialized'
+  }
+}
+
+/** Lock screen snapshot held by the main process (the renderer gets it via `lock-screen-state` / `lock-screen-changed`) */
 export function getLockScreenSnapshot(): LockScreenSnapshot {
   const lock = readStoredLock()
   return {
     enabled: lock.view,
-    hasCode: Boolean(lock.code),
-    usingDefaultCode: Boolean(lock.code) && usingDefaultCode,
     autoLockMinutes: lock.autoLockMinutes,
     locked: locked && lock.view
   }
 }
 
-/** The general settings channel may only see "switch + auto-lock"; the unlock-code hash never leaves the main process */
+/** The general settings channel may only see "switch + auto-lock"; no key material or unlock state */
 export function getPublicLockSettings(): { view: boolean; autoLockMinutes: number } {
   const lock = readStoredLock()
   return { view: lock.view, autoLockMinutes: lock.autoLockMinutes }
-}
-
-/**
- * Refreshes the snapshot once after the startup flow has written the config.
- *
- * Why needed: `startLockScreenWatcher()` starts as soon as the app is ready, but the lock config is
- * first persisted later by an initialization task (`loadConfig`). Reading it early finds no config,
- * so `usingDefaultCode` stays false and the settings page's "still using the initial password" hint
- * would never appear. Probe again once the config is on disk.
- */
-export function refreshLockScreenState(): void {
-  probeDefaultCode()
-  broadcast()
 }
 
 export function isLockScreenLocked(): boolean {
@@ -142,17 +164,44 @@ function applyContentProtection(on: boolean): void {
 }
 
 /**
- * Enters the lock screen and returns whether it actually locked (does nothing when disabled / no
- * unlock code). This is the synchronous state flip; the profile is sealed **before** it by
- * {@link lockNow} so the lock screen never covers a still-open plaintext profile for longer than
- * the database close takes.
+ * Drops the in-memory vault master key after the profile has been sealed with it.
+ *
+ * This is what makes the lock screen a **vault gate**: the lock screen presents the vault factors,
+ * and those factors must be genuinely verified by the vault service, which only happens while the
+ * vault is locked. The background backup maintenance loop is stopped first (so it never observes a
+ * half-locked vault); the data-platform unlock handler restarts it when the vault unlocks again.
+ */
+async function lockVaultForScreen(): Promise<boolean> {
+  if (readVaultState() !== 'unlocked') return readVaultState() === 'locked'
+  try {
+    await stopProfileBackupMaintenance()
+  } catch (error) {
+    logger.warn('[LockScreen] Failed to stop backup maintenance before locking the vault:', error)
+  }
+  try {
+    getVaultService(app.getPath('userData')).lock()
+    logger.info('[LockScreen] Vault locked for the lock screen')
+  } catch (error) {
+    logger.warn('[LockScreen] Failed to lock the vault for the lock screen:', error)
+    return false
+  }
+  return true
+}
+
+/**
+ * Enters the lock screen and returns whether it actually locked.
+ *
+ * The screen is only shown while the vault exists and is **locked**: the renderer's unlock panel
+ * asks for the vault factors, so without that precondition the screen would be a dead end.
  */
 function enterLocked(reason: string): boolean {
   const lock = readStoredLock()
   if (locked) return false
-  // Never lock without an unlock code: better that Esc does nothing than locking someone into an
-  // inaccessible screen
-  if (!lock.view || !lock.code) return false
+  if (!lock.view) return false
+  if (readVaultState() !== 'locked') {
+    logger.debug('[LockScreen] Not locking: the vault is not available as the unlock factor')
+    return false
+  }
 
   locked = true
   const win = getMainWindow()
@@ -174,12 +223,14 @@ function enterLocked(reason: string): boolean {
 let pendingLock: Promise<boolean> | null = null
 
 /**
- * Locks the app and seals the local profile first.
+ * Locks the app: seals the local profile first, then locks the vault, then shows the lock screen.
  *
- * The seal must complete (at least the database quiesce) before the lock screen is shown, so the
- * plaintext profile is not left open underneath the overlay. A **failed** seal does not prevent
- * locking: the controller keeps/reopens the plaintext, so the code unlock still leads to a usable
- * app; the failure is logged and surfaced in the Vault settings page (`vault-profile-status`).
+ * Order matters: the seal needs the live vault key, and dropping the key afterwards turns the lock
+ * screen into the vault gate. The seal must complete (at least the database quiesce) before the lock
+ * screen is shown, so the plaintext profile is not left open underneath the overlay. A **failed**
+ * seal does not prevent locking: the controller keeps/reopens the plaintext and the vault factor
+ * still unlocks the screen, so the failure is logged and surfaced in the Vault settings page
+ * (`vault-profile-status`).
  */
 export function lockNow(reason: string): Promise<boolean> {
   if (pendingLock) return pendingLock
@@ -192,7 +243,15 @@ export function lockNow(reason: string): Promise<boolean> {
 async function performLock(reason: string): Promise<boolean> {
   const lock = readStoredLock()
   if (locked) return false
-  if (!lock.view || !lock.code) return false
+  if (!lock.view) return false
+  if (readVaultState() === 'uninitialized') {
+    logger.debug('[LockScreen] Not locking: no vault exists to unlock the screen with')
+    return false
+  }
+
+  // AI work must not be cut off half-way by the database close: abort it and wait briefly for the
+  // partial output to be persisted before sealing.
+  await quiesceHarnessTurns()
 
   const sealed = await sealProfileForLock()
   if (!sealed.ok) {
@@ -200,102 +259,33 @@ async function performLock(reason: string): Promise<boolean> {
       `[LockScreen] Profile sealing failed (${sealed.reason ?? 'unknown reason'}); locking anyway with the plaintext profile kept usable`
     )
   }
+  // Sealed with the live key: now drop the key so the vault factors presented by the lock screen
+  // are verified rather than being a no-op on an already unlocked vault.
+  const vaultLocked = await lockVaultForScreen()
+  if (!vaultLocked) {
+    logger.warn('[LockScreen] Not locking: the vault could not be locked for the gate')
+    return false
+  }
   return enterLocked(reason)
 }
 
-/** Wait after consecutive failures: no wait for the first 3, then 5s → 10s → 20s … up to 5 minutes */
-function throttleDelayMs(attempts: number): number {
-  if (attempts <= FREE_ATTEMPTS) return 0
-  const exponent = Math.min(attempts - FREE_ATTEMPTS - 1, 6)
-  return Math.min(MAX_RETRY_DELAY_MS, 5_000 * 2 ** exponent)
-}
-
-function attemptsLeft(attempts: number): number {
-  return Math.max(0, FREE_ATTEMPTS - attempts)
-}
-
 /**
- * Verifies the unlock code (the only unlock entry point the renderer has).
+ * Releases the lock screen after the renderer unlocked the vault with a vault factor (merged gate).
  *
- * It takes at least `MIN_VERIFY_MS` whether it succeeds or fails: the 6-digit space is only a
- * million values, and without rate limiting a script driving the UI would be faster than
- * brute-forcing the file. Combined with exponential backoff, online attempts become infeasible.
+ * The lock screen **is** the vault unlock: locking sealed the profile and dropped the master key,
+ * so the passphrase / fingerprint / recovery code the panel asked for were genuinely authenticated
+ * by `data-platform:vault-unlock`. The renderer calls this right after that succeeds, and the main
+ * process stays the authority for the screen: it only clears `locked` when the vault is unlocked
+ * now. A locked vault means no factor has been verified yet, so a renderer bug cannot reveal the
+ * app.
  */
-export async function unlockWithCode(code: string): Promise<LockUnlockResult> {
+export function unlockScreenAfterVaultUnlock(): LockUnlockResult {
   if (!locked) return { ok: true }
+  if (readVaultState() !== 'unlocked') return { ok: false, reason: 'unavailable' }
 
-  const now = Date.now()
-  if (now < blockedUntil) {
-    return { ok: false, reason: 'throttled', retryAfterMs: blockedUntil - now }
-  }
-
-  const lock = readStoredLock()
-  if (!lock.code) return { ok: false, reason: 'unavailable' }
-
-  const normalized = String(code ?? '')
-    .replace(/\D/g, '')
-    .slice(0, 6)
-
-  if (!isLockCode(normalized)) {
-    failedAttempts += 1
-    const retryAfterMs = throttleDelayMs(failedAttempts)
-    if (retryAfterMs > 0) blockedUntil = Date.now() + retryAfterMs
-    await sleep(MIN_VERIFY_MS)
-    return {
-      ok: false,
-      reason: 'invalid',
-      retryAfterMs,
-      attemptsLeft: attemptsLeft(failedAttempts)
-    }
-  }
-
-  const startedAt = Date.now()
-  const { matched, legacy } = await verifyLockCode(normalized, lock.code)
-  const elapsed = Date.now() - startedAt
-  if (elapsed < MIN_VERIFY_MS) await sleep(MIN_VERIFY_MS - elapsed)
-
-  if (!matched) {
-    failedAttempts += 1
-    const retryAfterMs = throttleDelayMs(failedAttempts)
-    if (retryAfterMs > 0) blockedUntil = Date.now() + retryAfterMs
-    logger.warn(`[LockScreen] Unlock failed (attempt ${failedAttempts})`)
-    return {
-      ok: false,
-      reason: 'invalid',
-      retryAfterMs,
-      attemptsLeft: attemptsLeft(failedAttempts)
-    }
-  }
-
-  // Legacy MD5 hash: upgrade it in place to salted scrypt after a successful verification (an upgrade failure does not affect this unlock)
-  if (legacy) {
-    try {
-      writeStoredLock({ code: await hashLockCode(normalized) })
-      logger.info('[LockScreen] Legacy code hash upgraded to scrypt')
-    } catch (error) {
-      logger.warn('[LockScreen] Failed to upgrade legacy code hash:', error)
-    }
-  }
-  usingDefaultCode = normalized === DEFAULT_LOCK_CODE
-
-  // The verified code opens the lock screen; the vault master key stays in memory while the app is
-  // locked (the lock screen is the convenience gate, the vault is the security boundary), so the
-  // sealed profile can be extracted again before the UI resumes. A failure keeps the screen
-  // locked rather than revealing an app whose database could not be reopened.
-  const opened = await openProfileAfterUnlock()
-  if (!opened.ok) {
-    logger.error(
-      '[LockScreen] The local profile could not be opened after a successful unlock:',
-      opened.reason
-    )
-    return { ok: false, reason: 'unavailable' }
-  }
-
-  failedAttempts = 0
-  blockedUntil = 0
   locked = false
   applyContentProtection(false)
-  logger.info('[LockScreen] Unlocked')
+  logger.info('[LockScreen] Unlocked through the vault')
   broadcast()
   return { ok: true }
 }
@@ -307,16 +297,16 @@ export function configureLock(patch: {
 }): LockScreenSnapshot {
   const next: Partial<Lock> = {}
   if (typeof patch.enabled === 'boolean') {
-    // Do not allow enabling without an unlock code: otherwise the lock screen is a screen you cannot get into
-    next.view = patch.enabled && Boolean(readStoredLock().code)
+    // The vault is the unlock factor: enabling the screen without a vault would lock the user out.
+    next.view = patch.enabled && readVaultState() !== 'uninitialized'
+    if (patch.enabled && !next.view) {
+      logger.info('[LockScreen] Cannot enable the lock screen before a vault exists')
+    }
   }
   if (patch.autoLockMinutes !== undefined && isAutoLockMinutes(patch.autoLockMinutes)) {
     next.autoLockMinutes = patch.autoLockMinutes
   }
   if (Object.keys(next).length > 0) writeStoredLock(next)
-
-  // Re-check "still using 123456" when the user enables the lock screen; the settings page shows a warning based on it
-  if (next.view === true) probeDefaultCode()
 
   if (next.view === false && locked) {
     locked = false
@@ -327,67 +317,14 @@ export function configureLock(patch: {
   return getLockScreenSnapshot()
 }
 
-/** Changes the unlock code: the old code is verified in the main process and the hash is never sent out */
-export async function changeLockCode(
-  oldCode: string,
-  newCode: string
-): Promise<LockCodeChangeResult> {
-  if (!isLockCode(newCode)) return { ok: false, reason: 'invalid-new' }
-
-  const lock = readStoredLock()
-  if (!lock.code) {
-    // Never set before: allow setting a new code directly (there is no "original password" to speak of)
-    writeStoredLock({ code: await hashLockCode(newCode) })
-    usingDefaultCode = newCode === DEFAULT_LOCK_CODE
-    broadcast()
-    return { ok: true }
-  }
-
-  const normalizedOld = String(oldCode ?? '')
-    .replace(/\D/g, '')
-    .slice(0, 6)
-  const { matched } = await verifyLockCode(normalizedOld, lock.code)
-  if (!matched) return { ok: false, reason: 'wrong-old' }
-
-  try {
-    writeStoredLock({ code: await hashLockCode(newCode) })
-  } catch (error) {
-    logger.error('[LockScreen] Failed to persist new code:', error)
-    return { ok: false, reason: 'unavailable' }
-  }
-  usingDefaultCode = newCode === DEFAULT_LOCK_CODE
-  // Changing the password does not change whether the screen is locked, but usingDefaultCode may have changed, so broadcast once to refresh the settings-page hint
-  broadcast()
-  logger.info('[LockScreen] Code changed')
-  return { ok: true }
-}
-
-/** Probes whether the current hash is the factory-default code (only the settings-page hint needs it; cached, recomputed when the code changes) */
-function probeDefaultCode(): void {
-  if (defaultCodeProbe) return
-  defaultCodeProbe = (async () => {
-    const lock = readStoredLock()
-    if (!lock.code) {
-      usingDefaultCode = false
-      return
-    }
-    const { matched } = await verifyLockCode(DEFAULT_LOCK_CODE, lock.code)
-    // The user may change the code during the probe: only trust this result if the hash is unchanged, so a stale result does not overwrite the new state
-    if (readStoredLock().code !== lock.code) return
-    usingDefaultCode = matched
-    broadcast()
-  })()
-    .catch((error) => {
-      logger.warn('[LockScreen] Failed to probe default code:', error)
-    })
-    .finally(() => {
-      defaultCodeProbe = null
-    })
-}
-
 function checkIdleLock(): void {
   const lock = readStoredLock()
-  if (locked || !lock.view || !lock.code || lock.autoLockMinutes <= 0) return
+  if (locked || !lock.view || lock.autoLockMinutes <= 0) return
+  // Idle auto-lock must never interrupt a running AI turn (a user turn, a scheduled task or a goal
+  // follow-up): wait for the next idle tick. The turn finishes with the database still open, and
+  // the screen locks once the app is actually idle. Explicit locks (Esc / minimize / system lock)
+  // still stop the turn cleanly before sealing — see quiesceHarnessTurns().
+  if (hasActiveHarnessTurn()) return
   try {
     const idleSeconds = powerMonitor.getSystemIdleTime()
     if (idleSeconds >= lock.autoLockMinutes * 60) void lockNow('idle')
@@ -403,18 +340,17 @@ function checkIdleLock(): void {
  * Why required: `locked` is only main-process memory and resets when the process exits — with the
  * old behavior "locked → quit from the tray / close the app → reopen" exposed everything, so a
  * single action bypassed the lock and it might as well not exist. As long as the user has enabled
- * the lock screen and an unlock code exists, the first frame of every launch should be the lock
- * screen.
+ * the lock screen and the vault exists, the first frame of every launch is behind the lock screen.
  *
  * Called before the window is created: the snapshot re-sent by the main window's `attachLockScreen`
  * on the first `did-finish-load` is already `locked=true`, so the UI never flashes the content
  * before the overlay covers it.
  */
 export function lockOnStartup(): boolean {
-  // Synchronous on purpose: the first frame of every launch must already be behind the lock
-  // screen. No sealing happens here — the database has not been opened yet, and a profile that was
-  // sealed by the previous run is handled by the startup vault gate (the splash page asks for the
-  // vault unlock before the database is opened).
+  // Synchronous on purpose: the first frame of every launch must already be behind the lock screen.
+  // No sealing happens here — the database has not been opened yet, and a profile that was sealed by
+  // the previous run is handled by the startup vault gate (the splash page asks for the vault
+  // unlock before the database is opened).
   return enterLocked('startup')
 }
 
@@ -423,7 +359,6 @@ export function startLockScreenWatcher(): void {
   if (watcherStarted) return
   watcherStarted = true
 
-  probeDefaultCode()
   // Lock on every launch: otherwise "quit the app and reopen it" is a shortcut around the lock screen
   lockOnStartup()
 

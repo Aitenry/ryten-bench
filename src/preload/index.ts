@@ -157,18 +157,19 @@ const baseApi = {
     }
   },
   lock: {
-    /** Lock-screen snapshot held by the main process (the digest is never sent down) */
+    /** Lock-screen snapshot held by the main process (no secret material at all) */
     getState: () => ipcRenderer.invoke('lock-screen-state'),
-    /** Lock manually (Esc); the main process does not lock when disabled / no unlock code is set */
+    /** Lock manually (Esc); the main process does not lock when disabled or no vault exists */
     lock: () => ipcRenderer.invoke('lock-screen-lock'),
-    /** Unlock: verification is done in the main process (salted scrypt + backoff) */
-    unlock: (code: string) => ipcRenderer.invoke('lock-screen-unlock', code),
+    /**
+     * Release the lock screen after a successful vault unlock with a vault factor (fingerprint /
+     * passphrase / recovery code). The main process still decides: it only clears the screen when
+     * the vault is unlocked now.
+     */
+    unlockWithVault: () => ipcRenderer.invoke('lock-screen-unlock-vault'),
     /** Toggle / auto-lock duration (persistence also happens in the main process) */
     configure: (patch: { enabled?: boolean; autoLockMinutes?: number }) =>
       ipcRenderer.invoke('lock-screen-configure', patch),
-    /** Change code: the old password is verified in the main process and the new digest is written only after success */
-    changeCode: (oldCode: string, newCode: string) =>
-      ipcRenderer.invoke('lock-screen-change-code', oldCode, newCode),
     /** Lock-state push (auto lock / manual lock / unlock; returns an unsubscribe function) */
     onChanged: (callback: (state: unknown) => void) => {
       const listener = (_event: Electron.IpcRendererEvent, state: unknown): void => {

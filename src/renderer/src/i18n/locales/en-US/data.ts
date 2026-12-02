@@ -22,7 +22,8 @@ export const enUSData: typeof zhCNData = {
     },
     vault: {
       label: 'Vault',
-      description: 'Manage local data encryption: initialize, unlock and lock the vault.'
+      description:
+        'Review the state and manage local encryption, fingerprint and the lock screen gate.'
     }
   },
   common: {
@@ -258,7 +259,24 @@ export const enUSData: typeof zhCNData = {
   },
   vault: {
     refresh: 'Refresh',
-    stateTitle: 'Vault status',
+    eyebrow: 'Local data encryption',
+    heroUninitialized:
+      'No vault yet. Create one to encrypt local data and backups with a passphrase.',
+    heroLocked:
+      'The vault is locked: unlock it with a fingerprint, passphrase or recovery code from the lock screen or the panel below.',
+    heroUnlocked:
+      'The vault is unlocked: local data is decrypted, and fingerprint and recovery settings live here.',
+    heroUnavailable: 'The vault state could not be read. Refresh and try again.',
+    lockNow: 'Lock now',
+    locking: 'Locking…',
+    lockNowUnavailable:
+      'The lock screen is off: enable it in the lock screen settings below (a vault is required).',
+    mergedGateTitle: 'One unlock surface',
+    mergedGateDescription:
+      'Unlocking is no longer duplicated here: the lock screen (the startup splash at launch) presents every available vault factor (fingerprint, passphrase or recovery code) and opens local data on success.',
+    gateTitle: 'Unlock the vault',
+    gateDescription:
+      'Unlock with a fingerprint, passphrase or recovery code below; this page then shows the management options.',
     state: 'State',
     stateUninitialized: 'Not initialized',
     stateLocked: 'Locked',
@@ -269,9 +287,6 @@ export const enUSData: typeof zhCNData = {
     slotPassphrase: 'Passphrase',
     slotRecoveryCode: 'Recovery code',
     slotWebauthnPrf: 'Fingerprint (PRF)',
-    lock: 'Lock vault',
-    locking: 'Locking…',
-    locked: 'Vault locked',
     initializeTitle: 'Initialize the vault',
     initializeDescription:
       'The vault encrypts local data and backups with a passphrase. The passphrase never leaves this machine; a one-time recovery code is generated at setup, so store it offline.',
@@ -289,14 +304,9 @@ export const enUSData: typeof zhCNData = {
       'The recovery code is shown only once. If you forget the passphrase, it is the only way to recover your data; store it offline.',
     recoveryCopy: 'Copy recovery code',
     recoveryCopied: 'Recovery code copied',
-    unlockTitle: 'Unlock the vault',
-    unlockDescription:
-      'Unlock with your passphrase (or recovery code) to read protected data such as backups.',
     factorPassphrase: 'Passphrase',
     factorRecovery: 'Recovery code',
-    passphraseLabel: 'Passphrase',
     passphraseHint: 'Enter the passphrase chosen at setup.',
-    recoveryLabel: 'Recovery code',
     recoveryPlaceholder: 'Enter the recovery code saved at setup',
     unlock: 'Unlock',
     unlocking: 'Unlocking…',
@@ -313,6 +323,8 @@ export const enUSData: typeof zhCNData = {
     prfCredentialHint: 'Credential: {{credentialId}}',
     prfUnlock: 'Unlock with fingerprint',
     prfUnlocking: 'Verifying…',
+    prfFallbackHint:
+      'Unlock after the system biometric check; the passphrase still works if it fails.',
     prfCancelled: 'The fingerprint prompt was cancelled. Please try again.',
     prfUnsupported:
       'This device or security key does not support the WebAuthn PRF extension required for fingerprint unlock.',
@@ -329,14 +341,25 @@ export const enUSData: typeof zhCNData = {
     sealOnLockEnabled: 'Enabled: local data is sealed when locked or quitting',
     sealOnLockDisabled: 'Disabled: local data stays plaintext on disk',
     sealOnLockSaveFailed: 'Failed to save the setting. Please try again.',
-    profileTitle: 'Local profile state',
-    profileMode: 'Current state',
-    profileModePlaintext: 'Plaintext (open)',
-    profileModeSealed: 'Sealed',
-    profileModeSealing: 'Sealing…',
-    profileModeUnsealing: 'Restoring…',
-    profileModeError: 'Error',
     profileErrorTitle: 'The last local profile seal/restore failed',
-    profileRefresh: 'Refresh state'
+    profileRefresh: 'Refresh state',
+    // Lock screen settings live with the vault: the screen is the vault gate.
+    lockSettings: {
+      sectionTitle: 'Lock screen',
+      sectionDescription:
+        'Press Esc to lock now; the app also locks on launch, when minimized and after the idle duration below',
+      enableTitle: 'Enable lock screen',
+      enableDescription:
+        'The screen unlocks with the vault (fingerprint, passphrase or recovery code); it cannot be enabled without a vault',
+      autoLockTitle: 'Auto-lock',
+      autoLockDescription:
+        'Locks once the system has been idle for this long; minimizing or hiding to the tray also locks immediately',
+      autoLockOff: 'Never',
+      autoLockMinutes: '{{minutes}} min',
+      vaultUnlockHint:
+        'The lock screen unlocks with the vault: fingerprint, passphrase or recovery code.',
+      requiresVault:
+        'The lock screen is managed by the vault: create the vault first, then enable the lock screen here.'
+    }
   }
 }

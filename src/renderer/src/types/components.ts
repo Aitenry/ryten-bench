@@ -1,6 +1,5 @@
 import type React from 'react'
 import type { MessageInstance } from 'antd/es/message/interface'
-import type { LockUnlockResult } from './settings'
 
 /**
  * Component props / context types shared by core.
@@ -51,10 +50,8 @@ export interface TableOfContentsProps {
 
 /* ── Lock Screen ── */
 
-export interface LockScreenProps {
-  /** Submit the 6-digit unlock code; validation happens in the main process (salted scrypt + failure backoff), returning the failure reason / remaining attempts */
-  onUnlock: (password: string) => Promise<LockUnlockResult>
-}
+/* The lock screen takes no props: it is the shared vault unlock panel driven by the main-process
+   `locked` snapshot (see `components/system/LockScreen.tsx`). */
 
 /* ── Sidebar ── */
 

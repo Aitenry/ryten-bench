@@ -14,6 +14,7 @@ import {
   getTopicAgentSelection,
   setTopicAgentSelection
 } from '../../database/mapper/topic-agent-config'
+import { isDatabaseReady } from '../../database/instance'
 import { chatTopicDir, ensureChatTopicDir } from '../../services/harness/chat/workspace'
 import { scheduleRunner } from '../../runtime/harness/schedule-runner'
 import { isScheduleStoreConfigured, scheduleStore } from '../../runtime/harness/schedule-store'
@@ -3713,11 +3714,15 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
     mainFormat(getScheduleToolTexts().question, { title: task.title, prompt: task.prompt })
   )
   scheduleRunner.configureDrive(({ task, question }) => runScheduledTurn(task, question))
+  // The profile can be sealed by the lock screen (database closed) or still be starting: ticks must
+  // stay quiet then instead of logging a database error every 20s.
+  scheduleRunner.configureRunnable(() => isDatabaseReady())
 
   const unregister = registerIpcHandlers(handlers)
   return () => {
     scheduleRunner.configureDrive(undefined)
     scheduleRunner.configureQuestionBuilder(undefined)
+    scheduleRunner.configureRunnable(undefined)
     unregister()
   }
 }

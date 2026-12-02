@@ -4,14 +4,20 @@
  * It is one list instead of two so the exporter and importer can never drift: a dataset that can
  * be written into a backup must also be restorable from one, and vice versa. Every other registry
  * dataset is still a harness/domain dataset waiting for its applier and canonical payload.
+ *
+ * `settings.app` is a single-entity dataset backed by `settings.json` instead of a database table,
+ * so its exporter/importer halves go through the whitelist projection in `appliers/settings.ts`
+ * rather than a domain row.
  */
 import type { DatasetId } from '../../../../shared/data-platform/datasets.ts'
 
 export const SUPPORTED_BACKUP_DATASETS: readonly DatasetId[] = Object.freeze([
   'notes.documents',
+  'notes.document-links',
   'notes.images',
   'notes.wikis',
-  'notes.todos'
+  'notes.todos',
+  'settings.app'
 ])
 
 const SUPPORTED = new Set<string>(SUPPORTED_BACKUP_DATASETS)
