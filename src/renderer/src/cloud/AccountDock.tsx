@@ -12,6 +12,7 @@ import {
 } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
 import SpinningIcon from '@renderer/components/SpinningIcon'
+import { pluginSectionPath } from '@renderer/navigation/pluginNav'
 import { useLattice } from '@renderer/lattice/useLattice'
 import { LatticeUserAvatar } from '@renderer/lattice/UserAvatar'
 import { formatSyncTime } from '@renderer/lattice/format'
@@ -79,7 +80,7 @@ export const CloudAccountDock: React.FC = () => {
           autoInstalled > 0
             ? t('sync.autoInstall.partial', { ok: autoInstalled, fail: autoFailed })
             : t('sync.autoInstall.allFailed', { fail: autoFailed }),
-        onClick: () => navigate('/plugins')
+        onClick: () => navigate(pluginSectionPath('discover'))
       })
       return
     }
@@ -145,7 +146,7 @@ export const CloudAccountDock: React.FC = () => {
         return
       }
       if (key === 'hub') {
-        navigate('/plugins')
+        navigate(pluginSectionPath('discover'))
         return
       }
       if (key === 'sync') {
