@@ -21,6 +21,7 @@
     "test:sync": "node --no-warnings tests/data-platform-sync.test.mts",
     "test:pglite-store": "node --no-warnings tests/data-platform-pglite-store.test.mts",
     "test:appliers": "node --no-warnings tests/data-platform-appliers.test.mts",
+    "test:recorder": "node --no-warnings tests/data-platform-recorder.test.mts",
     "test:queue": "node --no-warnings tests/queue-store.test.mts",
     "test:drain": "node --no-warnings tests/turn-drain.test.mts",
     "test:turn-guard": "node --no-warnings tests/turn-guard.test.mts",
