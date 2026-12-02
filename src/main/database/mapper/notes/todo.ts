@@ -1,6 +1,6 @@
 import { asc, count, desc, eq, ne } from 'drizzle-orm'
 import logger from 'electron-log'
-import { changeRecorder } from '../../../data-platform/live.ts'
+import { changeRecorder, recordingEnabled } from '../../../data-platform/live.ts'
 import { withOrm } from '../../orm'
 import { todo_items } from '../../schema'
 import { addTodoItemTx, deleteTodoItemTx, updateTodoItemTx } from './todo-transaction'
@@ -137,7 +137,7 @@ async function addTodoItem(
   todoItem: Omit<TodoItemRow, 'id' | 'created_at' | 'updated_at'>
 ): Promise<number> {
   return withOrm('addTodoItem', async (db) => {
-    const newId = await addTodoItemTx(db, changeRecorder, todoItem)
+    const newId = await addTodoItemTx(db, changeRecorder, todoItem, { record: recordingEnabled })
     logger.info(`Inserted new todo item with ID: ${newId}`)
     return newId
   })
@@ -149,7 +149,9 @@ async function updateTodoItem(
   updates: Partial<Omit<TodoItemRow, 'id' | 'created_at'>>
 ): Promise<boolean> {
   return withOrm('updateTodoItem', async (db) => {
-    const updated = await updateTodoItemTx(db, changeRecorder, id, updates)
+    const updated = await updateTodoItemTx(db, changeRecorder, id, updates, {
+      record: recordingEnabled
+    })
     if (updated) {
       logger.info(`Updated todo item with ID: ${id}, 1 row(s) affected.`)
       return true
@@ -162,7 +164,7 @@ async function updateTodoItem(
 // --- Delete a todo item ---
 async function deleteTodoItem(id: number): Promise<boolean> {
   return withOrm('deleteTodoItem', async (db) => {
-    const deleted = await deleteTodoItemTx(db, changeRecorder, id)
+    const deleted = await deleteTodoItemTx(db, changeRecorder, id, { record: recordingEnabled })
     if (deleted) {
       logger.info(`Deleted todo item with ID: ${id}, 1 row(s) affected.`)
       return true

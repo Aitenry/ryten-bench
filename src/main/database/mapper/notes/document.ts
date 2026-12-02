@@ -13,7 +13,7 @@ import {
   type SQL
 } from 'drizzle-orm'
 import logger from 'electron-log'
-import { changeRecorder } from '../../../data-platform/live.ts'
+import { changeRecorder, recordingEnabled } from '../../../data-platform/live.ts'
 import { withOrm, type Orm } from '../../orm'
 import { documents, documents_content, directory_documents, images } from '../../schema'
 import { addDocTx, cleanGraphRefs, deleteDocTx, updateDocTx } from './document-transaction'
@@ -205,7 +205,7 @@ async function addDoc(
   }
 ): Promise<number> {
   return withOrm('addDoc', async (db) => {
-    const docId = await addDocTx(db, changeRecorder, doc)
+    const docId = await addDocTx(db, changeRecorder, doc, { record: recordingEnabled })
     logger.info(`Inserted new doc with ID: ${docId}`)
     return docId
   })
@@ -221,7 +221,9 @@ async function updateDoc(
   >
 ): Promise<boolean> {
   return withOrm('updateDoc', async (db) => {
-    const outcome = await updateDocTx(db, changeRecorder, id, updates)
+    const outcome = await updateDocTx(db, changeRecorder, id, updates, {
+      record: recordingEnabled
+    })
     if (outcome === 'no-fields') {
       logger.warn('No fields to update for doc with id:', id)
       return false
@@ -237,7 +239,7 @@ async function updateDoc(
 
 async function deleteDoc(id: number): Promise<boolean> {
   return withOrm('deleteDoc', async (db) => {
-    const changes = await deleteDocTx(db, changeRecorder, id)
+    const changes = await deleteDocTx(db, changeRecorder, id, { record: recordingEnabled })
     if (changes > 0) {
       logger.info(`Deleted doc with ID: ${id}, ${changes} row(s) affected.`)
     } else {
