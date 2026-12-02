@@ -1,7 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Input, Segmented, theme } from 'antd'
+import { RiFingerprintLine } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
 import { useTheme } from '@renderer/hooks/useTheme'
+import type { VaultStatusDto } from '@shared/data-platform/api'
+import {
+  PrfError,
+  assertPrf,
+  isPrfAvailable,
+  shouldOfferPrf,
+  type PrfErrorCode
+} from '@renderer/vault/webauthn-prf'
 import logo from '@renderer/assets/logo.png'
 
 /**
@@ -22,6 +31,13 @@ import logo from '@renderer/assets/logo.png'
  * waits for a vault unlock before it may open the database. The splash renders that unlock form
  * here; a successful unlock resumes initialization in the main process and the normal
  * `init-complete` event dismisses this page.
+ *
+ * Fingerprint (WebAuthn PRF) gate: when the renderer supports the PRF extension and the vault status
+ * reports an enrolled `webauthn-prf` slot (both readable while the vault is locked), the gate offers
+ * a primary fingerprint action. It runs `assertPrf()` inside the click's user gesture and forwards
+ * the 32-byte output to `data-platform:vault-unlock` once; the output is never stored or logged. The
+ * passphrase/recovery-code form always stays available, and the action is hidden when the device is
+ * unsupported, the capability probe is still pending, or no PRF slot is enrolled.
  */
 interface StartupSplashProps {
   /** Notify the root component to remove the splash once the fade-out finishes */
@@ -34,6 +50,17 @@ const MIN_SPLASH_MS = 2000
 const LEAVE_MS = 420
 /** Brief hold after completion so the fade-out transition feels natural */
 const FINAL_HOLD_MS = 160
+
+/** Translated copy of the renderer-side WebAuthn failure codes shown on the splash gate. */
+const PRF_ERROR_KEYS: Record<PrfErrorCode, string> = {
+  cancelled: 'shell.startup.prfCancelled',
+  unsupported: 'shell.startup.prfUnsupported',
+  'insecure-context': 'shell.startup.prfInsecureContext',
+  // Cannot happen for an assertion, but the record keeps the mapping exhaustive.
+  'already-registered': 'shell.startup.prfFailed',
+  unavailable: 'shell.startup.prfUnavailable',
+  unknown: 'shell.startup.prfFailed'
+}
 
 const StartupSplash: React.FC<StartupSplashProps> = ({ onDone }) => {
   const { t } = useTranslation()
@@ -52,6 +79,17 @@ const StartupSplash: React.FC<StartupSplashProps> = ({ onDone }) => {
   const [unlockValue, setUnlockValue] = useState('')
   const [unlocking, setUnlocking] = useState(false)
   const [unlockError, setUnlockError] = useState<string | null>(null)
+
+  // ── Startup vault gate: fingerprint (WebAuthn PRF) ──────────────────────────────────────────
+  /** Public vault status (enrollment is readable while locked); `null` until the gate read arrives. */
+  const [vaultStatus, setVaultStatus] = useState<VaultStatusDto | null>(null)
+  /** Renderer PRF probe: `null` while pending, and the fingerprint action stays hidden meanwhile. */
+  const [prfCapability, setPrfCapability] = useState<boolean | null>(null)
+  const [prfUnlocking, setPrfUnlocking] = useState(false)
+  const [prfError, setPrfError] = useState<string | null>(null)
+
+  const prfCredentialId = vaultStatus?.prf.credentialId ?? null
+  const offerPrf = shouldOfferPrf(vaultStatus, prfCapability === true)
 
   /** Submits one vault unlock factor; on success the main process resumes initialization. */
   const handleVaultUnlock = useCallback(async (): Promise<void> => {
@@ -79,6 +117,49 @@ const StartupSplash: React.FC<StartupSplashProps> = ({ onDone }) => {
       setUnlocking(false)
     }
   }, [t, unlockMode, unlockValue, unlocking])
+
+  /**
+   * Fingerprint unlock: runs the platform-authenticator assertion inside this click's user gesture,
+   * forwards the 32-byte PRF output to the main process exactly once and then drops the reference.
+   *
+   * The PRF output is secret-equivalent: it is never put into component state, logged or persisted.
+   * On success the main process opens the profile and resumes initialization, and the normal
+   * `init-complete` flow dismisses the splash. On cancel/unsupported/wrong factor the translated
+   * inline error is shown and the passphrase/recovery-code form stays available.
+   */
+  const handlePrfUnlock = useCallback(async (): Promise<void> => {
+    if (!offerPrf || !prfCredentialId || prfUnlocking) return
+    setPrfUnlocking(true)
+    setPrfError(null)
+    let prfOutput: string | null = null
+    try {
+      // Same rule as the Vault page: the assertion must run inside the click's user gesture.
+      const assertion = await assertPrf({ credentialId: prfCredentialId })
+      prfOutput = assertion.prfOutput
+      const result = await window.api.dataPlatform.unlockVault({
+        factor: {
+          kind: 'webauthn-prf',
+          credentialId: prfCredentialId,
+          prfOutput
+        }
+      })
+      if (result.ok) return
+      if (result.code === 'invalid-factor') {
+        setPrfError(t('shell.startup.prfInvalidFactor'))
+      } else if (result.code === 'io-error') {
+        setPrfError(t('data.errors.ioError'))
+      } else {
+        setPrfError(t('data.errors.internal'))
+      }
+    } catch (caught) {
+      const code: PrfErrorCode = caught instanceof PrfError ? caught.code : 'unknown'
+      setPrfError(t(PRF_ERROR_KEYS[code] as never))
+    } finally {
+      // Clear the local reference as soon as the factor has been handed off. Nothing else holds it.
+      prfOutput = null
+      setPrfUnlocking(false)
+    }
+  }, [offerPrf, prfCredentialId, prfUnlocking, t])
 
   /** Splash palette follows the app theme: cream base + warm gold sparks in light, dark base + brighter gold in dark */
   const splashVars = useMemo(
@@ -152,6 +233,39 @@ const StartupSplash: React.FC<StartupSplashProps> = ({ onDone }) => {
     }
   }, [finish, onDone])
 
+  // Capability probe only (never an unlock attempt). It runs independently of the gate and of the
+  // passphrase form: while the async probe is pending `prfCapability` stays `null`, which keeps the
+  // fingerprint action hidden without blocking the passphrase/recovery-code unlock in any way.
+  useEffect(() => {
+    let disposed = false
+    void isPrfAvailable()
+      .then((available) => {
+        if (!disposed) setPrfCapability(available)
+      })
+      .catch(() => {
+        if (!disposed) setPrfCapability(false)
+      })
+    return () => {
+      disposed = true
+    }
+  }, [])
+
+  // PRF enrollment is public vault state, readable while the vault is locked. Read it once the gate
+  // appears; a failed read only hides the fingerprint action, so the passphrase form still works.
+  useEffect(() => {
+    if (!vaultUnlockRequired) return
+    let disposed = false
+    void window.api.dataPlatform
+      .getVaultStatus()
+      .then((result) => {
+        if (!disposed && result.ok) setVaultStatus(result.data)
+      })
+      .catch(() => {})
+    return () => {
+      disposed = true
+    }
+  }, [vaultUnlockRequired])
+
   return (
     <div
       className={`startup-splash${leaving ? ' is-leaving' : ''}`}
@@ -212,6 +326,27 @@ const StartupSplash: React.FC<StartupSplashProps> = ({ onDone }) => {
             <div style={{ fontSize: 12.5, color: token.colorTextSecondary }}>
               {t('shell.startup.vaultUnlockDescription')}
             </div>
+            {/* Fingerprint action: shown only for a PRF-capable client with an enrolled slot. */}
+            {offerPrf && prfCredentialId ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <Button
+                  type="primary"
+                  block
+                  icon={<RiFingerprintLine size={14} />}
+                  loading={prfUnlocking}
+                  disabled={prfUnlocking || unlocking}
+                  onClick={() => void handlePrfUnlock()}
+                >
+                  {prfUnlocking ? t('shell.startup.prfUnlocking') : t('shell.startup.prfUnlock')}
+                </Button>
+                <div style={{ fontSize: 11.5, color: token.colorTextTertiary }}>
+                  {t('shell.startup.prfFallbackHint')}
+                </div>
+                {prfError ? (
+                  <div style={{ fontSize: 12, color: token.colorError }}>{prfError}</div>
+                ) : null}
+              </div>
+            ) : null}
             <Segmented
               value={unlockMode}
               onChange={(value) => {

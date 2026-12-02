@@ -118,7 +118,17 @@ export const zhCNShell = {
     failed: '启动失败',
     vaultUnlockTitle: '解锁保险库',
     vaultUnlockDescription: '本地数据已加密保存，输入保险库口令或恢复码后继续启动。',
-    vaultUnlockFailed: '解锁失败：口令或恢复码不正确，请重试。'
+    vaultUnlockFailed: '解锁失败：口令或恢复码不正确，请重试。',
+    // Fingerprint (WebAuthn PRF) action of the startup vault gate.
+    prfUnlock: '使用指纹解锁',
+    prfUnlocking: '正在验证指纹…',
+    prfFallbackHint: '也可以继续使用口令或恢复码解锁。',
+    prfCancelled: '已取消指纹验证，请重试或改用口令解锁。',
+    prfUnsupported: '此设备不支持指纹解锁，请使用口令或恢复码。',
+    prfInsecureContext: '当前环境无法使用指纹解锁（需要 HTTPS 或 localhost），请使用口令或恢复码。',
+    prfUnavailable: '当前环境不支持 WebAuthn，请使用口令或恢复码。',
+    prfInvalidFactor: '指纹凭据无法解锁保险库，请改用口令或恢复码。',
+    prfFailed: '指纹验证失败，请重试或改用口令解锁。'
   },
   notificationList: {
     title: '消息',

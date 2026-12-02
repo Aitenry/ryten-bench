@@ -19,6 +19,7 @@
     "test:data-platform": "node --no-warnings tests/data-platform-core.test.mts",
     "test:outbox": "node --no-warnings tests/data-platform-changelog.test.mts",
     "test:sync": "node --no-warnings tests/data-platform-sync.test.mts",
+    "test:e2e": "node --no-warnings tests/cross-device-e2e.test.mts",
     "test:pglite-store": "node --no-warnings tests/data-platform-pglite-store.test.mts",
     "test:appliers": "node --no-warnings tests/data-platform-appliers.test.mts",
     "test:documents": "node --no-warnings tests/data-platform-documents.test.mts",

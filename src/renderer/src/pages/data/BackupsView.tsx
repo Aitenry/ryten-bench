@@ -36,6 +36,7 @@ import {
   SettingsSection
 } from '@renderer/components/system/settings/SettingsUI'
 import { DataFailureAlert } from './DataFailureAlert'
+import EmbeddedDataHeader from './EmbeddedDataHeader'
 import { failureFromError } from './errors'
 import { formatByteSize, formatDateTime } from './format'
 import { useDataResource } from './useDataResource'
@@ -220,11 +221,13 @@ const InvalidBackupCard: React.FC<{
 const BackupsView: React.FC<{
   /** Rendered inside the System data panel: the panel owns the page header and tabs. */
   embedded?: boolean
+  /** Panel-owned leading control of the toolbar row (the section switcher). */
+  toolbar?: React.ReactNode
   /** Open one backup's detail inside the same panel. */
   onOpenBackup: (backupId: string) => void
   /** Switch the panel to another section (the vault unlock action). */
   onOpenSection: (section: DataSectionId) => void
-}> = ({ embedded = false, onOpenBackup, onOpenSection }) => {
+}> = ({ embedded = false, toolbar, onOpenBackup, onOpenSection }) => {
   const { t } = useTranslation()
   const { token } = theme.useToken()
   const { message } = App.useApp()
@@ -391,10 +394,8 @@ const BackupsView: React.FC<{
   return (
     <>
       {embedded ? (
-        // The System data panel owns the page header and the section tabs: keep only the actions.
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginBottom: 14 }}>
-          {headerActions}
-        </div>
+        // The panel owns the page header; the switcher and the page actions share one row.
+        <EmbeddedDataHeader toolbar={toolbar}>{headerActions}</EmbeddedDataHeader>
       ) : (
         <SettingsPageHeader
           title={t('data.sections.backups.label')}

@@ -115,7 +115,21 @@ export const enUSShell: typeof zhCNShell = {
     vaultUnlockTitle: 'Unlock your vault',
     vaultUnlockDescription:
       'Local data is encrypted at rest. Enter your vault passphrase or recovery code to continue starting up.',
-    vaultUnlockFailed: 'Unlock failed: the passphrase or recovery code is incorrect. Try again.'
+    vaultUnlockFailed: 'Unlock failed: the passphrase or recovery code is incorrect. Try again.',
+    // Fingerprint (WebAuthn PRF) action of the startup vault gate.
+    prfUnlock: 'Unlock with fingerprint',
+    prfUnlocking: 'Verifying…',
+    prfFallbackHint: 'Or continue with your passphrase or recovery code.',
+    prfCancelled: 'Fingerprint verification was cancelled. Try again or use your passphrase.',
+    prfUnsupported:
+      'This device does not support fingerprint unlock. Use your passphrase or recovery code.',
+    prfInsecureContext:
+      'Fingerprint unlock needs a secure context (HTTPS or localhost). Use your passphrase or recovery code.',
+    prfUnavailable:
+      'WebAuthn is not available in this environment. Use your passphrase or recovery code.',
+    prfInvalidFactor:
+      'The fingerprint credential could not unlock the vault. Use your passphrase or recovery code.',
+    prfFailed: 'Fingerprint verification failed. Try again or use your passphrase.'
   },
   notificationList: {
     title: 'Notifications',

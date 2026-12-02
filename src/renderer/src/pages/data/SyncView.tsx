@@ -29,6 +29,7 @@ import {
 } from '@renderer/components/system/settings/SettingsUI'
 import { DataFailureAlert } from './DataFailureAlert'
 import { datasetLabelKey, mergePolicyKey } from './datasetLabels'
+import EmbeddedDataHeader from './EmbeddedDataHeader'
 import { failureFromError } from './errors'
 import { formatCount, formatDateTime, formatEpochTime } from './format'
 import { useDataResource } from './useDataResource'
@@ -229,7 +230,9 @@ const SyncedItemsGroup: React.FC<{
 const SyncView: React.FC<{
   /** Rendered inside the System data panel: the panel owns the page header and tabs. */
   embedded?: boolean
-}> = ({ embedded = false }) => {
+  /** Panel-owned leading control of the toolbar row (the section switcher). */
+  toolbar?: React.ReactNode
+}> = ({ embedded = false, toolbar }) => {
   const { t } = useTranslation()
   const { token } = theme.useToken()
   const { message } = App.useApp()
@@ -317,10 +320,8 @@ const SyncView: React.FC<{
   return (
     <>
       {embedded ? (
-        // The System data panel owns the page header and the section tabs: keep only the actions.
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginBottom: 14 }}>
-          {headerActions}
-        </div>
+        // The panel owns the page header; the switcher and the page actions share one row.
+        <EmbeddedDataHeader toolbar={toolbar}>{headerActions}</EmbeddedDataHeader>
       ) : (
         <SettingsPageHeader
           title={t('data.sections.sync.label')}

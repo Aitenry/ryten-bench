@@ -32,6 +32,7 @@ import {
   SettingsSection
 } from '@renderer/components/system/settings/SettingsUI'
 import { DataFailureAlert } from './DataFailureAlert'
+import EmbeddedDataHeader from './EmbeddedDataHeader'
 import { formatByteSize, formatCount, formatDateTime, formatEpochTime } from './format'
 import { useDataResource } from './useDataResource'
 import { slotKindKey, vaultStateKey } from './vaultLabels'
@@ -77,9 +78,11 @@ const StatTile: React.FC<{ label: string; value: string; alert?: boolean }> = ({
 const OverviewView: React.FC<{
   /** Rendered inside the System data panel: the panel owns the page header and tabs. */
   embedded?: boolean
+  /** Panel-owned leading control of the toolbar row (the section switcher). */
+  toolbar?: React.ReactNode
   /** Switch the panel to another section (vault unlock action, backup catalog shortcut). */
   onOpenSection: (section: DataSectionId) => void
-}> = ({ embedded = false, onOpenSection }) => {
+}> = ({ embedded = false, toolbar, onOpenSection }) => {
   const { t } = useTranslation()
   const { token } = theme.useToken()
 
@@ -169,10 +172,8 @@ const OverviewView: React.FC<{
   return (
     <>
       {embedded ? (
-        // The System data panel owns the page header and the section tabs: keep only the actions.
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginBottom: 14 }}>
-          {refreshButton}
-        </div>
+        // The panel owns the page header; the switcher and the page actions share one row.
+        <EmbeddedDataHeader toolbar={toolbar}>{refreshButton}</EmbeddedDataHeader>
       ) : (
         <SettingsPageHeader
           title={t('data.sections.overview.label')}

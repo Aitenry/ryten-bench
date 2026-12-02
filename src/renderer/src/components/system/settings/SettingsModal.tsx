@@ -187,15 +187,19 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) => {
       styles={{ body: { padding: 0 } }}
       destroyOnHidden
     >
+      {/* Fixed dialog body height: the pages inside differ a lot in length (System info is short,
+          System data is long), so a content-driven height made the whole dialog jump on every tab
+          switch. The height is fixed here and each page scrolls inside the right pane instead. */}
       <div
         className="flex"
-        style={{ minHeight: 540, overflow: 'hidden', borderRadius: borderRadiusLG }}
+        style={{ height: 560, overflow: 'hidden', borderRadius: borderRadiusLG }}
       >
         {/* Left-side grouped navigation */}
         <div
           className="flex-shrink-0 flex flex-col py-4"
           style={{
             width: 176,
+            overflowY: 'auto',
             borderRight: `1px solid ${colorBorderSecondary}`,
             background: colorFillAlter
           }}
@@ -257,12 +261,14 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) => {
           ))}
         </div>
 
-        {/* Right-side content */}
+        {/* Right-side content: fills the fixed-height body and scrolls on its own */}
         <div
           className="flex-1 custom-scrollbar"
           style={{
             padding: '24px 28px',
-            maxHeight: 560,
+            minWidth: 0,
+            minHeight: 0,
+            height: '100%',
             overflowY: 'auto',
             background: colorBgContainer
           }}
