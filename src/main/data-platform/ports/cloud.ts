@@ -129,3 +129,12 @@ export class CloudTransportError extends Error {
 export function isVaultLockedError(error: unknown): error is CloudTransportError {
   return error instanceof CloudTransportError && error.code === 'vault-locked'
 }
+
+/**
+ * True when `error` reports that the server no longer retains the changes a request is based on
+ * (a `base_cursor` below the retention window, or a cursor below `min_cursor`). The sync scheduler
+ * recovers by resetting local progress so the next pull rebuilds from a snapshot.
+ */
+export function isCursorTooOldError(error: unknown): error is CloudTransportError {
+  return error instanceof CloudTransportError && error.code === 'cursor-too-old'
+}

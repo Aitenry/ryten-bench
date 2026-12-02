@@ -40,6 +40,8 @@ import type {
   DataPlatformFailure,
   DataPlatformResult,
   EnrollPrfRequest,
+  SyncAvailabilityDto,
+  SyncSchedulerStatusDto,
   SyncScope,
   SyncStatusDto,
   VaultStatusDto
@@ -195,9 +197,34 @@ export interface SyncScopeStore {
   writeScope(scope: SyncScope): void
 }
 
-/** Read-only sync snapshot provider; the production wiring delegates to `getSyncStatus()`. */
+/**
+ * The database-backed half of {@link SyncStatusDto}.
+ *
+ * Kept separate from the live runtime halves (`scheduler`, `availability`) so the reader stays a
+ * plain database query and the edition-specific state can come from an injected provider.
+ */
+export type SyncStatusCounters = Omit<SyncStatusDto, 'scheduler' | 'availability'>
+
+/** Live sync-runtime state that the connected composition provides and a pristine build does not. */
+export interface SyncRuntimeStatus {
+  readonly scheduler: SyncSchedulerStatusDto | null
+  readonly availability: SyncAvailabilityDto | null
+}
+
+/**
+ * Port for the live scheduler / data-API state.
+ *
+ * The data-platform IPC composition root registers a provider (from the connected cloud sync wiring)
+ * in `src/main/ipc/data-platform.ts`; a pristine build registers none, so the service reports both
+ * runtime halves as `null`. Keeping this a port is what lets the IPC layer stay edition-independent.
+ */
+export interface SyncRuntimeStatusProvider {
+  read(): SyncRuntimeStatus
+}
+
+/** Read-only sync counters provider; the production wiring delegates to `getSyncStatus()`. */
 export interface SyncStatusReader {
-  read(): Promise<SyncStatusDto>
+  read(): Promise<SyncStatusCounters>
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -272,16 +299,21 @@ export interface DataPlatformServiceOptions {
   readonly exporter?: DatasetExporter
   /** Applies restored backup payloads; defaults to the non-writing `nullImporter`. */
   readonly importer?: DatasetImporter
-  /** Read-only sync snapshot; defaults to an empty snapshot until the sync engine is wired. */
+  /** Read-only sync counters; defaults to an empty snapshot until the sync engine is wired. */
   readonly syncStatusReader?: SyncStatusReader
+  /**
+   * Live scheduler / data-API state for the status DTO. Supplied by the composition root from the
+   * connected sync wiring; omitted (or `null` halves) in a pristine build.
+   */
+  readonly syncRuntimeStatus?: SyncRuntimeStatusProvider
   /** Injectable clock for deterministic tests. */
   readonly now?: () => number
   /** Injectable backup id generator for deterministic tests. */
   readonly generateId?: () => string
 }
 
-/** Empty sync snapshot: the shape the Data Platform page sees before the sync engine is wired. */
-const EMPTY_SYNC_STATUS: SyncStatusDto = Object.freeze({
+/** Empty sync counters: the shape the Data Platform page sees before the sync engine is wired. */
+const EMPTY_SYNC_COUNTERS: SyncStatusCounters = Object.freeze({
   cursor: 0,
   deviceSeq: 0,
   pending: 0,
@@ -289,6 +321,12 @@ const EMPTY_SYNC_STATUS: SyncStatusDto = Object.freeze({
   acked: 0,
   stalled: 0,
   datasets: Object.freeze([])
+})
+
+/** Pristine runtime state: there is no scheduler and no account server. */
+export const NO_SYNC_RUNTIME_STATUS: SyncRuntimeStatus = Object.freeze({
+  scheduler: null,
+  availability: null
 })
 
 function success<T>(data: T): DataPlatformResult<T> {
@@ -441,6 +479,7 @@ export class DataPlatformService {
   private readonly exporter: DatasetExporter
   private readonly importer: DatasetImporter
   private readonly syncStatusReader: SyncStatusReader
+  private readonly syncRuntimeStatus: SyncRuntimeStatusProvider | null
   private readonly now: (() => number) | undefined
   private readonly generateId: (() => string) | undefined
   /** The shared process-wide vault, or the private lazily constructed one in unit tests. */
@@ -474,10 +513,11 @@ export class DataPlatformService {
     this.syncStatusReader =
       options.syncStatusReader ??
       Object.freeze({
-        async read(): Promise<SyncStatusDto> {
-          return EMPTY_SYNC_STATUS
+        async read(): Promise<SyncStatusCounters> {
+          return EMPTY_SYNC_COUNTERS
         }
       })
+    this.syncRuntimeStatus = options.syncRuntimeStatus ?? null
     this.now = options.now
     this.generateId = options.generateId
   }
@@ -778,10 +818,21 @@ export class DataPlatformService {
 
   // ── Sync ────────────────────────────────────────────────────────────────────────────────────
 
-  /** Read-only sync snapshot; an empty snapshot until the sync engine is wired. */
+  /**
+   * Read-only sync snapshot: the database counters plus the live scheduler / data-API state.
+   *
+   * The runtime halves come from the injected {@link SyncRuntimeStatusProvider}; without one (a
+   * pristine build) they are `null`, which is also what the renderer uses to hide the live rows.
+   */
   async syncStatus(): Promise<DataPlatformResult<SyncStatusDto>> {
     try {
-      return success(await this.syncStatusReader.read())
+      const counters = await this.syncStatusReader.read()
+      const runtime = this.syncRuntimeStatus?.read() ?? NO_SYNC_RUNTIME_STATUS
+      return success({
+        ...counters,
+        scheduler: runtime.scheduler ?? null,
+        availability: runtime.availability ?? null
+      })
     } catch (error) {
       return failure('internal', `Failed to read the sync status: ${errorMessage(error)}`)
     }

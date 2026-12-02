@@ -116,3 +116,18 @@ export const recordingEnabled: boolean = IS_CONNECTED_BUILD
 
 /** The single change recorder of this process; every mapper write goes through it. */
 export const changeRecorder: ChangeRecorder = new ChangeRecorder({ clock: hlcClock })
+
+/**
+ * Local-write observer hook: set by the connected sync composition to `scheduler.requestPush()`,
+ * cleared when the loop stops, unused in a pristine build.
+ *
+ * The implementation lives in `./local-change.ts` rather than here because the notes write cores
+ * must import it while staying free of Electron (this module reads `app.getPath('userData')` at load
+ * time and is therefore unsuitable for the plain Node test runner). The functions are re-exported
+ * from the composition root so feature wiring has one obvious import site.
+ */
+export {
+  notifyLocalChange,
+  setLocalChangeListener,
+  type LocalChangeListener
+} from './local-change.ts'

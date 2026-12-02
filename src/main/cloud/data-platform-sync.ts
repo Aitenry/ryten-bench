@@ -29,6 +29,11 @@
  * 6. A changed per-dataset scope is observed on `settings.json` and forwarded to
  *    `scheduler.onScopeChanged()` (reset progress + immediate resync), so enabling a previously
  *    excluded dataset rebuilds it from a snapshot instead of leaving a cursor hole.
+ * 7. Local writes wake the loop: the notes write cores call the edition-neutral local-change hook
+ *    after a recorded write commits, and this module registers `scheduler.requestPush()` as that
+ *    listener (cleared on stop), so an edit schedules a debounced push instead of waiting a tick.
+ * 8. The Data Platform page reads the live scheduler and data-API state from the `syncStatus` DTO;
+ *    this module registers the runtime-status provider with the edition-independent IPC layer.
  *
  * Failure model
  * -------------
@@ -62,10 +67,11 @@ import {
   DATA_PLATFORM_MAX_CONFLICT_ATTEMPTS,
   DATA_PLATFORM_SYNC_STATE_ID,
   isPlainRecord,
-  normalizeSyncScope
+  normalizeSyncScope,
+  type SyncRuntimeStatus
 } from '../data-platform/ipc/service.ts'
-import { getDataPlatformDeviceId, hlcClock } from '../data-platform/live.ts'
-import { getDataPlatformService } from '../ipc/data-platform.ts'
+import { getDataPlatformDeviceId, hlcClock, setLocalChangeListener } from '../data-platform/live.ts'
+import { getDataPlatformService, setSyncRuntimeStatusProvider } from '../ipc/data-platform.ts'
 import { getLatticeSessionSnapshot } from '../lattice/session.ts'
 import { isLatticeLoggedIn } from '../lattice/client.ts'
 import { onLatticePluginSessionChanged, type LatticeSessionView } from '../lattice/plugin-api.ts'
@@ -174,6 +180,20 @@ export function getDataPlatformSyncAvailability(): DataPlatformSyncAvailability 
   return availability
 }
 
+/**
+ * Live scheduler / data-API state for the `syncStatus` DTO.
+ *
+ * `scheduler` is null while no loop exists (signed out, unsupported server, account switch); the
+ * availability half is always reported so the page can explain why sync is off.
+ */
+function readSyncRuntimeStatus(): SyncRuntimeStatus {
+  const current = scheduler
+  return {
+    scheduler: current === null ? null : current.getState(),
+    availability
+  }
+}
+
 function identityOf(view: LatticeSessionView): string {
   return view.user?.id || view.user?.username || 'lattice-session'
 }
@@ -194,6 +214,9 @@ function handleSessionChanged(view: LatticeSessionView): void {
  */
 export function installDataPlatformSync(): void {
   if (sessionUnsubscribe !== null) return
+  // Registered once for the connected lifetime: the provider reads the current globals, so it also
+  // reports "signed out" / "unsupported" before a loop exists. A pristine build never gets here.
+  setSyncRuntimeStatusProvider({ read: readSyncRuntimeStatus })
   sessionUnsubscribe = onLatticePluginSessionChanged(handleSessionChanged)
   const snapshot = getLatticeSessionSnapshot()
   const userId = snapshot.loggedIn
@@ -320,6 +343,9 @@ async function startLoop(userId: string): Promise<void> {
     log: (message, error) => logger.warn(message, error)
   })
   scheduler = nextScheduler
+  // Wake the loop after every recorded local write (debounced by the scheduler). Registered only
+  // while a loop exists; `stopLoop()` clears it so a stale scheduler is never poked.
+  setLocalChangeListener(() => nextScheduler.requestPush())
   lastScopeSignature = scopeSignature()
   settingsUnsubscribe = settingsStore.onDidChange(SETTINGS_SECTION, handleSettingsChanged)
   nextScheduler.start()
@@ -349,6 +375,9 @@ function handleSettingsChanged(): void {
 }
 
 async function stopLoop(reason: string): Promise<void> {
+  // Clear the local-write hook before stopping: a write that lands during shutdown must not poke a
+  // scheduler that is about to disappear.
+  setLocalChangeListener(null)
   if (settingsUnsubscribe !== null) {
     settingsUnsubscribe()
     settingsUnsubscribe = null

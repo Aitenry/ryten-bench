@@ -1,6 +1,11 @@
 /**
  * Sync section (`/data/sync`, L3): status snapshot + per-dataset sync switches.
  *
+ * The counters always come from the local outbox. A connected build additionally reports a live
+ * scheduler snapshot (last / next cycle, pause reason, last error) and whether the account server
+ * supports the data API; a pristine build reports both runtime halves as `null`, so those rows are
+ * simply absent.
+ *
  * The switches are edited as one complete draft record (the main process rejects a partial scope),
  * so "Save scope" is the only write. Turning a dataset off stops both push and pull for it; the
  * section copy and the off-count hint state that explicitly.
@@ -24,7 +29,7 @@ import {
 import { DataFailureAlert } from './DataFailureAlert'
 import { datasetLabelKey, mergePolicyKey } from './datasetLabels'
 import { failureFromError } from './errors'
-import { formatCount } from './format'
+import { formatCount, formatEpochTime } from './format'
 import { useDataResource } from './useDataResource'
 
 /** One sync counter tile. */
@@ -201,7 +206,71 @@ const SyncView: React.FC = () => {
                 </span>
               }
             />
+            {/* Live runtime rows: only a connected build reports a scheduler / data API. */}
+            {syncStatus?.availability && (
+              <SettingRow
+                title={t('data.sync.dataApiTitle')}
+                description={
+                  syncStatus.availability.enabled
+                    ? undefined
+                    : (syncStatus.availability.reason ?? undefined)
+                }
+                control={
+                  <span
+                    style={{
+                      fontSize: 12.5,
+                      color: syncStatus.availability.enabled
+                        ? token.colorTextSecondary
+                        : token.colorWarningText
+                    }}
+                  >
+                    {syncStatus.availability.enabled
+                      ? t('data.sync.dataApiSupported', {
+                          version: String(syncStatus.availability.dataApiVersion)
+                        })
+                      : t('data.sync.dataApiUnsupported')}
+                  </span>
+                }
+              />
+            )}
+            {syncStatus?.scheduler && (
+              <>
+                <SettingRow
+                  title={t('data.sync.schedulerLastRun')}
+                  control={
+                    <span style={{ fontSize: 12.5, color: token.colorTextSecondary }}>
+                      {syncStatus.scheduler.lastRunAt === null
+                        ? t('data.sync.schedulerNever')
+                        : formatEpochTime(syncStatus.scheduler.lastRunAt)}
+                    </span>
+                  }
+                />
+                <SettingRow
+                  title={t('data.sync.schedulerNextRun')}
+                  control={
+                    <span style={{ fontSize: 12.5, color: token.colorTextSecondary }}>
+                      {formatEpochTime(syncStatus.scheduler.nextRunAt)}
+                    </span>
+                  }
+                />
+              </>
+            )}
             <CountGrid status={syncStatus} />
+            {syncStatus?.scheduler?.pausedReason === 'vault-locked' && (
+              <div style={{ padding: '0 18px 14px' }}>
+                <Alert type="warning" showIcon title={t('data.sync.pausedVaultLocked')} />
+              </div>
+            )}
+            {syncStatus?.scheduler?.lastError && (
+              <div style={{ padding: '0 18px 14px' }}>
+                <Alert
+                  type="error"
+                  showIcon
+                  title={t('data.sync.lastSyncError')}
+                  description={syncStatus.scheduler.lastError}
+                />
+              </div>
+            )}
             {(syncStatus?.stalled ?? 0) > 0 && (
               <div style={{ padding: '0 18px 14px' }}>
                 <Alert

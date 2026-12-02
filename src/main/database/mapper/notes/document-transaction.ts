@@ -15,6 +15,10 @@
  * pristine build (no sync engine) writes only the domain rows, so `data_change` does not accumulate
  * rows nobody will ever consume.
  *
+ * When a write recorded an outbox row it notifies the edition-neutral local-change hook
+ * (`data-platform/local-change.ts`) **after** the transaction commits, so the connected sync loop
+ * can schedule a debounced push. A pristine build registers no listener, so the notify is a no-op.
+ *
  * The recorded value mirrors the `notes.documents` payload contract parsed by `DocumentsApplier`
  * (`data-platform/adapters/local/appliers/documents.ts`): `{ title, summary, tags: string[], content }`.
  * `documents.tags` is TEXT holding a JSON array (or a legacy raw string); the payload always carries
@@ -24,6 +28,7 @@ import { sql, type SQL } from 'drizzle-orm'
 import type { Orm } from '../../orm'
 import type { ChangeRecorder } from '../../../data-platform/app/change-recorder.ts'
 import type { DocumentPayload } from '../../../data-platform/adapters/local/appliers/documents.ts'
+import { notifyLocalChange } from '../../../data-platform/local-change.ts'
 import { saveImageRow } from './image-write.ts'
 
 const DATASET = 'notes.documents' as const
@@ -144,7 +149,8 @@ export async function addDocTx(
   doc: AddDocInput,
   options: { record?: boolean } = {}
 ): Promise<number> {
-  return db.transaction(async (tx) => {
+  let recorded = false
+  const docId = await db.transaction(async (tx) => {
     const { title, summary, tags, image, content } = doc
     const imageId = await saveImageRow(tx, image ?? null)
 
@@ -174,9 +180,13 @@ export async function addDocTx(
         },
         baseCursor: 0
       })
+      recorded = true
     }
     return docId
   })
+  // Notify only after the commit: a rolled-back write must not request a push.
+  if (recorded) notifyLocalChange()
+  return docId
 }
 
 /**
@@ -192,7 +202,8 @@ export async function updateDocTx(
   updates: UpdateDocInput,
   options: { record?: boolean } = {}
 ): Promise<DocUpdateOutcome> {
-  return db.transaction(async (tx) => {
+  let recorded = false
+  const outcome = await db.transaction(async (tx) => {
     const documentSets: SQL[] = []
     if (updates.title !== undefined) documentSets.push(sql`title = ${updates.title}`)
     if (updates.summary !== undefined) documentSets.push(sql`summary = ${updates.summary}`)
@@ -267,9 +278,12 @@ export async function updateDocTx(
         value: documentPayloadFromRow(documentRow, content),
         baseCursor: 0
       })
+      recorded = true
     }
     return 'updated'
   })
+  if (recorded) notifyLocalChange()
+  return outcome
 }
 
 /**
@@ -283,7 +297,8 @@ export async function deleteDocTx(
   id: number,
   options: { record?: boolean } = {}
 ): Promise<number> {
-  return db.transaction(async (tx) => {
+  let recorded = false
+  const changes = await db.transaction(async (tx) => {
     // 1. Delete the document content
     await tx.execute(sql`delete from documents_content where doc_id = ${id}`)
 
@@ -301,7 +316,10 @@ export async function deleteDocTx(
         localId: String(id),
         baseCursor: 0
       })
+      recorded = true
     }
     return changes
   })
+  if (recorded) notifyLocalChange()
+  return changes
 }
