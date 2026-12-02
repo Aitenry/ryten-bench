@@ -13,7 +13,8 @@
  * Remaining work for real devices: production must pass the packaged app's relying-party id
  * explicitly (the default follows `location.hostname`), and the flows still need validation on
  * real Windows Hello / Touch ID hardware. Callers must invoke them inside a user gesture; the Vault
- * page (`pages/data/VaultView.tsx`) owns the enrollment/unlock UI built on this module.
+ * page (`pages/data/VaultView.tsx`) owns the enrollment/unlock UI built on this module, and the
+ * startup splash (`components/system/StartupSplash.tsx`) reuses `assertPrf()` for the vault gate.
  */
 
 /** The WebAuthn PRF extension always evaluates to 32 bytes. */
@@ -116,6 +117,39 @@ export async function isPrfAvailable(): Promise<boolean> {
   } catch {
     return false
   }
+}
+
+/**
+ * Minimal `VaultStatusDto` shape needed to decide whether a locked vault may offer fingerprint
+ * unlock. Structural (not an import of the IPC type) so this module stays dependency-free and can
+ * be loaded by plain Node tests.
+ */
+export interface PrfUnlockStatusLike {
+  readonly prf: {
+    /** True when a `webauthn-prf` key slot exists; reported even while the vault is locked. */
+    readonly enrolled: boolean
+    /** Base64url credential id enrolled for fingerprint unlock, or `null` when there is no slot. */
+    readonly credentialId: string | null
+  }
+}
+
+/**
+ * Decides whether a locked-vault surface may offer the fingerprint action.
+ *
+ * The inputs are independent: capability is the renderer probe (`isPrfAvailable()`, which is async
+ * and starts out inconclusive), while enrollment comes from the public `VaultStatusDto.prf` fields
+ * and is readable even while the vault is locked. Only a positive capability plus an enrolled slot
+ * with a credential id offers the action; an inconclusive probe, an unsupported device, a status
+ * read that has not arrived yet or a vault without a PRF slot all hide it, so the passphrase form
+ * is never presented as secondary.
+ */
+export function shouldOfferPrf(
+  status: PrfUnlockStatusLike | null | undefined,
+  available: boolean
+): boolean {
+  if (available !== true || !status) return false
+  if (status.prf.enrolled !== true) return false
+  return typeof status.prf.credentialId === 'string' && status.prf.credentialId.length > 0
 }
 
 /**

@@ -54,11 +54,41 @@ const SystemDataSettings: React.FC = () => {
     [t]
   )
 
+  /**
+   * Section switcher passed to every view as the leading control of its toolbar row: the switcher
+   * and the view's page actions must stay on one line (see `EmbeddedDataHeader`).
+   *
+   * The label styles are explicit because the segmented item label is a plain block by default: the
+   * icon and the name must share one row, vertically centered, and must never wrap onto a second
+   * line.
+   */
+  const sectionSwitcher = useMemo(
+    () => (
+      <Segmented
+        value={section}
+        options={options}
+        onChange={(value) => openSection(value as DataSectionId)}
+        styles={{
+          label: {
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            whiteSpace: 'nowrap',
+            lineHeight: 1
+          },
+          icon: { display: 'inline-flex', alignItems: 'center', lineHeight: 0 }
+        }}
+      />
+    ),
+    [options, openSection, section]
+  )
+
   let content: React.ReactNode
   if (section === 'backups') {
     content = backupId ? (
       <BackupDetailView
         embedded
+        toolbar={sectionSwitcher}
         backupId={backupId}
         onBack={() => setBackupId(null)}
         onOpenSection={openSection}
@@ -66,16 +96,17 @@ const SystemDataSettings: React.FC = () => {
     ) : (
       <BackupsView
         embedded
+        toolbar={sectionSwitcher}
         onOpenBackup={setBackupId}
         onOpenSection={openSection}
       />
     )
   } else if (section === 'sync') {
-    content = <SyncView embedded />
+    content = <SyncView embedded toolbar={sectionSwitcher} />
   } else if (section === 'vault') {
-    content = <VaultView embedded />
+    content = <VaultView embedded toolbar={sectionSwitcher} />
   } else {
-    content = <OverviewView embedded onOpenSection={openSection} />
+    content = <OverviewView embedded toolbar={sectionSwitcher} onOpenSection={openSection} />
   }
 
   return (
@@ -83,12 +114,6 @@ const SystemDataSettings: React.FC = () => {
       <SettingsPageHeader
         title={t('settings.nav.systemData')}
         description={t('settings.systemData.pageDescription')}
-      />
-      <Segmented
-        value={section}
-        options={options}
-        onChange={(value) => openSection(value as DataSectionId)}
-        style={{ marginBottom: 16 }}
       />
       <div data-system-data-section={section}>{content}</div>
     </div>

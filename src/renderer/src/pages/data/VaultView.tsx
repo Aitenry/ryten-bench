@@ -42,6 +42,7 @@ import {
   type PrfErrorCode
 } from '@renderer/vault/webauthn-prf'
 import { DataFailureAlert } from './DataFailureAlert'
+import EmbeddedDataHeader from './EmbeddedDataHeader'
 import { failureFromError } from './errors'
 import { useDataResource } from './useDataResource'
 import { profileModeKey, slotKindKey, vaultStateKey } from './vaultLabels'
@@ -93,7 +94,9 @@ function maskCredentialId(credentialId: string): string {
 const VaultView: React.FC<{
   /** Rendered inside the System data panel: the panel owns the page header and tabs. */
   embedded?: boolean
-}> = ({ embedded = false }) => {
+  /** Panel-owned leading control of the toolbar row (the section switcher). */
+  toolbar?: React.ReactNode
+}> = ({ embedded = false, toolbar }) => {
   const { t } = useTranslation()
   const { token } = theme.useToken()
   const { message } = App.useApp()
@@ -613,8 +616,8 @@ const VaultView: React.FC<{
   return (
     <>
       {embedded ? (
-        // The System data panel owns the page header and the section tabs: keep only the actions.
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginBottom: 14 }}>
+        // The panel owns the page header; the switcher and the page actions share one row.
+        <EmbeddedDataHeader toolbar={toolbar}>
           <Button
             icon={<RiRefreshLine size={14} />}
             onClick={() => {
@@ -625,7 +628,7 @@ const VaultView: React.FC<{
           >
             {t('data.vault.refresh')}
           </Button>
-        </div>
+        </EmbeddedDataHeader>
       ) : (
         <SettingsPageHeader
           title={t('data.sections.vault.label')}
