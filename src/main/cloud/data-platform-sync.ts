@@ -19,8 +19,13 @@
  * 4. Logout / an account switch stops the scheduler and drops the store, because the account data
  *    space (and therefore the PGlite database, its cursor and its outbox) is swapped out; the next
  *    sign-in rebuilds everything against the new database.
- * 5. A locked vault pauses cycles through `SchedulerSignals.isVaultUnlocked`; the backup surface
- *    uses the same gate. The loop keeps running and resumes on the next tick after unlock.
+ * 5. Payloads are encrypted end to end: the Lattice transport is wrapped by
+ *    `EncryptedCloudTransport`, whose cipher is bound to the same process-wide `VaultService` the
+ *    Data Platform IPC/backup surface uses (`getVaultService(userData)`). The server stores only
+ *    opaque envelopes plus routing metadata. A locked vault pauses cycles through
+ *    `SchedulerSignals.isVaultUnlocked`; if the vault is locked in the middle of a cycle the cipher
+ *    raises `vault-locked`, which the scheduler treats as a pause (no backoff) and reports in its
+ *    state. The loop keeps running and resumes on the next tick after unlock.
  * 6. A changed per-dataset scope is observed on `settings.json` and forwarded to
  *    `scheduler.onScopeChanged()` (reset progress + immediate resync), so enabling a previously
  *    excluded dataset rebuilds it from a snapshot instead of leaving a cursor hole.
@@ -29,9 +34,10 @@
  * -------------
  * Every failure here is logged once and swallowed: this module must never reject at startup or
  * break the app for a server that has not implemented `/v1/data` yet. A failing sync cycle is the
- * scheduler's responsibility (backoff up to 5 minutes).
+ * scheduler's responsibility (backoff up to 5 minutes), except for `vault-locked`, which pauses
+ * the loop until the user unlocks the vault.
  */
-import { net } from 'electron'
+import { app, net } from 'electron'
 import logger from 'electron-log'
 import { DATASET_IDS, type DatasetId } from '../../shared/data-platform/datasets.ts'
 import { DocumentsApplier } from '../data-platform/adapters/local/appliers/documents.ts'
@@ -48,6 +54,10 @@ import {
   createLatticeDataTransport,
   DATA_API_VERSION
 } from '../data-platform/adapters/cloud/lattice-transport.ts'
+import { EncryptedCloudTransport } from '../data-platform/adapters/cloud/encrypted-transport.ts'
+import { VaultPayloadCipher } from '../data-platform/vault/payload-cipher.ts'
+import { getVaultService } from '../data-platform/vault/runtime.ts'
+import type { CloudTransport } from '../data-platform/ports/cloud.ts'
 import {
   DATA_PLATFORM_MAX_CONFLICT_ATTEMPTS,
   DATA_PLATFORM_SYNC_STATE_ID,
@@ -227,11 +237,17 @@ async function startLoop(userId: string): Promise<void> {
     return
   }
   // 1. Capability gate. A server without `/v1/data` answers 404 → version 0, which is the
-  //    negotiated "unsupported" outcome, not an error.
-  let transport: Awaited<ReturnType<typeof createLatticeDataTransport>>
+  //    negotiated "unsupported" outcome, not an error. The decorator is built first so the same
+  //    encrypted transport is used for every operation, including this probe (which is delegated).
+  let transport: CloudTransport
   let dataApiVersion: number
   try {
-    transport = await createLatticeDataTransport()
+    transport = new EncryptedCloudTransport({
+      inner: await createLatticeDataTransport(),
+      // The process-wide vault instance the IPC/backup surface uses: exactly one unlocked master
+      // key in the process, and no second vault.json reader that could disagree about the lock.
+      cipher: new VaultPayloadCipher(getVaultService(app.getPath('userData')))
+    })
     const capabilities = await transport.capabilities()
     dataApiVersion = capabilities.dataApiVersion
   } catch (error) {

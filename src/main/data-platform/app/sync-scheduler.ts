@@ -14,6 +14,9 @@
  *   outbox keeps accumulating; the next tick picks it up);
  * - a failed cycle is logged and the next attempt backs off exponentially up to 5 minutes; a
  *   success resets both the backoff and the recorded error;
+ * - a cycle that fails with the typed `vault-locked` transport error is a **pause**, not a
+ *   failure: it is not counted towards the backoff, the normal cadence resumes once the vault is
+ *   unlocked, and {@link SchedulerState.pausedReason} reports the pause to the UI;
  * - `onScopeChanged()` resets sync progress (the engine re-snapshots the newly enabled datasets)
  *   and then runs a cycle immediately;
  * - `stop()` cancels pending timers and waits for the in-flight cycle, so logout / vault lock /
@@ -25,6 +28,7 @@
  * (mirrors the existing `onStateChanged` hooks used by the Lattice hub/sync modules).
  */
 import type { SyncReport } from './sync-engine.ts'
+import { isVaultLockedError } from '../ports/cloud.ts'
 
 export const DEFAULT_INTERVAL_MS = 60_000
 export const DEFAULT_PUSH_DEBOUNCE_MS = 5_000
@@ -56,12 +60,20 @@ export interface SchedulerSignals {
   isSyncing?(): boolean
 }
 
+/** Why the loop is paused on a precondition the user must fix (not a failed attempt). */
+export type SchedulerPausedReason = 'vault-locked'
+
 /** Snapshot for the Data Platform page; timestamps are epoch milliseconds. */
 export interface SchedulerState {
   readonly lastRunAt: number | null
   readonly lastError: string | null
   readonly nextRunAt: number | null
   readonly running: boolean
+  /**
+   * Set while a lock precondition holds the loop: `'vault-locked'` after a cycle failed with that
+   * error (or when the unlock signal says the vault is locked). `null` while running normally.
+   */
+  readonly pausedReason: SchedulerPausedReason | null
 }
 
 export interface SyncSchedulerOptions {
@@ -87,9 +99,10 @@ function stateOf(
   lastRunAt: number | null,
   lastError: string | null,
   nextRunAt: number | null,
-  running: boolean
+  running: boolean,
+  pausedReason: SchedulerPausedReason | null
 ): SchedulerState {
-  return { lastRunAt, lastError, nextRunAt, running }
+  return { lastRunAt, lastError, nextRunAt, running, pausedReason }
 }
 
 function errorMessage(error: unknown): string {
@@ -112,6 +125,7 @@ export class SyncScheduler {
   private lastRunAt: number | null = null
   private lastError: string | null = null
   private nextRunAt: number | null = null
+  private pausedReason: SchedulerPausedReason | null = null
   private nextTimer: unknown = null
   private debounceTimer: unknown = null
   private inFlight: Promise<void> | null = null
@@ -141,6 +155,7 @@ export class SyncScheduler {
     this.started = true
     this.failures = 0
     this.lastError = null
+    this.pausedReason = null
     this.emit()
     void this.runCycle('startup')
   }
@@ -155,6 +170,7 @@ export class SyncScheduler {
     this.clearNextTimer()
     this.clearDebounceTimer()
     this.nextRunAt = null
+    this.pausedReason = null
     this.emit()
     const inFlight = this.inFlight
     if (inFlight) await inFlight
@@ -194,9 +210,14 @@ export class SyncScheduler {
       this.lastError = null
     } catch (error) {
       // A failed reset must not wedge the loop: report it and let the following cycle try.
-      this.failures += 1
       this.lastError = errorMessage(error)
-      this.log?.('[DataPlatformSync] Failed to reset sync progress after a scope change', error)
+      if (isVaultLockedError(error)) {
+        this.pausedReason = 'vault-locked'
+        this.log?.('[DataPlatformSync] Sync progress reset paused: the vault is locked', error)
+      } else {
+        this.failures += 1
+        this.log?.('[DataPlatformSync] Failed to reset sync progress after a scope change', error)
+      }
     }
     if (!this.started) return
     this.emit()
@@ -208,7 +229,7 @@ export class SyncScheduler {
   }
 
   getState(): SchedulerState {
-    return stateOf(this.lastRunAt, this.lastError, this.nextRunAt, this.running)
+    return stateOf(this.lastRunAt, this.lastError, this.nextRunAt, this.running, this.pausedReason)
   }
 
   /** Subscribes to state changes; returns an unsubscribe function (existing `onStateChanged` style). */
@@ -237,9 +258,13 @@ export class SyncScheduler {
       return Promise.resolve()
     }
     if (!this.canRun()) {
+      // The cycle is skipped by a precondition (offline, signed out, locked vault). Mirror the
+      // vault state into `pausedReason` so the page can explain why nothing is syncing.
+      this.pausedReason = this.signals.isVaultUnlocked() ? null : 'vault-locked'
       this.scheduleNext()
       return Promise.resolve()
     }
+    this.pausedReason = null
     this.clearNextTimer()
     this.running = true
     this.emit()
@@ -248,10 +273,19 @@ export class SyncScheduler {
         await this.runner.syncOnce()
         this.failures = 0
         this.lastError = null
+        this.pausedReason = null
       } catch (error) {
-        this.failures += 1
         this.lastError = errorMessage(error)
-        this.log?.(`[DataPlatformSync] Sync cycle (${reason}) failed`, error)
+        if (isVaultLockedError(error)) {
+          // A locked vault is a precondition the user fixes, not a failed attempt: do not grow the
+          // backoff, so the loop resumes on the normal interval right after the unlock (the
+          // vault-lock signal keeps skipping cycles until then).
+          this.pausedReason = 'vault-locked'
+          this.log?.(`[DataPlatformSync] Sync cycle (${reason}) paused: the vault is locked`, error)
+        } else {
+          this.failures += 1
+          this.log?.(`[DataPlatformSync] Sync cycle (${reason}) failed`, error)
+        }
       } finally {
         this.lastRunAt = this.clock.now()
         this.running = false

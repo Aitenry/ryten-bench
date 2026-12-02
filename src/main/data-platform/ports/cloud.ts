@@ -95,7 +95,19 @@ export interface CloudTransport {
 }
 
 export type CloudErrorCode =
-  'network' | 'unauthorized' | 'device-sequence-gap' | 'cursor-too-old' | 'unsupported' | 'server'
+  | 'network'
+  | 'unauthorized'
+  | 'device-sequence-gap'
+  | 'cursor-too-old'
+  | 'unsupported'
+  | 'server'
+  /**
+   * The local vault is locked (or not initialized), so a sync payload could not be
+   * (de)crypted. Raised by a `PayloadCipher` implementation, never by the account server; it is
+   * not retryable as-is, but the sync scheduler treats it as a **pause**: the loop must wait for
+   * the user to unlock the vault instead of backing off as if a request had failed.
+   */
+  | 'vault-locked'
 
 export class CloudTransportError extends Error {
   readonly code: CloudErrorCode
@@ -108,4 +120,12 @@ export class CloudTransportError extends Error {
     this.code = code
     this.retryable = retryable
   }
+}
+
+/**
+ * True when `error` reports that the local vault is locked, so the operation cannot succeed until
+ * the user unlocks it. The sync scheduler branches on this before counting a failure.
+ */
+export function isVaultLockedError(error: unknown): error is CloudTransportError {
+  return error instanceof CloudTransportError && error.code === 'vault-locked'
 }

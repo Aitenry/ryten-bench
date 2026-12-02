@@ -254,6 +254,12 @@ export function parseSyncScope(
 export interface DataPlatformServiceOptions {
   /** Directory that stores `vault.json` (production: `<userData>/vault`). */
   readonly vaultDir: string
+  /**
+   * The process-wide vault instance (`vault/runtime.ts`), shared with the cloud sync decorator so
+   * exactly one unlocked master key serves the whole process. Omitted in unit tests, which get a
+   * private lazily-constructed vault over {@link vaultDir}.
+   */
+  readonly vaultService?: VaultService
   /** Backup store root (production: `<userData>/backups`). */
   readonly backupsDir: string
   /** Persisted scope switches (production: the app `settings.json` store). */
@@ -428,8 +434,8 @@ export class DataPlatformService {
   private readonly syncStatusReader: SyncStatusReader
   private readonly now: (() => number) | undefined
   private readonly generateId: (() => string) | undefined
-  /** Lazily constructed so `status()` works before a vault has ever been initialized. */
-  private vaultService: VaultService | null = null
+  /** The shared process-wide vault, or the private lazily constructed one in unit tests. */
+  private vaultService: VaultService | null
   /** Lazily constructed together with the vault encryption port. */
   private backupManager: BackupManager | null = null
 
@@ -451,6 +457,7 @@ export class DataPlatformService {
       throw new Error('DataPlatformService requires a SyncScopeStore')
     }
     this.vaultDir = options.vaultDir
+    this.vaultService = options.vaultService ?? null
     this.backupsDir = options.backupsDir
     this.scopeStore = options.scopeStore
     this.exporter = options.exporter ?? nullExporter
@@ -787,6 +794,8 @@ export class DataPlatformService {
   }
 
   private vault(): VaultService {
+    // The injected instance is the process-wide one shared with the sync decorator; the fallback
+    // keeps `DataPlatformService` self-contained for unit tests that pass only `vaultDir`.
     this.vaultService ??= new VaultService({ vaultDir: this.vaultDir, now: this.now })
     return this.vaultService
   }
