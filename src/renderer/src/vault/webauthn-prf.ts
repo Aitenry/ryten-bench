@@ -10,13 +10,46 @@
  * Everything DOM-related is behind a guard so importing the module under Node (unit tests) is safe:
  * only the pure encoding helpers and the capability probe can be used there.
  *
- * Remaining work for real devices: the caller must supply the relying-party id (production uses the
- * packaged app's origin), the flows must run inside a user gesture, and the enrollment/testing UI is
- * not part of this module.
+ * Remaining work for real devices: production must pass the packaged app's relying-party id
+ * explicitly (the default follows `location.hostname`), and the flows still need validation on
+ * real Windows Hello / Touch ID hardware. Callers must invoke them inside a user gesture; the Vault
+ * page (`pages/data/VaultView.tsx`) owns the enrollment/unlock UI built on this module.
  */
 
 /** The WebAuthn PRF extension always evaluates to 32 bytes. */
 export const PRF_OUTPUT_BYTES = 32
+
+/**
+ * Stable failure reasons of the renderer WebAuthn flows. The Vault page maps them to translated
+ * copy, so the UI never has to match on an English diagnostic string.
+ */
+export type PrfErrorCode =
+  /** The user dismissed the platform-authenticator prompt, or it timed out. */
+  | 'cancelled'
+  /** The authenticator or browser cannot evaluate the PRF extension. */
+  | 'unsupported'
+  /** WebAuthn requires a secure context (HTTPS or localhost). */
+  | 'insecure-context'
+  /** The authenticator already has a credential for this account. */
+  | 'already-registered'
+  /** WebAuthn is not available in this environment at all. */
+  | 'unavailable'
+  /** Any other failure; the English `message` is for developers only. */
+  | 'unknown'
+
+/**
+ * Error thrown by the WebAuthn PRF helpers. `code` is the value the UI branches on; the message is
+ * an English diagnostic and never contains the PRF output or another secret.
+ */
+export class PrfError extends Error {
+  readonly code: PrfErrorCode
+
+  constructor(code: PrfErrorCode, message: string) {
+    super(message)
+    this.name = 'PrfError'
+    this.code = code
+  }
+}
 
 /**
  * Fixed 32-byte salt for the PRF evaluation. The authenticator derives HMAC(secret, salt), so the
@@ -101,7 +134,7 @@ export async function createPrfCredential(
     typeof options.userName !== 'string' ||
     options.userName.length === 0
   ) {
-    throw new Error('WebAuthn PRF enrollment requires a non-empty user name.')
+    throw new PrfError('unknown', 'WebAuthn PRF enrollment requires a non-empty user name.')
   }
   const rpId = options.rpId ?? defaultRpId()
   const publicKey: PublicKeyCredentialCreationOptions = {
@@ -130,11 +163,15 @@ export async function createPrfCredential(
     throw describeCredentialError('registration', error)
   }
   if (!(credential instanceof credentialConstructor)) {
-    throw new Error('The platform authenticator did not create a public-key credential.')
+    throw new PrfError(
+      'unknown',
+      'The platform authenticator did not create a public-key credential.'
+    )
   }
   const prf = credential.getClientExtensionResults().prf
   if (prf?.enabled === false) {
-    throw new Error(
+    throw new PrfError(
+      'unsupported',
       'This platform authenticator does not support the WebAuthn PRF extension, so fingerprint unlock cannot be enabled.'
     )
   }
@@ -160,7 +197,7 @@ export async function assertPrf(options: AssertPrfOptions): Promise<PrfAssertion
     typeof options.credentialId !== 'string' ||
     options.credentialId.length === 0
   ) {
-    throw new Error('A WebAuthn PRF assertion requires a credential id.')
+    throw new PrfError('unknown', 'A WebAuthn PRF assertion requires a credential id.')
   }
   const credentialId = fromBase64Url(options.credentialId)
   const publicKey: PublicKeyCredentialRequestOptions = {
@@ -177,11 +214,12 @@ export async function assertPrf(options: AssertPrfOptions): Promise<PrfAssertion
     throw describeCredentialError('unlock', error)
   }
   if (!credential || credential.type !== 'public-key') {
-    throw new Error('The platform authenticator did not return a credential.')
+    throw new PrfError('unknown', 'The platform authenticator did not return a credential.')
   }
   const prfOutput = readPrfOutput(credential as PublicKeyCredential)
   if (prfOutput === null) {
-    throw new Error(
+    throw new PrfError(
+      'unsupported',
       'This platform authenticator did not return a WebAuthn PRF output, so fingerprint unlock is not available for this credential.'
     )
   }
@@ -262,14 +300,14 @@ function webAuthnConstructor(): typeof PublicKeyCredential | null {
 function requireWebAuthn(): typeof PublicKeyCredential {
   const credentialConstructor = webAuthnConstructor()
   if (credentialConstructor === null) {
-    throw new Error('WebAuthn is not available in this environment.')
+    throw new PrfError('unavailable', 'WebAuthn is not available in this environment.')
   }
   return credentialConstructor
 }
 
 function requireCredentials(): CredentialsContainer {
   if (typeof navigator === 'undefined' || !navigator.credentials) {
-    throw new Error('WebAuthn is not available in this environment.')
+    throw new PrfError('unavailable', 'WebAuthn is not available in this environment.')
   }
   return navigator.credentials
 }
@@ -299,30 +337,38 @@ function readPrfOutput(credential: PublicKeyCredential): string | null {
   if (!first) return null
   const bytes = toBytes(first)
   if (bytes.length !== PRF_OUTPUT_BYTES) {
-    throw new Error(
+    throw new PrfError(
+      'unsupported',
       `The platform authenticator returned a ${bytes.length}-byte WebAuthn PRF output; ${PRF_OUTPUT_BYTES} bytes are required.`
     )
   }
   return toBase64Url(bytes)
 }
 
-/** Maps browser WebAuthn failures (cancel, insecure context, ...) to clear English messages. */
-function describeCredentialError(action: 'registration' | 'unlock', error: unknown): Error {
+/** Maps browser WebAuthn failures (cancel, insecure context, ...) to stable error codes. */
+function describeCredentialError(action: 'registration' | 'unlock', error: unknown): PrfError {
   const name =
     typeof error === 'object' && error !== null && 'name' in error
       ? (error as { name?: unknown }).name
       : undefined
   if (name === 'NotAllowedError' || name === 'AbortError') {
-    return new Error(
+    return new PrfError(
+      'cancelled',
       'The platform authenticator prompt was cancelled or timed out. Please try again.'
     )
   }
   if (name === 'SecurityError') {
-    return new Error('WebAuthn requires a secure context (HTTPS or localhost).')
+    return new PrfError(
+      'insecure-context',
+      'WebAuthn requires a secure context (HTTPS or localhost).'
+    )
   }
   if (name === 'InvalidStateError') {
-    return new Error('The platform authenticator already has a credential for this account.')
+    return new PrfError(
+      'already-registered',
+      'The platform authenticator already has a credential for this account.'
+    )
   }
   const message = error instanceof Error ? error.message : String(error)
-  return new Error(`The platform authenticator ${action} failed: ${message}`)
+  return new PrfError('unknown', `The platform authenticator ${action} failed: ${message}`)
 }

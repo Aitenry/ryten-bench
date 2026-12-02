@@ -23,7 +23,8 @@
  *
  * - WebAuthn PRF availability: whether the platform authenticator can supply the PRF factor is a
  *   renderer capability (`PublicKeyCredential.getClientCapabilities()` + a real assertion), so it
- *   is decided in the renderer and never reported by the main process.
+ *   is decided in the renderer and never claimed by the main process (`prf.available` stays
+ *   `false`; enrollment state comes from the public vault slots).
  * - Entity payloads: the renderer never sends or receives dataset contents. Backup creation reads
  *   them from the main-process exporter, and restore hands them to the (pending) importer wiring.
  */
@@ -37,6 +38,13 @@ export const DATA_PLATFORM_IPC = {
   vaultInitialize: 'data-platform:vault-initialize',
   /** invoke(factor: VaultUnlockFactor) → `DataPlatformResult<VaultStatusDto>` */
   vaultUnlock: 'data-platform:vault-unlock',
+  /**
+   * invoke(request: EnrollPrfRequest) → `DataPlatformResult<VaultStatusDto>`
+   *
+   * Enrolls a WebAuthn PRF unlock factor on an unlocked vault. The PRF output is secret-equivalent:
+   * it is forwarded to the main process, used to wrap the master key and never persisted.
+   */
+  vaultEnrollPrf: 'data-platform:vault:enroll-prf',
   /** invoke() → `DataPlatformResult<VaultStatusDto>` */
   vaultLock: 'data-platform:vault-lock',
   /** invoke() → `DataPlatformResult<BackupListEntryDto[]>`; newest first, invalid entries flagged. */
@@ -66,10 +74,27 @@ export type DataPlatformChannel = (typeof DATA_PLATFORM_IPC)[keyof typeof DATA_P
 export type VaultState = 'uninitialized' | 'locked' | 'unlocked'
 
 /**
+ * WebAuthn PRF state of the vault. Contains no key material: only the public credential id that is
+ * needed to ask the platform authenticator for an assertion.
+ */
+export interface VaultPrfStatusDto {
+  /**
+   * Always `false` in this build: whether the platform authenticator can evaluate the `prf`
+   * extension is a renderer capability (`isPrfAvailable()`), so the renderer combines both flags.
+   */
+  readonly available: boolean
+  /** True when a `webauthn-prf` key slot exists; reported even while the vault is locked. */
+  readonly enrolled: boolean
+  /** Credential id enrolled for fingerprint unlock, or `null` when there is no PRF slot. */
+  readonly credentialId: string | null
+}
+
+/**
  * Read-only vault state for the UI. Contains no key material.
  *
- * PRF availability is intentionally absent: the renderer decides whether the platform authenticator
- * can provide the `webauthn-prf` factor, while `slotKinds` only reports what is already enrolled.
+ * PRF *capability* is decided in the renderer (`isPrfAvailable()`); `prf.enrolled` and
+ * `prf.credentialId` are read from the vault file's public slots, so they are also available while
+ * the vault is locked.
  */
 export interface VaultStatusDto {
   readonly state: VaultState
@@ -78,6 +103,7 @@ export interface VaultStatusDto {
   readonly version: number | null
   /** Enrolled key-slot kinds (`passphrase`, `recovery-code`, `webauthn-prf`, …). */
   readonly slotKinds: readonly string[]
+  readonly prf: VaultPrfStatusDto
 }
 
 /** The unlock factor the renderer supplies; structurally the vault core's `UnlockFactor`. */
@@ -85,6 +111,20 @@ export type VaultUnlockFactor =
   | { readonly kind: 'passphrase'; readonly passphrase: string }
   | { readonly kind: 'recovery-code'; readonly code: string }
   | { readonly kind: 'webauthn-prf'; readonly credentialId: string; readonly prfOutput: string }
+
+/**
+ * `vault-enroll-prf` request: the platform credential plus the 32-byte PRF output from the
+ * assertion that was just performed.
+ *
+ * `prfOutput` is secret-equivalent: the main process uses it once to wrap the master key, never
+ * persists it and never logs it.
+ */
+export interface EnrollPrfRequest {
+  /** Base64url `PublicKeyCredential.rawId` (opaque, not secret). */
+  readonly credentialId: string
+  /** Base64url 32-byte PRF output; must decode to exactly 32 bytes. */
+  readonly prfOutput: string
+}
 
 /** `vault-initialize` request: the passphrase the user chose at setup. */
 export interface InitializeVaultRequest {

@@ -35,7 +35,15 @@ export {
   PASSPHRASE_SCRYPT_R,
   PassphraseKeyProvider
 } from './passphrase-key-provider.ts'
-export { PRF_KDF_INFO, PRF_OUTPUT_BYTES, PrfKeyProvider, prfFactor } from './prf-key-provider.ts'
+export {
+  isValidPrfCredentialId,
+  isValidPrfOutput,
+  PRF_CREDENTIAL_ID_MAX_LENGTH,
+  PRF_KDF_INFO,
+  PRF_OUTPUT_BYTES,
+  PrfKeyProvider,
+  prfFactor
+} from './prf-key-provider.ts'
 export { RECOVERY_KDF_INFO, RecoveryCodeKeyProvider } from './recovery-code-key-provider.ts'
 export {
   PRF_SLOT_KIND,
@@ -75,6 +83,7 @@ export {
   type AddPrfSlotOptions,
   type AddPrfSlotResult,
   type InitializeResult,
+  type VaultPrfStatus,
   type VaultServiceOptions,
   type VaultState,
   type VaultStatus

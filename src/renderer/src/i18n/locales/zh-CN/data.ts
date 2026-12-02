@@ -243,8 +243,21 @@ export const zhCNData = {
     unlocking: '正在解锁…',
     unlocked: '保险库已解锁',
     prfTitle: '指纹解锁',
-    prfAvailable: '当前设备支持 WebAuthn PRF。',
-    prfPending: '即将推出（等待注册通道）',
-    prfComingSoon: '指纹解锁的注册 IPC 尚未接通，暂时无法使用。'
+    prfDescription: '用系统生物识别（Windows Hello / Touch ID）解锁保险库。',
+    prfRegister: '注册指纹',
+    prfRegistering: '正在注册…',
+    prfRegisterTitle: '注册指纹解锁',
+    prfRegisterDescription: '在系统弹窗中完成指纹验证；解锁密钥只保存在本机，不会上传。',
+    prfEnrolled: '指纹解锁已注册',
+    prfEnrolledSuccess: '指纹解锁已注册',
+    prfCredentialHint: '凭据：{{credentialId}}',
+    prfUnlock: '用指纹解锁',
+    prfUnlocking: '正在验证…',
+    prfCancelled: '已取消指纹验证，请重试。',
+    prfUnsupported: '此设备或安全密钥不支持指纹解锁所需的 WebAuthn PRF 能力。',
+    prfInsecureContext: 'WebAuthn 需要安全上下文（HTTPS 或 localhost）。',
+    prfAlreadyRegistered: '该设备已经为此账户注册了指纹凭据。',
+    prfUnavailable: '当前环境不支持 WebAuthn。',
+    prfFailed: '指纹操作失败，请重试。'
   }
 }

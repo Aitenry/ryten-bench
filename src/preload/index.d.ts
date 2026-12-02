@@ -19,6 +19,7 @@ import type {
   BackupPinResultDto,
   BackupRestoreResultDto,
   DataPlatformResult,
+  EnrollPrfRequest,
   InitializeVaultRequest,
   InitializeVaultResultDto,
   SetSyncScopeRequest,
@@ -169,6 +170,11 @@ interface Api {
     unlockVault: (request: UnlockVaultRequest) => Promise<DataPlatformResult<VaultStatusDto>>
     /** Drop the in-memory master key. */
     lockVault: () => Promise<DataPlatformResult<VaultStatusDto>>
+    /**
+     * Enroll a WebAuthn PRF unlock factor on the unlocked vault. The PRF output is used once in the
+     * main process to wrap the master key and is never persisted or logged.
+     */
+    enrollPrf: (request: EnrollPrfRequest) => Promise<DataPlatformResult<VaultStatusDto>>
     /** Backup catalog, newest first (`valid` entries carry a manifest summary; invalid ones an error). */
     listBackups: () => Promise<DataPlatformResult<BackupListEntryDto[]>>
     /**

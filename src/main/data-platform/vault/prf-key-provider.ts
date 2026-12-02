@@ -29,8 +29,11 @@ import { PRF_SLOT_KIND, unwrapMasterKey, wrapMasterKey, type VaultKeySlot } from
 export const PRF_KDF_INFO = 'rytenbench/vault/v1/prf'
 /** The WebAuthn PRF extension returns 32 bytes; anything else is not a usable factor. */
 export const PRF_OUTPUT_BYTES = 32
-/** The WebAuthn credential id is kept as the renderer's base64url string (opaque otherwise). */
-const CREDENTIAL_ID_MAX_LENGTH = 1364
+/**
+ * The WebAuthn credential id is kept as the renderer's base64url string (opaque otherwise).
+ * WebAuthn caps the raw id at 1023 bytes, so its base64url form is at most 1364 characters.
+ */
+export const PRF_CREDENTIAL_ID_MAX_LENGTH = 1364
 const SALT_BYTES = 16
 
 /** Convenience constructor; the literal object is equally valid. */
@@ -91,11 +94,32 @@ function requirePrfOutput(value: unknown, code: 'invalid-factor' | 'invalid-argu
   return bytes
 }
 
+/**
+ * True when `value` is a non-empty credential id within the WebAuthn length bound. Exported for the
+ * IPC request validation, which must reject a malformed request before touching the vault.
+ */
+export function isValidPrfCredentialId(value: unknown): value is string {
+  return (
+    typeof value === 'string' && value.length > 0 && value.length <= PRF_CREDENTIAL_ID_MAX_LENGTH
+  )
+}
+
+/**
+ * True when `value` is a base64/base64url encoded 32-byte PRF output. Never throws and never keeps
+ * the decoded bytes around (they are secret-equivalent and zeroed before returning).
+ */
+export function isValidPrfOutput(value: unknown): value is string {
+  const bytes = decodePrfOutput(value)
+  if (bytes === null) return false
+  bytes.fill(0)
+  return true
+}
+
 function requireCredentialId(value: unknown): string {
-  if (typeof value !== 'string' || value.length === 0 || value.length > CREDENTIAL_ID_MAX_LENGTH) {
+  if (!isValidPrfCredentialId(value)) {
     throw new VaultError(
       'invalid-argument',
-      `A WebAuthn credential id must be a non-empty string of at most ${CREDENTIAL_ID_MAX_LENGTH} characters`
+      `A WebAuthn credential id must be a non-empty string of at most ${PRF_CREDENTIAL_ID_MAX_LENGTH} characters`
     )
   }
   return value
@@ -183,7 +207,7 @@ export class PrfKeyProvider implements KeyProvider {
     if (
       typeof slotCredentialId !== 'string' ||
       slotCredentialId.length === 0 ||
-      slotCredentialId.length > CREDENTIAL_ID_MAX_LENGTH
+      slotCredentialId.length > PRF_CREDENTIAL_ID_MAX_LENGTH
     ) {
       throw new VaultError('invalid-vault', 'A WebAuthn PRF slot is missing its credential id')
     }
