@@ -42,12 +42,6 @@ import { formatBytes, formatCount } from '@renderer/lattice/format'
 import type { HubDetailV2, HubVersionV2 } from '@renderer/lattice/types'
 import type { PluginListEntry } from '@shared/plugin/types'
 import { isVersionNewer } from '@shared/plugin/version'
-import {
-  DEFAULT_PLUGIN_SECTION,
-  pluginSectionHasDetail,
-  pluginSectionPath
-} from '@renderer/navigation/pluginNav'
-import type { PluginDetailPageProps } from '../contract'
 
 /** Version: semver (allows 1.2.3 / 1.2.3-beta.1); the platform server also validates strictly */
 const VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
@@ -64,11 +58,7 @@ function formatPublishedAt(value?: string): string {
 }
 
 /**
- * Connected edition only: plugin detail page (`/plugins/:section/:pluginId`).
- *
- * Parameterised by the L2 section the detail was opened from (Installed or Discover): the back link
- * and the post-uninstall return address point at that section. It is one component for both
- * sections; the section only decides where "back" goes.
+ * Plugin detail page (system page `/plugins/:pluginId`).
  *
  * - Version table: version / size / publish time / changelog / install this version;
  * - "Publish new version" → version + release notes Modal → `lattice.republish`, then refresh and notify on success;
@@ -80,7 +70,7 @@ function formatPublishedAt(value?: string): string {
  * downloads them. Plugin management (install/update/enable/disable/uninstall/publish/settings) is
  * unaffected.
  */
-const PluginDetail: React.FC<PluginDetailPageProps> = ({ section }) => {
+const PluginDetail: React.FC = () => {
   const { pluginId = '' } = useParams<{ pluginId: string }>()
   const { token } = theme.useToken()
   const { message } = App.useApp()
@@ -89,10 +79,6 @@ const PluginDetail: React.FC<PluginDetailPageProps> = ({ section }) => {
   const navigate = useNavigate()
   const descriptors = usePlugins()
   const routes = usePluginRoutes()
-  /** Section list this detail belongs to (Workshop has no detail route; fall back to Installed). */
-  const backPath = pluginSectionPath(
-    pluginSectionHasDetail(section) ? section : DEFAULT_PLUGIN_SECTION
-  )
 
   const [entry, setEntry] = useState<PluginListEntry | null>(null)
   const [loading, setLoading] = useState(true)
@@ -530,7 +516,7 @@ const PluginDetail: React.FC<PluginDetailPageProps> = ({ section }) => {
         purge ? t('settings.plugins.uninstallDone') : t('settings.plugins.uninstallKeptData')
       )
       setUninstallOpen(false)
-      navigate(pluginSectionPath('installed'))
+      navigate('/plugins')
     } catch (err) {
       message.error(t('settings.plugins.uninstallFail'))
       console.error('[plugins] Failed to uninstall:', err)
@@ -780,7 +766,7 @@ const PluginDetail: React.FC<PluginDetailPageProps> = ({ section }) => {
         <Button
           size="small"
           icon={<RiArrowLeftLine size={13} />}
-          onClick={() => navigate(backPath)}
+          onClick={() => navigate('/plugins')}
         >
           {t('settings.plugins.backToRepo')}
         </Button>
@@ -918,7 +904,7 @@ const PluginDetail: React.FC<PluginDetailPageProps> = ({ section }) => {
           >
             <button
               className="plugin-detail-back"
-              onClick={() => navigate(backPath)}
+              onClick={() => navigate('/plugins')}
               aria-label={t('settings.plugins.backToRepo')}
             >
               <RiArrowLeftLine size={13} />

@@ -1,17 +1,12 @@
 /**
- * Data Platform area (`/data/**`): Overview, Backups, Sync and Vault.
+ * System data settings copy (Overview, Backups, Sync and Vault).
  *
- * The L1 sidebar label and the fallback window title live in `shell.ts` (`shell.nav.data` /
- * `shell.windowTitle.data`) together with every other navigation entry; everything below the area
- * itself is declared here. `en-US/data.ts` is typed as `typeof zhCNData`, so a missing key there is
- * a compile error, and the translation helpers keep the placeholder sets aligned.
+ * The section label lives in `settings.ts` (`settings.nav.systemData`) together with the other
+ * settings entries; the copy of the four in-panel sections is declared here. `en-US/data.ts` is
+ * typed as `typeof zhCNData`, so a missing key there is a compile error, and the translation
+ * helpers keep the placeholder sets aligned.
  */
 export const zhCNData = {
-  page: {
-    title: '数据',
-    description:
-      '本地数据平台：查看保险库状态、创建与恢复加密备份，并按数据集控制同步。备份与同步都只在本机执行；云端能力取决于当前版本。'
-  },
   sections: {
     overview: {
       label: '概览',
@@ -61,7 +56,7 @@ export const zhCNData = {
   },
   errors: {
     invalidArgument: '请求参数无效。',
-    vaultLocked: '保险库已锁定，请先在「保险库」页面解锁。',
+    vaultLocked: '保险库已锁定，请先在「设置 → 系统数据 → 保险库」中解锁。',
     vaultUninitialized: '尚未创建保险库，请先初始化。',
     vaultAlreadyInitialized: '保险库已存在，无需重复初始化。',
     invalidFactor: '口令或恢复码不正确，请重试。',
@@ -86,12 +81,30 @@ export const zhCNData = {
     vaultActionUninitialized: '去初始化',
     backupsTitle: '备份',
     backupCount: '备份数量',
+    invalidBackupCount: '无法读取的备份',
     lastBackup: '最近备份',
     lastBackupNone: '还没有备份',
     storedBytes: '备份占用',
-    uncompressedBytes: '原始数据量',
-    storedHint: '按各备份清单合计；共享分块在不同备份中会重复计入。',
+    chunkStorage: '分块占用',
+    chunkStorageValue: '{{size}}（{{count}} 个分块）',
+    manifestStorage: '清单占用',
+    usageHint: '按磁盘上的实际文件统计：共享分块只计一次，再加上各备份的清单文件。',
     backupLockedHint: '保险库锁定时无法读取备份清单。',
+    maintenanceTitle: '备份维护',
+    maintenanceStatus: '运行状态',
+    maintenanceRunning: '正在运行',
+    maintenanceScheduled: '已计划',
+    maintenanceStopped: '未运行',
+    maintenanceLastRun: '上次维护',
+    maintenanceNextRun: '下次维护',
+    maintenanceNever: '尚未运行',
+    maintenanceNotScheduled: '未计划',
+    maintenanceLastResult: '上次结果',
+    maintenanceResultValue: '校验 {{verified}} · 删除 {{deleted}} · 释放 {{size}}',
+    maintenanceLastError: '上次维护错误',
+    maintenanceHint:
+      '解锁保险库后自动开始：校验最新备份、应用保留策略并回收无用分块；之后每天运行一次。',
+    maintenanceLockedHint: '保险库锁定时维护任务会停止，解锁后自动恢复。',
     syncTitle: '同步',
     syncCursor: '同步游标',
     syncDeviceSeq: '设备序号',
@@ -129,6 +142,11 @@ export const zhCNData = {
     deleteConfirmBody: '备份及其清单会被永久删除，无法撤销；已恢复的数据不受影响。',
     deleteSucceeded: '备份已删除',
     view: '查看内容',
+    runMaintenance: '立即维护',
+    maintenanceRunning: '正在维护…',
+    maintenanceRunningHint: '正在校验最新备份、应用保留策略并回收无用分块，请稍候…',
+    maintenanceCompleted: '维护完成：校验 {{verified}} 份，删除 {{deleted}} 份，释放 {{size}}',
+    maintenanceFailed: '维护运行失败',
     invalidTitle: '无法读取的备份',
     invalidBody: '目录「{{id}}」存在，但其加密清单无法读取。'
   },
@@ -148,6 +166,8 @@ export const zhCNData = {
     totalEntities: '实体总数',
     totalStored: '占用空间',
     totalUncompressed: '原始数据量',
+    reclaimableBytes: '可回收空间',
+    reclaimableHint: '删除该备份并清理后实际可释放的字节；与其他备份共享的分块不计入。',
     datasetBreakdown: '数据集明细',
     columnDataset: '数据集',
     columnEntities: '实体',

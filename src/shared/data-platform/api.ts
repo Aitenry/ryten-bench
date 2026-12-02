@@ -65,6 +65,33 @@ export const DATA_PLATFORM_IPC = {
   backupDelete: 'data-platform:backup-delete',
   /** invoke(id: string, pinned: boolean) → `DataPlatformResult<BackupPinResultDto>` */
   backupPin: 'data-platform:backup-pin',
+  /**
+   * invoke() → `DataPlatformResult<BackupStoreUsageDto>`
+   *
+   * Exact on-disk usage of the whole store (every chunk file once plus every manifest file), which
+   * is deliberately not the sum of the per-backup manifest totals: chunks are shared.
+   */
+  backupUsage: 'data-platform:backup-usage',
+  /**
+   * invoke(request: BackupIdRequest) → `DataPlatformResult<BackupBytesDto>`
+   *
+   * Bytes a delete followed by garbage collection would actually free for one backup.
+   */
+  backupBytes: 'data-platform:backup-bytes',
+  /**
+   * invoke() → `DataPlatformResult<BackupMaintenanceStateDto>`
+   *
+   * Status of the background maintenance loop (last/next run, counters, failed state). Works while
+   * the vault is locked: it reports the stopped job instead of keys.
+   */
+  backupMaintenanceState: 'data-platform:backup-maintenance-state',
+  /**
+   * invoke() → `DataPlatformResult<BackupMaintenanceStateDto>`
+   *
+   * Runs one verify → retention → garbage-collection cycle immediately and resolves with the
+   * post-run state. Resolves with `vault-locked` while the vault is locked.
+   */
+  backupMaintenanceRun: 'data-platform:backup-maintenance-run',
   /** invoke() → `DataPlatformResult<SyncStatusDto>` */
   syncStatus: 'data-platform:sync-status',
   /** invoke() → `DataPlatformResult<SyncScope>` */
@@ -293,6 +320,73 @@ export interface BackupPinRequest {
 export interface BackupPinResultDto {
   readonly id: string
   readonly pinned: boolean
+}
+
+/**
+ * Exact on-disk usage of the whole backup store.
+ *
+ * A backup references content-addressed chunk files that are shared with every other backup that
+ * contains the same payload, so summing `BackupManifestSummary.totalStoredBytes` over the catalog
+ * overstates the real usage. This DTO is measured by walking the store instead: every chunk file is
+ * counted once, then every encrypted manifest file once.
+ */
+export interface BackupStoreUsageDto {
+  /** `chunkBytes + manifestBytes`: the storage the backup store occupies. */
+  readonly totalBytes: number
+  /** On-disk bytes of every unique `chunks/<prefix>/<hash>.bin` file. */
+  readonly chunkBytes: number
+  /** On-disk bytes of every `manifest.json.enc` file, including unreadable backups. */
+  readonly manifestBytes: number
+  /** Number of unique chunk files on disk. */
+  readonly chunkCount: number
+  /** Readable backups in the catalog. */
+  readonly backupCount: number
+  /** Catalog entries whose manifest cannot be read (they still occupy disk). */
+  readonly invalidCount: number
+}
+
+/**
+ * Bytes a `delete` followed by garbage collection would actually free for one backup: the backup's
+ * own files (manifest and pin marker) plus the chunk files no other readable backup references.
+ * Chunks shared with another backup are not counted, exactly like garbage collection keeps them.
+ */
+export interface BackupBytesDto {
+  readonly id: string
+  readonly bytes: number
+}
+
+/** Counters of one finished maintenance cycle. All are zero when the cycle failed before that step. */
+export interface BackupMaintenanceResultDto {
+  /** Backups re-read and fully verified. */
+  readonly verified: number
+  /** Backups that failed verification plus unreadable catalog entries. */
+  readonly corrupt: number
+  /** Backups removed by the retention policy. */
+  readonly deleted: number
+  /** Bytes freed by garbage collection (0 when the store deferred it). */
+  readonly freedBytes: number
+}
+
+/**
+ * Status of the background backup maintenance loop.
+ *
+ * The loop verifies the newest backups, applies the retention policy and reclaims unreferenced
+ * chunks once on start and then daily. It is started when the vault unlocks and stopped when the
+ * vault locks (so a locked profile reports `started: false` and `nextRunAt: null`).
+ */
+export interface BackupMaintenanceStateDto {
+  /** True while the loop is scheduled for this profile; false after a vault lock / before unlock. */
+  readonly started: boolean
+  /** True while a maintenance cycle is executing. */
+  readonly running: boolean
+  /** Epoch milliseconds of the last finished cycle (success or failure); `null` before the first. */
+  readonly lastRunAt: number | null
+  /** Epoch milliseconds of the next daily cycle; `null` while stopped. */
+  readonly nextRunAt: number | null
+  /** Counters of the last finished cycle; `null` before the first run. */
+  readonly lastResult: BackupMaintenanceResultDto | null
+  /** English diagnostic of the last failed cycle, or `null` when it succeeded (or is running). */
+  readonly lastError: string | null
 }
 
 // ---------------------------------------------------------------------------------------------

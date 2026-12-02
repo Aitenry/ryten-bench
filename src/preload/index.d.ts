@@ -10,14 +10,17 @@ import type { PluginListEntry } from '../shared/plugin/types'
 import type { PluginInboxMessage } from '../shared/plugin/inbox'
 import type { AppUpdateState } from '../shared/update/types'
 import type {
+  BackupBytesDto,
   BackupCreateRequest,
   BackupCreateResultDto,
   BackupDeleteResultDto,
   BackupIdRequest,
   BackupListEntryDto,
+  BackupMaintenanceStateDto,
   BackupPinRequest,
   BackupPinResultDto,
   BackupRestoreResultDto,
+  BackupStoreUsageDto,
   DataPlatformResult,
   EnrollPrfRequest,
   ForgetEntityRequest,
@@ -192,6 +195,17 @@ interface Api {
     deleteBackup: (request: BackupIdRequest) => Promise<DataPlatformResult<BackupDeleteResultDto>>
     /** Pin / unpin a backup so the retention policy keeps it. */
     pinBackup: (request: BackupPinRequest) => Promise<DataPlatformResult<BackupPinResultDto>>
+    /**
+     * Exact on-disk usage of the whole backup store: every unique chunk file plus every manifest
+     * file. Chunks shared between backups are counted once (unlike summing manifest totals).
+     */
+    getBackupStoreUsage: () => Promise<DataPlatformResult<BackupStoreUsageDto>>
+    /** Bytes a delete followed by garbage collection would actually free for one backup. */
+    getBackupBytes: (request: BackupIdRequest) => Promise<DataPlatformResult<BackupBytesDto>>
+    /** Background maintenance status: last/next run, counters and the failed state. */
+    getBackupMaintenanceState: () => Promise<DataPlatformResult<BackupMaintenanceStateDto>>
+    /** Run one maintenance cycle now; resolves with the post-run state. */
+    runBackupMaintenance: () => Promise<DataPlatformResult<BackupMaintenanceStateDto>>
     /** Sync snapshot: cursor, outbox counts and stalled changes. */
     getSyncStatus: () => Promise<DataPlatformResult<SyncStatusDto>>
     /** Resolved per-dataset sync switches (missing persisted values fall back to the defaults). */

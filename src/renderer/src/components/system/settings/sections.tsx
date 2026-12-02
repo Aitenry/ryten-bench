@@ -1,7 +1,8 @@
-﻿import type React from 'react'
+import type React from 'react'
 import {
   RiAiAgentLine,
   RiBrain4Line,
+  RiDatabase2Line,
   RiFileAi2Line,
   RiMindMap,
   RiPlug2Line,
@@ -13,14 +14,15 @@ import MemorySettings from '@renderer/components/harness/settings/MemorySettings
 import McpSettings from '@renderer/components/harness/settings/McpSettings'
 import SearchSettings from '@renderer/components/harness/settings/SearchSettings'
 import GraphSettings from '@renderer/components/notes/settings/GraphSettings'
+import SystemDataSettings from './SystemDataSettings'
 
 /**
- * Settings page registry (AI assistant / knowledge base).
+ * Settings page registry (AI assistant / knowledge base / system data).
  *
  * - The `assistant` group (agents / skills / memory / MCP) renders on the separate "More" page
  *   (pages/More.tsx);
- * - The `general` group (graph) stays in the regular group of the settings modal
- *   (SettingsModal.tsx).
+ * - The `general` group (graph / search / system data) stays in the regular group of the settings
+ *   modal (SettingsModal.tsx).
  *
  * These pages are compiled into the app and do not go through the plugin registry: no pluginId, no
  * enabled state, and they do not disappear because "some plugin is disabled". Third-party plugin
@@ -91,5 +93,13 @@ export const systemSettingsSections: SystemSettingsSection[] = [
     group: 'general',
     order: 40,
     Component: GraphSettings
+  },
+  {
+    tabKey: 'systemData',
+    labelKey: 'settings.nav.systemData',
+    icon: <RiDatabase2Line size={16} />,
+    group: 'general',
+    order: 45,
+    Component: SystemDataSettings
   }
 ]

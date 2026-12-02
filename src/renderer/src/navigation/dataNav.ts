@@ -1,12 +1,10 @@
 /**
- * Navigation model of the Data Platform area (`/data/**`, RFC §10.1).
+ * Section model of the "System data" settings page.
  *
- * One module declares the three levels of the area so the shell sidebar, the router and the
- * window-title mapping cannot drift:
- *
- * - L1: the "Data" sidebar entry (`/data`);
- * - L2: the in-page section rail (Overview | Backups | Sync | Vault);
- * - L3: the section content, with `/data/backups/:backupId` as the one dedicated detail route.
+ * The data platform is no longer a top-level area with its own sidebar entry (`/data/**`): the same
+ * content lives inside Settings as one section (Settings -> General -> System data), with an
+ * in-panel segmented control for Overview | Backups | Sync | Vault. This module keeps the section
+ * ids, order and label keys in one place so the settings panel and the section views cannot drift.
  *
  * Icons are stored as components instead of elements so this stays a plain `.ts` module.
  */
@@ -14,42 +12,23 @@ import type { RemixiconComponentType } from '@remixicon/react'
 import {
   RiArchiveStackLine,
   RiDashboardLine,
-  RiDatabase2Line,
   RiRefreshLine,
   RiShieldKeyholeLine
 } from '@remixicon/react'
 
-/** Route prefix of the whole area. */
-export const DATA_BASE_PATH = '/data'
-
-/** Stable ids of the L2 sections; they are also the `:section` route parameter. */
+/** Stable ids of the in-panel sections. */
 export type DataSectionId = 'overview' | 'backups' | 'sync' | 'vault'
 
 export interface DataSectionDefinition {
   readonly id: DataSectionId
-  /** i18n key of the rail label and the window-title fragment. */
+  /** i18n key of the segmented-control label. */
   readonly labelKey: string
-  /** i18n key of the longer section description shown in the page header. */
+  /** i18n key of the longer section description (also rendered by the section view header). */
   readonly descriptionKey: string
   readonly icon: RemixiconComponentType
 }
 
-/**
- * The L1 entry ("Data" in the system sidebar).
- *
- * The sidebar label and the fallback window title are declared in `shell.ts` with every other
- * navigation string; this object only records which keys and route belong to the entry.
- */
-export const DATA_L1 = {
-  id: 'data',
-  path: DATA_BASE_PATH,
-  labelKey: 'shell.nav.data',
-  /** Window-title fragment used when only the area root (`/data`) is open. */
-  windowTitleKey: 'shell.windowTitle.data',
-  icon: RiDatabase2Line
-} as const
-
-/** L2 sections, in rail order. The first entry is the default route target. */
+/** Sections in display order. The first entry is the default selection. */
 export const DATA_SECTIONS: readonly DataSectionDefinition[] = [
   {
     id: 'overview',
@@ -77,7 +56,7 @@ export const DATA_SECTIONS: readonly DataSectionDefinition[] = [
   }
 ]
 
-/** Section rendered when the URL only names the area (`/data`). */
+/** Section shown when the settings page opens. */
 export const DEFAULT_DATA_SECTION: DataSectionId = 'overview'
 
 const SECTION_BY_ID = new Map<DataSectionId, DataSectionDefinition>(
@@ -90,31 +69,4 @@ export function isDataSectionId(value: string | undefined): value is DataSection
 
 export function dataSectionById(id: string | undefined): DataSectionDefinition | undefined {
   return id !== undefined ? SECTION_BY_ID.get(id as DataSectionId) : undefined
-}
-
-/** Absolute L2 path of a section (`/data/backups`). */
-export function dataSectionPath(id: DataSectionId): string {
-  return `${DATA_BASE_PATH}/${id}`
-}
-
-/**
- * Resolve the L2 section from a pathname (`/data`, `/data/backups`, `/data/backups/<id>`).
- *
- * Returns `undefined` when the pathname is outside the area or only names the area itself, so the
- * callers can redirect (`/data/unknown` → default section) or fall back to the L1 title.
- */
-export function dataSectionFromPathname(pathname: string): DataSectionDefinition | undefined {
-  const segments = pathname.split('/').filter((segment) => segment.length > 0)
-  if (segments[0] !== 'data') return undefined
-  return dataSectionById(segments[1])
-}
-
-/**
- * i18n key of the native window title for a pathname.
- *
- * The title names the active L2 section (matching how `/more/:tab` titles name the selected page);
- * the area itself and unknown paths fall back to the L1 label.
- */
-export function dataWindowTitleKey(pathname: string): string {
-  return dataSectionFromPathname(pathname)?.labelKey ?? DATA_L1.windowTitleKey
 }

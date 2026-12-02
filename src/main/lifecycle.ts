@@ -2,6 +2,7 @@ import { app } from 'electron'
 import logger from 'electron-log'
 import { activeHarnessStreams, streamAbortControllers } from './context'
 import { getDatabaseRef } from './database/instance'
+import { stopProfileBackupMaintenance } from './data-platform/app/backup-maintenance-job'
 import { sealProfileForQuit } from './data-platform/vault/profile-vault-runtime'
 import { listContributions } from './plugins/contributions'
 import { APP_BEFORE_QUIT, type AppHook } from './plugins/app-hooks'
@@ -76,6 +77,13 @@ export function registerLifecycleHooks(): void {
       } catch (error) {
         logger.error('Error during stream abort:', error)
       } finally {
+        try {
+          // Stop the background backup maintenance loop before the profile is sealed: its cycle
+          // reads and writes the backup store through the vault key and must not run during exit.
+          await stopProfileBackupMaintenance()
+        } catch (error) {
+          logger.warn('[Lifecycle] Failed to stop backup maintenance before quit:', error)
+        }
         try {
           // Seal the local profile while the vault master key is still in memory (the vault stays
           // unlocked for the lifetime of the process). The controller quiesces the database itself

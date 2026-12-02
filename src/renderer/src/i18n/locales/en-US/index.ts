@@ -8,7 +8,6 @@ import { enUSMarkdown } from './markdown'
 import { harnessEnUS } from './harness'
 import { notesEnUS } from './notes'
 import { enUSData } from './data'
-import { enUSPlugins } from './plugins'
 
 /**
  * `typeof zhCN` constraint: keys align one-to-one with the Chinese source language, so a missing
@@ -27,7 +26,6 @@ export const enUS: typeof zhCN = {
   shell: enUSShell,
   markdown: enUSMarkdown,
   data: enUSData,
-  plugins: enUSPlugins,
   ...harnessEnUS,
   ...notesEnUS
 }

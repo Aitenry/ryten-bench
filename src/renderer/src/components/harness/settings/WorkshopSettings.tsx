@@ -53,9 +53,9 @@ import type {
  */
 interface WorkshopSettingsProps {
   /**
-   * Used when embedded in a page or modal (plugin hub -> Workshop section, or the old modal
-   * entry): the title is provided by the surrounding page/modal header, so this component no
-   * longer renders SettingsPageHeader and keeps only the refresh action on the right.
+   * Used when embedded in a modal (plugin repository -> "Plugin Workshop" modal):
+   * the title comes from the modal header, so the page no longer renders SettingsPageHeader
+   * and keeps only the refresh action on the right.
    */
   embedded?: boolean
 }

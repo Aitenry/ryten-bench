@@ -12,8 +12,7 @@ export const zhCNShell = {
   },
   nav: {
     library: '资料库',
-    data: '数据',
-    plugins: '插件',
+    pluginRepo: '插件仓库',
     schedules: '定时任务',
     /** Settings collapse into a single sidebar entry (both menu and content live on this page) */
     more: '更多内容'
@@ -77,8 +76,7 @@ export const zhCNShell = {
   },
   windowTitle: {
     library: '资料库',
-    data: '数据',
-    plugins: '插件',
+    pluginRepo: '插件仓库',
     schedules: '定时任务',
     more: '更多内容',
     chatMode: '对话模式',

@@ -35,9 +35,13 @@ import {
   type DatasetId
 } from '../../../shared/data-platform/datasets.ts'
 import type {
+  BackupBytesDto,
   BackupListEntryDto,
+  BackupMaintenanceResultDto,
+  BackupMaintenanceStateDto,
   BackupManifestSummary,
   BackupRestoreResultDto,
+  BackupStoreUsageDto,
   DataPlatformErrorCode,
   DataPlatformFailure,
   DataPlatformResult,
@@ -55,9 +59,11 @@ import {
   createVaultEncryption,
   isBackupError,
   type BackupErrorCode,
+  type BackupMaintenanceState,
   type BackupManager,
   type BackupManifest,
   type BackupPayload,
+  type BackupStoreUsage,
   type RestoredDataset
 } from '../backup/index.ts'
 import { isDatasetAdapterError } from '../adapters/local/errors.ts'
@@ -257,6 +263,18 @@ export interface EntityForgetTransportProvider {
   read(): EntityForgetTransport | null
 }
 
+/**
+ * Runtime view of the per-profile backup maintenance job (see `app/backup-maintenance-job.ts`).
+ *
+ * The service stays Electron-free and does not own the lifecycle: the composition root starts the
+ * job on unlock, stops it on lock and injects this port so the IPC surface can read its state and
+ * trigger a manual cycle. `getState()` returns `null` while the job is not scheduled.
+ */
+export interface BackupMaintenancePort {
+  getState(): BackupMaintenanceState | null
+  runNow(): Promise<BackupMaintenanceState | null>
+}
+
 // ---------------------------------------------------------------------------------------------
 // Pure scope helpers (shared with the production wiring and covered directly by the tests)
 // ---------------------------------------------------------------------------------------------
@@ -346,6 +364,12 @@ export interface DataPlatformServiceOptions {
    * build, where forgetting still deletes locally and reports the purge as `pending`.
    */
   readonly entityForgetTransport?: EntityForgetTransportProvider
+  /**
+   * Runtime port of the background backup maintenance job. The composition root starts/stops the
+   * job with the vault lifecycle and supplies this view; omitted in unit tests that do not exercise
+   * the maintenance surface.
+   */
+  readonly backupMaintenance?: BackupMaintenancePort
   /** Injectable clock for deterministic tests. */
   readonly now?: () => number
   /** Injectable backup id generator for deterministic tests. */
@@ -493,6 +517,60 @@ function payloadByteLength(payload: BackupPayload): number {
   return typeof payload === 'string' ? Buffer.byteLength(payload, 'utf8') : payload.byteLength
 }
 
+/** Copies the manager's exact accounting into the wire DTO (the shapes are identical by design). */
+function toBackupStoreUsageDto(usage: BackupStoreUsage): BackupStoreUsageDto {
+  return {
+    totalBytes: usage.totalBytes,
+    chunkBytes: usage.chunkBytes,
+    manifestBytes: usage.manifestBytes,
+    chunkCount: usage.chunkCount,
+    backupCount: usage.backupCount,
+    invalidCount: usage.invalidCount
+  }
+}
+
+/** The state reported while no maintenance job is scheduled (vault locked / before unlock). */
+const STOPPED_BACKUP_MAINTENANCE: BackupMaintenanceStateDto = Object.freeze({
+  started: false,
+  running: false,
+  lastRunAt: null,
+  nextRunAt: null,
+  lastResult: null,
+  lastError: null
+})
+
+function toBackupMaintenanceResultDto(
+  result: BackupMaintenanceState['lastResult']
+): BackupMaintenanceResultDto | null {
+  if (result === null) return null
+  return {
+    verified: result.verified,
+    corrupt: result.corrupt,
+    deleted: result.deleted,
+    freedBytes: result.freedBytes
+  }
+}
+
+/**
+ * Reduces the job state to the wire DTO, adding the "is the loop scheduled" flag.
+ *
+ * `state === null` means the job layer has no instance: the loop is stopped, which is what the UI
+ * shows while the vault is locked. No key material or store path is part of the DTO.
+ */
+function toBackupMaintenanceStateDto(
+  state: BackupMaintenanceState | null
+): BackupMaintenanceStateDto {
+  if (state === null) return { ...STOPPED_BACKUP_MAINTENANCE }
+  return {
+    started: true,
+    running: state.running,
+    lastRunAt: state.lastRunAt,
+    nextRunAt: state.nextRunAt,
+    lastResult: toBackupMaintenanceResultDto(state.lastResult),
+    lastError: state.lastError
+  }
+}
+
 /** Options for `createBackup`; the payload list itself is the first argument. */
 export interface CreateBackupOptions {
   /** Narrow the backup to these datasets; omitted = the registry's `backupByDefault` selection. */
@@ -539,6 +617,7 @@ export class DataPlatformService {
   private readonly syncRuntimeStatus: SyncRuntimeStatusProvider | null
   private readonly syncedEntities: SyncedEntityStore | null
   private readonly entityForgetTransport: EntityForgetTransportProvider | null
+  private readonly backupMaintenance: BackupMaintenancePort | null
   private readonly now: (() => number) | undefined
   private readonly generateId: (() => string) | undefined
   /** The shared process-wide vault, or the private lazily constructed one in unit tests. */
@@ -579,6 +658,7 @@ export class DataPlatformService {
     this.syncRuntimeStatus = options.syncRuntimeStatus ?? null
     this.syncedEntities = options.syncedEntities ?? null
     this.entityForgetTransport = options.entityForgetTransport ?? null
+    this.backupMaintenance = options.backupMaintenance ?? null
     this.now = options.now
     this.generateId = options.generateId
   }
@@ -875,6 +955,90 @@ export class DataPlatformService {
     } catch (error) {
       return backupFailure(error)
     }
+  }
+
+  /**
+   * Exact on-disk usage of the backup store: unique chunk files plus manifest files.
+   *
+   * This is the storage figure the Overview shows. The naive alternative — summing each manifest's
+   * `totalStoredBytes` — counts a chunk once per backup that references it, so it overstates usage.
+   */
+  async getBackupStoreUsage(): Promise<DataPlatformResult<BackupStoreUsageDto>> {
+    const locked = this.lockedFailure('measure the backup store usage')
+    if (locked) return locked
+    try {
+      return success(toBackupStoreUsageDto(await this.backupStore().getStoreUsage()))
+    } catch (error) {
+      return backupFailure(error)
+    }
+  }
+
+  /**
+   * Bytes that deleting this backup and running garbage collection would actually free: its own
+   * files plus the chunks no other readable backup references. Shared chunks are not counted.
+   */
+  async backupBytes(id: string): Promise<DataPlatformResult<BackupBytesDto>> {
+    if (!isBackupId(id)) {
+      return failure('invalid-argument', 'A backup id is required')
+    }
+    const locked = this.lockedFailure('measure the storage of a backup')
+    if (locked) return locked
+    try {
+      return success({ id, bytes: await this.backupStore().backupBytes(id) })
+    } catch (error) {
+      return backupFailure(error)
+    }
+  }
+
+  /**
+   * Status of the background maintenance loop.
+   *
+   * Deliberately not vault-gated: the state is runtime metadata (timestamps and counters, no keys
+   * and no payload). While the vault is locked the loop is stopped, so the call reports a stopped
+   * state instead of turning the Overview into a `vault-locked` failure.
+   */
+  getBackupMaintenanceState(): DataPlatformResult<BackupMaintenanceStateDto> {
+    try {
+      return success(toBackupMaintenanceStateDto(this.backupMaintenance?.getState() ?? null))
+    } catch (error) {
+      return failure(
+        'internal',
+        `Failed to read the backup maintenance state: ${errorMessage(error)}`
+      )
+    }
+  }
+
+  /**
+   * Runs one maintenance cycle now (verify newest → retention → garbage collection) and resolves
+   * with the post-run state. Requires an unlocked vault: the cycle reads chunks through the vault
+   * key and may delete backups / reclaim chunks.
+   */
+  async runBackupMaintenance(): Promise<DataPlatformResult<BackupMaintenanceStateDto>> {
+    const locked = this.lockedFailure('run backup maintenance')
+    if (locked) return locked
+    const port = this.backupMaintenance
+    if (!port) {
+      return failure('internal', 'The backup maintenance job is not wired in this build')
+    }
+    try {
+      const state = await port.runNow()
+      if (state === null) {
+        return failure('internal', 'The backup maintenance job is not running')
+      }
+      return success(toBackupMaintenanceStateDto(state))
+    } catch (error) {
+      return failure('internal', `The backup maintenance run failed: ${errorMessage(error)}`)
+    }
+  }
+
+  /**
+   * The process-wide backup store used by the backup channels.
+   *
+   * Exposed so the composition root binds the maintenance job to the same store — and therefore the
+   * same vault encryption — instead of constructing a second manager over the same directory.
+   */
+  getBackupStore(): BackupManager {
+    return this.backupStore()
   }
 
   // ── Sync ────────────────────────────────────────────────────────────────────────────────────

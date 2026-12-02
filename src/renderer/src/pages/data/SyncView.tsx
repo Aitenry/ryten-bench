@@ -1,5 +1,5 @@
 /**
- * Sync section (`/data/sync`, L3): status snapshot + per-dataset sync switches.
+ * Sync section of Settings -> System data: status snapshot + per-dataset sync switches.
  *
  * The counters always come from the local outbox. A connected build additionally reports a live
  * scheduler snapshot (last / next cycle, pause reason, last error) and whether the account server
@@ -226,7 +226,11 @@ const SyncedItemsGroup: React.FC<{
   )
 }
 
-const SyncView: React.FC = () => {  const { t } = useTranslation()
+const SyncView: React.FC<{
+  /** Rendered inside the System data panel: the panel owns the page header and tabs. */
+  embedded?: boolean
+}> = ({ embedded = false }) => {
+  const { t } = useTranslation()
   const { token } = theme.useToken()
   const { message } = App.useApp()
 
@@ -286,35 +290,44 @@ const SyncView: React.FC = () => {  const { t } = useTranslation()
     : 0
   const syncStatus = status.data
 
+  const headerActions = (
+    <>
+      <Button
+        icon={<RiRefreshLine size={14} />}
+        onClick={() => {
+          status.reload()
+          scopeResource.reload()
+        }}
+        loading={status.loading || scopeResource.loading}
+      >
+        {t('data.sync.refresh')}
+      </Button>
+      <Button
+        type="primary"
+        icon={<RiSaveLine size={14} />}
+        loading={saving}
+        disabled={!dirty || !scope}
+        onClick={() => void handleSave()}
+      >
+        {saving ? t('data.sync.saving') : t('data.sync.save')}
+      </Button>
+    </>
+  )
+
   return (
     <>
-      <SettingsPageHeader
-        title={t('data.sections.sync.label')}
-        description={t('data.sections.sync.description')}
-        extra={
-          <>
-            <Button
-              icon={<RiRefreshLine size={14} />}
-              onClick={() => {
-                status.reload()
-                scopeResource.reload()
-              }}
-              loading={status.loading || scopeResource.loading}
-            >
-              {t('data.sync.refresh')}
-            </Button>
-            <Button
-              type="primary"
-              icon={<RiSaveLine size={14} />}
-              loading={saving}
-              disabled={!dirty || !scope}
-              onClick={() => void handleSave()}
-            >
-              {saving ? t('data.sync.saving') : t('data.sync.save')}
-            </Button>
-          </>
-        }
-      />
+      {embedded ? (
+        // The System data panel owns the page header and the section tabs: keep only the actions.
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginBottom: 14 }}>
+          {headerActions}
+        </div>
+      ) : (
+        <SettingsPageHeader
+          title={t('data.sections.sync.label')}
+          description={t('data.sections.sync.description')}
+          extra={headerActions}
+        />
+      )}
 
       <DataFailureAlert failure={actionFailure} />
       <DataFailureAlert failure={status.failure} onRetry={status.reload} />

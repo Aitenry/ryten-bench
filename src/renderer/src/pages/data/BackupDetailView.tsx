@@ -1,14 +1,16 @@
 /**
- * Backup detail (`/data/backups/:backupId`, L3): manifest contents, byte usage and the actions
+ * Backup detail of Settings -> System data: manifest contents, byte usage and the actions
  * restore / pin / delete.
  *
+ * The detail is opened inline by the System data panel (it replaces the backup list); it resolves
+ * the entry from the catalog again instead of trusting passed state, so a stale id shows the
+ * "not found" state rather than crashing.
+ *
  * Restore is deliberately **upsert-only** for now: the confirm dialog says so explicitly and the
- * main-process `replace` option is not requested. The detail is resolved from the catalog again
- * (not passed through router state), so opening the URL directly or refreshing works.
+ * main-process `replace` option is not requested.
  */
 import React, { useCallback, useState } from 'react'
 import { App, Button, Empty, Popconfirm, Skeleton, Tag, theme } from 'antd'
-import { useNavigate } from 'react-router-dom'
 import {
   RiArrowLeftLine,
   RiDeleteBin6Line,
@@ -18,7 +20,9 @@ import {
   RiPushpinLine
 } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
+import type { DataSectionId } from '@renderer/navigation/dataNav'
 import type {
+  BackupBytesDto,
   BackupListEntryDto,
   BackupValidEntryDto,
   DataPlatformFailure
@@ -38,10 +42,52 @@ import { useDataResource } from './useDataResource'
 /** Column template shared by the dataset table header and rows. */
 const DATASET_GRID = 'minmax(0, 2.2fr) 70px 70px 92px 104px'
 
-const BackupDetailView: React.FC<{ backupId: string }> = ({ backupId }) => {
+/**
+ * Reclaimable storage of one backup: the bytes a delete followed by garbage collection would
+ * actually free (its own files plus chunks no other backup references).
+ *
+ * Rendered as a child component so the request only runs for a readable backup: an invalid catalog
+ * entry cannot be measured, and its page already renders the read error.
+ */
+const ReclaimableBytesRow: React.FC<{ backupId: string }> = ({ backupId }) => {
   const { t } = useTranslation()
   const { token } = theme.useToken()
-  const navigate = useNavigate()
+  const load = useCallback(
+    () => window.api.dataPlatform.getBackupBytes({ id: backupId }),
+    [backupId]
+  )
+  const reclaimable = useDataResource<BackupBytesDto>(load)
+  return (
+    <>
+      <SettingRow
+        title={t('data.backupDetail.reclaimableBytes')}
+        description={t('data.backupDetail.reclaimableHint')}
+        control={
+          <span style={{ fontSize: 12.5, color: token.colorTextSecondary }}>
+            {formatByteSize(reclaimable.data?.bytes)}
+          </span>
+        }
+      />
+      {reclaimable.failure && (
+        <div style={{ padding: '0 18px 14px' }}>
+          <DataFailureAlert failure={reclaimable.failure} onRetry={reclaimable.reload} />
+        </div>
+      )}
+    </>
+  )
+}
+
+const BackupDetailView: React.FC<{
+  backupId: string
+  /** Rendered inside the System data panel: the panel owns the page header and tabs. */
+  embedded?: boolean
+  /** Return to the backup list inside the same panel. */
+  onBack: () => void
+  /** Switch the panel to another section (the vault unlock action). */
+  onOpenSection: (section: DataSectionId) => void
+}> = ({ backupId, embedded = false, onBack, onOpenSection }) => {
+  const { t } = useTranslation()
+  const { token } = theme.useToken()
   const { message, modal } = App.useApp()
 
   const load = useCallback(() => window.api.dataPlatform.listBackups(), [])
@@ -85,7 +131,7 @@ const BackupDetailView: React.FC<{ backupId: string }> = ({ backupId }) => {
         const result = await window.api.dataPlatform.deleteBackup({ id })
         if (result.ok) {
           message.success(t('data.backupDetail.deleteSucceeded'))
-          navigate('/data/backups')
+          onBack()
         } else {
           setActionFailure(result)
         }
@@ -95,7 +141,7 @@ const BackupDetailView: React.FC<{ backupId: string }> = ({ backupId }) => {
         setBusy(false)
       }
     },
-    [message, navigate, t]
+    [message, onBack, t]
   )
 
   const handleRestore = useCallback((): void => {
@@ -130,7 +176,7 @@ const BackupDetailView: React.FC<{ backupId: string }> = ({ backupId }) => {
   }, [message, modal, t, validEntry])
 
   const backButton = (
-    <Button icon={<RiArrowLeftLine size={14} />} onClick={() => navigate('/data/backups')}>
+    <Button icon={<RiArrowLeftLine size={14} />} onClick={onBack}>
       {t('data.backupDetail.back')}
     </Button>
   )
@@ -190,11 +236,26 @@ const BackupDetailView: React.FC<{ backupId: string }> = ({ backupId }) => {
 
   return (
     <>
-      <SettingsPageHeader
-        title={t('data.backupDetail.detailTitle')}
-        description={t('data.backupDetail.detailDescription')}
-        extra={headerActions}
-      />
+      {embedded ? (
+        // The System data panel owns the page header and the section tabs: keep only the actions.
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'flex-end',
+            flexWrap: 'wrap',
+            gap: 8,
+            marginBottom: 14
+          }}
+        >
+          {headerActions}
+        </div>
+      ) : (
+        <SettingsPageHeader
+          title={t('data.backupDetail.detailTitle')}
+          description={t('data.backupDetail.detailDescription')}
+          extra={headerActions}
+        />
+      )}
 
       <DataFailureAlert failure={actionFailure} />
       <DataFailureAlert
@@ -202,7 +263,7 @@ const BackupDetailView: React.FC<{ backupId: string }> = ({ backupId }) => {
         onRetry={list.failure?.code === 'vault-locked' ? undefined : list.reload}
         action={
           list.failure?.code === 'vault-locked' ? (
-            <Button size="small" type="primary" onClick={() => navigate('/data/vault')}>
+            <Button size="small" type="primary" onClick={() => onOpenSection('vault')}>
               {t('data.backups.lockedAction')}
             </Button>
           ) : undefined
@@ -334,6 +395,7 @@ const BackupDetailView: React.FC<{ backupId: string }> = ({ backupId }) => {
                 </span>
               }
             />
+            <ReclaimableBytesRow backupId={entry.id} />
             <SettingBlock>{t('data.backupDetail.restoreHint')}</SettingBlock>
           </SettingsSection>
 

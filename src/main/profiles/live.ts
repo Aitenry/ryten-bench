@@ -19,6 +19,10 @@ import { createDatabase } from '../database/loading'
 import { getDatabaseRef, setDatabaseInstance } from '../database/instance'
 import { runMigrations } from '../database/orm'
 import { applyWorkspaceSettings } from '../database/workspace-settings'
+import {
+  restartProfileBackupMaintenance,
+  stopProfileBackupMaintenance
+} from '../data-platform/app/backup-maintenance-job'
 import { activeHarnessStreams, streamAbortControllers } from '../context'
 import { reloadAllExternalMains, unloadAllExternalMains } from '../plugins/host'
 import { waitForPluginOperations } from '../plugins/operation-lock'
@@ -125,6 +129,10 @@ function canSwitchInPlace(): boolean {
 
 /** (1) Quiesce: make everything that may read/write account data stop (order = dependency unload order) */
 async function quiesceForSwitch(): Promise<void> {
+  // Stop the backup maintenance loop first: its cycle reads the vault-encrypted backup store and
+  // must not keep running while the account data space is swapped. It is re-armed after a
+  // successful switch (see restoreRuntimeAfterSwitch).
+  await stopProfileBackupMaintenance()
   // Running chat streams write to the database: abort them first and wait for the writes to land
   // (5s max, same rule as the exit flow)
   if (activeHarnessStreams.size > 0) {
@@ -227,6 +235,9 @@ function restoreRuntimeAfterSwitch(): void {
   sync.resumeLatticeSync()
   // Broadcast the new login state and pull once in the background (returns immediately when logged out)
   void resumeLatticeAfterProfileSwitch()
+  // Re-arm the backup maintenance loop that was stopped while the switch quiesced the profile. The
+  // backup store is machine-level, so the same store stays valid for the new data space.
+  void restartProfileBackupMaintenance()
 }
 
 /** (5) Refresh the renderer: leave a frame for the IPC response, then reload the whole page (the startup page covers this) */
