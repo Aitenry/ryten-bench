@@ -20,7 +20,7 @@ import { bootstrapStorageLayout } from './storage'
 import { restoreStorageAfterUpdate } from './storage/update-backup'
 import { configurePluginsRoot } from './workshop/paths'
 import { settingsStore } from './context'
-import { initAccountProfile } from './profiles/runtime'
+import { initCloudRuntime } from '@cloud'
 
 // Single-instance lock: prevents multiple launches and lets the installer detect and close the
 // running process. The lock key is userData, so dev (ryten-bench-dev) and packaged
@@ -174,10 +174,11 @@ app
 
     electronApp.setAppUserModelId('com.ryten.bench')
 
-    // Account-level local data space: the swap must complete before **any** database/plugin/sync
-    // data is read or written. (Signed out = the anonymous container; after switching accounts and
-    // restarting, this moves the previous account's data into profiles/.)
-    if (!initAccountProfile()) return
+    // Edition-specific early startup: connected prepares the account-level local data space
+    // before **any** database/plugin/sync data is read or written (signed out = the anonymous
+    // container; after switching accounts and restarting, the previous account's data moves into
+    // profiles/). Pristine has a single local data space and does nothing here.
+    if (!initCloudRuntime()) return
 
     // plugin:// protocol handler (static files for external plugins; must register after ready)
     registerPluginProtocolHandler()

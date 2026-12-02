@@ -4,9 +4,11 @@ import RouteSkeleton from './RouteSkeleton'
 import { cachedRouteComponent, preloadRouteComponent } from './route-view-cache'
 import { usePluginRoutes } from '@renderer/plugin-host/PluginHostContext'
 import { PluginBoundary } from '@renderer/plugin-host/PluginBoundary'
-import PluginRepository from '@renderer/pages/PluginRepository'
-import PluginDetail from '@renderer/pages/PluginDetail'
-import Login from '@renderer/pages/Login'
+import {
+  CloudPluginDetail,
+  CloudPluginRepository,
+  cloudRoutes
+} from '@cloud-ui'
 import type { RegisteredRoute } from '@renderer/plugin-host/types'
 
 // Route-level code splitting: the AI assistant (which pulls in heavy deps such as the code
@@ -125,11 +127,14 @@ const MainRoutes: React.FC = () => {
           </Suspense>
         }
       />
-      {/* Login page: full-window standalone layout (the shell renders /login separately in AppShell without the sidebar) */}
-      <Route path="/login" element={<Login />} />
-      {/* System-level plugin repository */}
-      <Route path="/plugins" element={<PluginRepository />} />
-      <Route path="/plugins/:pluginId" element={<PluginDetail />} />
+      {/* Cloud-edition routes (connected: the standalone `/login` page; pristine: none) */}
+      {cloudRoutes.map((route) => (
+        <Route key={route.path} path={route.path} element={route.element} />
+      ))}
+      {/* System-level plugin repository: platform-backed in the connected build, local-only in a
+          pristine build. Both are selected by the `@cloud-ui` seam. */}
+      <Route path="/plugins" element={<CloudPluginRepository />} />
+      <Route path="/plugins/:pluginId" element={<CloudPluginDetail />} />
       {/* More (settings page): the sidebar entry is below the plugin repository; /more/:tab lands directly on one page */}
       <Route
         path="/more"

@@ -11,13 +11,10 @@ import { sanitizeNotificationTarget } from '../../shared/notifications'
 import type { PluginInboxPushInput } from '../../shared/plugin/inbox'
 import { pushInboxMessage } from '../notifications/inbox'
 import {
-  getLatticePluginAccessToken,
-  getLatticePluginSessionView,
-  latticePluginRequest,
-  onLatticePluginSessionChanged,
-  type LatticePluginRequestOptions,
-  type LatticeSessionView
-} from '../lattice/plugin-api'
+  getPluginLatticeCapability,
+  type PluginLatticeApi
+} from './lattice-capability'
+import { unavailableLatticeApi } from './lattice-unavailable'
 import { createPluginClipboard } from './clipboard-service'
 import type { PluginClipboardApi } from '../../shared/plugin/clipboard'
 
@@ -224,23 +221,14 @@ export class MainPluginContextImpl implements MainPluginContext {
   }
 
   /**
-   * **Lattice IM capability** (permission-gated, see `plugin.json.permissions`).
+   * Lattice plugin capability.
    *
-   * - `session` / `getAccessToken` / `onSessionChanged` need `lattice-session`: a plugin reuses the
-   *   host login instead of asking the user for a second password. The view never contains the
-   *   refresh token; the access token is a short-lived JWT for the plugin's own `/v1/ws` handshake.
-   * - `request` needs `lattice-request`: proxies REST calls through the host transport
-   *   (Authorization + 401 refresh/retry) and only allows the IM/user-facing path families.
-   *
-   * The host enforces the allowlist and the permission on every call, so a missing permission is a
-   * readable error rather than a silent 401.
+   * Build-time injected by the main-process cloud seam at startup; a pristine build binds a tiny
+   * unavailable stub instead, so calls fail with a readable error and no cloud module is pulled
+   * into the bundle. The full permission model and API documentation live in the connected
+   * implementation (`src/main/lattice/plugin-api.ts`).
    */
-  readonly lattice: {
-    session(): LatticeSessionView
-    getAccessToken(): Promise<string | null>
-    onSessionChanged(listener: (view: LatticeSessionView) => void): () => void
-    request<T>(pathname: string, options?: LatticePluginRequestOptions): Promise<T>
-  }
+  readonly lattice: PluginLatticeApi
 
   /** Clipboard capability (see the interface docs): permission-gated abstract host service */
   readonly clipboard: PluginClipboardApi
@@ -281,36 +269,24 @@ export class MainPluginContextImpl implements MainPluginContext {
         return await pluginNetFetch(url, init)
       }
     }
-    this.lattice = {
-      session: () => {
-        this.assertPermission('lattice-session', 'ctx.lattice.session()')
-        return getLatticePluginSessionView()
-      },
-      getAccessToken: async () => {
-        this.assertPermission('lattice-session', 'ctx.lattice.getAccessToken()')
-        return await getLatticePluginAccessToken()
-      },
-      onSessionChanged: (listener) => {
-        this.assertPermission('lattice-session', 'ctx.lattice.onSessionChanged()')
-        const unsubscribe = onLatticePluginSessionChanged(listener)
-        // Registered like any other reversible effect: the listener is dropped on disable/uninstall
-        this.effects.push(unsubscribe)
-        return unsubscribe
-      },
-      request: async <T>(pathname: string, options?: LatticePluginRequestOptions) => {
-        this.assertPermission('lattice-request', 'ctx.lattice.request()')
-        return await latticePluginRequest<T>(pathname, options)
-      }
-    }
+    // Lattice is an edition-specific capability: the connected build injects a binder at startup
+    // and a pristine build binds a tiny unavailable stub (no cloud module is pulled into this file).
+    const latticeCapability = getPluginLatticeCapability()
+    this.lattice = latticeCapability
+      ? latticeCapability.bind({
+          assertPermission: (permission, api) => this.assertPermission(permission, api),
+          registerEffect: (undo) => this.effects.push(undo)
+        })
+      : unavailableLatticeApi(id)
     this.clipboard = createPluginClipboard(id, this.manifest?.permissions)
   }
 
   /**
    * Permission gate for abstract capabilities.
    *
-   * `ctx.lattice.*` is enforced the same way as `ctx.notifications` / `ctx.clipboard`: declare the
-   * permission in `plugin.json`; otherwise the call fails with a readable message instead of
-   * misbehaving silently.
+   * Capabilities such as notifications / clipboard (and the connected edition's cloud capability)
+   * are enforced the same way: declare the permission in `plugin.json`; otherwise the call fails
+   * with a readable message instead of misbehaving silently.
    */
   private assertPermission(permission: string, api: string): void {
     if (this.disposed) {

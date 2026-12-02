@@ -6,7 +6,7 @@ import { clearEnabledOverride, markInstallRemoved, setEnabledOverride } from '..
 import { scanExternalPlugins } from '../plugins/scanner'
 import { uninstallExternalPlugin } from '../plugins/lifecycle'
 import { withPluginOperation } from '../plugins/operation-lock'
-import { isProfileSwitchInProgress, profileMatchesSession } from '../profiles/runtime'
+import { isProfileSwitchInProgress, profileMatchesSession } from '@cloud'
 import { emitAppEvent } from '../plugins/app-events'
 import { APP_EVENT_PLUGIN_DATA_PURGED } from '../plugins/app-hooks'
 import {

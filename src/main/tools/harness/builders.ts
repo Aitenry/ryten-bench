@@ -38,7 +38,7 @@ import {
 } from './mcp-resources'
 import { getMcpToolTexts } from '../../i18n/tool-results-mcp'
 import { workshopToolBuilders, workshopToolInfos } from './workshop'
-import { latticeToolBuilders, latticeToolInfos } from './lattice'
+import { cloudToolBuilders, cloudToolInfos } from '@cloud'
 import { buildListCapabilitiesTool } from './capabilities'
 
 // ============================================================================
@@ -98,7 +98,7 @@ export const toolBuilders: Record<string, ToolFactory> = {
   // main-agent conversation (see buildAllTools in runtime/harness/runtime.ts).
   [LIST_CAPABILITIES_TOOL_NAME]: () => buildListCapabilitiesTool(listAvailableTools()),
   ...workshopToolBuilders,
-  ...latticeToolBuilders
+  ...cloudToolBuilders
 }
 
 // ============================================================================
@@ -186,7 +186,7 @@ const localToolInfos: ToolInfo[] = [
   // Plugin workshop (4) + plugin center release (1): label/description are fallbacks only;
   // main/i18n overrides them by UI language before they are sent
   ...workshopToolInfos,
-  ...latticeToolInfos
+  ...cloudToolInfos
 ]
 
 // ============================================================================

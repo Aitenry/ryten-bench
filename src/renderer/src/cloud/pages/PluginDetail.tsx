@@ -1,3 +1,11 @@
+/**
+ * Connected edition only.
+ *
+ * This page mixes the Lattice plugin-hub UI with local plugin management (install from a local
+ * package, workshop, per-plugin settings). It is imported exclusively by the `@cloud-ui` seam
+ * (`cloud/connected.tsx`), so a pristine build never bundles it; that edition uses the local-only
+ * pages under `pages/local/`.
+ */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { App, Button, Checkbox, Input, Modal, Table, Tooltip, theme } from 'antd'
 import type { TableProps } from 'antd'

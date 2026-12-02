@@ -7,13 +7,15 @@ import { enUSShell } from './shell'
 import { enUSMarkdown } from './markdown'
 import { harnessEnUS } from './harness'
 import { notesEnUS } from './notes'
-import { enUSLattice } from './lattice'
 
 /**
  * `typeof zhCN` constraint: keys align one-to-one with the Chinese source language, so a missing
  * or extra key fails at compile time.
  * harness / notes have moved out of the plugin; their entries ship statically with the system
  * features.
+ *
+ * Login / account / plugin-hub / sync strings are edition-specific and live in `lattice.ts`, which
+ * is only registered by the connected renderer seam (`cloud/connected.tsx` → `cloudI18n`).
  */
 export const enUS: typeof zhCN = {
   common: enUSCommon,
@@ -23,7 +25,5 @@ export const enUS: typeof zhCN = {
   shell: enUSShell,
   markdown: enUSMarkdown,
   ...harnessEnUS,
-  ...notesEnUS,
-  /* Login / account / Lattice plugin hub / sync */
-  ...enUSLattice
+  ...notesEnUS
 }

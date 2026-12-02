@@ -16,7 +16,15 @@ import { HarnessProvider } from '@renderer/contexts/harness/HarnessContext'
 import BuildProgressProvider from '@renderer/providers/notes/BuildProgressProvider'
 import SystemEffects from '@renderer/components/system/SystemEffects'
 import { NotificationOpenTargetBridge } from '@renderer/components/system/NotificationOpenTargetBridge'
-import { LatticeProvider } from '@renderer/lattice/LatticeContext'
+import { registerCloudResources } from '@renderer/i18n'
+import { CloudProvider, cloudI18n } from '@cloud-ui'
+
+/**
+ * Edition-specific locale bundles (connected: login/account/hub/sync strings). Registered before
+ * the first render so `t()` never shows a raw key; a pristine build passes `undefined` and the
+ * cloud strings are not part of its bundle.
+ */
+registerCloudResources(cloudI18n)
 
 // Shell-resident providers (the app skeleton layer outside the plugin system).
 // Plugins register their own providers with the plugin host; they are mounted by
@@ -221,12 +229,12 @@ const App: React.FC = () => {
       {/* Global error boundary: a render error no longer turns the whole app into a blank screen; it shows a recoverable message card instead */}
       <AppErrorBoundary>
         {/*
-          Plugin hub (Lattice) state sits above the shell: the sidebar account area, login page,
-          plugin repository page and plugin detail page share the same status / sync state /
-          upload progress. When main-process channels are missing the provider degrades safely by
-          itself and does not block the rest of the app.
+          Edition seam: the connected build mounts the Lattice provider here (the sidebar account
+          area, login page, plugin repository page and plugin detail page share the same status /
+          sync state / upload progress). The pristine edition replaces it with a pass-through
+          provider, so the shell is identical while no Lattice module is bundled.
         */}
-        <LatticeProvider>
+        <CloudProvider>
           {/* Plugin host root: plugins load according to enable state; routes/menus/settings pages are registry-driven, and plugin providers mount inside the shell around route content */}
           <PluginHostProvider
             plugins={initialPlugins}
@@ -246,7 +254,7 @@ const App: React.FC = () => {
               </CoreProviders>
             </PluginStateBridge>
           </PluginHostProvider>
-        </LatticeProvider>
+        </CloudProvider>
       </AppErrorBoundary>
     </HashRouter>
   )
