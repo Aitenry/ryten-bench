@@ -361,10 +361,12 @@ from the hub or from a local package, and both paths end in the same host instal
   plugin independently, "Merge both sides" keeps local data and adds cloud-only rows
   (deduplicated by the plugin's natural keys), then pushes the union back; "Merge cloud data"
   in the sync bar does the same for every installed plugin on demand.
-  Workspace files, chat history, notes and databases never leave the machine. The app pulls at
-  startup, after sign-in, every 60 seconds while signed in, and when the window regains focus;
-  it pushes five seconds after a plugin changes, and offers a manual "Sync now". Sync results
-  report both plugin counts and record counts (e.g. pushed 4 plugins / 37 records).
+  Workspace files never leave the machine. The data platform's dataset registry is the only place
+  that decides which user data may be synchronised, and only in a connected build (see
+  [Editions and data platform](#editions-and-data-platform)); the app pulls at startup, after
+  sign-in, every 60 seconds while signed in, and when the window regains focus; it pushes five
+  seconds after a plugin changes, and offers a manual "Sync now". Sync results report both plugin
+  counts and record counts (e.g. pushed 4 plugins / 37 records).
 - **Account-scoped local data** — plugin data and the plugin database live in a per-account
   container (`userData/profiles/<key>/`, where key = base URL + user id); the signed-in account's
   container is swapped into the root at startup. Signing in, signing out or changing the base URL
@@ -450,6 +452,41 @@ from the hub or from a local package, and both paths end in the same host instal
   renderer-crash recovery that rebuilds the main window, crash dumps collected locally
   (`userData/Crashpad/reports`, never uploaded), and a database recovery path that can back up and
   restart from an empty database if PGlite fails to open.
+
+### Editions and data platform
+
+- **Two editions from one repository** — `rytenbench.config.json` at the repository root decides
+  whether a build ships the Lattice account, hub and cloud transport. `pristine: false` (the
+  committed default) builds the connected edition; `pristine: true` builds the local-only edition,
+  and `rytenbench.pristine.config.json` already contains that setting. `pnpm build:connected` and
+  `pnpm build:pristine` run the matching `electron-vite build`, and
+  `RYTENBENCH_EDITION_CONFIG=<file>` points a build at another config without editing the tracked
+  one. The edition is a compile-time constant: Vite aliases one `@cloud` module per process, so the
+  unused edition's module graph is never bundled.
+- **What a pristine build excludes** — the Lattice sign-in route, the account dock and account
+  provider, the plugin-hub catalog (Discover; Installed and Workshop remain available in both
+  editions), the Lattice account/cloud-sync transport, the `window.api.lattice` preload surface and
+  every `lattice:*` IPC channel. Plugin calls
+  to `ctx.lattice` fail with an *unavailable capability* error instead of contacting a server; the
+  local features (notes, assistant, local plugin management, backups and the vault) work in both
+  editions. `pnpm verify:editions` builds both editions and scans `out/` for the Lattice markers
+  (`lattice:`, `/v1/hub`, `LatticeProvider`, `lattice-session`, `lattice-sync`): the connected
+  bundle must contain them and the pristine bundle must not.
+- **Data area (`/data`)** — `Overview` (vault state, backup storage usage and sync counters),
+  `Backups` (encrypted, content-addressed snapshots listing their datasets, entity counts and
+  stored/uncompressed bytes, with create / restore / pin / delete; the vault must be unlocked),
+  `Sync` (per-dataset switches plus a "remove one item from sync" list for documents and todos) and
+  `Vault` (passphrase and one-time recovery code; fingerprint enrolment through the WebAuthn PRF
+  extension when the platform authenticator supports it, otherwise passphrase only). The same area
+  exists in both editions; a pristine build simply has no account controls.
+- **Scope in this build** — the data platform (transactional outbox, HLC clock, dataset registry,
+  `data-platform:*` IPC, encrypted sync payloads and encrypted backups) is compiled into both
+  editions. The sync engine, backup exporter and restore path currently cover the
+  `notes.documents` and `notes.todos` datasets; the remaining registry entries are declared for
+  later wiring. Connected sync additionally requires the account server to advertise the
+  `/v1/data` API.
+- **Docs** — design: `docs/design/2026-12-data-platform-and-editions.md`; acceptance report:
+  `docs/acceptance/2026-12-data-platform-acceptance.md`.
 
 ---
 
@@ -1001,9 +1038,11 @@ flowchart LR
   `lattice-sources.json` (source index). Downloaded source lives under the plugin workshop's
   storage path or `userData/plugin-sources/<id>/<version>/`, marked by a `source.json` and backed up
   into `plugin-source-backups/` before user-modified source is replaced, while plugin packages stay
-  in `userData/plugins/<id>/`. Only install records and plugin data snapshots (plugin-provided
-  JSON, or `userData/plugin-state/<id>.json` when a plugin contributes none; ≤ 256 KiB) are synced;
-  workspace files, chat history and notes are not.
+  in `userData/plugins/<id>/`. The legacy hub path syncs install records and plugin data snapshots
+  (plugin-provided JSON, or `userData/plugin-state/<id>.json` when a plugin contributes none;
+  ≤ 256 KiB). Separately, the data platform syncs its registered datasets (documents and todos
+  today) in a connected build through the `data-platform:*` surface; workspace files are never
+  synchronised.
 - **Uninstall scope** — a plugin's tables live in the shared database, so removing plugin code and
   removing its data are always two separate decisions.
 - **Secrets** — API keys are stored encrypted with AES-256-GCM under a machine-specific key; the
