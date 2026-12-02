@@ -25,6 +25,7 @@ export {
   type CreatedKeySlot,
   type KeyProvider,
   type PassphraseUnlockFactor,
+  type PrfUnlockFactor,
   type RecoveryCodeUnlockFactor,
   type UnlockFactor
 } from './key-provider.ts'
@@ -34,8 +35,10 @@ export {
   PASSPHRASE_SCRYPT_R,
   PassphraseKeyProvider
 } from './passphrase-key-provider.ts'
+export { PRF_KDF_INFO, PRF_OUTPUT_BYTES, PrfKeyProvider, prfFactor } from './prf-key-provider.ts'
 export { RECOVERY_KDF_INFO, RecoveryCodeKeyProvider } from './recovery-code-key-provider.ts'
 export {
+  PRF_SLOT_KIND,
   parseVaultFile,
   serializeVaultFile,
   VAULT_FORMAT,
@@ -69,6 +72,8 @@ export {
 export {
   VAULT_FILE_NAME,
   VaultService,
+  type AddPrfSlotOptions,
+  type AddPrfSlotResult,
   type InitializeResult,
   type VaultServiceOptions,
   type VaultState,

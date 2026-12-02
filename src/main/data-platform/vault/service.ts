@@ -9,13 +9,16 @@
  * Lifecycle:
  * ```
  * initialize(passphrase) ──► unlocked (returns the one-time recovery code)
+ * addPrfSlot({ credentialId, prfOutput }) ──► enrolls a WebAuthn PRF factor (vault stays unlocked)
  * lock()                 ──► locked
- * unlock(passphrase | recovery-code) ──► unlocked
+ * unlock(passphrase | recovery-code | webauthn-prf) ──► unlocked
  * ```
  *
  * Key providers are dependency-injected (`VaultServiceOptions.providers`). The defaults are the
- * passphrase and recovery-code providers; a WebAuthn PRF provider can be added later by passing a
- * provider that writes a new slot kind, without changing vault.json's format.
+ * passphrase, recovery-code and WebAuthn PRF providers. PRF is the one factor that cannot be
+ * enrolled during `initialize` (it needs a real platform-authenticator assertion from the
+ * renderer), so its provider declares `enrollsAtInitialization = false` and its slot is appended by
+ * `addPrfSlot` without changing vault.json's format.
  */
 import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
@@ -35,10 +38,17 @@ import {
 import { MASTER_KEY_BYTES } from './encoding.ts'
 import { openPayload as openEnvelope, sealPayload as sealEnvelope } from './envelope.ts'
 import { VaultError, describeError, isVaultError } from './errors.ts'
-import { passphraseFactor, type KeyProvider, type UnlockFactor } from './key-provider.ts'
+import {
+  passphraseFactor,
+  type KeyProvider,
+  type PrfUnlockFactor,
+  type UnlockFactor
+} from './key-provider.ts'
 import { PassphraseKeyProvider } from './passphrase-key-provider.ts'
+import { PrfKeyProvider } from './prf-key-provider.ts'
 import { RecoveryCodeKeyProvider } from './recovery-code-key-provider.ts'
 import {
+  PRF_SLOT_KIND,
   parseVaultFile,
   serializeVaultFile,
   VAULT_FORMAT,
@@ -67,7 +77,7 @@ export interface VaultStatus {
 export interface VaultServiceOptions {
   /** Profile directory that stores vault.json. Created by `initialize`. */
   vaultDir: string
-  /** Unlock-factor providers; defaults to passphrase + recovery code. */
+  /** Unlock-factor providers; defaults to passphrase + recovery code + WebAuthn PRF. */
   providers?: readonly KeyProvider[]
   /** Plaintext bytes per profile-container chunk; defaults to 256 KiB. */
   chunkSize?: number
@@ -81,6 +91,19 @@ export interface InitializeResult {
    * does not generate one (the default list always does).
    */
   readonly recoveryCode: string | null
+}
+
+/** Input for enrolling a WebAuthn PRF unlock factor on an already-unlocked vault. */
+export interface AddPrfSlotOptions {
+  /** Base64url credential id chosen by the renderer's platform-authenticator enrollment. */
+  readonly credentialId: string
+  /** 32-byte PRF output from a successful assertion (base64 or base64url). Never persisted. */
+  readonly prfOutput: string
+}
+
+export interface AddPrfSlotResult {
+  /** False when a slot for this credential id already exists (the call is an idempotent no-op). */
+  readonly added: boolean
 }
 
 export class VaultService {
@@ -103,7 +126,7 @@ export class VaultService {
     this.vaultFilePath = join(this.vaultDir, VAULT_FILE_NAME)
     this.providers = settings.providers
       ? [...settings.providers]
-      : [new PassphraseKeyProvider(), new RecoveryCodeKeyProvider()]
+      : [new PassphraseKeyProvider(), new RecoveryCodeKeyProvider(), new PrfKeyProvider()]
     this.chunkSize = settings.chunkSize ?? DEFAULT_CHUNK_SIZE
     if (
       !Number.isInteger(this.chunkSize) ||
@@ -133,7 +156,8 @@ export class VaultService {
 
   /**
    * Creates a new vault: generates a random master key, wraps it for every configured provider
-   * (passphrase slot + recovery-code slot), validates the serialised file and writes it atomically.
+   * (passphrase slot + recovery-code slot; interactive factors such as WebAuthn PRF are skipped and
+   * enrolled later through `addPrfSlot`), validates the serialised file and writes it atomically.
    * The vault is left unlocked. Exactly one provider may reveal a one-time secret.
    */
   async initialize(passphrase: string): Promise<InitializeResult> {
@@ -152,6 +176,9 @@ export class VaultService {
       const slots: VaultKeySlot[] = []
       let recoveryCode: string | null = null
       for (const provider of this.providers) {
+        // Providers such as WebAuthn PRF need an interactive factor from the renderer; their slot
+        // is enrolled later through `addPrfSlot` instead.
+        if (provider.enrollsAtInitialization === false) continue
         const providerFactor = provider.supports(factor) ? factor : null
         const created = await provider.createSlot(masterKey, providerFactor)
         if (created.revealedSecret !== null) {
@@ -196,9 +223,68 @@ export class VaultService {
   }
 
   /**
-   * Unlocks the vault with a passphrase or recovery code. A wrong factor fails with the generic
-   * `invalid-factor` error (indistinguishable between the two factors) and leaves the vault locked.
-   * Calling it while already unlocked is a no-op.
+   * Enrolls a WebAuthn PRF unlock factor by appending one `webauthn-prf` slot that wraps the live
+   * master key under a KEK derived from `prfOutput`. Requires an unlocked vault, because only then
+   * is the master key available to wrap.
+   *
+   * Idempotent per credential id: enrolling the same credential again returns `{ added: false }`
+   * and leaves vault.json byte-identical. A second, different credential is appended as another
+   * PRF slot (unlock tries every slot of the kind), so a user can enroll several devices.
+   */
+  async addPrfSlot(options: AddPrfSlotOptions): Promise<AddPrfSlotResult> {
+    const masterKey = this.requireMasterKey()
+    if (options === null || typeof options !== 'object') {
+      throw new VaultError('invalid-argument', 'addPrfSlot requires credentialId and prfOutput')
+    }
+    if (typeof options.credentialId !== 'string' || options.credentialId.length === 0) {
+      throw new VaultError('invalid-argument', 'addPrfSlot requires a non-empty credentialId')
+    }
+    if (typeof options.prfOutput !== 'string' || options.prfOutput.length === 0) {
+      throw new VaultError('invalid-argument', 'addPrfSlot requires a non-empty prfOutput')
+    }
+    const factor: PrfUnlockFactor = {
+      kind: PRF_SLOT_KIND,
+      credentialId: options.credentialId,
+      prfOutput: options.prfOutput
+    }
+    const provider = this.providers.find((candidate) => candidate.supports(factor))
+    if (!provider) {
+      throw new VaultError(
+        'invalid-argument',
+        'The vault service has no WebAuthn PRF key provider configured'
+      )
+    }
+    const vault = this.vault ?? (await this.readVault())
+    const alreadyEnrolled = vault.slots.some(
+      (slot) => slot.kind === PRF_SLOT_KIND && slot['credentialId'] === factor.credentialId
+    )
+    if (alreadyEnrolled) {
+      this.vault = vault
+      this.initialized = true
+      return { added: false }
+    }
+    const created = await provider.createSlot(masterKey, factor)
+    const nextVault: VaultFile = { ...vault, slots: [...vault.slots, created.slot] }
+    const text = serializeVaultFile(nextVault)
+    // Validate the new file before writing: a provider bug must not corrupt the only vault.
+    const parsed = parseVaultFile(text)
+    try {
+      await writeFileAtomic(this.vaultFilePath, text)
+    } catch (error) {
+      throw new VaultError(
+        'io-error',
+        `Failed to update ${this.vaultFilePath}: ${describeError(error)}`
+      )
+    }
+    this.vault = parsed
+    this.initialized = true
+    return { added: true }
+  }
+
+  /**
+   * Unlocks the vault with a passphrase, recovery code or WebAuthn PRF output. A wrong factor fails
+   * with the generic `invalid-factor` error (indistinguishable between the factors) and leaves the
+   * vault locked. Calling it while already unlocked is a no-op.
    */
   async unlock(factor: UnlockFactor): Promise<void> {
     if (!factor || typeof factor !== 'object') {
