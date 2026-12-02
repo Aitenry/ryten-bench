@@ -281,6 +281,24 @@ export const zhCNData = {
     prfInsecureContext: 'WebAuthn 需要安全上下文（HTTPS 或 localhost）。',
     prfAlreadyRegistered: '该设备已经为此账户注册了指纹凭据。',
     prfUnavailable: '当前环境不支持 WebAuthn。',
-    prfFailed: '指纹操作失败，请重试。'
+    prfFailed: '指纹操作失败，请重试。',
+    sealingTitle: '本地数据静态加密',
+    sealingDescription:
+      '应用锁定或退出时，把本地数据目录加密为保险库容器；解锁成功后自动还原并重新打开数据库。仅初始化保险库后生效。',
+    sealOnLockTitle: '锁定时加密本地数据',
+    sealOnLockDescription:
+      '锁定或退出时加密本地数据目录，解锁后自动还原。关闭后本地数据会以明文保留在磁盘上（不推荐）。',
+    sealOnLockEnabled: '已开启：锁定或退出时会加密本地数据',
+    sealOnLockDisabled: '已关闭：本地数据将以明文保留',
+    sealOnLockSaveFailed: '保存设置失败，请重试。',
+    profileTitle: '本地数据状态',
+    profileMode: '当前状态',
+    profileModePlaintext: '明文（已打开）',
+    profileModeSealed: '已加密',
+    profileModeSealing: '正在加密…',
+    profileModeUnsealing: '正在还原…',
+    profileModeError: '出错',
+    profileErrorTitle: '最近一次本地数据加密/还原失败',
+    profileRefresh: '刷新状态'
   }
 }

@@ -50,9 +50,17 @@ import { todo_items } from '../../../database/schema/notes/todo.ts'
 import { canonicalJson, hashPayload } from '../../domain/change.ts'
 import type { RemoteChange } from '../../ports/cloud.ts'
 import { parseDocumentPayload } from './appliers/documents.ts'
+import { parseImagePayload } from './appliers/images.ts'
 import { parseTodoPayload } from './appliers/todos.ts'
+import { parseWikiPayload, WIKI_DIRECTORY_LOCAL_ID_PREFIX } from './appliers/wiki.ts'
 import { DatasetAdapterError } from './errors.ts'
-import { documentPayloadFromRow, todoPayloadFromRow } from './payloads.ts'
+import {
+  documentPayloadFromRow,
+  todoPayloadFromRow,
+  wikiDirectoryPayloads,
+  wikiPayloadFromRow,
+  type WikiDirectorySourceRow
+} from './payloads.ts'
 import { isSupportedBackupDataset } from './supported-datasets.ts'
 import type { DatasetApplier, PgliteTransaction } from './sync-store.ts'
 
@@ -84,7 +92,7 @@ export interface PgliteBackupImporterOptions {
   readonly appliers: DatasetApplier
 }
 
-/** Documents/todos entity after validation; `canonical` is what the current row is compared to. */
+/** Entity after validation; `canonical` is what the current row is compared to. */
 interface PreparedEntity {
   readonly entityId: string
   readonly payload: string
@@ -104,8 +112,26 @@ interface DocumentCurrentRow {
   content: string | null
 }
 
+interface WikiCurrentRow {
+  sync_id: string
+  local_id: number
+  title: string
+  summary: string | null
+  image_id: string | null
+}
+
+interface WikiDirectoryCurrentRow extends WikiDirectorySourceRow {
+  sync_id: string
+  wiki_id: number
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+/** Restore order within one import call: referenced datasets before the datasets that reference them. */
+function importPriority(dataset: DatasetId): number {
+  return dataset === 'notes.images' ? 0 : 1
 }
 
 export class PgliteBackupImporter {
@@ -139,9 +165,17 @@ export class PgliteBackupImporter {
     const prepared = datasets.map((dataset) => this.prepareDataset(dataset))
     const db = await this.getDb()
     const results: BackupImportDatasetResult[] = []
-    // One transaction per dataset: documents and todos are independent domains, and a large restore
-    // does not need one giant transaction. Every dataset is internally all-or-nothing.
-    for (const dataset of prepared) {
+    // One transaction per dataset: the notes domains are independent, and a large restore does not
+    // need one giant transaction. Every dataset is internally all-or-nothing.
+    //
+    // Images go first: `documents_content.image_id` and `wiki.image_id` are foreign keys into
+    // `images`, so a backup restored in its stored order (which may list wikis before images) would
+    // otherwise drop a cover/document image reference because the referenced row does not exist
+    // yet. The result order inside the reply is irrelevant to callers (they key by dataset id).
+    const ordered = [...prepared].sort(
+      (left, right) => importPriority(left.id) - importPriority(right.id)
+    )
+    for (const dataset of ordered) {
       results.push(await this.importDataset(db, dataset, replace))
     }
     let totalEntities = 0
@@ -168,27 +202,51 @@ export class PgliteBackupImporter {
     if (typeof entity.payload !== 'string') {
       throw new DatasetAdapterError(
         'invalid-payload',
-        `${dataset} entity "${entity.entityId}" has a binary payload; this dataset stores JSON`
+        `${dataset} entity "${entity.entityId}" has a binary payload; this dataset stores text`
       )
     }
     const payload = entity.payload
     try {
-      if (dataset === 'notes.documents') {
-        const parsed = parseDocumentPayload(payload)
-        return {
-          entityId: entity.entityId,
-          payload,
-          canonical: canonicalJson({
-            title: parsed.title,
-            summary: parsed.summary,
-            tags: parsed.tags,
-            content: parsed.content
-          })
+      switch (dataset) {
+        case 'notes.documents': {
+          const parsed = parseDocumentPayload(payload)
+          return {
+            entityId: entity.entityId,
+            payload,
+            canonical: canonicalJson({
+              title: parsed.title,
+              summary: parsed.summary,
+              tags: parsed.tags,
+              content: parsed.content
+            })
+          }
         }
+        case 'notes.todos':
+          return {
+            entityId: entity.entityId,
+            payload,
+            canonical: canonicalJson(parseTodoPayload(payload))
+          }
+        case 'notes.wikis':
+          // The normalized parse is the canonical shape (missing optional fields are defaulted), so
+          // comparing it with the re-exported payload is byte-safe.
+          return {
+            entityId: entity.entityId,
+            payload,
+            canonical: canonicalJson(parseWikiPayload(payload))
+          }
+        case 'notes.images':
+          // The data URL is its own canonical form; parsing also proves the md5 matches the id.
+          parseImagePayload(entity.entityId, payload)
+          return { entityId: entity.entityId, payload, canonical: payload }
+        default:
+          throw new DatasetAdapterError(
+            'unsupported-dataset',
+            `No canonical payload parser is registered for "${dataset}"`
+          )
       }
-      const parsed = parseTodoPayload(payload)
-      return { entityId: entity.entityId, payload, canonical: canonicalJson(parsed) }
     } catch (error) {
+      if (error instanceof DatasetAdapterError) throw error
       throw new DatasetAdapterError(
         'invalid-payload',
         `${dataset} entity "${entity.entityId}" was rejected: ${errorMessage(error)}`
@@ -206,21 +264,24 @@ export class PgliteBackupImporter {
       const mapped = await this.readMappings(tx, dataset.id)
       let deleted = 0
       if (replace) {
-        for (const syncId of mapped.keys()) {
+        for (const [syncId, localId] of mapped) {
           if (present.has(syncId)) continue
           // Route the delete through the applier so the dataset owns what a removed entity means
-          // (documents also delete their body row, todos their mapping, ...).
+          // (documents also delete their body row, wikis their directories, images only when no
+          // foreign key still references them, ...).
           await this.appliers.apply(
             tx,
             this.remoteChange(dataset.id, syncId, 'delete', '{}', deleted)
           )
+          if (dataset.id === 'notes.images' && (await this.imageStillReferenced(tx, localId))) {
+            // The applier kept a still-referenced image (and its mapping); a restore must not claim
+            // it deleted data the UI still uses.
+            continue
+          }
           deleted += 1
         }
       }
-      const current =
-        dataset.id === 'notes.documents'
-          ? await this.readCurrentDocuments(tx)
-          : await this.readCurrentTodos(tx)
+      const current = await this.readCurrentPayloads(tx, dataset.id)
       let seq = deleted
       for (const entity of dataset.entities) {
         if (mapped.has(entity.entityId)) {
@@ -255,14 +316,100 @@ export class PgliteBackupImporter {
     tx: PgliteTransaction,
     dataset: DatasetId
   ): Promise<Map<string, string>> {
+    // Directory mappings share the `notes.wikis` dataset id but are not wiki entities: only the
+    // bare serial local ids name wikis, so a snapshot restore must never delete a directory as if
+    // it were a wiki (its owning wiki's payload already reconciles the tree).
+    const wikiRowsOnly = dataset === 'notes.wikis' ? sql` and local_id ~ '^[0-9]+$'` : sql``
     const result = await tx.execute(sql`
-      select sync_id, local_id from data_entity_map where dataset = ${dataset}
+      select sync_id, local_id from data_entity_map where dataset = ${dataset}${wikiRowsOnly}
     `)
     const mapped = new Map<string, string>()
     for (const row of result.rows as unknown as Array<{ sync_id: string; local_id: string }>) {
       mapped.set(row.sync_id, row.local_id)
     }
     return mapped
+  }
+
+  /** Current canonical payload of every mapped entity of `dataset`. */
+  private readCurrentPayloads(
+    tx: PgliteTransaction,
+    dataset: DatasetId
+  ): Promise<Map<string, string>> {
+    switch (dataset) {
+      case 'notes.documents':
+        return this.readCurrentDocuments(tx)
+      case 'notes.todos':
+        return this.readCurrentTodos(tx)
+      case 'notes.wikis':
+        return this.readCurrentWikis(tx)
+      case 'notes.images':
+        return this.readCurrentImages(tx)
+      default:
+        throw new DatasetAdapterError(
+          'unsupported-dataset',
+          `No current-payload reader is registered for "${dataset}"`
+        )
+    }
+  }
+
+  /** True while a kept image is still referenced, so the restore does not report it as deleted. */
+  private async imageStillReferenced(tx: PgliteTransaction, imageId: string): Promise<boolean> {
+    const rows = await tx.execute(sql`select 1 from images where id = ${imageId} limit 1`)
+    return rows.rows.length > 0
+  }
+
+  /**
+   * Current canonical payload of every mapped image: the stored data URL, keyed by the portable
+   * content-addressed id. Reading the data URL directly is enough because the payload *is* the data
+   * URL and the md5 identity is derived from it.
+   */
+  private async readCurrentImages(tx: PgliteTransaction): Promise<Map<string, string>> {
+    const result = await tx.execute(sql`
+      select m.sync_id as sync_id, i.data as data
+      from data_entity_map m
+      join images i on i.id = m.local_id
+      where m.dataset = 'notes.images'
+    `)
+    const current = new Map<string, string>()
+    for (const row of result.rows as unknown as Array<{ sync_id: string; data: string }>) {
+      current.set(row.sync_id, row.data)
+    }
+    return current
+  }
+
+  /** Current canonical payload of every mapped wiki, including its embedded directory tree. */
+  private async readCurrentWikis(tx: PgliteTransaction): Promise<Map<string, string>> {
+    const wikiResult = await tx.execute(sql`
+      select m.sync_id as sync_id, w.id as local_id, w.title, w.summary, w.image_id
+      from data_entity_map m
+      join wiki w on w.id = cast(m.local_id as integer)
+      where m.dataset = 'notes.wikis' and m.local_id ~ '^[0-9]+$'
+    `)
+    const directoryResult = await tx.execute(sql`
+      select m.sync_id as sync_id, d.id, d.wiki_id, d.parent_id, d.name, d.sort_order
+      from data_entity_map m
+      join wiki_directories d
+        on m.local_id = ${WIKI_DIRECTORY_LOCAL_ID_PREFIX} || d.id::text
+      where m.dataset = 'notes.wikis'
+        and m.local_id like ${`${WIKI_DIRECTORY_LOCAL_ID_PREFIX}%`}
+    `)
+    const directoriesByWiki = new Map<number, WikiDirectoryCurrentRow[]>()
+    for (const row of directoryResult.rows as unknown as WikiDirectoryCurrentRow[]) {
+      const bucket = directoriesByWiki.get(row.wiki_id) ?? []
+      bucket.push(row)
+      directoriesByWiki.set(row.wiki_id, bucket)
+    }
+    const current = new Map<string, string>()
+    for (const row of wikiResult.rows as unknown as WikiCurrentRow[]) {
+      const rows = directoriesByWiki.get(row.local_id) ?? []
+      const syncIdByLocalId = new Map(rows.map((directory) => [directory.id, directory.sync_id]))
+      const directories = wikiDirectoryPayloads(
+        rows,
+        (localId) => syncIdByLocalId.get(localId) as string
+      )
+      current.set(row.sync_id, canonicalJson(wikiPayloadFromRow(row, directories)))
+    }
+    return current
   }
 
   /** Current canonical payload of every mapped document (text columns only, so no driver mapping). */

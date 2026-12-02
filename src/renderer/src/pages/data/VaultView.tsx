@@ -18,7 +18,7 @@
  * - capable + locked + no PRF slot, or an incapable device → the fingerprint control is hidden.
  */
 import React, { useCallback, useEffect, useState } from 'react'
-import { Alert, App, Button, Input, Segmented, Skeleton, Tag, theme } from 'antd'
+import { Alert, App, Button, Input, Segmented, Skeleton, Switch, Tag, theme } from 'antd'
 import {
   RiFileCopyLine,
   RiFingerprintLine,
@@ -27,7 +27,7 @@ import {
   RiRefreshLine
 } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
-import type { DataPlatformFailure, VaultState } from '@shared/data-platform/api'
+import type { DataPlatformFailure, ProfileVaultMode, VaultState } from '@shared/data-platform/api'
 import {
   SettingBlock,
   SettingRow,
@@ -44,7 +44,7 @@ import {
 import { DataFailureAlert } from './DataFailureAlert'
 import { failureFromError } from './errors'
 import { useDataResource } from './useDataResource'
-import { slotKindKey, vaultStateKey } from './vaultLabels'
+import { profileModeKey, slotKindKey, vaultStateKey } from './vaultLabels'
 
 /** Minimum passphrase length the setup form asks for (the core only rejects empty input). */
 const MIN_PASSPHRASE_LENGTH = 8
@@ -72,6 +72,14 @@ function vaultStateColor(state: VaultState): string | undefined {
   return undefined
 }
 
+/** Tag color for the at-rest profile mode. */
+function profileModeColor(mode: ProfileVaultMode | undefined): string | undefined {
+  if (mode === 'sealed') return 'green'
+  if (mode === 'sealing' || mode === 'unsealing') return 'blue'
+  if (mode === 'error') return 'red'
+  return undefined
+}
+
 /**
  * Masks the opaque credential id for display. The id is not secret, but it is long and noisy; only
  * enough characters to recognize the enrolled device are shown.
@@ -88,6 +96,55 @@ const VaultView: React.FC = () => {
   const { message } = App.useApp()
 
   const status = useDataResource(useCallback(() => window.api.dataPlatform.getVaultStatus(), []))
+
+  /**
+   * At-rest profile state. Separate from the key state above: while the app is locked the vault
+   * stays unlocked in memory (so the code unlock can reopen the profile) but the container is the
+   * only copy on disk.
+   */
+  const profile = useDataResource(
+    useCallback(() => window.api.dataPlatform.getProfileVaultStatus(), [])
+  )
+
+  // ── Profile sealing preference (`vault.sealOnLock`, default on) ─────────────────────────────
+  const [sealOnLock, setSealOnLock] = useState(true)
+  const [sealOnLockBusy, setSealOnLockBusy] = useState(false)
+  useEffect(() => {
+    let cancelled = false
+    void window.api.systemSettings
+      .getAll()
+      .then((settings) => {
+        if (cancelled) return
+        // A missing section/value is the default (on), matching the main-process fallback.
+        setSealOnLock(settings.vault?.sealOnLock !== false)
+      })
+      .catch((error) => {
+        console.error('[Vault] Failed to read the profile sealing setting:', error)
+      })
+    return (): void => {
+      cancelled = true
+    }
+  }, [])
+
+  const handleSealOnLockChange = useCallback(
+    async (checked: boolean): Promise<void> => {
+      setSealOnLock(checked)
+      setSealOnLockBusy(true)
+      try {
+        await window.api.systemSettings.update({ vault: { sealOnLock: checked } })
+        message.success(
+          checked ? t('data.vault.sealOnLockEnabled') : t('data.vault.sealOnLockDisabled')
+        )
+      } catch {
+        // Revert the optimistic switch: the main process kept the old value.
+        setSealOnLock(!checked)
+        message.error(t('data.vault.sealOnLockSaveFailed'))
+      } finally {
+        setSealOnLockBusy(false)
+      }
+    },
+    [message, t]
+  )
 
   // Renderer capability probe only (never an unlock attempt).
   const [prfState, setPrfState] = useState<PrfState>('checking')
@@ -332,6 +389,62 @@ const VaultView: React.FC = () => {
     </SettingsSection>
   )
 
+  const profileStatus = profile.data
+
+  const profileSection = (
+    <SettingsSection
+      title={t('data.vault.sealingTitle')}
+      description={t('data.vault.sealingDescription')}
+      extra={
+        <Button
+          size="small"
+          icon={<RiRefreshLine size={13} />}
+          loading={profile.loading}
+          onClick={profile.reload}
+        >
+          {t('data.vault.profileRefresh')}
+        </Button>
+      }
+    >
+      <SettingRow
+        title={t('data.vault.sealOnLockTitle')}
+        description={t('data.vault.sealOnLockDescription')}
+        control={
+          <Switch
+            checked={sealOnLock}
+            loading={sealOnLockBusy}
+            onChange={(checked) => void handleSealOnLockChange(checked)}
+          />
+        }
+      />
+      <SettingRow
+        title={t('data.vault.profileMode')}
+        control={
+          <Tag
+            color={profileModeColor(profileStatus?.mode)}
+            style={{ marginInlineEnd: 0 }}
+          >
+            {profileStatus ? t(profileModeKey(profileStatus.mode) as never) : '—'}
+          </Tag>
+        }
+      />
+      {profileStatus?.lastError ? (
+        <div style={{ padding: '12px 16px' }}>
+          <Alert
+            type="warning"
+            showIcon
+            title={t('data.vault.profileErrorTitle')}
+            description={profileStatus.lastError}
+          />
+        </div>
+      ) : null}
+      <DataFailureAlert
+        failure={profile.failure}
+        onRetry={profile.failure ? profile.reload : undefined}
+      />
+    </SettingsSection>
+  )
+
   const initializeSection = (
     <SettingsSection
       title={t('data.vault.initializeTitle')}
@@ -502,8 +615,11 @@ const VaultView: React.FC = () => {
         extra={
           <Button
             icon={<RiRefreshLine size={14} />}
-            onClick={status.reload}
-            loading={status.loading}
+            onClick={() => {
+              status.reload()
+              profile.reload()
+            }}
+            loading={status.loading || profile.loading}
           >
             {t('data.vault.refresh')}
           </Button>
@@ -572,6 +688,7 @@ const VaultView: React.FC = () => {
       ) : (
         <>
           {statusSection}
+          {profileSection}
           {state === 'uninitialized' && initializeSection}
           {state === 'locked' && unlockSection}
           {state === 'unlocked' && (

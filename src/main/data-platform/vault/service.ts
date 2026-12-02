@@ -31,9 +31,11 @@ import {
   MIN_CHUNK_SIZE,
   openProfile as openProfileContainer,
   sealProfile as sealProfileContainer,
+  verifyProfile as verifyProfileContainer,
   type OpenContainerResult,
   type SealContainerOptions,
-  type SealContainerResult
+  type SealContainerResult,
+  type VerifyContainerResult
 } from './container.ts'
 import { MASTER_KEY_BYTES } from './encoding.ts'
 import { openPayload as openEnvelope, sealPayload as sealEnvelope } from './envelope.ts'
@@ -403,6 +405,14 @@ export class VaultService {
    */
   async openProfile(containerPath: string, targetDir: string): Promise<OpenContainerResult> {
     return openProfileContainer(containerPath, targetDir, this.requireMasterKey())
+  }
+
+  /**
+   * Reads a container back and authenticates its manifest and every chunk **without extracting
+   * plaintext**. The lock/quit seal path uses this before removing the plaintext profile.
+   */
+  async verifyProfile(containerPath: string): Promise<VerifyContainerResult> {
+    return verifyProfileContainer(containerPath, this.requireMasterKey())
   }
 
   private requireMasterKey(): Buffer {

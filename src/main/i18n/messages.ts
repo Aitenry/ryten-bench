@@ -49,6 +49,7 @@ export const zhCN = {
     stepConnectDatabase: '连接数据库',
     stepRunMigrations: '执行数据库迁移',
     stepInitWorkspace: '初始化工作区',
+    stepUnlockVault: '解锁保险库',
     stepCompleted: '初始化完成'
   },
   window: {
@@ -91,8 +92,7 @@ export const zhCN = {
     graphModelNotConfigured:
       '未配置图谱构建模型：请先到「系统设置 → 图谱」中选择用于构建知识图谱的大模型。',
     memoryDirNotConfigured: '未配置记忆存储目录',
-    turnPersistFailed:
-      '对话未能写入本地数据库，本轮已中止（请检查磁盘空间或数据库状态后重试）',
+    turnPersistFailed: '对话未能写入本地数据库，本轮已中止（请检查磁盘空间或数据库状态后重试）',
     assistantPersistFailed:
       '本轮答复未能写入本地数据库，刷新后可能丢失（请检查磁盘空间或数据库状态）',
     invalidRequest: '请求参数无效',
@@ -173,8 +173,14 @@ export const zhCN = {
     terminal_read: { label: '读取终端', description: '读取终端自上次读取以来的新输出' },
     terminal_close: { label: '关闭终端', description: '关闭终端并终止其进程树' },
     terminal_list: { label: '终端列表', description: '查看当前话题的终端会话' },
-    run_code: { label: '代码编排', description: '写 JS 批量调用只读工具并返回结果（仅完全权限档）' },
-    list_subagent_models: { label: '模型路由', description: '列出已启用的 provider:model 路由与能力' },
+    run_code: {
+      label: '代码编排',
+      description: '写 JS 批量调用只读工具并返回结果（仅完全权限档）'
+    },
+    list_subagent_models: {
+      label: '模型路由',
+      description: '列出已启用的 provider:model 路由与能力'
+    },
     conversation_list: { label: '会话列表', description: '列出当前工作区的最近会话' },
     propose_action: { label: '动作选项', description: '在回答下方给出可点选的动作按钮' },
     'materials-tools': {
@@ -309,6 +315,7 @@ export const enUS: typeof zhCN = {
     stepConnectDatabase: 'Connecting to the database',
     stepRunMigrations: 'Running database migrations',
     stepInitWorkspace: 'Initializing workspace',
+    stepUnlockVault: 'Unlocking the vault',
     stepCompleted: 'Initialization complete'
   },
   window: {

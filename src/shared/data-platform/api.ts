@@ -47,6 +47,14 @@ export const DATA_PLATFORM_IPC = {
   vaultEnrollPrf: 'data-platform:vault:enroll-prf',
   /** invoke() → `DataPlatformResult<VaultStatusDto>` */
   vaultLock: 'data-platform:vault-lock',
+  /**
+   * invoke() → `DataPlatformResult<ProfileVaultStatusDto>`
+   *
+   * Read-only at-rest state of the local profile (plaintext / sealed / in progress / error). It is
+   * deliberately separate from the key state above: the vault can be unlocked while the profile is
+   * sealed (lock screen) and vice versa during a failed lifecycle operation.
+   */
+  vaultProfileStatus: 'data-platform:vault-profile-status',
   /** invoke() → `DataPlatformResult<BackupListEntryDto[]>`; newest first, invalid entries flagged. */
   backupList: 'data-platform:backup-list',
   /** invoke(request?: BackupCreateRequest) → `DataPlatformResult<BackupCreateResultDto>` */
@@ -156,6 +164,23 @@ export interface InitializeVaultResultDto {
   readonly recoveryCode: string | null
   /** The vault is unlocked after a successful initialization. */
   readonly status: VaultStatusDto
+}
+
+/**
+ * At-rest state of the local profile while the app is running.
+ *
+ * - `plaintext`: the profile directory is open (unlocked app); no container content is in use;
+ * - `sealed`: the verified container is the only copy on disk;
+ * - `sealing` / `unsealing`: a background lifecycle operation is in progress;
+ * - `error`: the last seal/open failed (the plaintext is preserved; see `lastError`).
+ */
+export type ProfileVaultMode = 'plaintext' | 'sealed' | 'unsealing' | 'sealing' | 'error'
+
+/** `vault-profile-status`: read-only at-rest profile state for the Vault settings page. */
+export interface ProfileVaultStatusDto {
+  readonly mode: ProfileVaultMode
+  /** English diagnostic of the last failed operation; `null` when there is none. */
+  readonly lastError: string | null
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -50,8 +50,10 @@ import { app, net } from 'electron'
 import logger from 'electron-log'
 import { DATASET_IDS, type DatasetId } from '../../shared/data-platform/datasets.ts'
 import { DocumentsApplier } from '../data-platform/adapters/local/appliers/documents.ts'
+import { ImagesApplier } from '../data-platform/adapters/local/appliers/images.ts'
 import { DatasetApplierRegistry } from '../data-platform/adapters/local/appliers/registry.ts'
 import { TodoApplier } from '../data-platform/adapters/local/appliers/todos.ts'
+import { WikisApplier } from '../data-platform/adapters/local/appliers/wiki.ts'
 import { PgliteSyncStore } from '../data-platform/adapters/local/sync-store.ts'
 import { SyncEngine } from '../data-platform/app/sync-engine.ts'
 import {
@@ -95,12 +97,17 @@ const SCOPE_KEY = 'scope'
 /**
  * Datasets this build can apply from a remote change.
  *
- * The scope provider is narrowed to these: the store's applier registry only knows documents and
- * todos, and pulling a dataset without an applier aborts the cursor transaction (which would make
- * every cycle fail). The user's switches still decide *within* this set; datasets are added here
- * as their appliers land (`notes.images`, wikis, harness datasets …).
+ * The scope provider is narrowed to these: the store's applier registry only knows the datasets
+ * with an applier, and pulling a dataset without an applier aborts the cursor transaction (which
+ * would make every cycle fail). The user's switches still decide *within* this set; datasets are
+ * added here as their appliers land (`notes.document-links`, harness datasets …).
  */
-const SYNCABLE_DATASETS: readonly DatasetId[] = ['notes.documents', 'notes.todos']
+const SYNCABLE_DATASETS: readonly DatasetId[] = [
+  'notes.documents',
+  'notes.images',
+  'notes.wikis',
+  'notes.todos'
+]
 
 const systemClock: SchedulerClock = {
   setTimeout: (callback, ms) => {
@@ -159,6 +166,8 @@ function readEnabledDatasets(): DatasetId[] {
 function createApplierRegistry(): DatasetApplierRegistry {
   return new DatasetApplierRegistry()
     .register('notes.documents', new DocumentsApplier())
+    .register('notes.images', new ImagesApplier())
+    .register('notes.wikis', new WikisApplier())
     .register('notes.todos', new TodoApplier())
 }
 

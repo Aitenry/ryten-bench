@@ -2,6 +2,7 @@ import { app } from 'electron'
 import logger from 'electron-log'
 import { activeHarnessStreams, streamAbortControllers } from './context'
 import { getDatabaseRef } from './database/instance'
+import { sealProfileForQuit } from './data-platform/vault/profile-vault-runtime'
 import { listContributions } from './plugins/contributions'
 import { APP_BEFORE_QUIT, type AppHook } from './plugins/app-hooks'
 import { closeHarnessResources, stopHarness } from './system/harness'
@@ -75,6 +76,22 @@ export function registerLifecycleHooks(): void {
       } catch (error) {
         logger.error('Error during stream abort:', error)
       } finally {
+        try {
+          // Seal the local profile while the vault master key is still in memory (the vault stays
+          // unlocked for the lifetime of the process). The controller quiesces the database itself
+          // — the close below is a no-op afterwards. A failed seal keeps the plaintext on disk and
+          // the next startup opens it normally (the sealed marker is only written after a verified
+          // seal). Note: `app.exit()` bypasses `before-quit`, so a forced exit cannot seal.
+          const sealed = await sealProfileForQuit()
+          if (!sealed.ok) {
+            logger.warn(
+              '[Lifecycle] Profile seal before quit failed; the next startup will use the plaintext profile:',
+              sealed.reason
+            )
+          }
+        } catch (error) {
+          logger.warn('[Lifecycle] Unexpected error while sealing the profile before quit:', error)
+        }
         try {
           const database = getDatabaseRef()
           if (database) {

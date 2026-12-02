@@ -15,6 +15,11 @@
  * await backups.pin(manifest.id, true)
  * await backups.applyRetention({ keepLast: 10, keepWeeklyDays: 90 })
  * const freed = await backups.garbageCollect()                // bytes reclaimed after deletes
+ * const usage = await backups.getStoreUsage()                 // unique chunk files + manifests on disk
+ * const reclaimable = await backups.backupBytes(manifest.id)  // bytes a delete + GC would free
+ *
+ * const maintenance = new BackupMaintenance({ store: backups, clock, logger })
+ * await maintenance.start()   // verify the newest 3, apply retention, GC, then run daily at 03:00
  * ```
  *
  * Store layout (`rootDir` is the backups directory, for example `<userData>/backups`):
@@ -26,7 +31,8 @@
  *
  * Chunks are shared across all backups and datasets, so a repeated backup only writes the bytes it
  * has not stored before. Deleting a backup does not delete chunks; `garbageCollect()` removes the
- * chunks no live manifest references.
+ * chunks no live manifest references. `getStoreUsage()` therefore walks the actual files instead of
+ * summing the per-backup manifest totals (which would count every shared chunk once per backup).
  */
 export {
   BackupError,
@@ -84,6 +90,7 @@ export {
   type BackupListEntry,
   type BackupManagerOptions,
   type BackupProgress,
+  type BackupStoreUsage,
   type BackupVerification,
   type DatasetInspection,
   type DeleteBackupOptions,
@@ -101,3 +108,18 @@ export {
   type ChunkGarbageCollection,
   type ChunkWriteResult
 } from './chunk-store.ts'
+export {
+  BackupMaintenance,
+  DEFAULT_MAINTENANCE_HOUR,
+  DEFAULT_MAINTENANCE_MINUTE,
+  DEFAULT_VERIFY_NEWEST,
+  MAINTENANCE_DAY_MS,
+  nextMaintenanceOccurrence,
+  type BackupMaintenanceOptions,
+  type BackupMaintenanceResult,
+  type BackupMaintenanceRunReason,
+  type BackupMaintenanceState,
+  type BackupStore,
+  type Clock,
+  type Logger
+} from './maintenance.ts'
