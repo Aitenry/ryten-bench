@@ -4,7 +4,6 @@ import { broadcastWorkshopChanged } from './harness/workshop'
 import { applyPluginsRoot } from '../workshop/wiring'
 import { remapWorkspacePathsUnderRoot } from '../storage/workspace-refs'
 import * as client from '../lattice/client'
-import { openLatticePluginSource } from '../lattice/editor'
 import * as hub from '../lattice/hub'
 import * as session from '../lattice/session'
 import * as settings from '../lattice/settings'
@@ -22,19 +21,15 @@ import {
   LATTICE_IPC,
   type HubDetail,
   type LatticeAutoInstallSettingResult,
-  type LatticeDownloadAssetResult,
   type LatticeImportLocalDirResult,
   type LatticeListQuery,
   type LatticeLoginInput,
   type LatticeLoginResult,
-  type LatticeLocalSourcePathResult,
   type LatticeMergeDataResult,
-  type LatticeOpenSourceResult,
   type LatticeRepublishInput,
   type LatticeRepublishResult,
   type LatticeSetPluginRootResult,
   type LatticeSetBaseUrlResult,
-  type LatticeSourcePathResult,
   type LatticeSyncDetails,
   type LatticeSyncOptions,
   type LatticeSyncResult,
@@ -180,20 +175,6 @@ function applyLoginBaseUrl(baseUrl: string): string | null {
     }
   }
   return null
-}
-
-/**
- * Single plugin id input: a bare string; `{pluginId|plugin_id}` is also accepted (so alternative
- * renderer wrappers do not break).
- */
-function normalizePluginIdArg(raw: unknown): string | null {
-  if (typeof raw === 'string') {
-    const id = raw.trim()
-    return id === '' ? null : id
-  }
-  const record = asRecord(raw)
-  if (!record) return null
-  return readOptionalString(record.pluginId) ?? readOptionalString(record.plugin_id) ?? null
 }
 
 /**
@@ -506,62 +487,6 @@ export function registerLatticeIpc(): void {
 
   ipcMain.handle(LATTICE_IPC.hubInstalls, () => ({ items: sync.listLatticeLocalInstalls() }))
 
-  // ---------- Source lifecycle ----------
-
-  /** Current source directory (path/version/managed; `{path:null}` when there is no source) */
-  ipcMain.handle(
-    LATTICE_IPC.sourcePath,
-    (_event, pluginIdRaw: unknown): LatticeSourcePathResult => {
-      const pluginId = normalizePluginIdArg(pluginIdRaw)
-      if (!pluginId) return { path: null }
-      try {
-        return hub.getLatticePluginSource(pluginId)
-      } catch (err) {
-        logger.warn(`[Lattice] Failed to read source directory (${pluginId}):`, err)
-        return { path: null }
-      }
-    }
-  )
-
-  /**
-   * Locally installed plugin package directory (userData/plugins/<id>; used for publishing after a
-   * local install).
-   */
-  ipcMain.handle(
-    LATTICE_IPC.localSourcePath,
-    (_event, pluginIdRaw: unknown): LatticeLocalSourcePathResult => {
-      const pluginId = normalizePluginIdArg(pluginIdRaw)
-      if (!pluginId) return { path: null }
-      try {
-        return hub.getLatticeLocalSourcePath(pluginId)
-      } catch (err) {
-        logger.warn(`[Lattice] Failed to read local plugin directory (${pluginId}):`, err)
-        return { path: null }
-      }
-    }
-  )
-
-  /**
-   * Edit in a conversation: create or reuse a plugin workspace for the source directory and open a
-   * plugin topic; fall back to the file manager if that is not possible. Returns
-   * `{ok:true,workspaceId,topicId}` or `{ok:true,opened:'folder'}` (honest: it never pretends a
-   * conversation was opened).
-   */
-  ipcMain.handle(
-    LATTICE_IPC.openSource,
-    async (_event, pluginIdRaw: unknown): Promise<LatticeOpenSourceResult> => {
-      const pluginId = normalizePluginIdArg(pluginIdRaw)
-      if (!pluginId) return { ok: false, error: '缺少插件 id' }
-      try {
-        return await openLatticePluginSource(pluginId)
-      } catch (err) {
-        const message = client.latticeErrorMessage(err)
-        logger.warn(`[Lattice] Failed to open source (${pluginId}): ${message}`)
-        return { ok: false, error: message }
-      }
-    }
-  )
-
   /**
    * Republish a new version (package + source uploaded together; a 409 becomes a readable error).
    */
@@ -571,21 +496,6 @@ export function registerLatticeIpc(): void {
       const input = normalizeRepublishInput(raw)
       if (!input) return { ok: false, error: '参数非法：需要 {pluginId, version}' }
       return await hub.republishLatticePlugin(input)
-    }
-  )
-
-  /**
-   * Download the package / source archive locally (shows a save dialog; cancel is not a failure).
-   */
-  ipcMain.handle(
-    LATTICE_IPC.downloadAsset,
-    async (
-      _event,
-      pluginIdRaw: unknown,
-      versionRaw: unknown,
-      kindRaw: unknown
-    ): Promise<LatticeDownloadAssetResult> => {
-      return await hub.downloadLatticeAsset(pluginIdRaw, versionRaw, kindRaw)
     }
   )
 
@@ -677,11 +587,14 @@ export function registerLatticeIpc(): void {
   )
 
   /**
-   * Unresolved plugin data conflicts (including cloud snapshots from the extra pull, for "use
-   * local/use cloud" comparison).
+   * Unresolved plugin data conflicts for the "resolve conflicts" dialog.
+   *
+   * Metadata only (plugin id / revisions / merge support): the local and cloud snapshots are opaque
+   * plugin data and never cross IPC; choosing a side is applied by the main process from the live
+   * local state.
    */
-  ipcMain.handle(LATTICE_IPC.syncConflicts, async (): Promise<LatticeSyncConflict[]> => {
-    return await sync.listLatticeSyncConflictsDetailed()
+  ipcMain.handle(LATTICE_IPC.syncConflicts, (): LatticeSyncConflict[] => {
+    return sync.listLatticeSyncConflicts()
   })
 
   /**

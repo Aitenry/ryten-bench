@@ -32,22 +32,17 @@ import type {
   HubDetail,
   HubListResult,
   LatticeAutoInstallSettingResult,
-  LatticeDownloadAssetKind,
-  LatticeDownloadAssetResult,
   LatticeImportLocalDirResult,
   LatticeInstallResult,
   LatticeInstallSummary,
   LatticeListQuery,
-  LatticeLocalSourcePathResult,
   LatticeLoginInput,
   LatticeLoginResult,
   LatticeMeResult,
-  LatticeOpenSourceResult,
   LatticeRepublishInput,
   LatticeRepublishResult,
   LatticeSetBaseUrlResult,
   LatticeSetPluginRootResult,
-  LatticeSourcePathResult,
   LatticeStatus,
   LatticeSyncDetails,
   LatticeSyncInput,
@@ -340,33 +335,8 @@ interface Api {
     install: (pluginId: string, version?: string) => Promise<LatticeInstallResult>
     /** View of locally installed plugins (local only, no network) */
     listInstalls: () => Promise<{ items: LatticeInstallSummary[] }>
-    /**
-     * Current source directory (v2): where source downloaded automatically during install is
-     * extracted.
-     * `managed='pluginsPath'` = the user-configured plugin storage path (= workshop draft
-     * directory, where plugin mode can start a conversation);
-     * `managed='userData'` = fallback to the app data directory; `path=null` = this machine has
-     * no source for that plugin.
-     */
-    sourcePath: (pluginId: string) => Promise<LatticeSourcePathResult>
-    /** Local installed plugin package directory (`userData/plugins/<id>`, used for publishing after local install) */
-    localSource: (pluginId: string) => Promise<LatticeLocalSourcePathResult>
-    /**
-     * "Modify in conversation": create/reuse a plugin workspace for the source directory and
-     * start a plugin session.
-     * On success → `{ok:true,workspaceId,topicId}`; when a reliable switch is not possible, fall
-     * back to the file manager → `{ok:true,opened:'folder'}` (**never** pretend a conversation
-     * was opened).
-     */
-    openSource: (pluginId: string) => Promise<LatticeOpenSourceResult>
     /** "Publish a new version": upload the whole source directory zip as both package and source */
     republish: (input: LatticeRepublishInput) => Promise<LatticeRepublishResult>
-    /** Download the install package / source package locally (save dialog + sha256 check; user cancel is not a failure) */
-    downloadAsset: (
-      pluginId: string,
-      version: string,
-      kind: LatticeDownloadAssetKind
-    ) => Promise<LatticeDownloadAssetResult>
     /**
      * "Import from local": show a directory chooser and publish every plugin under the chosen
      * directory that has a `plugin.json` (both package and source are whole-directory zips);
@@ -393,7 +363,7 @@ interface Api {
     syncDetails: () => Promise<LatticeSyncDetails>
     /** "Auto-install missing plugins" toggle (persisted setting; on by default) */
     setAutoInstallMissing: (enabled: boolean) => Promise<LatticeAutoInstallSettingResult>
-    /** Unresolved plugin data conflicts (including the cloud data snapshot pulled for them) */
+    /** Unresolved plugin data conflicts (metadata only: plugin id / revisions / merge support; payloads stay in the main process) */
     syncConflicts: () => Promise<LatticeSyncConflict[]>
     /** Resolve a conflict explicitly: local=overwrite cloud with this machine; cloud=overwrite this machine with cloud; merge=merge both sides (when the plugin supports it) */
     resolveConflict: (

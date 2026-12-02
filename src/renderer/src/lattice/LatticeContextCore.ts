@@ -4,17 +4,13 @@ import type {
   HubDetailV2,
   HubListResultV2,
   LatticeAutoInstallSettingResult,
-  LatticeDownloadKind,
-  LatticeDownloadResult,
   LatticeImportLocalDirResult,
   LatticeInstallResultV2,
   LatticeListQuery,
   LatticeLoginInput,
   LatticeLoginResult,
-  LatticeOpenSourceResult,
   LatticeRepublishInput,
   LatticeRepublishResult,
-  LatticeSourcePathResult,
   LatticeStatus,
   LatticeSyncDetails,
   LatticeSyncDirection,
@@ -84,23 +80,11 @@ export interface LatticeContextValue {
   /** Publish from explicit paths: `source` is the package directory/zip; when `sourcePath` is given, the source uploads separately */
   uploadSource: (source: string, sourcePath?: string) => Promise<LatticeUploadResult>
 
-  // ---- v2 API: source / republish / import local plugin directory ----
+  // ---- v2 API: republish / import local plugin directory ----
   /** Which v2 capabilities the current main process supports (false = older main process; the matching entries are disabled with a hint) */
   capabilities: LatticeV2Capabilities
-  /** Locally downloaded source directory (not downloaded / no source → path:null) */
-  sourcePath: (pluginId: string) => Promise<LatticeSourcePathResult>
-  /** Local install directory (`userData/plugins/<id>`, used to publish a locally installed plugin; null when unavailable) */
-  localSource: (pluginId: string) => Promise<string | null>
-  /** Open source: prefer creating/reusing a workspace and plugin conversation, falling back to the file manager on failure */
-  openSource: (pluginId: string) => Promise<LatticeOpenSourceResult>
   /** Read the local source directory, repackage the package + source, and publish a new version */
   republish: (input: LatticeRepublishInput) => Promise<LatticeRepublishResult>
-  /** Download a version's package / source archive (the main process shows a save dialog and writes to disk) */
-  downloadAsset: (
-    pluginId: string,
-    version: string,
-    kind: LatticeDownloadKind
-  ) => Promise<LatticeDownloadResult>
   /** Show a directory picker and publish every plugin.json plugin under it to the plugin center in bulk */
   importLocalDir: () => Promise<LatticeImportLocalDirResult>
 }
@@ -133,18 +117,10 @@ const LATTICE_FALLBACK: LatticeContextValue = {
   uploadSource: async () => ({ ok: false, error: LATTICE_BRIDGE_MISSING }),
   capabilities: {
     publishInstalled: false,
-    sourcePath: false,
-    openSource: false,
     republish: false,
-    localSource: false,
-    downloadAsset: false,
     importLocalDir: false
   },
-  sourcePath: async () => ({ path: null }),
-  localSource: async () => null,
-  openSource: async () => ({ ok: false, error: LATTICE_BRIDGE_MISSING }),
   republish: async () => ({ ok: false, error: LATTICE_BRIDGE_MISSING }),
-  downloadAsset: async () => ({ ok: false, error: LATTICE_BRIDGE_MISSING }),
   importLocalDir: async () => ({ ok: false, error: LATTICE_BRIDGE_MISSING })
 }
 

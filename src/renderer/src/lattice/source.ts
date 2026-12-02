@@ -1,6 +1,5 @@
 /**
- * Renderer bridge for the plugin center v2 API (source / republish / asset download / import
- * local plugin directory).
+ * Renderer bridge for the plugin center v2 API (republish / import local plugin directory).
  *
  * Background: the main-process v2 work and the renderer work were parallel tasks; once the
  * main-process types (`src/preload/index.d.ts`) land, these methods are required on
@@ -15,12 +14,7 @@
  * instead of throwing `xxx is not a function`.
  */
 import { getLatticeBridge } from './api'
-import type {
-  LatticeBridgeV2,
-  LatticeOpenSourceResult,
-  LatticeV2CapabilityKey,
-  LatticeV2Methods
-} from './types'
+import type { LatticeBridgeV2, LatticeV2CapabilityKey, LatticeV2Methods } from './types'
 
 export type { LatticeV2CapabilityKey }
 
@@ -30,11 +24,7 @@ export type LatticeV2Capabilities = Record<LatticeV2CapabilityKey, boolean>
 /** Names of the v2 methods (order = the order of the capability hints in the UI) */
 const V2_CAPABILITY_KEYS: LatticeV2CapabilityKey[] = [
   'publishInstalled',
-  'sourcePath',
-  'localSource',
-  'openSource',
   'republish',
-  'downloadAsset',
   'importLocalDir'
 ]
 
@@ -53,24 +43,4 @@ export function detectLatticeV2Capabilities(): LatticeV2Capabilities {
     capabilities[key] = typeof runtime?.[key] === 'function'
   }
   return capabilities
-}
-
-/** Whether an `openSource` result fell back to the file manager (no conversation created) */
-export function isFolderFallback(
-  result: LatticeOpenSourceResult
-): result is { ok: true; opened: 'folder'; path?: string } {
-  return result.ok && 'opened' in result && result.opened === 'folder'
-}
-
-/** Whether an `openSource` result actually opened a plugin conversation (a workspace id is available) */
-export function isChatOpened(
-  result: LatticeOpenSourceResult
-): result is {
-  ok: true
-  workspaceId: number
-  topicId?: number
-  mode?: 'conversation'
-  path?: string
-} {
-  return result.ok && 'workspaceId' in result && typeof result.workspaceId === 'number'
 }

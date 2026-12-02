@@ -25,6 +25,7 @@ import type {
   LatticeSyncAutoInstallFailure,
   LatticeSyncAutoInstallItem,
   LatticeSyncAutoInstallResult,
+  LatticeSyncConflict,
   LatticeSyncDetails,
   LatticeSyncDirection,
   LatticeSyncOptions,
@@ -87,8 +88,8 @@ interface LatticeSyncCacheFile {
   last?: LatticeSyncResult
   /**
    * Unresolved `data_rev` conflicts (recorded on a 409 during push; the user picks a side in
-   * "resolve conflict" in the plugin repository). Local cache only; `server_data` is fetched on
-   * demand when listing, to avoid keeping a long-lived copy of up to 256KiB of data.
+   * "resolve conflict" in the plugin repository). **Metadata only**: the plugin payloads are opaque
+   * and are never copied into this cache for previewing.
    */
   conflicts?: LatticeSyncConflict[]
   /**
@@ -101,7 +102,7 @@ interface LatticeSyncCacheFile {
   /**
    * Local location of the plugin source (attachment info after install/republish).
    *
-   * Local cache only (not part of push/pull): `lattice:source-path` still comes from source.json on
+   * Local cache only (not part of push/pull): the source location also comes from source.json on
    * disk; this record is for troubleshooting and for quickly knowing where the source was after a
    * cold start.
    */
@@ -139,20 +140,6 @@ interface LatticeSyncCacheFile {
    * conflict". Cleared only after a successful push or choosing cloud.
    */
   dirty?: Record<string, true>
-}
-
-/** One unresolved plugin data conflict (mismatched `data_rev`) */
-export interface LatticeSyncConflict {
-  plugin_id: string
-  /** Locally cached rev (the one sent with push) */
-  local_rev: number
-  /** Current server rev (returned by the 409) */
-  server_rev: number
-  /** Local data snapshot (re-pushed as-is when the user chooses "use local"; undefined if no data) */
-  local_data?: unknown
-  /** Conflict source: real divergence / rev conflict from old semantics / missing base */
-  reason?: 'diverged' | 'no-base' | 'rev'
-  at: number
 }
 
 /** Cached local location of a plugin's source (`sources[pluginId]` in `lattice-sync.json`) */
@@ -334,7 +321,6 @@ function loadSyncCache(): LatticeSyncCacheFile {
         plugin_id: pluginId,
         local_rev: typeof entry?.local_rev === 'number' ? entry.local_rev : 0,
         server_rev: typeof entry?.server_rev === 'number' ? entry.server_rev : 0,
-        ...(entry && 'local_data' in entry ? { local_data: entry.local_data } : {}),
         ...(entry?.reason === 'diverged' || entry?.reason === 'no-base' || entry?.reason === 'rev'
           ? { reason: entry.reason }
           : {}),
@@ -527,7 +513,6 @@ function recordPullConflict(
   pluginId: string,
   localRev: number,
   serverRev: number,
-  localData?: unknown,
   reason?: LatticeSyncConflict['reason']
 ): void {
   const store = loadSyncCache()
@@ -546,7 +531,6 @@ function recordPullConflict(
       plugin_id: pluginId,
       local_rev: localRev,
       server_rev: serverRev,
-      ...(localData !== undefined ? { local_data: localData } : {}),
       ...(reason ? { reason } : {}),
       at: Date.now()
     }
@@ -751,9 +735,22 @@ export function getLastLatticeSyncResult(): LatticeSyncResult | null {
   return lastResult
 }
 
-/** Unresolved conflict list (for the renderer's "resolve conflict" dialog; server_data added on demand) */
+/**
+ * Unresolved conflict list for the renderer's "resolve conflict" dialog.
+ *
+ * **Metadata only**: the local/cloud snapshots stay in the main process (the resolution reads the
+ * live plugin state), so no plugin payload is returned across IPC. `merge_supported` comes from the
+ * plugin's local contribution rather than from a cloud fetch, so opening the dialog does not
+ * download the conflicting snapshots.
+ */
 export function listLatticeSyncConflicts(): LatticeSyncConflict[] {
-  return [...(loadSyncCache().conflicts ?? [])]
+  return (loadSyncCache().conflicts ?? []).map((conflict) => ({
+    ...conflict,
+    // Only plugins declaring "supports merge-base three-way merge" show "merge both":
+    // the merge() of older plugins is an unconditional union and would bring back rows deleted/
+    // edited locally, so it must stay disabled.
+    merge_supported: pluginSyncSnapshot(conflict.plugin_id)?.mergeBase === true
+  }))
 }
 
 // ---------- Orphaned install records (plugin deleted from the platform; local data kept, only marked) ----------
@@ -816,42 +813,6 @@ export function getLatticeSyncDetails(): LatticeSyncDetails {
     last: getLastLatticeSyncResult(),
     conflicts: listLatticeSyncConflicts(),
     orphaned: listLatticeSyncOrphaned()
-  }
-}
-
-/**
- * Fetches cloud data snapshots so the user can compare "use local / use cloud".
- *
- * A 409 response only carries the server `data_rev` (no 256KiB payload echo), so this fetches the
- * conflicting plugins' data separately via `GET /v1/hub/installs?include_data=1`; on failure it
- * shows rev only instead of blocking the dialog.
- */
-export async function listLatticeSyncConflictsDetailed(): Promise<
-  Array<LatticeSyncConflict & { server_data?: unknown }>
-> {
-  const conflicts = listLatticeSyncConflicts()
-  if (conflicts.length === 0) return []
-  try {
-    const raw = await latticeRequest<unknown>('/v1/hub/installs', {
-      query: { include_data: '1' }
-    })
-    const record = asRecord(raw) ?? {}
-    const items = Array.isArray(record.items) ? record.items.map(mapRemoteInstall) : []
-    return conflicts.map((conflict) => {
-      const item = items.find((i) => i.plugin_id === conflict.plugin_id)
-      return {
-        ...conflict,
-        // Only plugins declaring "supports merge-base three-way merge" show "merge both":
-        // the merge() of older plugins is an unconditional union and would bring back rows deleted/
-        // edited locally, so it must stay disabled.
-        merge_supported: pluginSyncSnapshot(conflict.plugin_id)?.mergeBase === true,
-        server_rev: item?.data_rev ?? conflict.server_rev,
-        ...(item && item.data !== undefined ? { server_data: item.data } : {})
-      }
-    })
-  } catch (err) {
-    logger.warn('[Lattice] Failed to fetch cloud data for conflicts (showing rev only):', err)
-    return conflicts
   }
 }
 
@@ -1111,7 +1072,7 @@ export async function mergeAllLatticePluginData(): Promise<LatticeMergeDataResul
         }
 
         if (decision === 'conflict') {
-          recordPullConflict(plugin.id, expectedRev, serverRev, localInfo.data, 'diverged')
+          recordPullConflict(plugin.id, expectedRev, serverRev, 'diverged')
           conflicts += 1
           summaries.push(`${name}: 两边都有改动，已记冲突（不会自动覆盖）`)
           continue
@@ -1149,7 +1110,6 @@ export async function mergeAllLatticePluginData(): Promise<LatticeMergeDataResul
                 plugin.id,
                 expectedRev,
                 conflictServerRev(err, expectedRev),
-                localInfo.data,
                 'diverged'
               )
               conflicts += 1
@@ -1358,7 +1318,6 @@ async function pushInstallRecords(): Promise<{
           plugin_id: plugin.id,
           local_rev: store.revs[plugin.id] ?? 0,
           server_rev: serverRev,
-          ...(dataInfo ? { local_data: dataInfo.data } : {}),
           at: Date.now()
         }
         store.conflicts = [
@@ -1451,7 +1410,6 @@ async function autoInstallMissingPlugin(
       item: {
         plugin_id: pluginId,
         version: result.version,
-        ...(result.sourcePath ? { sourcePath: result.sourcePath } : {}),
         ...(result.sourceError ? { sourceError: result.sourceError } : {})
       },
       rows: dataRows

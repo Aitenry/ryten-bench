@@ -3174,35 +3174,6 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
     )
   }
 
-  /**
-   * Handoff event after the plugin center's "edit in conversation" (`lattice.openSource`) succeeds.
-   *
-   * The main process has already created/reused the plugin workspace, opened a plugin conversation, and written `activeMode:'plugin'` +
-   * `pluginContent` into settings — but it only broadcasts `harness:workshop-changed`, so the sidebar would not remount
-   * for it and would not re-read settings. Therefore the renderer dispatches this event after openSource succeeds,
-   * and the sidebar switches **directly** by pluginId + topicId (same chain as clicking a conversation in a plugin row:
-   * ensureWorkspace -> write active workspace -> workspace-changed -> select topic).
-   */
-  useEffect(() => {
-    const handler = (e: Event): void => {
-      const detail = (e as CustomEvent<{ pluginId?: string; topicId?: number }>).detail
-      if (!detail?.pluginId) return
-      const pluginId = detail.pluginId
-      // Plugin center -> "edit in conversation": this is a user action, so the main content area must follow to the chat page
-      // (navigate is left to handlePluginSession to switch after content is in place; switching first would flash the previous conversation)
-      setMode('plugin')
-      void (async () => {
-        const topic = detail.topicId != null ? await fetchTopicRow(detail.topicId) : undefined
-        await handlePluginSession(
-          { id: pluginId },
-          { topic: topic ?? undefined, focus: true, navigate: true }
-        )
-      })()
-    }
-    window.addEventListener('lattice-open-source', handler)
-    return () => window.removeEventListener('lattice-open-source', handler)
-  }, [fetchTopicRow, handlePluginSession])
-
   /** Switch to the "work" side's content: the last work conversation; otherwise fall back to a user workspace's blank conversation */
   const enterWorkModeContent = useCallback(async (): Promise<void> => {
     if (inWorkContent) return

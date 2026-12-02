@@ -14,16 +14,13 @@ import type {
   LatticeInstallResult,
   LatticeInstallSummary,
   LatticeListQuery,
-  LatticeLocalSourcePathResult,
   LatticeLoginInput,
   LatticeLoginResult,
   LatticeMeResult,
-  LatticeOpenSourceResult,
   LatticeRepublishInput,
   LatticeRepublishResult,
   LatticeSetBaseUrlResult,
   LatticeSetPluginRootResult,
-  LatticeSourcePathResult,
   LatticeStatus,
   LatticeSyncConflict,
   LatticeSyncDetails,
@@ -32,8 +29,6 @@ import type {
   LatticeUploadProgress,
   LatticeUploadResult,
   LatticeAutoInstallSettingResult,
-  LatticeDownloadAssetKind,
-  LatticeDownloadAssetResult,
   LatticeResolveConflictResult,
   LatticeMergeDataResult
 } from '../../main/lattice/types'
@@ -87,42 +82,9 @@ const lattice: LatticePreloadApi = {
     ipcRenderer.invoke(LATTICE_IPC.hubInstalls) as Promise<{
       items: LatticeInstallSummary[]
     }>,
-  /**
-   * Current source directory (v2): where source downloaded automatically during install is
-   * extracted.
-   * `managed='pluginsPath'` = the user-configured plugin storage path (= workshop draft
-   * directory, where plugin mode can start a conversation);
-   * `managed='userData'` = fallback to the app data directory; `path=null` = this machine has
-   * no source for that plugin.
-   */
-  sourcePath: (pluginId: string) =>
-    ipcRenderer.invoke(LATTICE_IPC.sourcePath, pluginId) as Promise<LatticeSourcePathResult>,
-  /** Local installed plugin package directory (`userData/plugins/<id>`, used for publishing after local install) */
-  localSource: (pluginId: string) =>
-    ipcRenderer.invoke(
-      LATTICE_IPC.localSourcePath,
-      pluginId
-    ) as Promise<LatticeLocalSourcePathResult>,
-  /**
-   * "Modify in conversation": create/reuse a plugin workspace for the source directory and
-   * start a plugin session.
-   * On success returns `{ok:true,workspaceId,topicId}`; when that is not possible it falls back
-   * to the file manager and returns `{ok:true,opened:'folder'}` (it will not pretend a
-   * conversation was opened).
-   */
-  openSource: (pluginId: string) =>
-    ipcRenderer.invoke(LATTICE_IPC.openSource, pluginId) as Promise<LatticeOpenSourceResult>,
   /** "Publish a new version": upload the whole source directory zip as both package and source; on failure returns `{ok:false,error}` */
   republish: (input: LatticeRepublishInput) =>
     ipcRenderer.invoke(LATTICE_IPC.republish, input) as Promise<LatticeRepublishResult>,
-  /** Download the install package / source package locally (the main process shows a save dialog + sha256 check; user cancel is not a failure) */
-  downloadAsset: (pluginId: string, version: string, kind: LatticeDownloadAssetKind) =>
-    ipcRenderer.invoke(
-      LATTICE_IPC.downloadAsset,
-      pluginId,
-      version,
-      kind
-    ) as Promise<LatticeDownloadAssetResult>,
   /**
    * "Import from local": show a directory chooser and publish every plugin under the chosen
    * directory that has a plugin.json (both package and source are whole-directory zips).

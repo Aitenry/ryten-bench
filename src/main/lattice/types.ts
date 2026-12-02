@@ -190,8 +190,6 @@ export type LatticeSyncInput = LatticeSyncOptions | LatticeSyncDirection
 export interface LatticeSyncAutoInstallItem {
   plugin_id: string
   version?: string
-  /** Source directory restored alongside the install (absent when the version has no source package / source download failed) */
-  sourcePath?: string
   /** Readable reason the source download failed (the install itself succeeded) */
   sourceError?: string
 }
@@ -254,7 +252,13 @@ export interface LatticeSyncResult {
   orphaned?: LatticeSyncOrphanedItem[]
 }
 
-/** Return of `lattice:sync-details`: data for the sync details dialog (auto-restore failures / conflicts / orphaned records) */
+/**
+ * Return of `lattice:sync-details`: data for the sync details dialog (auto-restore failures /
+ * conflicts / orphaned records).
+ *
+ * The conflict entries carry **metadata only** (plugin id, revisions, merge support): plugin data
+ * is opaque to the shell, so no local/cloud snapshot is ever sent to the renderer.
+ */
 export interface LatticeSyncDetails {
   /** Most recent sync (including autoInstall / orphaned details; restored from cache on cold start) */
   last: LatticeSyncResult | null
@@ -270,15 +274,17 @@ export interface LatticeAutoInstallSettingResult {
   error?: string
 }
 
-/** Unresolved plugin data conflict (mismatched `data_rev`; the "resolve conflict" dialog lets the user explicitly pick a side) */
+/**
+ * Unresolved plugin data conflict (mismatched `data_rev`; the "resolve conflict" dialog lets the
+ * user explicitly pick a side).
+ *
+ * Deliberately **metadata only**: the plugin's local/cloud snapshots are opaque data and are never
+ * rendered in the UI or sent across IPC. Resolution reads the live state inside the main process.
+ */
 export interface LatticeSyncConflict {
   plugin_id: string
   local_rev: number
   server_rev: number
-  /** Local data snapshot at conflict time (for preview / use local) */
-  local_data?: unknown
-  /** Cloud data snapshot fetched when the dialog opens (for preview) */
-  server_data?: unknown
   /**
    * Whether this plugin supports **merge-base three-way merging**.
    *
@@ -406,18 +412,6 @@ export type LatticeInstallResult =
       id: string
       name: string
       version: string
-      /**
-       * Source directory downloaded and unpacked automatically during install.
-       *
-       * Directory priority: the user-configured "plugin storage path" `<pluginsPath>/<id>/` (= the
-       * workshop draft directory, visible in the plugin-mode sidebar and editable through model
-       * conversations) → when not configured, fall back to
-       * `userData/plugin-sources/<id>/<version>/`.
-       */
-      sourcePath?: string
-      sourceVersion?: string
-      /** Which kind of directory the source landed in: pluginsPath = user plugin storage path; userData = app data directory fallback */
-      sourceManaged?: LatticeSourceManaged
       /** Readable reason the source download/unpack failed (**does not affect a successful install**; the local package is already installed) */
       sourceError?: string
       /** Backup directory kept before overwriting existing local source (only when the source had been modified locally) */
@@ -425,49 +419,8 @@ export type LatticeInstallResult =
     }
   | { ok: false; error: string }
 
-/** Where the source lands locally (`lattice:source-path` / the install result's `sourceManaged`) */
+/** Where a plugin's source lands locally (an internal install detail; never returned to the renderer) */
 export type LatticeSourceManaged = 'pluginsPath' | 'userData'
-
-/** Return of `lattice:source-path`: the currently editable source directory */
-export interface LatticeSourcePathResult {
-  path: string | null
-  version?: string
-  /**
-   * Source directory kind:
-   * - `pluginsPath` = the user-configured plugin storage path (workshop draft directory, plugin mode
-   *   can open conversations);
-   * - `userData` = app data directory fallback (when no plugin storage path is configured);
-   * the whole field is absent when there is no source.
-   */
-  managed?: LatticeSourceManaged
-}
-
-/** Return of `lattice:local-source-path`: the locally installed plugin package directory (`userData/plugins/<id>`, for publishing after a local install) */
-export interface LatticeLocalSourcePathResult {
-  path: string | null
-  version?: string
-}
-
-/**
- * Return of `lattice:open-source`:
- * - conversation opened successfully: `{ok:true,workspaceId,topicId?}` (workspace = plugin source
- *   directory, topic = plugin conversation);
- * - when the plugin mode cannot be switched reliably, fall back to the file manager:
- *   `{ok:true,opened:'folder',path}` (never pretend a conversation was opened);
- * - failure: `{ok:false,error}`.
- */
-export type LatticeOpenSourceResult =
-  | {
-      ok: true
-      workspaceId: number
-      topicId?: number
-      /** 'conversation' = really created/reused the plugin workspace and opened a plugin conversation */
-      mode?: 'conversation'
-      /** Working directory used by the conversation (= plugin source directory) */
-      path?: string
-    }
-  | { ok: true; opened: 'folder'; path?: string }
-  | { ok: false; error: string }
 
 /** Input of `lattice:republish` */
 export interface LatticeRepublishInput {
@@ -475,7 +428,7 @@ export interface LatticeRepublishInput {
   /** New version number (required semver; must be greater than the platform's current latest version; a server 409 becomes a readable error) */
   version: string
   changelog?: string
-  /** Source directory; absent = sourcePath, then absent = localSourcePath (userData/plugins/<id>)) */
+  /** Source directory; absent = the last downloaded source, then the installed package directory */
   sourceDir?: string
 }
 
@@ -490,13 +443,6 @@ export type LatticeRepublishResult =
       sourcePath?: string
     }
   | { ok: false; error: string }
-
-/** Download kind: install package / source package */
-export type LatticeDownloadAssetKind = 'package' | 'source'
-
-/** Return of `lattice:download-asset`: downloads via a save dialog; user cancel is not a failure (canceled=true, savedPath is an empty string) */
-export type LatticeDownloadAssetResult =
-  { ok: true; savedPath: string; canceled?: boolean } | { ok: false; error: string }
 
 /** Local directory batch import: one successfully published plugin */
 export interface LatticeImportLocalItem {
@@ -603,16 +549,8 @@ export const LATTICE_IPC = {
   hubPickUploadWithSource: 'lattice:hub-pick-upload-with-source',
   hubInstall: 'lattice:hub-install',
   hubInstalls: 'lattice:hub-installs',
-  /** Current source directory (path/version/managed) */
-  sourcePath: 'lattice:source-path',
-  /** Locally installed plugin package directory (userData/plugins/<id>) */
-  localSourcePath: 'lattice:local-source-path',
-  /** Edit the source in a conversation: create/reuse the plugin workspace and open a plugin conversation, falling back to the file manager on failure */
-  openSource: 'lattice:open-source',
   /** Republish a new version (install package + source uploaded as one package) */
   republish: 'lattice:republish',
-  /** Download the install package / source package to this machine (save dialog) */
-  downloadAsset: 'lattice:download-asset',
   /** Show a directory picker and batch-publish local plugin source directories to the platform */
   importLocalDir: 'lattice:import-local-dir',
   setPluginRoot: 'lattice:set-plugin-root',
