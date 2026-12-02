@@ -1,0 +1,184 @@
+/**
+ * PGlite implementation of the sync-store port.
+ *
+ * The batch lifecycle is delegated to the transactional functions in `change-log.ts`; this class
+ * adds the two atomic data operations. Those need a dataset applier because only the domain knows
+ * where a remote change lands (documents, todos, messages …); the store owns the transaction and
+ * the cursor, the applier owns the row.
+ */
+import { eq, inArray, sql } from 'drizzle-orm'
+import type { PgliteDatabase } from 'drizzle-orm/pglite'
+import type * as schema from '../../../database/schema'
+import { data_change, data_sync_state } from '../../../database/schema/data-platform.ts'
+import type { DatasetId } from '../../../../shared/data-platform/datasets.ts'
+import type { RemoteChange, SnapshotResult } from '../../ports/cloud.ts'
+import type {
+  BatchOutcome,
+  OpenBatch,
+  PendingChange,
+  SyncState,
+  SyncStore
+} from '../../ports/sync-store.ts'
+import {
+  beginBatch,
+  completeBatch,
+  countStalledChanges,
+  ensureSyncState,
+  listPendingForPush,
+  readOpenBatch,
+  readSyncState,
+  resetSyncState
+} from './change-log.ts'
+
+/** The transaction handle passed to a dataset applier. */
+type TransactionCallback = Parameters<PgliteDatabase<typeof schema>['transaction']>[0]
+export type PgliteTransaction = Parameters<TransactionCallback>[0]
+
+/**
+ * Writes one remote entity inside the store's transaction. Implementations must be idempotent:
+ * the same change may be applied twice after a crash and must not duplicate rows.
+ */
+export interface DatasetApplier {
+  apply(tx: PgliteTransaction, change: RemoteChange): Promise<void>
+  /** Replaces a dataset from a snapshot; called only for enabled datasets. */
+  replace(
+    tx: PgliteTransaction,
+    dataset: DatasetId,
+    entities: readonly RemoteChange[]
+  ): Promise<void>
+}
+
+export interface PgliteSyncStoreOptions {
+  stateId: string
+  deviceId: string
+  applier?: DatasetApplier
+}
+
+export class PgliteSyncStore implements SyncStore {
+  private readonly db: PgliteDatabase<typeof schema>
+  private readonly stateId: string
+  private readonly deviceId: string
+  private readonly applier: DatasetApplier | undefined
+
+  constructor(db: PgliteDatabase<typeof schema>, options: PgliteSyncStoreOptions) {
+    this.db = db
+    this.stateId = options.stateId
+    this.deviceId = options.deviceId
+    this.applier = options.applier
+  }
+
+  /** Creates the state row and recovers rows left in flight by a previous process. */
+  async initialize(): Promise<void> {
+    await ensureSyncState(this.db, { id: this.stateId, cursor: 0, deviceId: this.deviceId })
+    const state = await readSyncState(this.db, this.stateId)
+    // An open batch is replayed by the engine; otherwise in-flight rows are orphans from a crash.
+    if (!state?.openBatch) {
+      await this.requeueInflight()
+    }
+  }
+
+  private async requeueInflight(): Promise<void> {
+    await this.db
+      .update(data_change)
+      .set({ state: 'pending', updated_at: sql`now()` })
+      .where(eq(data_change.state, 'inflight'))
+  }
+
+  async readState(): Promise<SyncState> {
+    const state = await readSyncState(this.db, this.stateId)
+    if (!state) return { cursor: 0, deviceSeq: 0 }
+    return { cursor: state.cursor, deviceSeq: state.deviceSeq }
+  }
+
+  async listPending(
+    limit: number,
+    datasets: readonly DatasetId[],
+    maxAttempts: number
+  ): Promise<PendingChange[]> {
+    const rows = await listPendingForPush(this.db, { datasets, limit, maxAttempts })
+    return rows.map((row) => ({
+      opId: row.opId,
+      dataset: row.dataset,
+      entityId: row.entityId,
+      op: row.op,
+      baseCursor: row.baseCursor,
+      hlc: row.hlc,
+      payload: row.payload,
+      payloadHash: row.payloadHash,
+      localSeq: row.seq,
+      attempts: row.attempts
+    }))
+  }
+
+  countStalled(datasets: readonly DatasetId[], maxAttempts: number): Promise<number> {
+    return countStalledChanges(this.db, { datasets, maxAttempts })
+  }
+
+  beginBatch(batch: OpenBatch): Promise<void> {
+    return beginBatch(this.db, this.stateId, batch)
+  }
+
+  readOpenBatch(): Promise<OpenBatch | null> {
+    return readOpenBatch(this.db, this.stateId)
+  }
+
+  completeBatch(outcome: BatchOutcome): Promise<void> {
+    return completeBatch(this.db, this.stateId, outcome)
+  }
+
+  async setBaseCursor(opIds: readonly string[], cursor: number): Promise<void> {
+    if (opIds.length === 0) return
+    await this.db
+      .update(data_change)
+      .set({ base_cursor: cursor, updated_at: sql`now()` })
+      .where(inArray(data_change.op_id, [...opIds]))
+  }
+
+  applyRemote(changes: readonly RemoteChange[], cursor: number): Promise<void> {
+    return this.db.transaction(async (tx) => {
+      for (const change of changes) {
+        await this.writeViaApplier(tx, change)
+      }
+      await tx
+        .update(data_sync_state)
+        .set({ cursor, updated_at: sql`now()` })
+        .where(eq(data_sync_state.id, this.stateId))
+    })
+  }
+
+  applySnapshot(snapshot: SnapshotResult, datasets: readonly DatasetId[]): Promise<void> {
+    return this.db.transaction(async (tx) => {
+      for (const dataset of datasets) {
+        const entities = snapshot.entities[dataset] ?? []
+        await this.replaceViaApplier(tx, dataset, entities)
+      }
+      await tx
+        .update(data_sync_state)
+        .set({ cursor: snapshot.cursor, updated_at: sql`now()` })
+        .where(eq(data_sync_state.id, this.stateId))
+    })
+  }
+
+  resetSync(): Promise<void> {
+    return resetSyncState(this.db, this.stateId)
+  }
+
+  private requireApplier(): DatasetApplier {
+    if (!this.applier) {
+      throw new Error('No dataset applier is registered; remote changes cannot be applied')
+    }
+    return this.applier
+  }
+
+  private writeViaApplier(tx: PgliteTransaction, change: RemoteChange): Promise<void> {
+    return this.requireApplier().apply(tx, change)
+  }
+
+  private replaceViaApplier(
+    tx: PgliteTransaction,
+    dataset: DatasetId,
+    entities: readonly RemoteChange[]
+  ): Promise<void> {
+    return this.requireApplier().replace(tx, dataset, entities)
+  }
+}
