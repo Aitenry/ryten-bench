@@ -1,7 +1,7 @@
 /**
- * Vault section (`/data/vault`, L3): initialize, unlock, lock and fingerprint (WebAuthn PRF).
+ * Vault section of Settings -> System data: initialize, unlock, lock and fingerprint (WebAuthn PRF).
  *
- * The vault is the local encryption boundary. This page is a convenience surface over the
+ * The vault is the local encryption boundary. This section is a convenience surface over the
  * `data-platform:vault-*` channels; the main process owns all key material.
  *
  * ## Fingerprint (WebAuthn PRF)
@@ -90,7 +90,10 @@ function maskCredentialId(credentialId: string): string {
 }
 
 
-const VaultView: React.FC = () => {
+const VaultView: React.FC<{
+  /** Rendered inside the System data panel: the panel owns the page header and tabs. */
+  embedded?: boolean
+}> = ({ embedded = false }) => {
   const { t } = useTranslation()
   const { token } = theme.useToken()
   const { message } = App.useApp()
@@ -609,10 +612,9 @@ const VaultView: React.FC = () => {
 
   return (
     <>
-      <SettingsPageHeader
-        title={t('data.sections.vault.label')}
-        description={t('data.sections.vault.description')}
-        extra={
+      {embedded ? (
+        // The System data panel owns the page header and the section tabs: keep only the actions.
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginBottom: 14 }}>
           <Button
             icon={<RiRefreshLine size={14} />}
             onClick={() => {
@@ -623,8 +625,25 @@ const VaultView: React.FC = () => {
           >
             {t('data.vault.refresh')}
           </Button>
-        }
-      />
+        </div>
+      ) : (
+        <SettingsPageHeader
+          title={t('data.sections.vault.label')}
+          description={t('data.sections.vault.description')}
+          extra={
+            <Button
+              icon={<RiRefreshLine size={14} />}
+              onClick={() => {
+                status.reload()
+                profile.reload()
+              }}
+              loading={status.loading || profile.loading}
+            >
+              {t('data.vault.refresh')}
+            </Button>
+          }
+        />
+      )}
 
       {recoveryCode && (
         <Alert

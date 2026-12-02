@@ -16,25 +16,16 @@ import {
 import { PluginBoundary } from '@renderer/plugin-host/PluginBoundary'
 import PluginIcon from '@renderer/components/system/PluginIcon'
 import { setWindowTitleSource } from '@renderer/window-title'
-import {
-  DEFAULT_PLUGIN_SECTION,
-  pluginSectionHasDetail,
-  pluginSectionPath
-} from '@renderer/navigation/pluginNav'
-import type { PluginDetailPageProps } from '../../cloud/contract'
 import type { PluginListEntry } from '@shared/plugin/types'
 
 /**
- * Plugin detail page of the **pristine edition** (`/plugins/installed/:pluginId`).
+ * Plugin detail page of the **pristine edition** (route `/plugins/:pluginId`).
  *
  * Only local capabilities: runtime state, enable/disable, open the plugin page, the plugin's own
  * settings, and uninstall (optionally purging its data). Versions/publishing/source downloads are
  * cloud features provided by the connected edition's page instead.
- *
- * The detail is a single component parameterised by the L2 section that opened it; a pristine build
- * only exposes the Installed section, so the back link always points there.
  */
-const LocalPluginDetail: React.FC<PluginDetailPageProps> = ({ section }) => {
+const LocalPluginDetail: React.FC = () => {
   const { pluginId = '' } = useParams<{ pluginId: string }>()
   const { token } = theme.useToken()
   const { message } = App.useApp()
@@ -42,10 +33,6 @@ const LocalPluginDetail: React.FC<PluginDetailPageProps> = ({ section }) => {
   const navigate = useNavigate()
   const routes = usePluginRoutes()
   const allSettingsSections = usePluginSettingsSections()
-  /** Section list this detail belongs to (Workshop has no detail route; fall back to Installed). */
-  const backPath = pluginSectionPath(
-    pluginSectionHasDetail(section) ? section : DEFAULT_PLUGIN_SECTION
-  )
 
   const [entry, setEntry] = useState<PluginListEntry | null>(null)
   const [loading, setLoading] = useState(true)
@@ -115,7 +102,7 @@ const LocalPluginDetail: React.FC<PluginDetailPageProps> = ({ section }) => {
           : t('settings.plugins.uninstallKeptData')
       )
       setUninstallOpen(false)
-      navigate(pluginSectionPath('installed'))
+      navigate('/plugins')
     } catch (err) {
       console.error('[plugins] Failed to uninstall:', err)
       message.error(t('settings.plugins.uninstallFail'))
@@ -238,7 +225,7 @@ const LocalPluginDetail: React.FC<PluginDetailPageProps> = ({ section }) => {
         type="text"
         size="small"
         icon={<RiArrowLeftLine size={14} />}
-        onClick={() => navigate(backPath)}
+        onClick={() => navigate('/plugins')}
         style={{ marginBottom: 12, paddingLeft: 0 }}
       >
         {t('settings.plugins.backToRepo')}

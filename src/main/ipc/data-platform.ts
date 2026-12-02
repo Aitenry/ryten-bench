@@ -46,12 +46,21 @@ import {
   NO_SYNC_RUNTIME_STATUS,
   isPlainRecord,
   normalizeSyncScope,
+  type BackupMaintenancePort,
   type EntityForgetTransportProvider,
   type SyncRuntimeStatus,
   type SyncRuntimeStatusProvider,
   type SyncScopeStore,
   type SyncStatusCounters
 } from '../data-platform/ipc/service.ts'
+import {
+  getBackupMaintenanceState,
+  isBackupMaintenanceRunning,
+  runBackupMaintenanceNow,
+  setBackupMaintenanceStoreProvider,
+  startProfileBackupMaintenance,
+  stopProfileBackupMaintenance
+} from '../data-platform/app/backup-maintenance-job.ts'
 import { getVaultService } from '../data-platform/vault/runtime.ts'
 import {
   getProfileVaultStatus,
@@ -177,6 +186,21 @@ function readEntityForgetTransport(): ReturnType<EntityForgetTransportProvider['
   }
 }
 
+/**
+ * Runtime port the service uses to expose the backup maintenance status and the manual "run now"
+ * action. The maintenance job owns timers and a single instance per process
+ * (`app/backup-maintenance-job.ts`), so this port only forwards to it.
+ */
+const backupMaintenancePort: BackupMaintenancePort = {
+  getState: getBackupMaintenanceState,
+  async runNow() {
+    // A manual run is only reachable with an unlocked vault. Start the loop first when it is not
+    // scheduled (for example right after a profile switch) so "run now" is never a silent no-op.
+    if (!isBackupMaintenanceRunning()) await startProfileBackupMaintenance()
+    return runBackupMaintenanceNow()
+  }
+}
+
 let dataPlatformService: DataPlatformService | null = null
 
 /**
@@ -219,7 +243,10 @@ export function createDataPlatformService(): DataPlatformService {
     // Delegating provider: the connected composition may register its live status before or after
     // this service is created (sign-in happens later), and a pristine build leaves it null.
     syncRuntimeStatus: { read: readSyncRuntimeStatus },
-    entityForgetTransport: { read: readEntityForgetTransport }
+    entityForgetTransport: { read: readEntityForgetTransport },
+    // The maintenance loop itself is started/stopped by the vault lifecycle below; the service only
+    // reads its state and triggers a manual cycle.
+    backupMaintenance: backupMaintenancePort
   })
 }
 
@@ -375,15 +402,24 @@ function register<T>(channel: string, handler: DataPlatformHandler<T>): void {
 
 /** Registers the data-platform channels (called from `registerCoreIpc()` in both editions). */
 export function registerDataPlatformIpc(): void {
+  // The maintenance job needs the same store instance (and vault encryption) the backup channels
+  // use. Registering the factory here keeps the job module free of Electron/DI imports.
+  setBackupMaintenanceStoreProvider(() => getDataPlatformService().getBackupStore())
+
   register(DATA_PLATFORM_IPC.vaultStatus, () => getDataPlatformService().status())
 
-  register(DATA_PLATFORM_IPC.vaultInitialize, (request) => {
+  register(DATA_PLATFORM_IPC.vaultInitialize, async (request) => {
     if (!isPlainRecord(request)) return invalidArgument('A passphrase is required')
     const passphrase = request['passphrase']
     if (typeof passphrase !== 'string' || passphrase.length === 0) {
       return invalidArgument('A non-empty passphrase is required')
     }
-    return getDataPlatformService().initializeVault(passphrase)
+    const result = await getDataPlatformService().initializeVault(passphrase)
+    // Initialization leaves the vault unlocked, so the profile's maintenance loop can start now.
+    // It is not awaited: the unlock must not wait for the startup verify/retention/GC cycle; the
+    // running state is part of the maintenance status response while that cycle is in flight.
+    if (result.ok) void startProfileBackupMaintenance()
+    return result
   })
 
   register(DATA_PLATFORM_IPC.vaultUnlock, async (request) => {
@@ -402,6 +438,9 @@ export function registerDataPlatformIpc(): void {
         opened.reason
       )
       try {
+        // Roll the key state back: a running maintenance loop would otherwise keep reading backup
+        // chunks with a vault that is about to report `locked`.
+        await stopProfileBackupMaintenance()
         getDataPlatformService().lockVault()
       } catch (error) {
         logger.warn(
@@ -417,6 +456,10 @@ export function registerDataPlatformIpc(): void {
     }
     // Resumes the startup flow when this unlock satisfied the startup vault gate.
     resumeStartupAfterVaultUnlock()
+    // Both unlock entry points (the startup splash gate and the Vault page) converge here. Starting
+    // is fire-and-forget: the unlock response must not wait for the startup maintenance cycle, and
+    // the job's state is observable immediately (it reports `running: true` while that cycle runs).
+    void startProfileBackupMaintenance()
     return result
   })
 
@@ -430,7 +473,12 @@ export function registerDataPlatformIpc(): void {
   // closes the database and the UI has no vault-unlock gate outside startup, so wiring it here
   // would leave navigation broken until the user returns to the Vault page. The profile is sealed
   // by the lock screen / quit lifecycle instead (see `profile-vault-runtime.ts`).
-  register(DATA_PLATFORM_IPC.vaultLock, () => getDataPlatformService().lockVault())
+  register(DATA_PLATFORM_IPC.vaultLock, async () => {
+    // Stop the background loop before dropping the key: its cycle reads chunks through the vault
+    // and must never observe a half-locked vault. `stop` waits for an in-flight cycle to finish.
+    await stopProfileBackupMaintenance()
+    return getDataPlatformService().lockVault()
+  })
 
   register(DATA_PLATFORM_IPC.vaultProfileStatus, () => {
     const status = getProfileVaultStatus()
@@ -465,6 +513,22 @@ export function registerDataPlatformIpc(): void {
     if (!parsed) return invalidArgument('A backup id and a boolean pinned flag are required')
     return getDataPlatformService().pinBackup(parsed.id, parsed.pinned)
   })
+
+  register(DATA_PLATFORM_IPC.backupUsage, () => getDataPlatformService().getBackupStoreUsage())
+
+  register(DATA_PLATFORM_IPC.backupBytes, (request) => {
+    const id = parseBackupId(request)
+    if (!id) return invalidArgument('A backup id is required')
+    return getDataPlatformService().backupBytes(id)
+  })
+
+  register(DATA_PLATFORM_IPC.backupMaintenanceState, () =>
+    getDataPlatformService().getBackupMaintenanceState()
+  )
+
+  register(DATA_PLATFORM_IPC.backupMaintenanceRun, () =>
+    getDataPlatformService().runBackupMaintenance()
+  )
 
   register(DATA_PLATFORM_IPC.syncStatus, () => getDataPlatformService().syncStatus())
 

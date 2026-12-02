@@ -1,21 +1,27 @@
 /**
- * Overview section (`/data/overview`): vault state, last backup and storage usage, sync counts.
+ * Overview section of Settings -> System data: vault state, backup storage and maintenance, sync
+ * counts.
  *
- * The vault state is read first; the backup catalog is only requested once the vault is unlocked,
- * because every backup channel answers `vault-locked` while locked. That expected lock state is
- * rendered as an actionable hint instead of a failed request.
+ * The vault state is read first; the backup catalog, the exact store usage and the maintenance
+ * status are only requested once the vault is unlocked, because the backup channels answer
+ * `vault-locked` while locked. That expected lock state is rendered as an actionable hint instead
+ * of a failed request. The storage figure is the store's own on-disk accounting, not the sum of the
+ * manifest totals (shared chunks would be counted once per backup).
  */
-import React, { useCallback } from 'react'
+import React, { useCallback, useEffect } from 'react'
 import { Alert, Button, Skeleton, Tag, theme } from 'antd'
-import { useNavigate } from 'react-router-dom'
 import {
   RiArchiveStackLine,
+  RiLoopRightLine,
   RiRefreshLine,
   RiShieldKeyholeLine
 } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
+import type { DataSectionId } from '@renderer/navigation/dataNav'
 import type {
   BackupListEntryDto,
+  BackupMaintenanceStateDto,
+  BackupStoreUsageDto,
   BackupValidEntryDto,
   DataPlatformResult
 } from '@shared/data-platform/api'
@@ -26,9 +32,15 @@ import {
   SettingsSection
 } from '@renderer/components/system/settings/SettingsUI'
 import { DataFailureAlert } from './DataFailureAlert'
-import { formatByteSize, formatCount, formatDateTime } from './format'
+import { formatByteSize, formatCount, formatDateTime, formatEpochTime } from './format'
 import { useDataResource } from './useDataResource'
 import { slotKindKey, vaultStateKey } from './vaultLabels'
+
+/** Backup catalog plus exact store usage; fetched together so the section shows one failure. */
+interface OverviewBackupData {
+  readonly entries: readonly BackupListEntryDto[]
+  readonly usage: BackupStoreUsageDto | null
+}
 
 /** One counter tile of the sync section. */
 const StatTile: React.FC<{ label: string; value: string; alert?: boolean }> = ({
@@ -62,22 +74,26 @@ const StatTile: React.FC<{ label: string; value: string; alert?: boolean }> = ({
   )
 }
 
-const OverviewView: React.FC = () => {
+const OverviewView: React.FC<{
+  /** Rendered inside the System data panel: the panel owns the page header and tabs. */
+  embedded?: boolean
+  /** Switch the panel to another section (vault unlock action, backup catalog shortcut). */
+  onOpenSection: (section: DataSectionId) => void
+}> = ({ embedded = false, onOpenSection }) => {
   const { t } = useTranslation()
   const { token } = theme.useToken()
-  const navigate = useNavigate()
 
   const vault = useDataResource(useCallback(() => window.api.dataPlatform.getVaultStatus(), []))
   const sync = useDataResource(useCallback(() => window.api.dataPlatform.getSyncStatus(), []))
 
   /**
-   * Backup catalog loader. While the vault is locked the channels are not called: the locked state
-   * is modelled as the failure the channels would return, so the page renders the same translated
-   * message plus an unlock action without a pointless IPC round-trip.
+   * Backup catalog + exact store usage loader. While the vault is locked the channels are not
+   * called: the locked state is modelled as the failure the channels would return, so the page
+   * renders the same translated message plus an unlock action without a pointless IPC round-trip.
    */
-  const loadBackups = useCallback(async (): Promise<DataPlatformResult<BackupListEntryDto[]>> => {
+  const loadBackups = useCallback(async (): Promise<DataPlatformResult<OverviewBackupData>> => {
     const status = vault.data
-    if (!status) return { ok: true, data: [] }
+    if (!status) return { ok: true, data: { entries: [], usage: null } }
     if (status.state !== 'unlocked') {
       return {
         ok: false,
@@ -85,38 +101,66 @@ const OverviewView: React.FC = () => {
         message: 'The vault is locked; unlock it before reading the backup catalog'
       }
     }
-    return window.api.dataPlatform.listBackups()
+    const entries = await window.api.dataPlatform.listBackups()
+    if (!entries.ok) return entries
+    // Exact on-disk accounting: every chunk file once plus every manifest file. Summing the
+    // manifest totals instead would count chunks shared between backups more than once.
+    const usage = await window.api.dataPlatform.getBackupStoreUsage()
+    if (!usage.ok) return usage
+    return { ok: true, data: { entries: entries.data, usage: usage.data } }
   }, [vault.data])
   const backups = useDataResource(loadBackups)
+
+  /**
+   * Maintenance status. Not vault-gated (it is runtime metadata), so it can be read while locked;
+   * the job reports "not started" then. Re-read on mount and through the page refresh button.
+   */
+  const maintenance = useDataResource(
+    useCallback(() => window.api.dataPlatform.getBackupMaintenanceState(), [])
+  )
+
+  const maintenanceIsRunning = maintenance.data?.running === true
+  const maintenanceReload = maintenance.reload
+  // Poll while a cycle is in flight (for example the one the unlock started) so the run/last-run
+  // rows become current when it finishes; there is no push channel for the maintenance state.
+  useEffect(() => {
+    if (!maintenanceIsRunning) return undefined
+    const timer = setInterval(() => maintenanceReload(), 2_000)
+    return (): void => clearInterval(timer)
+  }, [maintenanceIsRunning, maintenanceReload])
 
   const reloadAll = useCallback((): void => {
     vault.reload()
     sync.reload()
     backups.reload()
-  }, [backups, sync, vault])
+    maintenance.reload()
+  }, [backups, maintenance, sync, vault])
 
   const vaultStatus = vault.data
   const syncStatus = sync.data
-  const backupEntries = backups.data ?? []
-  const validBackups = backupEntries.filter(
-    (entry): entry is BackupValidEntryDto => entry.valid
-  )
-  const latest = validBackups[0]
-  const totalStored = validBackups.reduce(
-    (sum, entry) => sum + entry.manifest.totalStoredBytes,
-    0
-  )
-  const totalUncompressed = validBackups.reduce(
-    (sum, entry) => sum + entry.manifest.totalUncompressedBytes,
-    0
-  )
+  const backupData = backups.data
+  const backupEntries = backupData?.entries ?? []
+  const usage = backupData?.usage ?? null
+  const latest = backupEntries.find((entry): entry is BackupValidEntryDto => entry.valid)
+  const maintenanceState: BackupMaintenanceStateDto | null = maintenance.data
+  const lastMaintenanceResult = maintenanceState?.lastResult ?? null
+  const maintenanceStatusKey = maintenanceState?.running
+    ? 'data.overview.maintenanceRunning'
+    : maintenanceState?.started
+      ? 'data.overview.maintenanceScheduled'
+      : 'data.overview.maintenanceStopped'
+  const maintenanceStatusColor = maintenanceState?.running
+    ? 'blue'
+    : maintenanceState?.started
+      ? 'green'
+      : undefined
   const locked = vaultStatus !== null && vaultStatus.state !== 'unlocked'
 
   const refreshButton = (
     <Button
       icon={<RiRefreshLine size={14} />}
       onClick={reloadAll}
-      loading={vault.loading || sync.loading || backups.loading}
+      loading={vault.loading || sync.loading || backups.loading || maintenance.loading}
     >
       {t('data.common.refresh')}
     </Button>
@@ -124,11 +168,18 @@ const OverviewView: React.FC = () => {
 
   return (
     <>
-      <SettingsPageHeader
-        title={t('data.sections.overview.label')}
-        description={t('data.sections.overview.description')}
-        extra={refreshButton}
-      />
+      {embedded ? (
+        // The System data panel owns the page header and the section tabs: keep only the actions.
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginBottom: 14 }}>
+          {refreshButton}
+        </div>
+      ) : (
+        <SettingsPageHeader
+          title={t('data.sections.overview.label')}
+          description={t('data.sections.overview.description')}
+          extra={refreshButton}
+        />
+      )}
 
       {vault.loading && !vault.data ? (
         <Skeleton active paragraph={{ rows: 6 }} />
@@ -143,7 +194,7 @@ const OverviewView: React.FC = () => {
             icon={<RiShieldKeyholeLine size={15} />}
             extra={
               locked ? (
-                <Button size="small" type="primary" onClick={() => navigate('/data/vault')}>
+                <Button size="small" type="primary" onClick={() => onOpenSection('vault')}>
                   {vaultStatus?.state === 'uninitialized'
                     ? t('data.overview.vaultActionUninitialized')
                     : t('data.overview.vaultActionLocked')}
@@ -199,7 +250,7 @@ const OverviewView: React.FC = () => {
             icon={<RiArchiveStackLine size={15} />}
             extra={
               !locked ? (
-                <Button size="small" onClick={() => navigate('/data/backups')}>
+                <Button size="small" onClick={() => onOpenSection('backups')}>
                   {t('data.sections.backups.label')}
                 </Button>
               ) : undefined
@@ -209,7 +260,23 @@ const OverviewView: React.FC = () => {
               title={t('data.overview.backupCount')}
               control={
                 <span style={{ fontSize: 12.5, color: token.colorTextSecondary }}>
-                  {formatCount(validBackups.length)}
+                  {formatCount(usage?.backupCount)}
+                </span>
+              }
+            />
+            <SettingRow
+              title={t('data.overview.invalidBackupCount')}
+              control={
+                <span
+                  style={{
+                    fontSize: 12.5,
+                    color:
+                      (usage?.invalidCount ?? 0) > 0
+                        ? token.colorWarningText
+                        : token.colorTextSecondary
+                  }}
+                >
+                  {formatCount(usage?.invalidCount)}
                 </span>
               }
             />
@@ -227,26 +294,107 @@ const OverviewView: React.FC = () => {
               title={t('data.overview.storedBytes')}
               control={
                 <span style={{ fontSize: 12.5, color: token.colorTextSecondary }}>
-                  {formatByteSize(totalStored)}
+                  {formatByteSize(usage?.totalBytes)}
                 </span>
               }
             />
             <SettingRow
-              title={t('data.overview.uncompressedBytes')}
+              title={t('data.overview.chunkStorage')}
               control={
                 <span style={{ fontSize: 12.5, color: token.colorTextSecondary }}>
-                  {formatByteSize(totalUncompressed)}
+                  {usage
+                    ? t('data.overview.chunkStorageValue', {
+                        size: formatByteSize(usage.chunkBytes),
+                        count: formatCount(usage.chunkCount)
+                      })
+                    : '—'}
+                </span>
+              }
+            />
+            <SettingRow
+              title={t('data.overview.manifestStorage')}
+              control={
+                <span style={{ fontSize: 12.5, color: token.colorTextSecondary }}>
+                  {formatByteSize(usage?.manifestBytes)}
                 </span>
               }
             />
             {locked && <SettingBlock>{t('data.overview.backupLockedHint')}</SettingBlock>}
-            {!locked && validBackups.length > 0 && (
-              <SettingBlock>{t('data.overview.storedHint')}</SettingBlock>
-            )}
+            {!locked && usage && <SettingBlock>{t('data.overview.usageHint')}</SettingBlock>}
           </SettingsSection>
           <DataFailureAlert
             failure={backups.failure}
             onRetry={backups.failure?.code === 'vault-locked' ? undefined : backups.reload}
+          />
+
+          {/* ── Backup maintenance ────────────────────────────────────────────── */}
+          <SettingsSection
+            title={t('data.overview.maintenanceTitle')}
+            icon={<RiLoopRightLine size={15} />}
+          >
+            <SettingRow
+              title={t('data.overview.maintenanceStatus')}
+              control={
+                <Tag color={maintenanceStatusColor} style={{ marginInlineEnd: 0 }}>
+                  {t(maintenanceStatusKey as never)}
+                </Tag>
+              }
+            />
+            <SettingRow
+              title={t('data.overview.maintenanceLastRun')}
+              control={
+                <span style={{ fontSize: 12.5, color: token.colorTextSecondary }}>
+                  {maintenanceState?.lastRunAt === null ||
+                  maintenanceState?.lastRunAt === undefined
+                    ? t('data.overview.maintenanceNever')
+                    : formatEpochTime(maintenanceState.lastRunAt)}
+                </span>
+              }
+            />
+            <SettingRow
+              title={t('data.overview.maintenanceNextRun')}
+              control={
+                <span style={{ fontSize: 12.5, color: token.colorTextSecondary }}>
+                  {maintenanceState?.nextRunAt === null ||
+                  maintenanceState?.nextRunAt === undefined
+                    ? t('data.overview.maintenanceNotScheduled')
+                    : formatEpochTime(maintenanceState.nextRunAt)}
+                </span>
+              }
+            />
+            {lastMaintenanceResult && (
+              <SettingRow
+                title={t('data.overview.maintenanceLastResult')}
+                control={
+                  <span style={{ fontSize: 12.5, color: token.colorTextSecondary }}>
+                    {t('data.overview.maintenanceResultValue', {
+                      verified: formatCount(lastMaintenanceResult.verified),
+                      deleted: formatCount(lastMaintenanceResult.deleted),
+                      size: formatByteSize(lastMaintenanceResult.freedBytes)
+                    })}
+                  </span>
+                }
+              />
+            )}
+            {maintenanceState?.lastError && (
+              <div style={{ padding: '0 18px 14px' }}>
+                <Alert
+                  type="warning"
+                  showIcon
+                  title={t('data.overview.maintenanceLastError')}
+                  description={maintenanceState.lastError}
+                />
+              </div>
+            )}
+            <SettingBlock>
+              {locked
+                ? t('data.overview.maintenanceLockedHint')
+                : t('data.overview.maintenanceHint')}
+            </SettingBlock>
+          </SettingsSection>
+          <DataFailureAlert
+            failure={maintenance.failure}
+            onRetry={maintenance.failure ? maintenance.reload : undefined}
           />
 
           {/* ── Sync ──────────────────────────────────────────────────────────── */}

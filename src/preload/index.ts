@@ -11,14 +11,17 @@ import type { PluginInboxMessage } from '../shared/plugin/inbox'
 import { PLUGIN_INBOX_IPC } from '../shared/plugin/inbox'
 import {
   DATA_PLATFORM_IPC,
+  type BackupBytesDto,
   type BackupCreateRequest,
   type BackupCreateResultDto,
   type BackupDeleteResultDto,
   type BackupIdRequest,
   type BackupListEntryDto,
+  type BackupMaintenanceStateDto,
   type BackupPinRequest,
   type BackupPinResultDto,
   type BackupRestoreResultDto,
+  type BackupStoreUsageDto,
   type DataPlatformResult,
   type EnrollPrfRequest,
   type ForgetEntityRequest,
@@ -316,6 +319,29 @@ const baseApi = {
     pinBackup: (request: BackupPinRequest) =>
       ipcRenderer.invoke(DATA_PLATFORM_IPC.backupPin, request) as Promise<
         DataPlatformResult<BackupPinResultDto>
+      >,
+    /**
+     * Exact on-disk usage of the backup store (unique chunk files plus manifest files). Unlike the
+     * sum of the manifest totals this does not count a shared chunk once per backup.
+     */
+    getBackupStoreUsage: () =>
+      ipcRenderer.invoke(DATA_PLATFORM_IPC.backupUsage) as Promise<
+        DataPlatformResult<BackupStoreUsageDto>
+      >,
+    /** Bytes a delete followed by garbage collection would actually free for one backup. */
+    getBackupBytes: (request: BackupIdRequest) =>
+      ipcRenderer.invoke(DATA_PLATFORM_IPC.backupBytes, request) as Promise<
+        DataPlatformResult<BackupBytesDto>
+      >,
+    /** Background maintenance status: last/next run, counters and failed state. */
+    getBackupMaintenanceState: () =>
+      ipcRenderer.invoke(DATA_PLATFORM_IPC.backupMaintenanceState) as Promise<
+        DataPlatformResult<BackupMaintenanceStateDto>
+      >,
+    /** Run one verify → retention → garbage-collection cycle now; resolves with the post-run state. */
+    runBackupMaintenance: () =>
+      ipcRenderer.invoke(DATA_PLATFORM_IPC.backupMaintenanceRun) as Promise<
+        DataPlatformResult<BackupMaintenanceStateDto>
       >,
     /** Sync snapshot: cursor, outbox counts and stalled changes. */
     getSyncStatus: () =>

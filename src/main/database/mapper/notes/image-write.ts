@@ -1,10 +1,10 @@
 /**
- * Pure image write, shared by `image.ts` (app-wide ORM) and `document-transaction.ts` (inside the
- * document transaction).
+ * Pure image row write, shared by the notes transaction cores through `image-transaction.ts`
+ * (the app-wide ORM `image.ts` and the wiki/document transactions all save covers/images there).
  *
- * This module intentionally imports neither Electron nor the mapper ORM singleton: the document
- * write path passes its transaction handle in, so the image row commits or rolls back together with
- * the document row. The sibling `image.ts` keeps the public `withOrm` wrapper and error logging.
+ * This module intentionally imports neither Electron nor the mapper ORM singleton: the caller passes
+ * its transaction handle in, so the image row commits or rolls back together with the entity that
+ * references it. `image-transaction.ts` adds the outbox recording on top of this insert.
  */
 import * as crypto from 'node:crypto'
 import { images } from '../../schema/common.ts'

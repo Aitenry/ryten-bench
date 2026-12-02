@@ -11,10 +11,12 @@
  *   vault is unlocked, stop it on lock/profile switch, and expose `getBackupMaintenanceState()` /
  *   `onBackupMaintenanceState()` to the Data Platform page's status section.
  *
- * Wiring is deliberately left to the composition root (`src/main/ipc/data-platform.ts` and the
- * Data Platform service): this module does not import Electron IPC itself. The intended calls are
- * `startBackupMaintenance(manager)` after a successful unlock and `stopBackupMaintenance()` on lock
- * or profile switch; `runBackupMaintenanceNow()` backs a "run maintenance now" action.
+ * Wiring is deliberately left to the composition root: this module does not import Electron IPC
+ * itself. `src/main/ipc/data-platform.ts` registers the backup-store provider once and calls
+ * `startProfileBackupMaintenance()` after a successful vault unlock; the vault lock handler and the
+ * app lifecycle (`lifecycle.ts`, `profiles/live.ts`) call `stopProfileBackupMaintenance()` /
+ * `restartProfileBackupMaintenance()`. `runBackupMaintenanceNow()` backs a "run maintenance now"
+ * action. All entry points are idempotent, so overlapping lifecycle events cannot start two loops.
  */
 import logger from 'electron-log'
 import {
@@ -80,6 +82,22 @@ export interface AppBackupMaintenanceOptions {
 /** One maintenance instance per profile; `null` while it is not running. */
 let current: BackupMaintenance | null = null
 const listeners = new Set<(state: BackupMaintenanceState) => void>()
+
+/**
+ * How the app resolves the backup store of the current profile.
+ *
+ * Registered by the composition root (`src/main/ipc/data-platform.ts`) once the data-platform
+ * service exists, so modules that only know the vault lifecycle (profile switch, quit) can re-arm
+ * the job without importing the IPC layer. It is a factory rather than a store instance because the
+ * store is built lazily and carries the live vault encryption.
+ */
+type BackupStoreProvider = () => BackupStore | null
+let storeProvider: BackupStoreProvider | null = null
+
+/** Registers how the app finds the profile's backup store (composition root only). */
+export function setBackupMaintenanceStoreProvider(provider: BackupStoreProvider | null): void {
+  storeProvider = provider
+}
 
 function notifyListeners(state: BackupMaintenanceState): void {
   for (const listener of [...listeners]) {
@@ -154,6 +172,65 @@ export function getBackupMaintenanceState(): BackupMaintenanceState | null {
 export async function runBackupMaintenanceNow(): Promise<BackupMaintenanceState | null> {
   if (current === null) return null
   return current.runNow()
+}
+
+/**
+ * Starts the job for the registered profile store (vault unlocked).
+ *
+ * This is the high-level entry point the app lifecycle uses; it is idempotent (a second call
+ * returns the running job's state without starting another cycle), never rejects, and resolves
+ * `null` when no store provider has been registered yet. Failures of the startup cycle are reported
+ * in the returned state, not thrown.
+ */
+export async function startProfileBackupMaintenance(): Promise<BackupMaintenanceState | null> {
+  if (current !== null) return current.getState()
+  const provider = storeProvider
+  if (provider === null) {
+    logger.warn(
+      `${BACKUP_MAINTENANCE_LOG_TAG} No backup store provider is registered; the maintenance job was not started`
+    )
+    return null
+  }
+  let store: BackupStore | null
+  try {
+    store = provider()
+  } catch (error) {
+    logger.error(`${BACKUP_MAINTENANCE_LOG_TAG} Failed to resolve the backup store:`, error)
+    return null
+  }
+  if (store === null) {
+    logger.warn(
+      `${BACKUP_MAINTENANCE_LOG_TAG} The backup store is not available; the maintenance job was not started`
+    )
+    return null
+  }
+  try {
+    return await startBackupMaintenance(store)
+  } catch (error) {
+    // A job that could not even be constructed is logged; the app lifecycle must keep working.
+    logger.error(`${BACKUP_MAINTENANCE_LOG_TAG} Failed to start the maintenance job:`, error)
+    return null
+  }
+}
+
+/** Stops the job (vault lock / profile switch / quit); idempotent and never rejects. */
+export async function stopProfileBackupMaintenance(): Promise<void> {
+  try {
+    await stopBackupMaintenance()
+  } catch (error) {
+    logger.warn(`${BACKUP_MAINTENANCE_LOG_TAG} Failed to stop the maintenance job:`, error)
+  }
+}
+
+/**
+ * Re-arms the job after a successful account/profile switch.
+ *
+ * The switch stops the loop while the account data space is swapped; the backup store itself is
+ * machine-level and stays valid, so the loop can be started again for the new data space.
+ */
+export async function restartProfileBackupMaintenance(): Promise<void> {
+  await stopProfileBackupMaintenance()
+  await startProfileBackupMaintenance()
 }
 
 /** Subscribes to state changes; returns an unsubscribe function. */

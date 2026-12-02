@@ -1,27 +1,33 @@
 /**
- * Backups section (`/data/backups`): the encrypted local backup catalog.
+ * Backups section of Settings -> System data: the encrypted local backup catalog.
  *
  * The list is read through `listBackups()`, which returns a union: valid entries carry the manifest
  * summary the UI renders, invalid entries only carry an error and are listed so a corrupted backup
  * is visible (and deletable) instead of breaking the whole page. Creating a backup uses the
  * main-process defaults; the renderer only waits and refreshes.
+ *
+ * "Run maintenance now" triggers one verify → retention → garbage-collection cycle (the same cycle
+ * the background loop runs on unlock and daily). The button shows the cycle's progress and every
+ * other action is disabled while it runs.
  */
-import React, { useCallback, useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
 import { App, Alert, Button, Empty, Popconfirm, Skeleton, Tag, theme } from 'antd'
-import { useNavigate } from 'react-router-dom'
 import {
   RiAddLine,
   RiArchiveStackLine,
   RiDeleteBin6Line,
   RiErrorWarningLine,
+  RiLoopRightLine,
   RiPushpin2Line,
   RiPushpinLine,
   RiRefreshLine
 } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
+import type { DataSectionId } from '@renderer/navigation/dataNav'
 import type {
   BackupInvalidEntryDto,
   BackupListEntryDto,
+  BackupMaintenanceStateDto,
   BackupValidEntryDto,
   DataPlatformFailure
 } from '@shared/data-platform/api'
@@ -211,21 +217,49 @@ const InvalidBackupCard: React.FC<{
   )
 }
 
-const BackupsView: React.FC = () => {
+const BackupsView: React.FC<{
+  /** Rendered inside the System data panel: the panel owns the page header and tabs. */
+  embedded?: boolean
+  /** Open one backup's detail inside the same panel. */
+  onOpenBackup: (backupId: string) => void
+  /** Switch the panel to another section (the vault unlock action). */
+  onOpenSection: (section: DataSectionId) => void
+}> = ({ embedded = false, onOpenBackup, onOpenSection }) => {
   const { t } = useTranslation()
   const { token } = theme.useToken()
-  const navigate = useNavigate()
   const { message } = App.useApp()
 
   const load = useCallback(() => window.api.dataPlatform.listBackups(), [])
   const list = useDataResource<BackupListEntryDto[]>(load)
+  /**
+   * Maintenance status. Read even while locked (it is runtime metadata and reports a stopped job),
+   * so a cycle that is already running when the page opens disables the action.
+   */
+  const maintenance = useDataResource<BackupMaintenanceStateDto>(
+    useCallback(() => window.api.dataPlatform.getBackupMaintenanceState(), [])
+  )
   const [creating, setCreating] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [maintenanceRunning, setMaintenanceRunning] = useState(false)
+  const [maintenanceError, setMaintenanceError] = useState<string | null>(null)
   const [actionFailure, setActionFailure] = useState<DataPlatformFailure | null>(null)
 
   const locked = list.failure?.code === 'vault-locked'
   const entries = list.data ?? []
-  const disabled = creating || busy
+  // A cycle started earlier (for example the one that runs on unlock) is reported by the status
+  // channel; a cycle started from this page is tracked locally until its IPC call resolves.
+  const running = maintenanceRunning || maintenance.data?.running === true
+  const disabled = creating || busy || running
+
+  const maintenanceIsRunning = maintenance.data?.running === true
+  const maintenanceReload = maintenance.reload
+  // Poll while a background cycle is in flight so the action re-enables when it finishes: there is
+  // no push channel for the maintenance state, and the page may open while the unlock cycle runs.
+  useEffect(() => {
+    if (!maintenanceIsRunning) return undefined
+    const timer = setInterval(() => maintenanceReload(), 2_000)
+    return (): void => clearInterval(timer)
+  }, [maintenanceIsRunning, maintenanceReload])
 
   const handleCreate = useCallback(async (): Promise<void> => {
     setCreating(true)
@@ -291,33 +325,83 @@ const BackupsView: React.FC = () => {
     [list, message, t]
   )
 
+  const handleRunMaintenance = useCallback(async (): Promise<void> => {
+    if (maintenanceRunning) return
+    setMaintenanceRunning(true)
+    setMaintenanceError(null)
+    setActionFailure(null)
+    try {
+      const result = await window.api.dataPlatform.runBackupMaintenance()
+      if (result.ok) {
+        const last = result.data.lastResult
+        if (result.data.lastError) {
+          // The cycle itself failed (the IPC call succeeded): show the English diagnostic inline.
+          setMaintenanceError(result.data.lastError)
+        } else {
+          message.success(
+            t('data.backups.maintenanceCompleted', {
+              verified: String(last?.verified ?? 0),
+              deleted: String(last?.deleted ?? 0),
+              size: formatByteSize(last?.freedBytes ?? 0)
+            })
+          )
+        }
+        list.reload()
+        maintenance.reload()
+      } else {
+        setActionFailure(result)
+      }
+    } catch (error) {
+      setActionFailure(failureFromError(error))
+    } finally {
+      setMaintenanceRunning(false)
+    }
+  }, [list, maintenance, maintenanceRunning, message, t])
+
+  const headerActions = (
+    <>
+      <Button
+        icon={<RiRefreshLine size={14} />}
+        onClick={list.reload}
+        disabled={disabled}
+        loading={list.loading}
+      >
+        {t('data.backups.refresh')}
+      </Button>
+      <Button
+        icon={<RiLoopRightLine size={14} />}
+        loading={maintenanceRunning}
+        disabled={locked || busy || running}
+        onClick={() => void handleRunMaintenance()}
+      >
+        {maintenanceRunning ? t('data.backups.maintenanceRunning') : t('data.backups.runMaintenance')}
+      </Button>
+      <Button
+        type="primary"
+        icon={<RiAddLine size={14} />}
+        loading={creating}
+        disabled={locked || busy || running}
+        onClick={() => void handleCreate()}
+      >
+        {t('data.backups.create')}
+      </Button>
+    </>
+  )
+
   return (
     <>
-      <SettingsPageHeader
-        title={t('data.sections.backups.label')}
-        description={t('data.sections.backups.description')}
-        extra={
-          <>
-            <Button
-              icon={<RiRefreshLine size={14} />}
-              onClick={list.reload}
-              disabled={disabled}
-              loading={list.loading}
-            >
-              {t('data.backups.refresh')}
-            </Button>
-            <Button
-              type="primary"
-              icon={<RiAddLine size={14} />}
-              loading={creating}
-              disabled={locked || busy}
-              onClick={() => void handleCreate()}
-            >
-              {t('data.backups.create')}
-            </Button>
-          </>
-        }
-      />
+      {embedded ? (
+        // The System data panel owns the page header and the section tabs: keep only the actions.
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginBottom: 14 }}>
+          {headerActions}
+        </div>
+      ) : (
+        <SettingsPageHeader
+          title={t('data.sections.backups.label')}
+          description={t('data.sections.backups.description')}
+          extra={headerActions}
+        />
+      )}
 
       {creating && (
         <Alert
@@ -325,6 +409,27 @@ const BackupsView: React.FC = () => {
           showIcon
           style={{ marginBottom: 14 }}
           title={t('data.backups.creating')}
+        />
+      )}
+
+      {running && (
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 14 }}
+          title={t('data.backups.maintenanceRunningHint')}
+        />
+      )}
+
+      {maintenanceError && (
+        <Alert
+          type="warning"
+          showIcon
+          closable
+          style={{ marginBottom: 14 }}
+          title={t('data.backups.maintenanceFailed')}
+          description={maintenanceError}
+          onClose={() => setMaintenanceError(null)}
         />
       )}
 
@@ -337,7 +442,7 @@ const BackupsView: React.FC = () => {
         onRetry={locked ? undefined : list.reload}
         action={
           locked ? (
-            <Button size="small" type="primary" onClick={() => navigate('/data/vault')}>
+            <Button size="small" type="primary" onClick={() => onOpenSection('vault')}>
               {t('data.backups.lockedAction')}
             </Button>
           ) : undefined
@@ -354,7 +459,7 @@ const BackupsView: React.FC = () => {
                 key={entry.id}
                 entry={entry}
                 disabled={disabled}
-                onOpen={(id) => navigate(`/data/backups/${id}`)}
+                onOpen={onOpenBackup}
                 onPin={(id, pinned) => void handlePin(id, pinned)}
                 onDelete={(id) => void handleDelete(id)}
               />
@@ -387,7 +492,7 @@ const BackupsView: React.FC = () => {
                   type="primary"
                   icon={<RiAddLine size={14} />}
                   loading={creating}
-                  disabled={locked || busy}
+                  disabled={locked || busy || running}
                   onClick={() => void handleCreate()}
                 >
                   {t('data.backups.create')}

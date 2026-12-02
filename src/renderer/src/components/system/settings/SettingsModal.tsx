@@ -13,7 +13,8 @@ import {
 } from './settings-modal-state'
 
 /**
- * Settings modal = shell core pages (static) + knowledge-base settings (graph).
+ * Settings modal = shell core pages (static) + system-page registry (graph / web search / system
+ * data).
  *
  * Only **non-assistant** application settings live here: assistant-related agents / skills / memory
  * / MCP have moved out of the modal to the separate "More" page (the user's 2026-11-20 rule: "only
@@ -21,7 +22,8 @@ import {
  * focused mode.
  *
  * - Core pages: general / model / system, always present;
- * - System pages: graph (knowledge base) — launched with the app;
+ * - System pages: graph (knowledge base), web search and system data (vault / backups / sync) —
+ *   launched with the app;
  * - **No** plugin-related pages: the plugin workshop, third-party plugins' own settings pages, and
  *   the former "plugins" management page are all folded into the "plugin repository" page (the
  *   user's 2026-11-19 rule: "remove these two things / plugins from settings" — viewing,
@@ -162,7 +164,8 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) => {
       case 'system':
         return <SystemInfo />
       default: {
-        // System-level settings pages (agents / skills / memory / mcp / graph) — the app's own code, no plugin isolation needed
+        // System-level settings pages from the registry (search / graph / system data) — the app's
+        // own code, no plugin isolation needed
         const section = allSections.find((s) => s.tabKey === activeTab)
         return section ? <section.Component /> : null
       }

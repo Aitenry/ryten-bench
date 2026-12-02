@@ -10,8 +10,7 @@ export const enUSShell: typeof zhCNShell = {
   },
   nav: {
     library: 'Library',
-    data: 'Data',
-    plugins: 'Plugins',
+    pluginRepo: 'Plugin repository',
     schedules: 'Schedules',
     more: 'More'
   },
@@ -73,8 +72,7 @@ export const enUSShell: typeof zhCNShell = {
   },
   windowTitle: {
     library: 'Library',
-    data: 'Data',
-    plugins: 'Plugins',
+    pluginRepo: 'Plugin repository',
     schedules: 'Schedules',
     more: 'More',
     chatMode: 'Chat mode',

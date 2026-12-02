@@ -6,9 +6,6 @@
  * `@cloud-ui` alias means a pristine build never traverses any of these modules — so
  * `LatticeProvider`, the login page and the hub pages are not in its bundle at all.
  */
-/* eslint-disable react-refresh/only-export-components -- Edition seam module: it exports the
-   bootstrap-time route table / locale bundle / navigation capabilities together with the
-   components; it is loaded once by App/MainRoutes and is not a hot-reload boundary. */
 import React from 'react'
 import { LatticeProvider } from '@renderer/lattice/LatticeContext'
 import { enUSLattice } from '@renderer/i18n/locales/en-US/lattice'
@@ -17,13 +14,7 @@ import Login from '@renderer/pages/Login'
 import PluginDetail from './pages/PluginDetail'
 import PluginRepository from './pages/PluginRepository'
 import { CloudAccountDock } from './AccountDock'
-import type {
-  CloudI18nResources,
-  CloudRoute,
-  CloudUiSeam,
-  PluginDetailPageProps,
-  PluginHubPageProps
-} from './contract'
+import type { CloudI18nResources, CloudRoute, CloudUiSeam } from './contract'
 // Lattice-only shell styles (hub cards / sync bar / upload progress): a pristine build never
 // imports this file.
 import './lattice.css'
@@ -46,11 +37,11 @@ export const cloudI18n: CloudI18nResources = {
   'en-US': enUSLattice
 }
 
-/** `/plugins/:section`: hub page with the platform catalog (Installed | Discover | Workshop). */
-export const CloudPluginRepository: React.FC<PluginHubPageProps> = PluginRepository
+/** `/plugins`: the platform-backed repository (hub catalog merged with local installs). */
+export const CloudPluginRepository: React.FC = PluginRepository
 
-/** `/plugins/:section/:pluginId`: platform detail with install/publish/source actions. */
-export const CloudPluginDetail: React.FC<PluginDetailPageProps> = PluginDetail
+/** `/plugins/:pluginId`: platform detail with install/publish/source actions. */
+export const CloudPluginDetail: React.FC = PluginDetail
 
 /** Contract check: a missing or wrongly typed export fails `pnpm typecheck`. */
 export const cloudUiSeam: CloudUiSeam = {
@@ -58,8 +49,6 @@ export const cloudUiSeam: CloudUiSeam = {
   cloudRoutes,
   CloudAccountDock,
   cloudI18n,
-  /** Platform catalog available: Discover is routed and rendered. */
-  pluginHubCapabilities: { discover: true },
   CloudPluginRepository,
   CloudPluginDetail
 }

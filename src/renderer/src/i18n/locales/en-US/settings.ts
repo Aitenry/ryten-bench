@@ -9,6 +9,7 @@ export const enUSSettings: typeof zhCNSettings = {
     model: 'Model settings',
     graph: 'Knowledge graph',
     system: 'System info',
+    systemData: 'System data',
     agents: 'Agents',
     skills: 'Skills',
     memory: 'Memory',
@@ -16,6 +17,10 @@ export const enUSSettings: typeof zhCNSettings = {
     schedules: 'Schedules',
     search: 'Web search',
     workshop: 'Workshop'
+  },
+  systemData: {
+    pageDescription:
+      'Inspect the vault, create, restore and manage encrypted backups, control the sync scope per dataset, and check local storage usage.'
   },
   plugins: {
     pageTitle: 'Plugin Manager',
@@ -91,12 +96,15 @@ export const enUSSettings: typeof zhCNSettings = {
     pluginSettings: 'Plugin settings',
     pluginSettingsDescription: 'Configuration owned by this plugin',
     noPluginSettings: 'This plugin does not provide a settings page',
-    /** Plugin hub -> Installed section: local install hints only (the workshop is its own section) */
+    /** Pristine (no cloud hub) plugin repository: local install / workshop / per-plugin settings only */
     localOnlyBadge: 'Local plugin',
+    localPageDescription:
+      'This build has no cloud plugin hub: install and manage plugins locally. Plugin data stays on this machine.',
     localInstallHint:
       'Accepts a plugin folder, the plugin.json inside it, or a .zip package. Installed plugins are enabled automatically.',
     noPlugins: 'No plugins installed yet',
-    noMatch: 'No matching plugins'
+    noMatch: 'No matching plugins',
+    workshopTitle: 'Plugin workshop'
   },
   general: {
     pageTitle: 'General',

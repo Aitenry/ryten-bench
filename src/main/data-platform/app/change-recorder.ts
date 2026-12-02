@@ -13,7 +13,12 @@
 import { randomUUID } from 'node:crypto'
 import { sql } from 'drizzle-orm'
 import type { DatasetId } from '../../../shared/data-platform/datasets.ts'
-import { buildChangeForValue, type ChangeOp, type ChangeRecord } from '../domain/change.ts'
+import {
+  buildChange,
+  buildChangeForValue,
+  type ChangeOp,
+  type ChangeRecord
+} from '../domain/change.ts'
 import { encodeHlc, type HlcClock } from '../domain/hlc.ts'
 import type { PgliteTransaction } from '../adapters/local/sync-store.ts'
 
@@ -24,6 +29,19 @@ export interface RecordUpsertInput {
   /** Local key of the row (stringified serial id, or the natural key for content-addressed rows). */
   localId: string
   value: unknown
+  /** Server cursor the edit was made against; defaults to 0 (new/offline entity). */
+  baseCursor?: number
+}
+
+export interface RecordUpsertPayloadInput {
+  dataset: DatasetId
+  /** Local key of the row (stringified serial id, or the natural key for content-addressed rows). */
+  localId: string
+  /**
+   * Canonical payload that is already serialised. Needed for the one dataset whose canonical form
+   * is not JSON: `notes.images`, whose payload is the raw data URL the md5 identity is derived from.
+   */
+  payload: string
   /** Server cursor the edit was made against; defaults to 0 (new/offline entity). */
   baseCursor?: number
 }
@@ -84,6 +102,31 @@ export class ChangeRecorder {
       baseCursor: input.baseCursor,
       hlc: this.stamp(),
       value: input.value
+    })
+    await this.append(tx, change)
+    return change
+  }
+
+  /**
+   * Appends an upsert whose canonical payload is not JSON.
+   *
+   * `recordUpsert` runs `canonicalJson(value)`, which is right for every JSON entity but would wrap
+   * the `notes.images` data URL in quotes and break the md5 identity derived from it. This variant
+   * keeps the caller-provided payload bytes while resolving the portable id and stamping the HLC
+   * exactly like `recordUpsert`.
+   */
+  async recordUpsertPayload(
+    tx: RecorderTransaction,
+    input: RecordUpsertPayloadInput
+  ): Promise<ChangeRecord> {
+    const { syncId } = await this.syncIdFor(tx, input.dataset, input.localId)
+    const change = buildChange({
+      dataset: input.dataset,
+      entityId: syncId,
+      op: 'upsert',
+      baseCursor: input.baseCursor,
+      hlc: this.stamp(),
+      payload: input.payload
     })
     await this.append(tx, change)
     return change

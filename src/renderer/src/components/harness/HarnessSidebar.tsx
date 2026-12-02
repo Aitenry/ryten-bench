@@ -33,7 +33,6 @@ import {
   RiUploadCloud2Line
 } from '@remixicon/react'
 import { useNavigate } from 'react-router-dom'
-import { pluginSectionPath } from '@renderer/navigation/pluginNav'
 import ChaseDots from './ChaseDots'
 import TopicStatusDot from './TopicStatusDot'
 import NewDraftModal from './workshop/NewDraftModal'
@@ -788,9 +787,9 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
   )
 
   /**
-   * Open a plugin's detail in the workshop (the plugin hub's Workshop section -> that plugin's drawer).
+   * Open a plugin's detail in the workshop (the "Plugin workshop" modal on the plugin repository page -> that plugin's drawer).
    *
-   * The workshop UI lives in the `/plugins/workshop` section, while the sidebar is on `/harness`: **write the cross-route request first, then navigate**.
+   * The workshop UI lives in a modal on the `/plugins` route, while the sidebar is on `/harness`: **write the cross-route request first, then navigate**.
    * The old implementation dispatched the "open settings modal" and "expand drawer" CustomEvents before navigating, while the target page was not mounted
    * yet so it never received them; with `scope:'assistant'` it also sent the user to `/more/workshop` (a tab that does not exist) ->
    * falling back to the agent page with a stuck address bar (user's 2026-11-21 observation).
@@ -799,7 +798,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
     (id: string): void => {
       window.dispatchEvent(new CustomEvent(WORKSHOP_FOCUS_EVENT))
       requestWorkshopModal(id)
-      navigate(pluginSectionPath('workshop'))
+      navigate('/plugins')
     },
     [navigate]
   )

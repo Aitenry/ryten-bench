@@ -1,17 +1,12 @@
 import type { zhCNData } from '../zh-CN/data'
 
 /**
- * Data Platform area copy (English).
+ * System data settings copy (English).
  *
  * Typed as `typeof zhCNData`: missing or extra keys and placeholder drift against the Chinese
  * source are compile errors (see also the i18n contract tests).
  */
 export const enUSData: typeof zhCNData = {
-  page: {
-    title: 'Data',
-    description:
-      'Local data platform: inspect the vault, create and restore encrypted backups, and control sync per dataset. Backups and sync run on this machine only; cloud features depend on the edition.'
-  },
   sections: {
     overview: {
       label: 'Overview',
@@ -61,7 +56,7 @@ export const enUSData: typeof zhCNData = {
   },
   errors: {
     invalidArgument: 'The request arguments are invalid.',
-    vaultLocked: 'The vault is locked; unlock it on the Vault page first.',
+    vaultLocked: 'The vault is locked; unlock it in Settings → System data → Vault first.',
     vaultUninitialized: 'No vault exists yet; initialize it first.',
     vaultAlreadyInitialized: 'The vault already exists; it cannot be initialized twice.',
     invalidFactor: 'The passphrase or recovery code is not correct. Try again.',
@@ -87,13 +82,31 @@ export const enUSData: typeof zhCNData = {
     vaultActionUninitialized: 'Initialize',
     backupsTitle: 'Backups',
     backupCount: 'Backup count',
+    invalidBackupCount: 'Unreadable backups',
     lastBackup: 'Latest backup',
     lastBackupNone: 'No backups yet',
     storedBytes: 'Backup storage',
-    uncompressedBytes: 'Uncompressed data',
-    storedHint:
-      'Summed from the backup manifests; chunks shared between backups are counted more than once.',
+    chunkStorage: 'Chunk storage',
+    chunkStorageValue: '{{size}} ({{count}} chunks)',
+    manifestStorage: 'Manifest storage',
+    usageHint:
+      'Measured from the files on disk: every shared chunk is counted once, plus each backup manifest.',
     backupLockedHint: 'The backup catalog cannot be read while the vault is locked.',
+    maintenanceTitle: 'Backup maintenance',
+    maintenanceStatus: 'Status',
+    maintenanceRunning: 'Running',
+    maintenanceScheduled: 'Scheduled',
+    maintenanceStopped: 'Not running',
+    maintenanceLastRun: 'Last maintenance',
+    maintenanceNextRun: 'Next maintenance',
+    maintenanceNever: 'Not yet',
+    maintenanceNotScheduled: 'Not scheduled',
+    maintenanceLastResult: 'Last result',
+    maintenanceResultValue: 'Verified {{verified}} · deleted {{deleted}} · freed {{size}}',
+    maintenanceLastError: 'Last maintenance error',
+    maintenanceHint:
+      'Starts automatically when the vault unlocks: it verifies the newest backups, applies the retention policy and reclaims unreferenced chunks, then runs once a day.',
+    maintenanceLockedHint: 'Maintenance stops while the vault is locked and resumes after unlock.',
     syncTitle: 'Sync',
     syncCursor: 'Sync cursor',
     syncDeviceSeq: 'Device sequence',
@@ -134,6 +147,13 @@ export const enUSData: typeof zhCNData = {
       'The backup and its manifest are deleted permanently and cannot be recovered; restored data is unaffected.',
     deleteSucceeded: 'Backup deleted',
     view: 'View contents',
+    runMaintenance: 'Run maintenance now',
+    maintenanceRunning: 'Running maintenance…',
+    maintenanceRunningHint:
+      'Verifying the newest backups, applying the retention policy and reclaiming unreferenced chunks. Please wait…',
+    maintenanceCompleted:
+      'Maintenance complete: verified {{verified}}, deleted {{deleted}}, freed {{size}}',
+    maintenanceFailed: 'Maintenance run failed',
     invalidTitle: 'Unreadable backup',
     invalidBody: 'The directory "{{id}}" exists, but its encrypted manifest cannot be read.'
   },
@@ -154,6 +174,9 @@ export const enUSData: typeof zhCNData = {
     totalEntities: 'Total entities',
     totalStored: 'Storage used',
     totalUncompressed: 'Uncompressed data',
+    reclaimableBytes: 'Reclaimable storage',
+    reclaimableHint:
+      'Bytes a delete followed by cleanup would actually free; chunks shared with another backup are not counted.',
     datasetBreakdown: 'Dataset breakdown',
     columnDataset: 'Dataset',
     columnEntities: 'Entities',

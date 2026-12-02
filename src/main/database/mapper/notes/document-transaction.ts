@@ -23,13 +23,17 @@
  * (`data-platform/adapters/local/appliers/documents.ts`): `{ title, summary, tags: string[], content }`.
  * `documents.tags` is TEXT holding a JSON array (or a legacy raw string); the payload always carries
  * an array. The table has no `properties` column, so that optional envelope field is omitted.
+ *
+ * A cover image is an `images` row of its own and is not part of the `notes.documents` payload, so it
+ * is written through `image-transaction.ts`: the image row and its `notes.images` upsert join this
+ * same transaction (see that module for the content-addressed identity rules).
  */
 import { sql, type SQL } from 'drizzle-orm'
 import type { Orm } from '../../orm'
 import type { ChangeRecorder } from '../../../data-platform/app/change-recorder.ts'
 import type { DocumentPayload } from '../../../data-platform/adapters/local/appliers/documents.ts'
 import { notifyLocalChange } from '../../../data-platform/local-change.ts'
-import { saveImageRow } from './image-write.ts'
+import { saveImageInTransaction } from './image-transaction.ts'
 
 const DATASET = 'notes.documents' as const
 
@@ -152,7 +156,7 @@ export async function addDocTx(
   let recorded = false
   const docId = await db.transaction(async (tx) => {
     const { title, summary, tags, image, content } = doc
-    const imageId = await saveImageRow(tx, image ?? null)
+    const imageId = await saveImageInTransaction(tx, recorder, image ?? null, options)
 
     const inserted = await tx.execute(sql`
       insert into documents (title, summary, tags)
@@ -210,8 +214,17 @@ export async function updateDocTx(
     if (updates.tags !== undefined) documentSets.push(sql`tags = ${updates.tags}`)
 
     const contentSets: SQL[] = []
+    // The cover image is saved (and recorded) at most once per update: the "content row missing"
+    // branch below reuses this id instead of inserting/recording the same image a second time.
+    let nextImageId: string | null | undefined
+    const resolveImageId = async (): Promise<string | null> => {
+      if (nextImageId === undefined) {
+        nextImageId = await saveImageInTransaction(tx, recorder, updates.image ?? null, options)
+      }
+      return nextImageId
+    }
     if (updates.image !== undefined) {
-      contentSets.push(sql`image_id = ${await saveImageRow(tx, updates.image ?? null)}`)
+      contentSets.push(sql`image_id = ${await resolveImageId()}`)
     }
     if (updates.content !== undefined) contentSets.push(sql`content = ${updates.content}`)
 
@@ -246,7 +259,7 @@ export async function updateDocTx(
         `)
         hasChanges = hasChanges || contentUpdated.rows.length > 0
       } else {
-        const imageId = await saveImageRow(tx, updates.image ?? null)
+        const imageId = await resolveImageId()
         const content = updates.content || null
         await tx.execute(sql`
           insert into documents_content (doc_id, image_id, content)

@@ -8,6 +8,7 @@ export const zhCNSettings = {
     model: '模型配置',
     graph: '知识图谱',
     system: '系统信息',
+    systemData: '系统数据',
     agents: '智能体',
     skills: '技能',
     memory: '记忆',
@@ -15,6 +16,10 @@ export const zhCNSettings = {
     schedules: '定时任务',
     search: '联网搜索',
     workshop: '插件工坊'
+  },
+  systemData: {
+    pageDescription:
+      '查看保险库状态，创建、恢复与管理加密备份，按数据集控制同步范围，并查看本机存储占用。'
   },
   plugins: {
     pageTitle: '插件管理',
@@ -87,11 +92,13 @@ export const zhCNSettings = {
     pluginSettings: '插件设置',
     pluginSettingsDescription: '该插件自己的配置项',
     noPluginSettings: '该插件没有提供设置页',
-    /** Plugin hub -> Installed section: local install hints only (the workshop is its own section) */
+    /** Pristine (no cloud hub) plugin repository: local install / workshop / per-plugin settings only */
     localOnlyBadge: '本地插件',
+    localPageDescription: '本版本不包含云端插件中心：从本地安装并管理插件，插件数据只保存在这台机器上。',
     localInstallHint: '支持插件目录、其中的 plugin.json 或 .zip 安装包；安装后会自动启用。',
     noPlugins: '还没有安装任何插件',
-    noMatch: '没有匹配的插件'
+    noMatch: '没有匹配的插件',
+    workshopTitle: '插件工坊'
   },
   general: {
     pageTitle: '通用设置',
