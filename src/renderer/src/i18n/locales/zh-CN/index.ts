@@ -6,6 +6,7 @@ import { zhCNShell } from './shell'
 import { zhCNMarkdown } from './markdown'
 import { harnessZhCN } from './harness'
 import { notesZhCN } from './notes'
+import { zhCNData } from './data'
 
 /**
  * Simplified Chinese is the **source language**: entry structure and copy are defined here.
@@ -24,6 +25,7 @@ export const zhCN = {
   systemInfo: zhCNSystemInfo,
   shell: zhCNShell,
   markdown: zhCNMarkdown,
+  data: zhCNData,
   ...harnessZhCN,
   ...notesZhCN
 }
