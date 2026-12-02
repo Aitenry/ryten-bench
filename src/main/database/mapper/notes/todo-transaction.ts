@@ -4,7 +4,9 @@
  * Kept separate from `todo.ts` so it can be exercised by the plain Node test runner against an
  * in-memory PGlite database (this module imports no Electron / app-global ORM). `todo.ts` supplies
  * the app ORM and the process-wide change recorder; the domain write and its outbox row are
- * committed in one transaction, so a crash can never persist one without the other.
+ * committed in one transaction, so a crash can never persist one without the other. `todo.ts` also
+ * passes the edition-gated `record` option: a pristine build (no sync engine) writes only the
+ * domain row, so `data_change` does not accumulate rows nobody will ever consume.
  *
  * The recorded value mirrors the `notes.todos` payload contract parsed by `TodoApplier`
  * (`data-platform/adapters/local/appliers/todos.ts`), built from the exact row that was written
@@ -38,11 +40,17 @@ export function todoPayloadFromRow(row: TodoRow): TodoPayload {
   }
 }
 
-/** Inserts a todo inside its own transaction and records the outbox row in that same transaction. */
+/**
+ * Inserts a todo inside its own transaction and records the outbox row in that same transaction.
+ *
+ * `options.record` defaults to `true`; the mapper passes the process-wide `recordingEnabled` so a
+ * pristine build skips the outbox append while the domain insert still commits.
+ */
 export async function addTodoItemTx(
   db: Orm,
   recorder: ChangeRecorder,
-  todoItem: Omit<TodoRow, 'id' | 'created_at' | 'updated_at'>
+  todoItem: Omit<TodoRow, 'id' | 'created_at' | 'updated_at'>,
+  options: { record?: boolean } = {}
 ): Promise<number> {
   return db.transaction(async (tx) => {
     const { title, content, due_date, priority, status, category, started_at } = todoItem
@@ -52,12 +60,14 @@ export async function addTodoItemTx(
       .returning()
     const row = rows[0]
     if (!row) throw new Error('addTodoItem: insert did not return a row')
-    await recorder.recordUpsert(tx, {
-      dataset: DATASET,
-      localId: String(row.id),
-      value: todoPayloadFromRow(row),
-      baseCursor: 0
-    })
+    if (options.record !== false) {
+      await recorder.recordUpsert(tx, {
+        dataset: DATASET,
+        localId: String(row.id),
+        value: todoPayloadFromRow(row),
+        baseCursor: 0
+      })
+    }
     return row.id
   })
 }
@@ -65,12 +75,14 @@ export async function addTodoItemTx(
 /**
  * Updates a todo inside its own transaction and records the outbox row in that same transaction.
  * Returns `false` (and records nothing) when no row matched, preserving the old return contract.
+ * `options.record` defaults to `true`; the mapper passes the edition-gated `recordingEnabled`.
  */
 export async function updateTodoItemTx(
   db: Orm,
   recorder: ChangeRecorder,
   id: number,
-  updates: Partial<Omit<TodoRow, 'id' | 'created_at'>>
+  updates: Partial<Omit<TodoRow, 'id' | 'created_at'>>,
+  options: { record?: boolean } = {}
 ): Promise<boolean> {
   return db.transaction(async (tx) => {
     // PgUpdateSetSource allows each field to hold either a literal value or a SQL expression (e.g. now())
@@ -104,12 +116,14 @@ export async function updateTodoItemTx(
     const row = updated[0]
     if (!row) return false
 
-    await recorder.recordUpsert(tx, {
-      dataset: DATASET,
-      localId: String(row.id),
-      value: todoPayloadFromRow(row),
-      baseCursor: 0
-    })
+    if (options.record !== false) {
+      await recorder.recordUpsert(tx, {
+        dataset: DATASET,
+        localId: String(row.id),
+        value: todoPayloadFromRow(row),
+        baseCursor: 0
+      })
+    }
     return true
   })
 }
@@ -117,11 +131,13 @@ export async function updateTodoItemTx(
 /**
  * Deletes a todo inside its own transaction and records the outbox tombstone in that same
  * transaction. Returns `false` (and records nothing) when no row matched.
+ * `options.record` defaults to `true`; the mapper passes the edition-gated `recordingEnabled`.
  */
 export async function deleteTodoItemTx(
   db: Orm,
   recorder: ChangeRecorder,
-  id: number
+  id: number,
+  options: { record?: boolean } = {}
 ): Promise<boolean> {
   return db.transaction(async (tx) => {
     const deleted = await tx
@@ -130,11 +146,13 @@ export async function deleteTodoItemTx(
       .returning({ id: todo_items.id })
     if (deleted.length === 0) return false
 
-    await recorder.recordDelete(tx, {
-      dataset: DATASET,
-      localId: String(id),
-      baseCursor: 0
-    })
+    if (options.record !== false) {
+      await recorder.recordDelete(tx, {
+        dataset: DATASET,
+        localId: String(id),
+        baseCursor: 0
+      })
+    }
     return true
   })
 }

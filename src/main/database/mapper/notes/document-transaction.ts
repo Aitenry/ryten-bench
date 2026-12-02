@@ -11,6 +11,10 @@
  * extensionless imports, which the plain Node runner cannot resolve. Column names and defaults must
  * stay in sync with `src/main/database/schema/notes/document.ts`.
  *
+ * `document.ts` supplies the process-wide change recorder and the edition-gated `record` option: a
+ * pristine build (no sync engine) writes only the domain rows, so `data_change` does not accumulate
+ * rows nobody will ever consume.
+ *
  * The recorded value mirrors the `notes.documents` payload contract parsed by `DocumentsApplier`
  * (`data-platform/adapters/local/appliers/documents.ts`): `{ title, summary, tags: string[], content }`.
  * `documents.tags` is TEXT holding a JSON array (or a legacy raw string); the payload always carries
@@ -128,11 +132,17 @@ export async function cleanGraphRefs(tx: ExecuteHandle, docIds: number[]): Promi
   }
 }
 
-/** Inserts a document, its body and its outbox row in one transaction. */
+/**
+ * Inserts a document, its body and its outbox row in one transaction.
+ *
+ * `options.record` defaults to `true`; the mapper passes the process-wide `recordingEnabled` so a
+ * pristine build skips the outbox append while the domain rows still commit.
+ */
 export async function addDocTx(
   db: Orm,
   recorder: ChangeRecorder,
-  doc: AddDocInput
+  doc: AddDocInput,
+  options: { record?: boolean } = {}
 ): Promise<number> {
   return db.transaction(async (tx) => {
     const { title, summary, tags, image, content } = doc
@@ -152,17 +162,19 @@ export async function addDocTx(
       values (${docId}, ${imageId}, ${contentValue})
     `)
 
-    await recorder.recordUpsert(tx, {
-      dataset: DATASET,
-      localId: String(docId),
-      value: {
-        title,
-        summary: summary || null,
-        tags: tagsFromColumn(tags || null),
-        content: contentValue ?? ''
-      },
-      baseCursor: 0
-    })
+    if (options.record !== false) {
+      await recorder.recordUpsert(tx, {
+        dataset: DATASET,
+        localId: String(docId),
+        value: {
+          title,
+          summary: summary || null,
+          tags: tagsFromColumn(tags || null),
+          content: contentValue ?? ''
+        },
+        baseCursor: 0
+      })
+    }
     return docId
   })
 }
@@ -171,12 +183,14 @@ export async function addDocTx(
  * Updates a document and/or its body, then records the resulting row in the same transaction.
  * Returns `no-fields` when the caller supplied no updatable field and `missing` when no row
  * matched, so the mapper can keep its exact `boolean` return and logging.
+ * `options.record` defaults to `true`; the mapper passes the edition-gated `recordingEnabled`.
  */
 export async function updateDocTx(
   db: Orm,
   recorder: ChangeRecorder,
   id: number,
-  updates: UpdateDocInput
+  updates: UpdateDocInput,
+  options: { record?: boolean } = {}
 ): Promise<DocUpdateOutcome> {
   return db.transaction(async (tx) => {
     const documentSets: SQL[] = []
@@ -246,12 +260,14 @@ export async function updateDocTx(
     `)
     const content = (contentResult.rows as Array<{ content: string | null }>)[0]?.content ?? null
 
-    await recorder.recordUpsert(tx, {
-      dataset: DATASET,
-      localId: String(id),
-      value: documentPayloadFromRow(documentRow, content),
-      baseCursor: 0
-    })
+    if (options.record !== false) {
+      await recorder.recordUpsert(tx, {
+        dataset: DATASET,
+        localId: String(id),
+        value: documentPayloadFromRow(documentRow, content),
+        baseCursor: 0
+      })
+    }
     return 'updated'
   })
 }
@@ -259,8 +275,14 @@ export async function updateDocTx(
 /**
  * Deletes a document, its body and its graph references in one transaction, recording the outbox
  * tombstone in that same transaction. Returns the number of document rows removed.
+ * `options.record` defaults to `true`; the mapper passes the edition-gated `recordingEnabled`.
  */
-export async function deleteDocTx(db: Orm, recorder: ChangeRecorder, id: number): Promise<number> {
+export async function deleteDocTx(
+  db: Orm,
+  recorder: ChangeRecorder,
+  id: number,
+  options: { record?: boolean } = {}
+): Promise<number> {
   return db.transaction(async (tx) => {
     // 1. Delete the document content
     await tx.execute(sql`delete from documents_content where doc_id = ${id}`)
@@ -273,7 +295,7 @@ export async function deleteDocTx(db: Orm, recorder: ChangeRecorder, id: number)
     // source_note_ids becomes empty)
     await cleanGraphRefs(tx, [id])
 
-    if (changes > 0) {
+    if (changes > 0 && options.record !== false) {
       await recorder.recordDelete(tx, {
         dataset: DATASET,
         localId: String(id),

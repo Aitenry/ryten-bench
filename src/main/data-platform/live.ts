@@ -30,6 +30,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { app } from 'electron'
 import logger from 'electron-log'
+import { IS_CONNECTED_BUILD } from '../../shared/edition/runtime.ts'
 import { ChangeRecorder } from './app/change-recorder.ts'
 import { createHlcClock, type HlcClock } from './domain/hlc.ts'
 
@@ -103,6 +104,15 @@ export function getDataPlatformDeviceId(): string {
 
 /** The single HLC clock of this process (local edits tick it; the sync engine observes into it). */
 export const hlcClock: HlcClock = createHlcClock({ deviceId: DEVICE_ID })
+
+/**
+ * Whether mapper writes should append an outbox row.
+ *
+ * Only the connected build has a sync engine that consumes `data_change`; a pristine build would
+ * accumulate those rows forever, so recording is disabled there. The mappers still perform their
+ * domain writes (the outbox append is an optional extra step inside the same transaction).
+ */
+export const recordingEnabled: boolean = IS_CONNECTED_BUILD
 
 /** The single change recorder of this process; every mapper write goes through it. */
 export const changeRecorder: ChangeRecorder = new ChangeRecorder({ clock: hlcClock })
