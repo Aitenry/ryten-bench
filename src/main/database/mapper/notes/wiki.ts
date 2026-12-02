@@ -1,4 +1,4 @@
-import { and, asc, count, countDistinct, desc, eq, getTableColumns } from 'drizzle-orm'
+import { asc, count, countDistinct, desc, eq } from 'drizzle-orm'
 import logger from 'electron-log'
 import { changeRecorder, recordingEnabled } from '../../../data-platform/live.ts'
 import { withOrm } from '../../orm'
@@ -198,61 +198,17 @@ async function deleteDirectory(id: number): Promise<boolean> {
   })
 }
 
-async function getDocsByDirectoryId(
-  directoryId: number
-): Promise<{ doc_id: number; sort_order: number | null }[]> {
-  return withOrm('getDocsByDirectoryId', async (db) => {
-    return db
-      .select({ doc_id: directory_documents.doc_id, sort_order: directory_documents.sort_order })
-      .from(directory_documents)
-      .where(eq(directory_documents.directory_id, directoryId))
-      .orderBy(asc(directory_documents.sort_order), asc(directory_documents.id))
-  })
-}
-
-async function addDocToDirectory(
-  directoryId: number,
-  docId: number,
-  sortOrder: number = 0
-): Promise<number> {
-  return withOrm('addDocToDirectory', async (db) => {
-    const rows = await db
-      .insert(directory_documents)
-      .values({ directory_id: directoryId, doc_id: docId, sort_order: sortOrder })
-      .returning({ id: directory_documents.id })
-    logger.info(`Added doc ${docId} to directory ${directoryId} with ID: ${rows[0].id}`)
-    return rows[0].id
-  })
-}
-
-async function removeDocFromDirectory(directoryId: number, docId: number): Promise<boolean> {
-  return withOrm('removeDocFromDirectory', async (db) => {
-    const deleted = await db
-      .delete(directory_documents)
-      .where(
-        and(
-          eq(directory_documents.directory_id, directoryId),
-          eq(directory_documents.doc_id, docId)
-        )
-      )
-      .returning({ id: directory_documents.id })
-    if (deleted.length > 0) {
-      logger.info(`Removed doc ${docId} from directory ${directoryId}`)
-    }
-    return deleted.length > 0
-  })
-}
-
-async function getDirectoriesByDocId(docId: number): Promise<WikiDirectoryRow[]> {
-  return withOrm('getDirectoriesByDocId', async (db) => {
-    return db
-      .select({ ...getTableColumns(wiki_directories) })
-      .from(wiki_directories)
-      .innerJoin(directory_documents, eq(wiki_directories.id, directory_documents.directory_id))
-      .where(eq(directory_documents.doc_id, docId))
-      .orderBy(asc(wiki_directories.sort_order), asc(wiki_directories.id))
-  })
-}
+/**
+ * Directory↔document link functions moved to `document-links.ts` (the `notes.document-links`
+ * dataset owns them and records their changes). Re-exported here because this is the established
+ * import site for the wiki mapper.
+ */
+export {
+  getDocsByDirectoryId,
+  addDocToDirectory,
+  removeDocFromDirectory,
+  getDirectoriesByDocId
+} from './document-links'
 
 export {
   getWikiById,
@@ -264,9 +220,5 @@ export {
   getDirectoryById,
   addDirectory,
   updateDirectory,
-  deleteDirectory,
-  getDocsByDirectoryId,
-  addDocToDirectory,
-  removeDocFromDirectory,
-  getDirectoriesByDocId
+  deleteDirectory
 }

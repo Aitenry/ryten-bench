@@ -50,16 +50,14 @@ export const zhCNShell = {
   },
   unlock: {
     title: '系统已锁屏',
-    prompt: '输入 6 位锁屏密码继续',
-    hint: '输入 6 位数字 · 输满自动解锁',
-    success: '解锁成功',
-    failed: '密码错误，请重新输入',
-    attemptsLeft: '密码错误，还可尝试 {{n}} 次',
-    throttled: '尝试过于频繁，请 {{seconds}} 秒后重试',
-    unavailable: '锁屏码不可用，请重启应用后再试',
-    verifying: '正在验证…',
-    verifyFailed: '解锁验证失败，请重试',
-    privacyNote: '密码仅在本机校验，不会上传到任何服务器'
+    privacyNote: '解锁仅在本机进行，密钥不会上传到任何服务器',
+    // The lock screen is the vault gate: these strings belong to the shared UnlockPanel.
+    vaultPrompt: '本地数据已加密保存。解锁保险库后继续。',
+    orUsePassphrase: '或使用口令',
+    forgotPassphrase: '忘记口令？使用恢复码',
+    usePassphraseInstead: '改回使用口令',
+    vaultInvalidFactor: '保险库口令或恢复码不正确，请重试。',
+    vaultScreenUnavailable: '保险库已解锁，但锁屏未能解除，请重启应用后再试。'
   },
   errorBoundary: {
     eyebrow: 'RUNTIME ERROR',
@@ -117,18 +115,7 @@ export const zhCNShell = {
     preparing: '正在准备你的工作台…',
     failed: '启动失败',
     vaultUnlockTitle: '解锁保险库',
-    vaultUnlockDescription: '本地数据已加密保存，输入保险库口令或恢复码后继续启动。',
-    vaultUnlockFailed: '解锁失败：口令或恢复码不正确，请重试。',
-    // Fingerprint (WebAuthn PRF) action of the startup vault gate.
-    prfUnlock: '使用指纹解锁',
-    prfUnlocking: '正在验证指纹…',
-    prfFallbackHint: '也可以继续使用口令或恢复码解锁。',
-    prfCancelled: '已取消指纹验证，请重试或改用口令解锁。',
-    prfUnsupported: '此设备不支持指纹解锁，请使用口令或恢复码。',
-    prfInsecureContext: '当前环境无法使用指纹解锁（需要 HTTPS 或 localhost），请使用口令或恢复码。',
-    prfUnavailable: '当前环境不支持 WebAuthn，请使用口令或恢复码。',
-    prfInvalidFactor: '指纹凭据无法解锁保险库，请改用口令或恢复码。',
-    prfFailed: '指纹验证失败，请重试或改用口令解锁。'
+    vaultUnlockDescription: '本地数据已加密保存，输入保险库口令或恢复码后继续启动。'
   },
   notificationList: {
     title: '消息',

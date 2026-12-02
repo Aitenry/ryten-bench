@@ -43,19 +43,17 @@ import type { DatasetId } from '../../../../../shared/data-platform/datasets.ts'
 import { isUuid } from '../../../domain/change.ts'
 import type { RemoteChange } from '../../../ports/cloud.ts'
 import type { DatasetApplier, PgliteTransaction } from '../sync-store.ts'
+import { replayDeferredDocumentLinks } from './document-links.ts'
+import { WIKI_DIRECTORY_LOCAL_ID_PREFIX, wikiDirectoryLocalId } from './wiki-identity.ts'
 
 const DATASET = 'notes.wikis' as const
 
 /**
- * Prefix that marks a `data_entity_map.local_id` as a `wiki_directories` row in the `notes.wikis`
- * mapping space. Wiki rows themselves keep the bare stringified serial id.
+ * Directory identities live in their own module so the `notes.document-links` applier can resolve a
+ * directory's portable id without importing this applier (which imports the document-link applier
+ * back to replay deferred links). Re-exported here because this is where callers expect them.
  */
-export const WIKI_DIRECTORY_LOCAL_ID_PREFIX = 'dir:'
-
-/** `data_entity_map.local_id` of a directory row. */
-export function wikiDirectoryLocalId(localId: number | string): string {
-  return `${WIKI_DIRECTORY_LOCAL_ID_PREFIX}${localId}`
-}
+export { WIKI_DIRECTORY_LOCAL_ID_PREFIX, wikiDirectoryLocalId }
 
 /** One directory of the canonical tree; `id`/`parentId` are portable directory ids. */
 export interface WikiDirectoryPayload {
@@ -212,6 +210,10 @@ export class WikisApplier implements DatasetApplier {
       wikiId = await this.insertWiki(tx, payload, coverImageId, change.entityId)
     }
     await this.reconcileDirectories(tx, wikiId, payload.directories)
+    // A document link may have been deferred because its directory did not exist on this device
+    // yet (the link dataset can be pulled before the wiki); the directory mappings now exist, so
+    // retry those links in this same transaction.
+    await replayDeferredDocumentLinks(tx)
   }
 
   async replace(

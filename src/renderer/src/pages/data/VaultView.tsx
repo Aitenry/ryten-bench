@@ -1,42 +1,62 @@
 /**
- * Vault section of Settings -> System data: initialize, unlock, lock and fingerprint (WebAuthn PRF).
+ * Vault section of Settings -> System data.
  *
- * The vault is the local encryption boundary. This section is a convenience surface over the
- * `data-platform:vault-*` channels; the main process owns all key material.
+ * After the lock screen / vault merge this is a **management surface**, not a second unlock
+ * screen. Unlocking happens through the merged gate (the lock screen, or the startup splash when
+ * the app lock is disabled); this page owns the long-lived settings:
+ *
+ * - vault state / format version / enrolled factors;
+ * - initialization and the one-time recovery code;
+ * - fingerprint (WebAuthn PRF) enrollment;
+ * - seal-on-lock and the at-rest profile state / last error;
+ * - an explicit "Lock now" action that raises the merged lock screen.
+ *
+ * The only unlock UI it keeps is the shared `UnlockPanel`, rendered inline **only while the vault
+ * is actually locked** (a rare state: normal use leaves it unlocked, and startup is covered by the
+ * splash/lock gate). It is the same component as the lock screen, so the two cannot drift; the
+ * duplicate passphrase/fingerprint forms that used to live here are gone.
  *
  * ## Fingerprint (WebAuthn PRF)
  *
  * PRF capability is a renderer concern (`isPrfAvailable()`); enrollment state comes from the public
- * `VaultStatusDto.prf` fields, so the page can decide what to show while the vault is still locked:
- *
- * - capable + unlocked + no PRF slot → "Register fingerprint": one user gesture runs
- *   `createPrfCredential()` and forwards the credential id + 32-byte PRF output to
- *   `data-platform:vault:enroll-prf`. The output is used once by the main process and is never
- *   stored in component state or logged.
- * - capable + locked + a PRF slot → "Unlock with fingerprint": `assertPrf()` then
- *   `unlockVault({ kind: 'webauthn-prf', … })`.
- * - capable + locked + no PRF slot, or an incapable device → the fingerprint control is hidden.
+ * `VaultStatusDto.prf` fields, so the page can decide what to show while the vault is still locked.
+ * Enrollment needs an unlocked vault (the live master key is wrapped into the slot): one user
+ * gesture runs `createPrfCredential()` and forwards the credential id + 32-byte PRF output to
+ * `data-platform:vault:enroll-prf`. The output is used once by the main process and is never
+ * stored in component state, logged or persisted.
  */
-import React, { useCallback, useEffect, useState } from 'react'
-import { Alert, App, Button, Input, Segmented, Skeleton, Switch, Tag, theme } from 'antd'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Alert, App, Button, Input, Skeleton, Switch, Tag, theme } from 'antd'
 import {
   RiFileCopyLine,
   RiFingerprintLine,
+  RiLock2Line,
   RiLockLine,
   RiLockUnlockLine,
-  RiRefreshLine
+  RiRefreshLine,
+  RiShieldKeyholeLine
 } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
-import type { DataPlatformFailure, ProfileVaultMode, VaultState } from '@shared/data-platform/api'
+import { useTheme } from '@renderer/hooks/useTheme'
+import type {
+  DataPlatformFailure,
+  VaultUnlockFactor
+} from '@shared/data-platform/api'
 import {
   SettingBlock,
   SettingRow,
   SettingsPageHeader,
   SettingsSection
 } from '@renderer/components/system/settings/SettingsUI'
+import UnlockPanel, {
+  type UnlockPanelFailure
+} from '@renderer/components/system/UnlockPanel'
+import { resolveUnlockPlan, prfErrorKey, vaultUnlockFailureKey } from '@renderer/components/system/unlock-plan'
+import { requestLock, useLockScreenState } from '@renderer/components/system/lock-screen-state'
+import LockScreenSettings from '@renderer/components/system/LockScreenSettings'
+import { useUnlockContext } from '@renderer/components/system/useUnlockContext'
 import {
   PrfError,
-  assertPrf,
   createPrfCredential,
   isPrfAvailable,
   type PrfErrorCode
@@ -45,7 +65,7 @@ import { DataFailureAlert } from './DataFailureAlert'
 import EmbeddedDataHeader from './EmbeddedDataHeader'
 import { failureFromError } from './errors'
 import { useDataResource } from './useDataResource'
-import { profileModeKey, slotKindKey, vaultStateKey } from './vaultLabels'
+import { slotKindKey, vaultStateKey } from './vaultLabels'
 
 /** Minimum passphrase length the setup form asks for (the core only rejects empty input). */
 const MIN_PASSPHRASE_LENGTH = 8
@@ -53,33 +73,7 @@ const MIN_PASSPHRASE_LENGTH = 8
 /** Account name shown by the platform authenticator when the vault credential is registered. */
 const PRF_USER_NAME = 'RytenBench vault'
 
-type UnlockMode = 'passphrase' | 'recovery-code'
 type PrfState = 'checking' | 'available' | 'unavailable'
-
-/** Translated failure copy of the renderer-side WebAuthn flows. */
-const PRF_ERROR_KEYS: Record<PrfErrorCode, string> = {
-  cancelled: 'data.vault.prfCancelled',
-  unsupported: 'data.vault.prfUnsupported',
-  'insecure-context': 'data.vault.prfInsecureContext',
-  'already-registered': 'data.vault.prfAlreadyRegistered',
-  unavailable: 'data.vault.prfUnavailable',
-  unknown: 'data.vault.prfFailed'
-}
-
-/** Tag color for a vault state. */
-function vaultStateColor(state: VaultState): string | undefined {
-  if (state === 'unlocked') return 'green'
-  if (state === 'locked') return 'orange'
-  return undefined
-}
-
-/** Tag color for the at-rest profile mode. */
-function profileModeColor(mode: ProfileVaultMode | undefined): string | undefined {
-  if (mode === 'sealed') return 'green'
-  if (mode === 'sealing' || mode === 'unsealing') return 'blue'
-  if (mode === 'error') return 'red'
-  return undefined
-}
 
 /**
  * Masks the opaque credential id for display. The id is not secret, but it is long and noisy; only
@@ -90,6 +84,50 @@ function maskCredentialId(credentialId: string): string {
   return `${credentialId.slice(0, 6)}…${credentialId.slice(-4)}`
 }
 
+/**
+ * Inline vault gate for the rare "vault is locked while the user is in settings" state.
+ *
+ * It is deliberately the same `UnlockPanel` the lock screen and the startup splash render, driven
+ * by the same `resolveUnlockPlan()` decision: this is the merged gate shown in context, not a
+ * bespoke unlock form.
+ */
+const VaultUnlockGate: React.FC<{ onUnlocked: () => void }> = ({ onUnlocked }) => {
+  const { t } = useTranslation()
+  const { vaultStatus, prfAvailable } = useUnlockContext(true)
+
+  const plan = useMemo(
+    () => resolveUnlockPlan({ vaultStatus, prfAvailable }),
+    [prfAvailable, vaultStatus]
+  )
+
+  const handleVaultUnlock = useCallback(
+    async (factor: VaultUnlockFactor): Promise<UnlockPanelFailure | null> => {
+      try {
+        const result = await window.api.dataPlatform.unlockVault({ factor })
+        if (!result.ok) return { message: t(vaultUnlockFailureKey(result.code) as never) }
+        onUnlocked()
+        return null
+      } catch {
+        return { message: t('data.errors.internal') }
+      }
+    },
+    [onUnlocked, t]
+  )
+
+  return (
+    <div className="vault-panel-gate">
+      <UnlockPanel
+        variant="inline"
+        emblem="shield"
+        plan={plan}
+        title={t('data.vault.gateTitle')}
+        description={t('data.vault.gateDescription')}
+        footnote={null}
+        onVaultUnlock={handleVaultUnlock}
+      />
+    </div>
+  )
+}
 
 const VaultView: React.FC<{
   /** Rendered inside the System data panel: the panel owns the page header and tabs. */
@@ -99,18 +137,34 @@ const VaultView: React.FC<{
 }> = ({ embedded = false, toolbar }) => {
   const { t } = useTranslation()
   const { token } = theme.useToken()
+  const { effectiveTheme } = useTheme()
+  const isDark = effectiveTheme === 'dark'
   const { message } = App.useApp()
 
   const status = useDataResource(useCallback(() => window.api.dataPlatform.getVaultStatus(), []))
 
   /**
    * At-rest profile state. Separate from the key state above: while the app is locked the vault
-   * stays unlocked in memory (so the code unlock can reopen the profile) but the container is the
+   * stays unlocked in memory (so the lock screen can reopen the profile) but the container is the
    * only copy on disk.
    */
   const profile = useDataResource(
     useCallback(() => window.api.dataPlatform.getProfileVaultStatus(), [])
   )
+
+  /** The app lock screen is the merged unlock gate; "Lock now" simply raises it. */
+  const lockState = useLockScreenState()
+
+  // The lock lifecycle seals/opens the profile: refresh both snapshots when the screen is released
+  // so the sealing section does not keep showing the pre-lock "sealed" state.
+  const wasLockedRef = useRef(lockState.locked)
+  useEffect(() => {
+    if (wasLockedRef.current && !lockState.locked) {
+      status.reload()
+      profile.reload()
+    }
+    wasLockedRef.current = lockState.locked
+  }, [lockState.locked, profile.reload, status.reload])
 
   // ── Profile sealing preference (`vault.sealOnLock`, default on) ─────────────────────────────
   const [sealOnLock, setSealOnLock] = useState(true)
@@ -152,7 +206,7 @@ const VaultView: React.FC<{
     [message, t]
   )
 
-  // Renderer capability probe only (never an unlock attempt).
+  // Renderer capability probe only (never an unlock attempt); enrollment needs it.
   const [prfState, setPrfState] = useState<PrfState>('checking')
   useEffect(() => {
     let cancelled = false
@@ -174,22 +228,20 @@ const VaultView: React.FC<{
   const [initializing, setInitializing] = useState(false)
   const [recoveryCode, setRecoveryCode] = useState<string | null>(null)
 
-  // ── Unlock form ─────────────────────────────────────────────────────────────────────────────
-  const [unlockMode, setUnlockMode] = useState<UnlockMode>('passphrase')
-  const [unlockValue, setUnlockValue] = useState('')
-  const [unlocking, setUnlocking] = useState(false)
-
   const [actionFailure, setActionFailure] = useState<DataPlatformFailure | null>(null)
   const [locking, setLocking] = useState(false)
 
-  // ── Fingerprint (WebAuthn PRF) ──────────────────────────────────────────────────────────────
-  /** One in-flight platform-authenticator prompt (enrollment or unlock); avoids double prompts. */
+  // ── Fingerprint (WebAuthn PRF) enrollment ───────────────────────────────────────────────────
+  /** One in-flight platform-authenticator prompt; avoids double prompts. */
   const [prfBusy, setPrfBusy] = useState(false)
   /** Translated renderer-side WebAuthn failure (cancel, unsupported, …). */
   const [prfError, setPrfError] = useState<string | null>(null)
 
   const vaultStatus = status.data
   const state = vaultStatus?.state
+  /** A vault exists (locked or unlocked): the lock screen can use it as the unlock factor. */
+  const vaultInitialized = state === 'locked' || state === 'unlocked'
+  const lockAvailable = lockState.enabled && vaultInitialized
 
   // The main process cannot probe the authenticator, so its `available` flag stays false; the
   // renderer's capability probe is combined with it here.
@@ -197,17 +249,7 @@ const VaultView: React.FC<{
   const prfEnrolled = vaultStatus?.prf.enrolled === true
   const prfCredentialId = vaultStatus?.prf.credentialId ?? null
 
-  /** Maps a renderer WebAuthn failure to the translated copy of its stable code. */
-  const prfErrorMessage = useCallback(
-    (error: unknown): string => {
-      const code: PrfErrorCode = error instanceof PrfError ? error.code : 'unknown'
-      return t(PRF_ERROR_KEYS[code] as never)
-    },
-    [t]
-  )
-
-  const passphraseTooShort =
-    passphrase.length > 0 && passphrase.length < MIN_PASSPHRASE_LENGTH
+  const passphraseTooShort = passphrase.length > 0 && passphrase.length < MIN_PASSPHRASE_LENGTH
   const passphraseMismatch = passphraseConfirm.length > 0 && passphrase !== passphraseConfirm
   const canInitialize =
     passphrase.length >= MIN_PASSPHRASE_LENGTH &&
@@ -226,6 +268,7 @@ const VaultView: React.FC<{
         setPassphraseConfirm('')
         message.success(t('data.vault.initialized'))
         status.reload()
+        profile.reload()
       } else {
         setActionFailure(result)
       }
@@ -234,32 +277,7 @@ const VaultView: React.FC<{
     } finally {
       setInitializing(false)
     }
-  }, [canInitialize, message, passphrase, status, t])
-
-  const handleUnlock = useCallback(async (): Promise<void> => {
-    const value = unlockValue.trim()
-    if (value.length === 0 || unlocking) return
-    setUnlocking(true)
-    setActionFailure(null)
-    try {
-      const factor =
-        unlockMode === 'passphrase'
-          ? ({ kind: 'passphrase', passphrase: unlockValue } as const)
-          : ({ kind: 'recovery-code', code: value } as const)
-      const result = await window.api.dataPlatform.unlockVault({ factor })
-      if (result.ok) {
-        setUnlockValue('')
-        message.success(t('data.vault.unlocked'))
-        status.reload()
-      } else {
-        setActionFailure(result)
-      }
-    } catch (error) {
-      setActionFailure(failureFromError(error))
-    } finally {
-      setUnlocking(false)
-    }
-  }, [message, status, t, unlockMode, unlockValue, unlocking])
+  }, [canInitialize, message, passphrase, profile, status, t])
 
   const handleRegisterPrf = useCallback(async (): Promise<void> => {
     if (prfBusy) return
@@ -283,57 +301,12 @@ const VaultView: React.FC<{
         setActionFailure(result)
       }
     } catch (error) {
-      setPrfError(prfErrorMessage(error))
+      const code: PrfErrorCode = error instanceof PrfError ? error.code : 'unknown'
+      setPrfError(t(prfErrorKey(code) as never))
     } finally {
       setPrfBusy(false)
     }
-  }, [message, prfBusy, prfErrorMessage, status, t])
-
-  const handleUnlockWithPrf = useCallback(async (): Promise<void> => {
-    if (prfBusy || !prfCredentialId) return
-    setPrfBusy(true)
-    setActionFailure(null)
-    setPrfError(null)
-    try {
-      // Same rule as enrollment: the assertion must run inside this click's user gesture.
-      const assertion = await assertPrf({ credentialId: prfCredentialId })
-      const result = await window.api.dataPlatform.unlockVault({
-        factor: {
-          kind: 'webauthn-prf',
-          credentialId: prfCredentialId,
-          prfOutput: assertion.prfOutput
-        }
-      })
-      if (result.ok) {
-        message.success(t('data.vault.unlocked'))
-        status.reload()
-      } else {
-        setActionFailure(result)
-      }
-    } catch (error) {
-      setPrfError(prfErrorMessage(error))
-    } finally {
-      setPrfBusy(false)
-    }
-  }, [message, prfBusy, prfCredentialId, prfErrorMessage, status, t])
-
-  const handleLock = useCallback(async (): Promise<void> => {
-    setLocking(true)
-    setActionFailure(null)
-    try {
-      const result = await window.api.dataPlatform.lockVault()
-      if (result.ok) {
-        message.success(t('data.vault.locked'))
-        status.reload()
-      } else {
-        setActionFailure(result)
-      }
-    } catch (error) {
-      setActionFailure(failureFromError(error))
-    } finally {
-      setLocking(false)
-    }
-  }, [message, status, t])
+  }, [message, prfBusy, status, t])
 
   const handleCopyRecoveryCode = useCallback(async (): Promise<void> => {
     if (!recoveryCode) return
@@ -345,59 +318,52 @@ const VaultView: React.FC<{
     }
   }, [message, recoveryCode, t])
 
-  const statusSection = (
-    <SettingsSection
-      title={t('data.vault.stateTitle')}
-      extra={
-        state === 'unlocked' ? (
-          <Button
-            size="small"
-            icon={<RiLockLine size={13} />}
-            loading={locking}
-            onClick={() => void handleLock()}
-          >
-            {locking ? t('data.vault.locking') : t('data.vault.lock')}
-          </Button>
-        ) : undefined
-      }
-    >
-      <SettingRow
-        title={t('data.vault.state')}
-        control={
-          <Tag color={state ? vaultStateColor(state) : undefined} style={{ marginInlineEnd: 0 }}>
-            {state ? t(vaultStateKey(state) as never) : '—'}
-          </Tag>
-        }
-      />
-      <SettingRow
-        title={t('data.vault.version')}
-        control={
-          <span style={{ fontSize: 12.5, color: token.colorTextSecondary }}>
-            {vaultStatus?.version ?? '—'}
-          </span>
-        }
-      />
-      <SettingRow
-        title={t('data.vault.slots')}
-        control={
-          <span style={{ fontSize: 12.5, color: token.colorTextSecondary }}>
-            {!vaultStatus || vaultStatus.slotKinds.length === 0
-              ? t('data.vault.slotsNone')
-              : vaultStatus.slotKinds
-                  .map((kind) => {
-                    const key = slotKindKey(kind)
-                    return key ? t(key as never) : kind
-                  })
-                  .join(' · ')}
-          </span>
-        }
-      />
-    </SettingsSection>
-  )
+  /**
+   * Raises the merged unlock gate. The main process seals the local profile before showing the lock
+   * screen (when the vault is initialized and seal-on-lock is on), and unlocking happens there.
+   */
+  const handleLockNow = useCallback(async (): Promise<void> => {
+    if (!lockAvailable || locking) return
+    setLocking(true)
+    setActionFailure(null)
+    try {
+      await requestLock()
+    } catch (error) {
+      setActionFailure(failureFromError(error))
+    } finally {
+      setLocking(false)
+    }
+  }, [lockAvailable, locking])
 
   const profileStatus = profile.data
 
-  const profileSection = (
+  /** Lock-screen visual tokens for the management cards (the page must look like a sibling of it). */
+  const vaultVars = useMemo(
+    () =>
+      ({
+        '--vault-accent': token.colorPrimary,
+        '--vault-accent-soft': isDark
+          ? 'rgba(255, 255, 255, 0.06)'
+          : 'rgba(15, 23, 42, 0.035)',
+        '--vault-card': isDark ? 'rgba(23, 24, 28, 0.72)' : 'rgba(255, 255, 255, 0.82)',
+        '--vault-card-head': isDark ? 'rgba(255, 255, 255, 0.03)' : 'rgba(15, 23, 42, 0.022)',
+        '--vault-hairline': token.colorBorderSecondary,
+        '--vault-text': token.colorText,
+        '--vault-text-2': token.colorTextSecondary,
+        '--vault-text-3': token.colorTextTertiary,
+        '--vault-error': token.colorError,
+        '--vault-glow': isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(15, 23, 42, 0.045)'
+      }) as React.CSSProperties,
+    [isDark, token]
+  )
+
+  const mergedGateNote = (
+    <SettingsSection title={t('data.vault.mergedGateTitle')}>
+      <SettingBlock>{t('data.vault.mergedGateDescription')}</SettingBlock>
+    </SettingsSection>
+  )
+
+  const sealingSection = (
     <SettingsSection
       title={t('data.vault.sealingTitle')}
       description={t('data.vault.sealingDescription')}
@@ -423,19 +389,8 @@ const VaultView: React.FC<{
           />
         }
       />
-      <SettingRow
-        title={t('data.vault.profileMode')}
-        control={
-          <Tag
-            color={profileModeColor(profileStatus?.mode)}
-            style={{ marginInlineEnd: 0 }}
-          >
-            {profileStatus ? t(profileModeKey(profileStatus.mode) as never) : '—'}
-          </Tag>
-        }
-      />
       {profileStatus?.lastError ? (
-        <div style={{ padding: '12px 16px' }}>
+        <div className="vault-panel-alert">
           <Alert
             type="warning"
             showIcon
@@ -456,19 +411,8 @@ const VaultView: React.FC<{
       title={t('data.vault.initializeTitle')}
       description={t('data.vault.initializeDescription')}
     >
-      <div
-        style={{
-          padding: '16px 18px',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 10,
-          maxWidth: 460
-        }}
-      >
-        <label
-          htmlFor="data-vault-passphrase"
-          style={{ fontSize: 12.5, fontWeight: 500, color: token.colorText }}
-        >
+      <div className="vault-form">
+        <label htmlFor="data-vault-passphrase" className="vault-form-label">
           {t('data.vault.passphrase')}
         </label>
         <Input.Password
@@ -481,14 +425,11 @@ const VaultView: React.FC<{
           onChange={(event) => setPassphrase(event.target.value)}
         />
         {passphraseTooShort && (
-          <span style={{ fontSize: 11.5, color: token.colorError }}>
+          <span className="vault-form-error">
             {t('data.vault.passphraseTooShort', { count: String(MIN_PASSPHRASE_LENGTH) })}
           </span>
         )}
-        <label
-          htmlFor="data-vault-passphrase-confirm"
-          style={{ fontSize: 12.5, fontWeight: 500, color: token.colorText, marginTop: 2 }}
-        >
+        <label htmlFor="data-vault-passphrase-confirm" className="vault-form-label">
           {t('data.vault.passphraseConfirm')}
         </label>
         <Input.Password
@@ -499,11 +440,9 @@ const VaultView: React.FC<{
           onChange={(event) => setPassphraseConfirm(event.target.value)}
         />
         {passphraseMismatch && (
-          <span style={{ fontSize: 11.5, color: token.colorError }}>
-            {t('data.vault.passphraseMismatch')}
-          </span>
+          <span className="vault-form-error">{t('data.vault.passphraseMismatch')}</span>
         )}
-        <div style={{ marginTop: 4 }}>
+        <div className="vault-form-actions">
           <Button
             type="primary"
             loading={initializing}
@@ -517,104 +456,116 @@ const VaultView: React.FC<{
     </SettingsSection>
   )
 
-  const unlockSection = (
+  const enrollmentSection = (
     <SettingsSection
-      title={t('data.vault.unlockTitle')}
-      description={t('data.vault.unlockDescription')}
+      icon={<RiFingerprintLine size={14} />}
+      title={t('data.vault.prfTitle')}
+      description={t('data.vault.prfDescription')}
     >
-      <div
-        style={{
-          padding: '16px 18px',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 10,
-          maxWidth: 460
-        }}
-      >
-        <Segmented
-          value={unlockMode}
-          onChange={(value) => {
-            setUnlockMode(value as UnlockMode)
-            setUnlockValue('')
-            setActionFailure(null)
-          }}
-          options={[
-            { value: 'passphrase', label: t('data.vault.factorPassphrase') },
-            { value: 'recovery-code', label: t('data.vault.factorRecovery') }
-          ]}
-          style={{ alignSelf: 'flex-start' }}
-        />
-        <label
-          htmlFor="data-vault-unlock"
-          style={{ fontSize: 12.5, fontWeight: 500, color: token.colorText }}
-        >
-          {unlockMode === 'passphrase' ? t('data.vault.passphraseLabel') : t('data.vault.recoveryLabel')}
-        </label>
-        <Input.Password
-          id="data-vault-unlock"
-          value={unlockValue}
-          autoComplete={unlockMode === 'passphrase' ? 'current-password' : 'off'}
-          placeholder={
-            unlockMode === 'passphrase'
-              ? t('data.vault.passphraseHint')
-              : t('data.vault.recoveryPlaceholder')
+      {prfEnrolled && prfCredentialId ? (
+        <SettingRow
+          title={t('data.vault.prfEnrolled')}
+          description={t('data.vault.prfCredentialHint', {
+            credentialId: maskCredentialId(prfCredentialId)
+          })}
+          control={
+            <Tag color="green" style={{ marginInlineEnd: 0 }}>
+              {t('data.vault.slotWebauthnPrf')}
+            </Tag>
           }
-          onChange={(event) => setUnlockValue(event.target.value)}
-          onPressEnter={() => void handleUnlock()}
         />
-        <div style={{ marginTop: 4 }}>
-          <Button
-            type="primary"
-            icon={<RiLockUnlockLine size={14} />}
-            loading={unlocking}
-            disabled={unlockValue.trim().length === 0 || unlocking}
-            onClick={() => void handleUnlock()}
-          >
-            {unlocking ? t('data.vault.unlocking') : t('data.vault.unlock')}
-          </Button>
-        </div>
-
-        {/* Fingerprint unlock: only shown when a PRF slot is enrolled and the device supports PRF. */}
-        {prfSupported && prfEnrolled && prfCredentialId && (
-          <div
-            style={{
-              marginTop: 6,
-              display: 'flex',
-              alignItems: 'center',
-              gap: 12,
-              padding: '10px 12px',
-              borderRadius: 10,
-              border: `1px solid ${token.colorBorderSecondary}`,
-              background: token.colorFillQuaternary
-            }}
-          >
-            <RiFingerprintLine size={18} style={{ color: token.colorTextSecondary }} />
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontSize: 12.5, fontWeight: 500, color: token.colorText }}>
-                {t('data.vault.prfTitle')}
-              </div>
-              <div style={{ marginTop: 2, fontSize: 11.5, color: token.colorTextTertiary }}>
-                {t('data.vault.prfCredentialHint', {
-                  credentialId: maskCredentialId(prfCredentialId)
-                })}
-              </div>
-            </div>
+      ) : (
+        <SettingRow
+          title={t('data.vault.prfRegisterTitle')}
+          description={t('data.vault.prfRegisterDescription')}
+          control={
             <Button
-              icon={<RiFingerprintLine size={13} />}
+              type="primary"
+              icon={<RiFingerprintLine size={14} />}
               loading={prfBusy}
               disabled={prfBusy}
-              onClick={() => void handleUnlockWithPrf()}
+              onClick={() => void handleRegisterPrf()}
             >
-              {prfBusy ? t('data.vault.prfUnlocking') : t('data.vault.prfUnlock')}
+              {prfBusy ? t('data.vault.prfRegistering') : t('data.vault.prfRegister')}
             </Button>
-          </div>
-        )}
-      </div>
+          }
+        />
+      )}
     </SettingsSection>
   )
 
+  const stats = (
+    <div className="vault-stat-grid">
+      <div className="vault-stat">
+        <span className="vault-stat-label">{t('data.vault.state')}</span>
+        <span className="vault-stat-value">
+          {state ? t(vaultStateKey(state) as never) : '—'}
+        </span>
+      </div>
+      <div className="vault-stat">
+        <span className="vault-stat-label">{t('data.vault.version')}</span>
+        <span className="vault-stat-value">{vaultStatus?.version ?? '—'}</span>
+      </div>
+      <div className="vault-stat vault-stat--wide">
+        <span className="vault-stat-label">{t('data.vault.slots')}</span>
+        <span className="vault-stat-value vault-stat-value--small">
+          {!vaultStatus || vaultStatus.slotKinds.length === 0
+            ? t('data.vault.slotsNone')
+            : vaultStatus.slotKinds
+                .map((kind) => {
+                  const key = slotKindKey(kind)
+                  return key ? t(key as never) : kind
+                })
+                .join(' · ')}
+        </span>
+      </div>
+    </div>
+  )
+
+  const hero = (
+    <div className="vault-hero">
+      <span className="vault-hero-glow" aria-hidden="true" />
+      <div className="vault-hero-emblem">
+        <RiShieldKeyholeLine size={26} color={token.colorTextSecondary} />
+        <span className="vault-hero-badge" style={{ background: token.colorPrimary }}>
+          {state === 'unlocked' ? (
+            <RiLockUnlockLine size={11} color="#fff" />
+          ) : (
+            <RiLock2Line size={11} color="#fff" />
+          )}
+        </span>
+      </div>
+      <div className="vault-hero-copy">
+        <div className="vault-hero-eyebrow">{t('data.vault.eyebrow')}</div>
+        <h3>{t('data.sections.vault.label')}</h3>
+        <p>
+          {state === 'uninitialized'
+            ? t('data.vault.heroUninitialized')
+            : state === 'locked'
+              ? t('data.vault.heroLocked')
+              : state === 'unlocked'
+                ? t('data.vault.heroUnlocked')
+                : t('data.vault.heroUnavailable')}
+        </p>
+      </div>
+      <div className="vault-hero-actions">
+        <Button
+          icon={<RiLockLine size={14} />}
+          loading={locking}
+          disabled={!lockAvailable || locking || state === 'locked'}
+          onClick={() => void handleLockNow()}
+        >
+          {locking ? t('data.vault.locking') : t('data.vault.lockNow')}
+        </Button>
+        {!lockAvailable ? (
+          <div className="vault-hero-hint">{t('data.vault.lockNowUnavailable')}</div>
+        ) : null}
+      </div>
+    </div>
+  )
+
   return (
-    <>
+    <div className="vault-panel" style={vaultVars}>
       {embedded ? (
         // The panel owns the page header; the switcher and the page actions share one row.
         <EmbeddedDataHeader toolbar={toolbar}>
@@ -709,59 +660,32 @@ const VaultView: React.FC<{
         <Skeleton active paragraph={{ rows: 5 }} />
       ) : (
         <>
-          {statusSection}
-          {profileSection}
+          {hero}
+          {stats}
           {state === 'uninitialized' && initializeSection}
-          {state === 'locked' && unlockSection}
-          {state === 'unlocked' && (
+          {state === 'locked' && (
             <>
-              <SettingsSection>
-                <SettingBlock>{t('data.vault.unlocked')}</SettingBlock>
-              </SettingsSection>
-              {/* Enrollment needs an unlocked vault (the live master key is wrapped into the slot).
-                  Unsupported devices and devices without a PRF slot while locked never see it. */}
-              {prfSupported && (
-                <SettingsSection
-                  icon={<RiFingerprintLine size={14} />}
-                  title={t('data.vault.prfTitle')}
-                  description={t('data.vault.prfDescription')}
-                >
-                  {prfEnrolled && prfCredentialId ? (
-                    <SettingRow
-                      title={t('data.vault.prfEnrolled')}
-                      description={t('data.vault.prfCredentialHint', {
-                        credentialId: maskCredentialId(prfCredentialId)
-                      })}
-                      control={
-                        <Tag color="green" style={{ marginInlineEnd: 0 }}>
-                          {t('data.vault.slotWebauthnPrf')}
-                        </Tag>
-                      }
-                    />
-                  ) : (
-                    <SettingRow
-                      title={t('data.vault.prfRegisterTitle')}
-                      description={t('data.vault.prfRegisterDescription')}
-                      control={
-                        <Button
-                          type="primary"
-                          icon={<RiFingerprintLine size={14} />}
-                          loading={prfBusy}
-                          disabled={prfBusy}
-                          onClick={() => void handleRegisterPrf()}
-                        >
-                          {prfBusy ? t('data.vault.prfRegistering') : t('data.vault.prfRegister')}
-                        </Button>
-                      }
-                    />
-                  )}
-                </SettingsSection>
-              )}
+              <VaultUnlockGate
+                onUnlocked={() => {
+                  message.success(t('data.vault.unlocked'))
+                  status.reload()
+                  profile.reload()
+                }}
+              />
+              {sealingSection}
             </>
           )}
+          {state === 'unlocked' && (
+            <>
+              {prfSupported ? enrollmentSection : null}
+              {sealingSection}
+              {mergedGateNote}
+            </>
+          )}
+          <LockScreenSettings vaultInitialized={vaultInitialized} />
         </>
       )}
-    </>
+    </div>
   )
 }
 

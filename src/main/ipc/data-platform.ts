@@ -28,10 +28,13 @@ import {
 } from '../../shared/data-platform/api.ts'
 import { DATASET_IDS, isDatasetId, type DatasetId } from '../../shared/data-platform/datasets.ts'
 import { settingsStore } from '../context.ts'
+import { createSettingsAppStorePort } from '../data-platform/app/settings-sync.ts'
 import { getOrm } from '../database/orm.ts'
 import { DatasetApplierRegistry } from '../data-platform/adapters/local/appliers/registry.ts'
+import { DocumentLinksApplier } from '../data-platform/adapters/local/appliers/document-links.ts'
 import { DocumentsApplier } from '../data-platform/adapters/local/appliers/documents.ts'
 import { ImagesApplier } from '../data-platform/adapters/local/appliers/images.ts'
+import { SettingsApplier } from '../data-platform/adapters/local/appliers/settings.ts'
 import { TodoApplier } from '../data-platform/adapters/local/appliers/todos.ts'
 import { WikisApplier } from '../data-platform/adapters/local/appliers/wiki.ts'
 import { createPgliteBackupImporter } from '../data-platform/adapters/local/backup-importer.ts'
@@ -219,9 +222,11 @@ export function createDataPlatformService(): DataPlatformService {
   const userDataDir = app.getPath('userData')
   const appliers = new DatasetApplierRegistry()
     .register('notes.documents', new DocumentsApplier())
+    .register('notes.document-links', new DocumentLinksApplier())
     .register('notes.images', new ImagesApplier())
     .register('notes.wikis', new WikisApplier())
     .register('notes.todos', new TodoApplier())
+    .register('settings.app', new SettingsApplier(createSettingsAppStorePort(settingsStore)))
   return new DataPlatformService({
     vaultDir: join(userDataDir, 'vault'),
     vaultService: getVaultService(userDataDir),

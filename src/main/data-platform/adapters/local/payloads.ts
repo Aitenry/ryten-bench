@@ -16,12 +16,20 @@
  * - wikis: `{ title, summary, coverImageId, directories }` — the directory rows are folded into the
  *   canonical tree in depth-first order, with sibling order `(sort_order, portable id)`, so the
  *   payload is independent of the local serial keys and replays byte-identically;
+ * - document-links: `{ documentId, directoryId, order }` — the two ids are the portable identities
+ *   of the referenced document and directory, so the member is device-independent and its entity id
+ *   is the deterministic UUIDv5 of the pair (see `appliers/document-links.ts`);
  * - images: the data URL itself (the content-addressed md5 is the entity id, see
- *   `appliers/images.ts`).
+ *   `appliers/images.ts`);
+ * - settings: canonical JSON of the whitelisted portable values only, built from the electron-store
+ *   snapshot (see `appliers/settings.ts`); the entity id is the deterministic UUIDv5 of the dataset
+ *   name, so the exporter and the sync recorder agree on it.
  */
 import { tagsFromColumn } from '../../../database/mapper/notes/document-transaction.ts'
 import { todoPayloadFromRow } from '../../../database/mapper/notes/todo-transaction.ts'
 import type { DocumentPayload } from './appliers/documents.ts'
+import type { DocumentLinkPayload } from './appliers/document-links.ts'
+import { pickPortableSettings, portableSettingsPayload } from './appliers/settings.ts'
 import type { WikiDirectoryPayload, WikiPayload } from './appliers/wiki.ts'
 
 /** Canonical `notes.documents` value; `properties` is omitted because the table has no column. */
@@ -127,6 +135,22 @@ export function wikiPayloadFromRow(
   }
 }
 
+/**
+ * Builds the canonical `notes.document-links` payload for one `directory_documents` row.
+ *
+ * The ids are the portable identities of the referenced entities (`notes.documents` sync id and the
+ * `notes.wikis` `dir:` sync id), never local serial keys, so the payload is device-independent. Both
+ * the write core (local outbox row) and the backup exporter use this builder, so the recorded bytes
+ * and the exported bytes are identical.
+ */
+export function documentLinkPayload(
+  documentId: string,
+  directoryId: string,
+  order: number
+): DocumentLinkPayload {
+  return { documentId, directoryId, order }
+}
+
 /** The `images` columns that participate in the canonical payload. */
 export interface ImagePayloadRow {
   data: string
@@ -136,3 +160,19 @@ export interface ImagePayloadRow {
 export function imagePayloadFromRow(row: ImagePayloadRow): string {
   return row.data
 }
+
+/**
+ * Builds the canonical `settings.app` payload from a settings snapshot.
+ *
+ * It is the same projection the local-write recorder appends and the applier parses, so a backup
+ * stored these bytes re-exports byte-identically after a restore. The reader is a callback because
+ * settings live in `settings.json`, not in the database the exporter transaction reads.
+ */
+export function settingsAppPayloadFromSettings(
+  readSettings: () => Record<string, unknown>
+): string {
+  return portableSettingsPayload(readSettings())
+}
+
+/** Re-exported so the exporter/importer can share the single whitelist projection. */
+export { pickPortableSettings }

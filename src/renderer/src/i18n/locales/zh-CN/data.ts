@@ -22,7 +22,7 @@ export const zhCNData = {
     },
     vault: {
       label: '保险库',
-      description: '管理本地数据加密：初始化、解锁与锁定。'
+      description: '查看状态并管理本地加密、指纹与锁屏联动。'
     }
   },
   common: {
@@ -244,7 +244,19 @@ export const zhCNData = {
   },
   vault: {
     refresh: '刷新',
-    stateTitle: '保险库状态',
+    eyebrow: '本地数据加密',
+    heroUninitialized: '还没有创建保险库。创建后，本机数据与备份会用口令加密。',
+    heroLocked: '保险库已锁定：在锁屏或下方用指纹、口令或恢复码解锁后继续。',
+    heroUnlocked: '保险库已解锁：本机数据已解密，指纹与恢复码可以在这里管理。',
+    heroUnavailable: '暂时无法读取保险库状态，请刷新重试。',
+    lockNow: '立即锁定',
+    locking: '正在锁定…',
+    lockNowUnavailable: '锁屏未启用：请先在下方「锁屏设置」中启用（需要先创建保险库）。',
+    mergedGateTitle: '统一解锁',
+    mergedGateDescription:
+      '解锁不再重复出现在这里：锁屏（启动时是启动页）会显示保险库可用的解锁方式（指纹、口令或恢复码），成功后自动打开本机数据。',
+    gateTitle: '解锁保险库',
+    gateDescription: '在下方用指纹、口令或恢复码解锁；解锁后本页会显示管理选项。',
     state: '状态',
     stateUninitialized: '未初始化',
     stateLocked: '已锁定',
@@ -255,9 +267,6 @@ export const zhCNData = {
     slotPassphrase: '口令',
     slotRecoveryCode: '恢复码',
     slotWebauthnPrf: '指纹（PRF）',
-    lock: '锁定保险库',
-    locking: '正在锁定…',
-    locked: '保险库已锁定',
     initializeTitle: '初始化保险库',
     initializeDescription:
       '保险库用口令加密本机数据与备份。口令不会离开本机；初始化后会生成一次性恢复码，请离线保存。',
@@ -274,13 +283,9 @@ export const zhCNData = {
     recoveryDescription: '恢复码只显示这一次。忘记口令时，它是恢复数据的唯一方式；请离线保存。',
     recoveryCopy: '复制恢复码',
     recoveryCopied: '恢复码已复制',
-    unlockTitle: '解锁保险库',
-    unlockDescription: '输入口令（或恢复码）解锁后才能读取备份等受保护的数据。',
     factorPassphrase: '口令',
     factorRecovery: '恢复码',
-    passphraseLabel: '口令',
     passphraseHint: '输入初始化时设置的口令。',
-    recoveryLabel: '恢复码',
     recoveryPlaceholder: '输入初始化时保存的恢复码',
     unlock: '解锁',
     unlocking: '正在解锁…',
@@ -296,6 +301,7 @@ export const zhCNData = {
     prfCredentialHint: '凭据：{{credentialId}}',
     prfUnlock: '用指纹解锁',
     prfUnlocking: '正在验证…',
+    prfFallbackHint: '用系统生物识别验证后解锁；失败时仍可使用口令。',
     prfCancelled: '已取消指纹验证，请重试。',
     prfUnsupported: '此设备或安全密钥不支持指纹解锁所需的 WebAuthn PRF 能力。',
     prfInsecureContext: 'WebAuthn 需要安全上下文（HTTPS 或 localhost）。',
@@ -311,14 +317,20 @@ export const zhCNData = {
     sealOnLockEnabled: '已开启：锁定或退出时会加密本地数据',
     sealOnLockDisabled: '已关闭：本地数据将以明文保留',
     sealOnLockSaveFailed: '保存设置失败，请重试。',
-    profileTitle: '本地数据状态',
-    profileMode: '当前状态',
-    profileModePlaintext: '明文（已打开）',
-    profileModeSealed: '已加密',
-    profileModeSealing: '正在加密…',
-    profileModeUnsealing: '正在还原…',
-    profileModeError: '出错',
     profileErrorTitle: '最近一次本地数据加密/还原失败',
-    profileRefresh: '刷新状态'
+    profileRefresh: '刷新状态',
+    // Lock screen settings live with the vault: the screen is the vault gate.
+    lockSettings: {
+      sectionTitle: '锁屏设置',
+      sectionDescription: '按 Esc 立即锁屏；每次启动、最小化都会锁定，系统空闲时按下方时长自动锁定',
+      enableTitle: '启用锁屏',
+      enableDescription: '锁屏使用保险库解锁（指纹、口令或恢复码）；没有保险库时无法启用',
+      autoLockTitle: '自动锁屏',
+      autoLockDescription: '系统空闲超过该时长后自动锁屏；最小化或隐藏到托盘时也会立即锁定',
+      autoLockOff: '不自动锁屏',
+      autoLockMinutes: '{{minutes}} 分钟',
+      vaultUnlockHint: '锁屏使用保险库解锁：指纹、口令或恢复码。',
+      requiresVault: '锁屏由保险库统一管理：请先创建保险库，之后即可在这里启用锁屏。'
+    }
   }
 }

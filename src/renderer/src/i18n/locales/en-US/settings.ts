@@ -108,7 +108,7 @@ export const enUSSettings: typeof zhCNSettings = {
   },
   general: {
     pageTitle: 'General',
-    pageDescription: 'Manage the interface language, theme and security options',
+    pageDescription: 'Manage the interface language, theme and notifications',
     language: {
       sectionTitle: 'Interface language',
       sectionDescription: 'Takes effect immediately, no restart required',
@@ -136,7 +136,8 @@ export const enUSSettings: typeof zhCNSettings = {
       sectionDescription:
         'Raise an OS notification when the window is minimized, another app is focused or you are away — for things that need you: authorization, questions, plan approval, completed tasks',
       enableTitle: 'Enable system notifications',
-      enableDescription: 'When off the app raises no OS notifications at all (plugins cannot either)',
+      enableDescription:
+        'When off the app raises no OS notifications at all (plugins cannot either)',
       onlyWhenInactiveTitle: 'Only when I am away',
       onlyWhenInactiveDescription:
         'Do not notify while the window is in the foreground and focused, to avoid duplicate interruptions',
@@ -148,39 +149,6 @@ export const enUSSettings: typeof zhCNSettings = {
         'schedule-complete': 'Completed scheduled tasks',
         plugin: 'Plugin notifications'
       }
-    },
-    lock: {
-      sectionTitle: 'Lock screen',
-      sectionDescription:
-        'Press Esc to lock now; the app also locks on launch, when minimized and after the idle duration below',
-      enableTitle: 'Enable lock screen',
-      enableDescription:
-        'When off, the lock on startup, Esc, auto-lock and lock-on-minimize are all disabled',
-      autoLockTitle: 'Auto-lock',
-      autoLockDescription:
-        'Locks once the system has been idle for this long; minimizing or hiding to the tray also locks immediately',
-      autoLockOff: 'Never',
-      autoLockMinutes: '{{minutes}} min',
-      passwordTitle: 'Lock screen passcode',
-      passwordDescription: 'Six digits; only a salted hash is stored and the UI never sees it',
-      changePassword: 'Change passcode',
-      defaultCodeWarning:
-        'Still using the default passcode 123456 — that is as good as no lock. Change it now.'
-    },
-    passwordModal: {
-      title: 'Change lock screen passcode',
-      setTitle: 'Set lock screen passcode',
-      oldPassword: 'Current passcode',
-      newPassword: 'New passcode',
-      confirmPassword: 'Confirm new passcode',
-      oldPasswordRequired: 'Please enter the current passcode',
-      newPasswordRequired: 'Please enter a new passcode',
-      confirmPasswordRequired: 'Please enter the new passcode again',
-      sixDigits: 'The passcode must be exactly 6 digits',
-      mismatch: 'The two passcodes do not match',
-      wrongOldPassword: 'The current passcode is incorrect',
-      changeFailed: 'Could not change the passcode, try again later',
-      changeSuccess: 'Lock screen passcode updated'
     }
   }
 }

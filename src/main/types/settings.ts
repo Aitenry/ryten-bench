@@ -1,55 +1,39 @@
 /**
  * Lock screen settings (persisted form).
  *
- * `code` is the **unlock code digest**, used only in the main process: the renderer receives a
- * `LockScreenSnapshot` through the `lock-screen-*` channels (hasCode only, never the digest
- * itself), so it cannot be brute-forced offline (see `src/main/lock/credentials.ts`).
- *
- * `code` stays optional to remain compatible with old settings files from before the lock screen
- * was ever initialized; if it cannot be read, treat the code as unset.
+ * The lock screen is implemented by the vault: locking seals the local profile and drops the
+ * in-memory vault master key, and the renderer's lock screen presents the vault factors. The legacy
+ * 6-digit unlock code (and its `code` digest field) has been removed; only the user's intent
+ * (`view`) and the idle auto-lock duration are persisted here.
  */
 export interface Lock {
-  /**
-   * `scrypt$N$r$p$salt$hash`; older versions stored a bare MD5 of a 6-digit code and are upgraded
-   * automatically after the first successful verification.
-   */
-  code?: string
-  /** Whether the lock screen is enabled (manual lock via Esc / idle auto-lock) */
+  /** Whether the lock screen is enabled (manual lock via Esc / idle auto-lock / minimize) */
   view: boolean
   /** Idle minutes before auto-locking; 0 = off, 5 minutes when unset (see lock/constants.ts) */
   autoLockMinutes?: number
 }
 
-/** Lock screen snapshot readable by the renderer (**never contains** the unlock code digest) */
+/** Lock screen snapshot readable by the renderer (no secret material of any kind) */
 export interface LockScreenSnapshot {
   /** The "enable lock screen" setting (expresses user intent only, not the current lock state) */
   enabled: boolean
-  /** Whether an unlock code has been set (without one, locking is refused so the UI stays reachable) */
-  hasCode: boolean
-  /** Whether the factory default code 123456 is still in use (the settings page prompts to change it) */
-  usingDefaultCode: boolean
   /** Auto-lock duration in minutes, 0 = off; values defined in lock/constants.ts */
   autoLockMinutes: number
   /** Whether the lock screen is currently active (owned by the main process, survives reload/crash) */
   locked: boolean
 }
 
-export type LockUnlockFailure = 'invalid' | 'throttled' | 'unavailable'
+export type LockUnlockFailure = 'unavailable'
 
+/**
+ * Result of the merged-gate release channel (`lock-screen-unlock-vault`).
+ *
+ * `unavailable` means the renderer asked to release the screen but the vault is not unlocked (no
+ * factor was verified), so the main process keeps the screen locked.
+ */
 export interface LockUnlockResult {
   ok: boolean
   reason?: LockUnlockFailure
-  /** How long to wait when reason=throttled (milliseconds) */
-  retryAfterMs?: number
-  /** Remaining attempts that do not wait after this failure */
-  attemptsLeft?: number
-}
-
-export type LockCodeChangeFailure = 'wrong-old' | 'invalid-new' | 'unavailable'
-
-export interface LockCodeChangeResult {
-  ok: boolean
-  reason?: LockCodeChangeFailure
 }
 
 export interface GraphSettings {

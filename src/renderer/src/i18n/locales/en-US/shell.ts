@@ -45,16 +45,15 @@ export const enUSShell: typeof zhCNShell = {
   },
   unlock: {
     title: 'Screen locked',
-    prompt: 'Enter your 6-digit passcode to continue',
-    hint: 'Six digits · unlocks automatically',
-    success: 'Unlocked',
-    failed: 'Incorrect passcode, try again',
-    attemptsLeft: 'Incorrect passcode · {{n}} attempts left',
-    throttled: 'Too many attempts · try again in {{seconds}}s',
-    unavailable: 'Passcode unavailable — restart the app and try again',
-    verifying: 'Verifying…',
-    verifyFailed: 'Unlock verification failed, try again',
-    privacyNote: 'Verified locally only. Your passcode never leaves this device.'
+    privacyNote: 'Unlocking happens locally. Your vault key never leaves this device.',
+    // The lock screen is the vault gate: these strings belong to the shared UnlockPanel.
+    vaultPrompt: 'Your local data is sealed. Unlock the vault to continue.',
+    orUsePassphrase: 'Or use your passphrase',
+    forgotPassphrase: 'Forgot the passphrase? Use a recovery code',
+    usePassphraseInstead: 'Use the passphrase instead',
+    vaultInvalidFactor: 'Incorrect vault passphrase or recovery code. Try again.',
+    vaultScreenUnavailable:
+      'The vault unlocked, but the screen could not be released. Restart the app and try again.'
   },
   errorBoundary: {
     eyebrow: 'RUNTIME ERROR',
@@ -114,22 +113,7 @@ export const enUSShell: typeof zhCNShell = {
     failed: 'Startup failed',
     vaultUnlockTitle: 'Unlock your vault',
     vaultUnlockDescription:
-      'Local data is encrypted at rest. Enter your vault passphrase or recovery code to continue starting up.',
-    vaultUnlockFailed: 'Unlock failed: the passphrase or recovery code is incorrect. Try again.',
-    // Fingerprint (WebAuthn PRF) action of the startup vault gate.
-    prfUnlock: 'Unlock with fingerprint',
-    prfUnlocking: 'Verifying…',
-    prfFallbackHint: 'Or continue with your passphrase or recovery code.',
-    prfCancelled: 'Fingerprint verification was cancelled. Try again or use your passphrase.',
-    prfUnsupported:
-      'This device does not support fingerprint unlock. Use your passphrase or recovery code.',
-    prfInsecureContext:
-      'Fingerprint unlock needs a secure context (HTTPS or localhost). Use your passphrase or recovery code.',
-    prfUnavailable:
-      'WebAuthn is not available in this environment. Use your passphrase or recovery code.',
-    prfInvalidFactor:
-      'The fingerprint credential could not unlock the vault. Use your passphrase or recovery code.',
-    prfFailed: 'Fingerprint verification failed. Try again or use your passphrase.'
+      'Local data is encrypted at rest. Enter your vault passphrase or recovery code to continue starting up.'
   },
   notificationList: {
     title: 'Notifications',

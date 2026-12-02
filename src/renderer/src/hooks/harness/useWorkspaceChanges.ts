@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { harnessApi } from '../../api/harness'
+import { useLockScreenState } from '@renderer/components/system/lock-screen-state'
 import type {
   ApplyReviewResult,
   FileChangeView,
@@ -120,6 +121,14 @@ export function useWorkspaceChanges(workspacePath: string): WorkspaceChangesApi 
   const debounceRef = useRef<number | null>(null)
   /** Monotonic event nonce (the panel reacts to a change of this value, not to the payload object) */
   const nonceRef = useRef(0)
+  /**
+   * While the app is locked the database is deliberately closed (the profile is sealed), so polling
+   * it only produces failures. The list is left as-is and refreshed once the screen is released;
+   * the main-process handler also answers an empty list instead of logging an error meanwhile.
+   */
+  const lockScreenLocked = useLockScreenState().locked
+  const lockScreenLockedRef = useRef(lockScreenLocked)
+  lockScreenLockedRef.current = lockScreenLocked
 
   const grouped = useMemo(() => {
     const byPath = new Map<string, FileChangeView[]>()
@@ -148,6 +157,9 @@ export function useWorkspaceChanges(workspacePath: string): WorkspaceChangesApi 
    * silently erase every badge (R06).
    */
   const refresh = useCallback(async (): Promise<void> => {
+    // Locked: the profile is sealed and the database is closed. Do not poll it (the next refresh
+    // after the unlock repopulates the list).
+    if (lockScreenLockedRef.current) return
     const generation = ++generationRef.current
     if (!workspacePath) {
       if (generation === generationRef.current) {
@@ -187,6 +199,15 @@ export function useWorkspaceChanges(workspacePath: string): WorkspaceChangesApi 
     setError(null)
     void refresh()
   }, [refresh])
+
+  // The screen was released (vault unlock reopened the database): refetch the pending list that was
+  // intentionally left untouched while locked.
+  const wasLockedRef = useRef(lockScreenLocked)
+  useEffect(() => {
+    const wasLocked = wasLockedRef.current
+    wasLockedRef.current = lockScreenLocked
+    if (wasLocked && !lockScreenLocked) void refresh()
+  }, [lockScreenLocked, refresh])
 
   // Main-process events: recorded changes / review status updates
   useEffect(() => {

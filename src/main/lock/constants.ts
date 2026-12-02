@@ -14,9 +14,6 @@ export const AUTO_LOCK_MINUTES_OPTIONS = [0, 1, 5, 15, 30] as const
 
 export type AutoLockMinutes = (typeof AUTO_LOCK_MINUTES_OPTIONS)[number]
 
-/** Factory-default unlock code (older versions hard-coded MD5('123456'); new installs start with it too, for easy first-time setup) */
-export const DEFAULT_LOCK_CODE = '123456'
-
 /** Whether this is a valid auto-lock duration */
 export function isAutoLockMinutes(value: unknown): value is AutoLockMinutes {
   return (

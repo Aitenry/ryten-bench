@@ -1,28 +1,21 @@
 import { useSyncExternalStore } from 'react'
-import type {
-  LockCodeChangeResult,
-  LockScreenSnapshot,
-  LockUnlockResult
-} from '@renderer/types/settings'
+import type { LockScreenSnapshot, LockUnlockResult } from '@renderer/types/settings'
 
 /**
  * Renderer-side snapshot of the lock screen (the main process is the single source of truth;
  * this is just a subscribable mirror of it).
  *
- * Difference from the previous version: it used to keep `locked` in AppContent's `useState` and
- * read the unlock code digest into the renderer, so refreshing the page unlocked it and UI code
- * could read the digest. Now this holds only a `LockScreenSnapshot`
- * (enabled / whether a code exists / whether it is the default code / auto-lock timeout /
- * whether locked), with no digest at all; `locked` changes are pushed by the main process via
- * `lock-screen-changed`, and `getState()` restores them after a refresh.
+ * The lock screen is the vault gate: it holds only the toggle / auto-lock duration / whether the
+ * screen is locked — no unlock secrets exist in the lock settings any more. The only unlock path is
+ * `unlockScreenWithVault()`, called after the vault was unlocked with a vault factor; `locked`
+ * changes are pushed by the main process via `lock-screen-changed`, and `getState()` restores them
+ * after a refresh.
  */
 
 const FALLBACK_AUTO_LOCK_MINUTES = 5
 
 const INITIAL: LockScreenSnapshot = {
   enabled: false,
-  hasCode: false,
-  usingDefaultCode: false,
   autoLockMinutes: FALLBACK_AUTO_LOCK_MINUTES,
   locked: false
 }
@@ -39,8 +32,6 @@ function normalize(raw: unknown): LockScreenSnapshot | null {
   const value = raw as Partial<LockScreenSnapshot>
   return {
     enabled: value.enabled === true,
-    hasCode: value.hasCode === true,
-    usingDefaultCode: value.usingDefaultCode === true,
     autoLockMinutes:
       typeof value.autoLockMinutes === 'number' && value.autoLockMinutes >= 0
         ? value.autoLockMinutes
@@ -50,13 +41,7 @@ function normalize(raw: unknown): LockScreenSnapshot | null {
 }
 
 function same(a: LockScreenSnapshot, b: LockScreenSnapshot): boolean {
-  return (
-    a.enabled === b.enabled &&
-    a.hasCode === b.hasCode &&
-    a.usingDefaultCode === b.usingDefaultCode &&
-    a.autoLockMinutes === b.autoLockMinutes &&
-    a.locked === b.locked
-  )
+  return a.enabled === b.enabled && a.autoLockMinutes === b.autoLockMinutes && a.locked === b.locked
 }
 
 function publish(next: LockScreenSnapshot): void {
@@ -152,19 +137,22 @@ export function installLockScreenBridge(): () => void {
 }
 
 /**
- * Lock manually (Esc or a UI entry); the main process decides whether it actually locks (no
- * lock when disabled or when no code is set)
+ * Lock manually (Esc or a UI entry); the main process decides whether it actually locks (no lock
+ * when disabled, or when no vault exists to unlock the screen with)
  */
 export async function requestLock(): Promise<void> {
   const next = normalize(await ipc().lock())
   if (next) publish(next)
 }
 
-/** Unlock: verification runs in the main process; the renderer only gets the result */
-export async function requestUnlock(code: string): Promise<LockUnlockResult> {
-  const result = await ipc().unlock(code)
-  // On success pull the snapshot again: even if a broadcast is dropped (renderer frame just
-  // rebuilt, etc.), the UI will not stay stuck on the lock screen
+/**
+ * Releases the lock screen after a successful vault unlock with a vault factor (merged gate).
+ *
+ * The main process is the authority: it only clears the screen when the vault is unlocked now.
+ * This helper mirrors the resulting snapshot so a dropped broadcast cannot leave the overlay stuck.
+ */
+export async function unlockScreenWithVault(): Promise<LockUnlockResult> {
+  const result = await ipc().unlockWithVault()
   if (result.ok) {
     const next = normalize(
       await ipc()
@@ -185,12 +173,4 @@ export async function configureLock(patch: {
   const normalized = normalize(next)
   if (normalized) publish(normalized)
   return normalized ?? getLockScreenState()
-}
-
-/** Change the code: the old code is verified by the main process */
-export async function changeLockCode(
-  oldCode: string,
-  newCode: string
-): Promise<LockCodeChangeResult> {
-  return ipc().changeCode(oldCode, newCode)
 }

@@ -34,6 +34,10 @@
  * the domain tables byte-for-byte unchanged (including the timestamp bookkeeping columns the
  * appliers touch for real updates), creates no duplicates and reuses the existing `sync_id`s.
  *
+ * The document links are restored after documents and wikis (`importPriority`): a link's row carries
+ * foreign keys into both tables. The links applier also tolerates a missing reference, so an unusual
+ * backup order still converges, but the ordering makes the common case a single materialising pass.
+ *
  * When a mapping still exists but its domain row is gone (a partially lost database), the stale
  * mapping is dropped first so the upsert recreates the row under the same portable id instead of
  * silently updating nothing.
@@ -48,14 +52,22 @@ import type { Orm } from '../../../database/orm.ts'
 import { data_entity_map } from '../../../database/schema/data-platform.ts'
 import { todo_items } from '../../../database/schema/notes/todo.ts'
 import { canonicalJson, hashPayload } from '../../domain/change.ts'
+import { getSettingsAppStore } from '../../app/settings-sync.ts'
 import type { RemoteChange } from '../../ports/cloud.ts'
 import { parseDocumentPayload } from './appliers/documents.ts'
+import { documentLinkSyncId, parseDocumentLinkPayload } from './appliers/document-links.ts'
 import { parseImagePayload } from './appliers/images.ts'
+import {
+  parseSettingsAppPayload,
+  SETTINGS_APP_ENTITY_ID
+} from './appliers/settings.ts'
 import { parseTodoPayload } from './appliers/todos.ts'
 import { parseWikiPayload, WIKI_DIRECTORY_LOCAL_ID_PREFIX } from './appliers/wiki.ts'
 import { DatasetAdapterError } from './errors.ts'
 import {
+  documentLinkPayload,
   documentPayloadFromRow,
+  settingsAppPayloadFromSettings,
   todoPayloadFromRow,
   wikiDirectoryPayloads,
   wikiPayloadFromRow,
@@ -125,13 +137,39 @@ interface WikiDirectoryCurrentRow extends WikiDirectorySourceRow {
   wiki_id: number
 }
 
+/** One mapped document link plus the portable ids of the entities it references. */
+interface DocumentLinkCurrentRow {
+  sync_id: string
+  document_id: string
+  directory_id: string
+  sort_order: number | null
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-/** Restore order within one import call: referenced datasets before the datasets that reference them. */
+/**
+ * Restore order within one import call: referenced datasets before the datasets that reference them.
+ *
+ * Images go first (`documents_content.image_id` / `wiki.image_id` foreign keys), then the documents
+ * and wikis, and only then the document links: a link stores its local foreign keys, so both the
+ * document row and the wiki directory must already exist. Datasets written through their appliers
+ * tolerate a missing reference by deferring the link, but ordering makes the restore materialise
+ * the links in its own transaction instead of relying on a replay hook.
+ */
 function importPriority(dataset: DatasetId): number {
-  return dataset === 'notes.images' ? 0 : 1
+  switch (dataset) {
+    case 'notes.images':
+      return 0
+    case 'notes.documents':
+    case 'notes.wikis':
+      return 1
+    case 'notes.document-links':
+      return 2
+    default:
+      return 1
+  }
 }
 
 export class PgliteBackupImporter {
@@ -221,6 +259,18 @@ export class PgliteBackupImporter {
             })
           }
         }
+        case 'notes.document-links': {
+          // The entity id is derived from the two referenced portable ids; a payload that does not
+          // hash to it would restore a set member under the wrong identity.
+          const parsed = parseDocumentLinkPayload(payload)
+          if (documentLinkSyncId(parsed.documentId, parsed.directoryId) !== entity.entityId) {
+            throw new DatasetAdapterError(
+              'invalid-payload',
+              `${dataset} entity "${entity.entityId}" does not match its referenced pair`
+            )
+          }
+          return { entityId: entity.entityId, payload, canonical: canonicalJson(parsed) }
+        }
         case 'notes.todos':
           return {
             entityId: entity.entityId,
@@ -239,6 +289,12 @@ export class PgliteBackupImporter {
           // The data URL is its own canonical form; parsing also proves the md5 matches the id.
           parseImagePayload(entity.entityId, payload)
           return { entityId: entity.entityId, payload, canonical: payload }
+        case 'settings.app': {
+          // The allow-list parser drops non-whitelisted keys; its normalized projection is the
+          // canonical form the exporter wrote, so the "already current" comparison is byte-safe.
+          const parsed = parseSettingsAppPayload(payload)
+          return { entityId: entity.entityId, payload, canonical: canonicalJson(parsed) }
+        }
         default:
           throw new DatasetAdapterError(
             'unsupported-dataset',
@@ -266,6 +322,9 @@ export class PgliteBackupImporter {
       if (replace) {
         for (const [syncId, localId] of mapped) {
           if (present.has(syncId)) continue
+          // Settings are never deleted by a restore: a snapshot without the settings entity means
+          // "that backup had no portable settings", not "erase the user's preferences".
+          if (dataset.id === 'settings.app') continue
           // Route the delete through the applier so the dataset owns what a removed entity means
           // (documents also delete their body row, wikis their directories, images only when no
           // foreign key still references them, ...).
@@ -338,12 +397,16 @@ export class PgliteBackupImporter {
     switch (dataset) {
       case 'notes.documents':
         return this.readCurrentDocuments(tx)
+      case 'notes.document-links':
+        return this.readCurrentDocumentLinks(tx)
       case 'notes.todos':
         return this.readCurrentTodos(tx)
       case 'notes.wikis':
         return this.readCurrentWikis(tx)
       case 'notes.images':
         return this.readCurrentImages(tx)
+      case 'settings.app':
+        return this.readCurrentSettings()
       default:
         throw new DatasetAdapterError(
           'unsupported-dataset',
@@ -356,6 +419,18 @@ export class PgliteBackupImporter {
   private async imageStillReferenced(tx: PgliteTransaction, imageId: string): Promise<boolean> {
     const rows = await tx.execute(sql`select 1 from images where id = ${imageId} limit 1`)
     return rows.rows.length > 0
+  }
+
+  /**
+   * Current canonical settings payload read from the live settings store (port wired by
+   * `ipc/settings.ts`). Without the port the map is empty, so a restore applies the payload
+   * instead of silently skipping it.
+   */
+  private readCurrentSettings(): Promise<Map<string, string>> {
+    const store = getSettingsAppStore()
+    if (store === null) return Promise.resolve(new Map())
+    const payload = settingsAppPayloadFromSettings(() => store.readAll())
+    return Promise.resolve(new Map([[SETTINGS_APP_ENTITY_ID, payload]]))
   }
 
   /**
@@ -424,6 +499,39 @@ export class PgliteBackupImporter {
     const current = new Map<string, string>()
     for (const row of result.rows as unknown as DocumentCurrentRow[]) {
       current.set(row.sync_id, canonicalJson(documentPayloadFromRow(row, row.content)))
+    }
+    return current
+  }
+
+  /**
+   * Current canonical payload of every mapped document link.
+   *
+   * A link's current payload is derived from the portable ids of the entities it references, so the
+   * query joins the document and directory mappings instead of storing a copy. A mapped link whose
+   * document/directory mapping is gone (or a still-deferred link, whose `local_id` is a `pending:`
+   * marker) has no current payload: the importer treats it as a stale mapping and re-applies the
+   * backup entity. The join on `local_id = dd.id::text` deliberately avoids a cast so the deferred
+   * markers cannot make the query fail.
+   */
+  private async readCurrentDocumentLinks(tx: PgliteTransaction): Promise<Map<string, string>> {
+    const result = await tx.execute(sql`
+      select m.sync_id as sync_id, dm.sync_id as document_id,
+             dim.sync_id as directory_id, dd.sort_order as sort_order
+      from data_entity_map m
+      join directory_documents dd on dd.id::text = m.local_id
+      join data_entity_map dm
+        on dm.dataset = 'notes.documents' and dm.local_id = dd.doc_id::text
+      join data_entity_map dim
+        on dim.dataset = 'notes.wikis'
+       and dim.local_id = ${WIKI_DIRECTORY_LOCAL_ID_PREFIX} || dd.directory_id::text
+      where m.dataset = 'notes.document-links'
+    `)
+    const current = new Map<string, string>()
+    for (const row of result.rows as unknown as DocumentLinkCurrentRow[]) {
+      current.set(
+        row.sync_id,
+        canonicalJson(documentLinkPayload(row.document_id, row.directory_id, row.sort_order ?? 0))
+      )
     }
     return current
   }

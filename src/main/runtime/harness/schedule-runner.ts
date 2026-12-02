@@ -81,6 +81,12 @@ export interface ScheduleRunnerOptions {
   store: ScheduleStore
   /** Override the delivery text (for localization) */
   buildQuestion?: (task: ScheduledTask) => string
+  /**
+   * Optional precondition checked before touching the store (defaults to "always runnable"). The app
+   * wires it to "the database is open": while the profile is sealed by the lock screen the runner
+   * must stay quiet instead of logging a database error every tick.
+   */
+  canRun?: () => boolean
 }
 
 /** Max tasks executed per tick (avoids starting several rounds at once on startup) */
@@ -89,6 +95,7 @@ const MAX_TASKS_PER_TICK = 3
 export class ScheduleRunner {
   private readonly store: ScheduleStore
   private buildQuestion: (task: ScheduledTask) => string
+  private canRun: () => boolean
   private drive: ScheduleDriveFn | null = null
   private timer: NodeJS.Timeout | null = null
   /** Ids of tasks currently executing (single flight) */
@@ -97,11 +104,20 @@ export class ScheduleRunner {
   constructor(options: ScheduleRunnerOptions) {
     this.store = options.store
     this.buildQuestion = options.buildQuestion ?? defaultScheduleQuestion
+    this.canRun = options.canRun ?? ((): boolean => true)
   }
 
   /** Inject/revoke the "start a turn" implementation (injected by IPC wiring; revoked on teardown) */
   configureDrive(drive?: ScheduleDriveFn): void {
     this.drive = drive ?? null
+  }
+
+  /**
+   * Inject the precondition (the app uses "database open"). While it is false no store access is
+   * attempted, so a locked (sealed) profile or a starting database does not produce error spam.
+   */
+  configureRunnable(check?: () => boolean): void {
+    this.canRun = check ?? ((): boolean => true)
   }
 
   /** Inject the delivery text builder (localized version at wiring time; defaults to English) */
@@ -140,6 +156,9 @@ export class ScheduleRunner {
   async tick(now = new Date()): Promise<number> {
     const drive = this.drive
     if (!drive) return 0
+    // The profile is sealed (app locked) or the database is still starting: skip quietly. The next
+    // tick after the unlock / initialization catches due tasks; nothing is recorded as failed.
+    if (!this.canRun()) return 0
     const tasks = await this.store.list()
     const dueIds = selectDueTaskIds(tasks, now, {
       running: this.running,
@@ -216,6 +235,8 @@ export class ScheduleRunner {
   async rerun(taskId: string, runId: number): Promise<ScheduleRerunResult> {
     const drive = this.drive
     if (!drive) return { ok: false, error: 'unavailable' }
+    // A manual re-run needs the database: report it as unavailable while the profile is sealed.
+    if (!this.canRun()) return { ok: false, error: 'unavailable' }
     if (this.running.has(taskId)) return { ok: false, error: 'busy' }
     // Claim the task synchronously, before the first await: otherwise a tick could start the same
     // task while this lookup is in flight and both turns would run concurrently.

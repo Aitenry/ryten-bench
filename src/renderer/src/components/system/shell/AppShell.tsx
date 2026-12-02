@@ -27,6 +27,11 @@ import { openPluginQuickSwitcher } from '@renderer/components/system/pluginQuick
 import { setWindowTitleSource } from '@renderer/window-title'
 import { rememberLoginReturn } from '@renderer/utils/login-return'
 import { useTranslation } from '@renderer/i18n'
+import {
+  markStartupContentReady,
+  markStartupShellReady,
+  nextPaint
+} from '@renderer/startup-readiness'
 import { CloudAccountDock } from '@cloud-ui'
 import NotificationList from '../NotificationList'
 import { openSettingsModal } from '../settings/settings-modal-state'
@@ -177,6 +182,29 @@ const AppShell: React.FC = () => {
   const navigate = useNavigate()
   const pluginRoutes = usePluginRoutes()
   const plugins = usePlugins()
+
+  /**
+   * Startup readiness: tell the splash that the shell's first frame (title bar, sidebar, router)
+   * has painted. The splash waits for this plus the sidebar's restored selection before fading out,
+   * so the window never changes content right after the loading screen disappears.
+   */
+  useEffect(() => {
+    let disposed = false
+    void nextPaint().then(() => {
+      if (!disposed) markStartupShellReady()
+    })
+    return () => {
+      disposed = true
+    }
+  }, [])
+
+  /**
+   * The login page is a standalone layout without the assistant sidebar, so there is no restored
+   * workspace/session to wait for: satisfy the content marker as soon as that route is visible.
+   */
+  useEffect(() => {
+    if (location.pathname === '/login') markStartupContentReady()
+  }, [location.pathname])
 
   /**
    * The version number comes from the real version in the main process (`app-version` IPC), no

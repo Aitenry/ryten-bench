@@ -49,13 +49,16 @@
 import { app, net } from 'electron'
 import logger from 'electron-log'
 import { DATASET_IDS, type DatasetId } from '../../shared/data-platform/datasets.ts'
+import { DocumentLinksApplier } from '../data-platform/adapters/local/appliers/document-links.ts'
 import { DocumentsApplier } from '../data-platform/adapters/local/appliers/documents.ts'
 import { ImagesApplier } from '../data-platform/adapters/local/appliers/images.ts'
 import { DatasetApplierRegistry } from '../data-platform/adapters/local/appliers/registry.ts'
+import { SettingsApplier } from '../data-platform/adapters/local/appliers/settings.ts'
 import { TodoApplier } from '../data-platform/adapters/local/appliers/todos.ts'
 import { WikisApplier } from '../data-platform/adapters/local/appliers/wiki.ts'
 import { PgliteSyncStore } from '../data-platform/adapters/local/sync-store.ts'
 import { SyncEngine } from '../data-platform/app/sync-engine.ts'
+import { createSettingsAppStorePort } from '../data-platform/app/settings-sync.ts'
 import {
   SyncScheduler,
   type SchedulerClock,
@@ -100,13 +103,15 @@ const SCOPE_KEY = 'scope'
  * The scope provider is narrowed to these: the store's applier registry only knows the datasets
  * with an applier, and pulling a dataset without an applier aborts the cursor transaction (which
  * would make every cycle fail). The user's switches still decide *within* this set; datasets are
- * added here as their appliers land (`notes.document-links`, harness datasets …).
+ * added here as their appliers land (`notes.todo-dependencies`, harness datasets …).
  */
 const SYNCABLE_DATASETS: readonly DatasetId[] = [
   'notes.documents',
+  'notes.document-links',
   'notes.images',
   'notes.wikis',
-  'notes.todos'
+  'notes.todos',
+  'settings.app'
 ]
 
 const systemClock: SchedulerClock = {
@@ -164,11 +169,18 @@ function readEnabledDatasets(): DatasetId[] {
 }
 
 function createApplierRegistry(): DatasetApplierRegistry {
-  return new DatasetApplierRegistry()
-    .register('notes.documents', new DocumentsApplier())
-    .register('notes.images', new ImagesApplier())
-    .register('notes.wikis', new WikisApplier())
-    .register('notes.todos', new TodoApplier())
+  return (
+    new DatasetApplierRegistry()
+      .register('notes.documents', new DocumentsApplier())
+      .register('notes.document-links', new DocumentLinksApplier())
+      .register('notes.images', new ImagesApplier())
+      .register('notes.wikis', new WikisApplier())
+      .register('notes.todos', new TodoApplier())
+      // Settings live in `settings.json` (electron-store), not PGlite: the applier writes the
+      // whitelisted portable keys through this port when a remote change arrives. The local-write
+      // half is wired in `ipc/settings.ts` through the shared `settings-sync` module.
+      .register('settings.app', new SettingsApplier(createSettingsAppStorePort(settingsStore)))
+  )
 }
 
 function isVaultUnlocked(): boolean {

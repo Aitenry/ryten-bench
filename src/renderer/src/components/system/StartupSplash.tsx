@@ -1,16 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Button, Input, Segmented, theme } from 'antd'
-import { RiFingerprintLine } from '@remixicon/react'
+import { theme } from 'antd'
 import { useTranslation } from '@renderer/i18n'
 import { useTheme } from '@renderer/hooks/useTheme'
-import type { VaultStatusDto } from '@shared/data-platform/api'
-import {
-  PrfError,
-  assertPrf,
-  isPrfAvailable,
-  shouldOfferPrf,
-  type PrfErrorCode
-} from '@renderer/vault/webauthn-prf'
+import type { VaultUnlockFactor } from '@shared/data-platform/api'
+import UnlockPanel, { type UnlockPanelFailure } from './UnlockPanel'
+import { resolveUnlockPlan, vaultUnlockFailureKey } from './unlock-plan'
+import { useUnlockContext } from './useUnlockContext'
+import { installLockScreenBridge, useLockScreenState } from './lock-screen-state'
+import { nextPaint, whenStartupReady } from '@renderer/startup-readiness'
 import logo from '@renderer/assets/logo.png'
 
 /**
@@ -27,39 +24,45 @@ import logo from '@renderer/assets/logo.png'
  * grid + floating dust.
  * Default minimum display is 2s; only on init failure is a single error line added below the logo.
  *
- * Vault gate: when the previous run sealed the local profile (`vault-profile.bin`), the startup flow
- * waits for a vault unlock before it may open the database. The splash renders that unlock form
- * here; a successful unlock resumes initialization in the main process and the normal
- * `init-complete` event dismisses this page.
+ * Readiness gate (user report: "the splash flashes past and the content jumps when it disappears"):
+ * the fade-out waits for `whenStartupReady()` — the shell's first painted frame plus the restored
+ * route/session selection — and then for one more painted frame, so the main UI is already in its
+ * final shape underneath the splash. The visible-animation minimum (`MIN_SPLASH_MS`) starts when the
+ * splash is actually visible: while the lock screen covers the window the clock does not run, so the
+ * animation is never reduced to a flash after unlocking. A bounded fallback keeps a stuck readiness
+ * marker from holding the loading screen forever.
  *
- * Fingerprint (WebAuthn PRF) gate: when the renderer supports the PRF extension and the vault status
- * reports an enrolled `webauthn-prf` slot (both readable while the vault is locked), the gate offers
- * a primary fingerprint action. It runs `assertPrf()` inside the click's user gesture and forwards
- * the 32-byte output to `data-platform:vault-unlock` once; the output is never stored or logged. The
- * passphrase/recovery-code form always stays available, and the action is hidden when the device is
- * unsupported, the capability probe is still pending, or no PRF slot is enrolled.
+ * Vault gate: when the previous run sealed the local profile (`vault-profile.bin`), the startup flow
+ * waits for a vault unlock before it may open the database. The splash renders the **shared**
+ * `UnlockPanel` (the same component as the lock screen) here: fingerprint (when enrolled and
+ * supported), vault passphrase and the recovery code. A successful unlock resumes initialization in
+ * the main process and the normal `init-complete` event dismisses this page.
+ *
+ * The app lock screen is the merged gate. When it is enabled it is the surface that asks for the
+ * vault unlock, so this splash keeps its plain loading animation instead of rendering a second card
+ * (the user reported seeing the passphrase asked twice). Only a profile without the app lock screen
+ * uses the splash gate. After a successful splash unlock the card closes immediately, so the
+ * remaining database initialization is covered by the normal loading animation.
  */
 interface StartupSplashProps {
   /** Notify the root component to remove the splash once the fade-out finishes */
   onDone: () => void
 }
 
-/** Minimum splash display time: 2s by default (the full logo animation plays even if init is fast; adjust here) */
+/** Minimum visible splash time: 2s by default (the full logo animation plays even if init is fast; adjust here) */
 const MIN_SPLASH_MS = 2000
 /** Fade-out animation duration (matches the transition in main.css) */
 const LEAVE_MS = 420
 /** Brief hold after completion so the fade-out transition feels natural */
 const FINAL_HOLD_MS = 160
+/** Upper bound for the main-UI readiness wait (a stuck marker must not keep the splash forever) */
+const READY_TIMEOUT_MS = 6000
 
-/** Translated copy of the renderer-side WebAuthn failure codes shown on the splash gate. */
-const PRF_ERROR_KEYS: Record<PrfErrorCode, string> = {
-  cancelled: 'shell.startup.prfCancelled',
-  unsupported: 'shell.startup.prfUnsupported',
-  'insecure-context': 'shell.startup.prfInsecureContext',
-  // Cannot happen for an assertion, but the record keeps the mapping exhaustive.
-  'already-registered': 'shell.startup.prfFailed',
-  unavailable: 'shell.startup.prfUnavailable',
-  unknown: 'shell.startup.prfFailed'
+/** Resolves after `ms`; used for the bounded readiness race. */
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, ms)
+  })
 }
 
 const StartupSplash: React.FC<StartupSplashProps> = ({ onDone }) => {
@@ -70,96 +73,49 @@ const StartupSplash: React.FC<StartupSplashProps> = ({ onDone }) => {
   const [error, setError] = useState<string | null>(null)
   const [leaving, setLeaving] = useState(false)
   const mountedAtRef = useRef(performance.now())
+  /** When the splash animation became actually visible (the lock screen may cover it for a while). */
+  const visibleSinceRef = useRef(performance.now())
+  const wasCoveredRef = useRef(false)
   const finishedRef = useRef(false)
+  /** `init-complete` arrived while the lock screen still covered the window: fade once it releases. */
+  const pendingFinishRef = useRef(false)
 
   // ── Startup vault gate ─────────────────────────────────────────────────────────────────────
   /** True while the profile is sealed and the database may not be opened before the vault unlock. */
   const [vaultUnlockRequired, setVaultUnlockRequired] = useState(false)
-  const [unlockMode, setUnlockMode] = useState<'passphrase' | 'recovery-code'>('passphrase')
-  const [unlockValue, setUnlockValue] = useState('')
-  const [unlocking, setUnlocking] = useState(false)
-  const [unlockError, setUnlockError] = useState<string | null>(null)
+  /** The lock screen is the merged vault gate: when it is enabled it handles the unlock itself. */
+  const lockScreenState = useLockScreenState()
+  const lockScreenEnabled = lockScreenState.enabled
+  /** While the lock screen overlay is up the splash animation is hidden behind it. */
+  const lockScreenLocked = lockScreenState.locked
+  useEffect(() => installLockScreenBridge(), [])
 
-  // ── Startup vault gate: fingerprint (WebAuthn PRF) ──────────────────────────────────────────
-  /** Public vault status (enrollment is readable while locked); `null` until the gate read arrives. */
-  const [vaultStatus, setVaultStatus] = useState<VaultStatusDto | null>(null)
-  /** Renderer PRF probe: `null` while pending, and the fingerprint action stays hidden meanwhile. */
-  const [prfCapability, setPrfCapability] = useState<boolean | null>(null)
-  const [prfUnlocking, setPrfUnlocking] = useState(false)
-  const [prfError, setPrfError] = useState<string | null>(null)
+  /** Only a profile without the app lock screen needs this splash's own gate. */
+  const gateVisible = vaultUnlockRequired && !lockScreenEnabled && !error
+  const { vaultStatus, prfAvailable } = useUnlockContext(gateVisible)
 
-  const prfCredentialId = vaultStatus?.prf.credentialId ?? null
-  const offerPrf = shouldOfferPrf(vaultStatus, prfCapability === true)
+  /** The splash gate needs the vault factors; the shared planner decides which are offered. */
+  const plan = useMemo(
+    () => resolveUnlockPlan({ vaultStatus, prfAvailable }),
+    [prfAvailable, vaultStatus]
+  )
 
   /** Submits one vault unlock factor; on success the main process resumes initialization. */
-  const handleVaultUnlock = useCallback(async (): Promise<void> => {
-    const value = unlockValue.trim()
-    if (value.length === 0 || unlocking) return
-    setUnlocking(true)
-    setUnlockError(null)
-    try {
-      const factor =
-        unlockMode === 'passphrase'
-          ? ({ kind: 'passphrase', passphrase: unlockValue } as const)
-          : ({ kind: 'recovery-code', code: value } as const)
-      const result = await window.api.dataPlatform.unlockVault({ factor })
-      if (result.ok) return
-      if (result.code === 'invalid-factor') {
-        setUnlockError(t('shell.startup.vaultUnlockFailed'))
-      } else if (result.code === 'io-error') {
-        setUnlockError(t('data.errors.ioError'))
-      } else {
-        setUnlockError(t('data.errors.internal'))
+  const handleVaultUnlock = useCallback(
+    async (factor: VaultUnlockFactor): Promise<UnlockPanelFailure | null> => {
+      try {
+        const result = await window.api.dataPlatform.unlockVault({ factor })
+        if (!result.ok) return { message: t(vaultUnlockFailureKey(result.code) as never) }
+        // Drop the gate right away: the vault is open and initialization is resuming, so the
+        // splash goes back to its plain loading animation until `init-complete` fades it out.
+        setVaultUnlockRequired(false)
+        return null
+      } catch {
+        return { message: t('data.errors.internal') }
       }
-    } catch {
-      setUnlockError(t('data.errors.internal'))
-    } finally {
-      setUnlocking(false)
-    }
-  }, [t, unlockMode, unlockValue, unlocking])
-
-  /**
-   * Fingerprint unlock: runs the platform-authenticator assertion inside this click's user gesture,
-   * forwards the 32-byte PRF output to the main process exactly once and then drops the reference.
-   *
-   * The PRF output is secret-equivalent: it is never put into component state, logged or persisted.
-   * On success the main process opens the profile and resumes initialization, and the normal
-   * `init-complete` flow dismisses the splash. On cancel/unsupported/wrong factor the translated
-   * inline error is shown and the passphrase/recovery-code form stays available.
-   */
-  const handlePrfUnlock = useCallback(async (): Promise<void> => {
-    if (!offerPrf || !prfCredentialId || prfUnlocking) return
-    setPrfUnlocking(true)
-    setPrfError(null)
-    let prfOutput: string | null = null
-    try {
-      // Same rule as the Vault page: the assertion must run inside the click's user gesture.
-      const assertion = await assertPrf({ credentialId: prfCredentialId })
-      prfOutput = assertion.prfOutput
-      const result = await window.api.dataPlatform.unlockVault({
-        factor: {
-          kind: 'webauthn-prf',
-          credentialId: prfCredentialId,
-          prfOutput
-        }
-      })
-      if (result.ok) return
-      if (result.code === 'invalid-factor') {
-        setPrfError(t('shell.startup.prfInvalidFactor'))
-      } else if (result.code === 'io-error') {
-        setPrfError(t('data.errors.ioError'))
-      } else {
-        setPrfError(t('data.errors.internal'))
-      }
-    } catch (caught) {
-      const code: PrfErrorCode = caught instanceof PrfError ? caught.code : 'unknown'
-      setPrfError(t(PRF_ERROR_KEYS[code] as never))
-    } finally {
-      // Clear the local reference as soon as the factor has been handed off. Nothing else holds it.
-      prfOutput = null
-      setPrfUnlocking(false)
-    }
-  }, [offerPrf, prfCredentialId, prfUnlocking, t])
+    },
+    [t]
+  )
 
   /** Splash palette follows the app theme: cream base + warm gold sparks in light, dark base + brighter gold in dark */
   const splashVars = useMemo(
@@ -183,16 +139,53 @@ const StartupSplash: React.FC<StartupSplashProps> = ({ onDone }) => {
     [token, isDark]
   )
 
-  const finish = useCallback(() => {
-    if (finishedRef.current) return
-    finishedRef.current = true
-    const elapsed = performance.now() - mountedAtRef.current
-    const wait = Math.max(0, MIN_SPLASH_MS - elapsed) + FINAL_HOLD_MS
+  /**
+   * Schedules the fade-out once the main UI is actually ready.
+   *
+   * Waits for the shell + restored selection (`whenStartupReady()`, bounded) and for one more
+   * painted frame, then holds the splash for whatever remains of its visible minimum. Without this
+   * the window changed route/session right after the splash disappeared (user report: "the startup
+   * screen flashes past and the content jumps").
+   */
+  const scheduleFade = useCallback(async (): Promise<void> => {
+    await Promise.race([whenStartupReady(), delay(READY_TIMEOUT_MS)])
+    await nextPaint()
+    const visibleSince = visibleSinceRef.current || mountedAtRef.current
+    const wait = Math.max(0, MIN_SPLASH_MS - (performance.now() - visibleSince)) + FINAL_HOLD_MS
     window.setTimeout(() => {
       setLeaving(true)
       window.setTimeout(onDone, LEAVE_MS)
     }, wait)
   }, [onDone])
+
+  const finish = useCallback(() => {
+    if (finishedRef.current) return
+    finishedRef.current = true
+    if (lockScreenLocked) {
+      // The lock screen covers the splash: keep it mounted and start the visible-minimum clock only
+      // after the window is revealed, otherwise the animation is reduced to a flash.
+      pendingFinishRef.current = true
+      return
+    }
+    void scheduleFade()
+  }, [lockScreenLocked, scheduleFade])
+
+  // The lock screen release reveals the splash: restart the visible-animation clock and run a fade
+  // that was waiting for the reveal.
+  useEffect(() => {
+    if (lockScreenLocked) {
+      wasCoveredRef.current = true
+      return
+    }
+    if (wasCoveredRef.current) {
+      wasCoveredRef.current = false
+      visibleSinceRef.current = performance.now()
+    }
+    if (pendingFinishRef.current) {
+      pendingFinishRef.current = false
+      void scheduleFade()
+    }
+  }, [lockScreenLocked, scheduleFade])
 
   useEffect(() => {
     const loading = window.loading
@@ -233,39 +226,6 @@ const StartupSplash: React.FC<StartupSplashProps> = ({ onDone }) => {
     }
   }, [finish, onDone])
 
-  // Capability probe only (never an unlock attempt). It runs independently of the gate and of the
-  // passphrase form: while the async probe is pending `prfCapability` stays `null`, which keeps the
-  // fingerprint action hidden without blocking the passphrase/recovery-code unlock in any way.
-  useEffect(() => {
-    let disposed = false
-    void isPrfAvailable()
-      .then((available) => {
-        if (!disposed) setPrfCapability(available)
-      })
-      .catch(() => {
-        if (!disposed) setPrfCapability(false)
-      })
-    return () => {
-      disposed = true
-    }
-  }, [])
-
-  // PRF enrollment is public vault state, readable while the vault is locked. Read it once the gate
-  // appears; a failed read only hides the fingerprint action, so the passphrase form still works.
-  useEffect(() => {
-    if (!vaultUnlockRequired) return
-    let disposed = false
-    void window.api.dataPlatform
-      .getVaultStatus()
-      .then((result) => {
-        if (!disposed && result.ok) setVaultStatus(result.data)
-      })
-      .catch(() => {})
-    return () => {
-      disposed = true
-    }
-  }, [vaultUnlockRequired])
-
   return (
     <div
       className={`startup-splash${leaving ? ' is-leaving' : ''}`}
@@ -302,93 +262,17 @@ const StartupSplash: React.FC<StartupSplashProps> = ({ onDone }) => {
             <span className="startup-splash-spark startup-splash-spark-c" aria-hidden="true" />
           </div>
         </div>
-        {vaultUnlockRequired && !error ? (
-          <div
-            style={{
-              position: 'relative',
-              zIndex: 1,
-              marginTop: 26,
-              width: 'min(420px, calc(100vw - 48px))',
-              padding: '18px 20px',
-              borderRadius: 14,
-              border: `1px solid ${token.colorBorderSecondary}`,
-              background: token.colorBgElevated,
-              boxShadow: `0 12px 32px ${token.colorBgMask ?? 'rgba(0,0,0,0.18)'}`,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 10,
-              textAlign: 'start'
-            }}
-          >
-            <div style={{ fontSize: 15, fontWeight: 600, color: token.colorText }}>
-              {t('shell.startup.vaultUnlockTitle')}
-            </div>
-            <div style={{ fontSize: 12.5, color: token.colorTextSecondary }}>
-              {t('shell.startup.vaultUnlockDescription')}
-            </div>
-            {/* Fingerprint action: shown only for a PRF-capable client with an enrolled slot. */}
-            {offerPrf && prfCredentialId ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <Button
-                  type="primary"
-                  block
-                  icon={<RiFingerprintLine size={14} />}
-                  loading={prfUnlocking}
-                  disabled={prfUnlocking || unlocking}
-                  onClick={() => void handlePrfUnlock()}
-                >
-                  {prfUnlocking ? t('shell.startup.prfUnlocking') : t('shell.startup.prfUnlock')}
-                </Button>
-                <div style={{ fontSize: 11.5, color: token.colorTextTertiary }}>
-                  {t('shell.startup.prfFallbackHint')}
-                </div>
-                {prfError ? (
-                  <div style={{ fontSize: 12, color: token.colorError }}>{prfError}</div>
-                ) : null}
-              </div>
-            ) : null}
-            <Segmented
-              value={unlockMode}
-              onChange={(value) => {
-                setUnlockMode(value as 'passphrase' | 'recovery-code')
-                setUnlockValue('')
-                setUnlockError(null)
-              }}
-              options={[
-                { value: 'passphrase', label: t('data.vault.factorPassphrase') },
-                { value: 'recovery-code', label: t('data.vault.factorRecovery') }
-              ]}
-              style={{ alignSelf: 'flex-start' }}
+        {gateVisible ? (
+          <div className="startup-splash-gate">
+            <UnlockPanel
+              variant="inline"
+              emblem="shield"
+              plan={plan}
+              title={t('shell.startup.vaultUnlockTitle')}
+              description={t('shell.startup.vaultUnlockDescription')}
+              footnote={null}
+              onVaultUnlock={handleVaultUnlock}
             />
-            <Input.Password
-              value={unlockValue}
-              autoFocus
-              autoComplete={unlockMode === 'passphrase' ? 'current-password' : 'off'}
-              placeholder={
-                unlockMode === 'passphrase'
-                  ? t('data.vault.passphraseHint')
-                  : t('data.vault.recoveryPlaceholder')
-              }
-              onChange={(event) => {
-                setUnlockValue(event.target.value)
-                setUnlockError(null)
-              }}
-              onPressEnter={() => void handleVaultUnlock()}
-            />
-            {unlockError ? (
-              <div style={{ fontSize: 12, color: token.colorError }}>{unlockError}</div>
-            ) : null}
-            <div>
-              <Button
-                type="primary"
-                block
-                loading={unlocking}
-                disabled={unlocking || unlockValue.trim().length === 0}
-                onClick={() => void handleVaultUnlock()}
-              >
-                {unlocking ? t('data.vault.unlocking') : t('data.vault.unlock')}
-              </Button>
-            </div>
           </div>
         ) : null}
         {error ? <div className="startup-splash-error">{error}</div> : null}

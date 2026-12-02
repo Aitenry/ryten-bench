@@ -11,9 +11,7 @@ import { isProfileSealedOnDisk } from '../data-platform/vault/profile-vault-runt
 import { safeSend } from '../safe-send'
 import { mainMessages } from '../i18n'
 import { GraphSettings, HarnessSettings, TraySettings } from '../types/settings'
-import { hashLockCode } from '../lock/credentials'
-import { DEFAULT_AUTO_LOCK_MINUTES, DEFAULT_LOCK_CODE } from '../lock/constants'
-import { refreshLockScreenState } from '../lock/service'
+import { DEFAULT_AUTO_LOCK_MINUTES } from '../lock/constants'
 import { getIp } from '../address'
 import { startWeatherAutoRefresh } from '../weather'
 import { listContributions } from '../plugins/contributions'
@@ -117,18 +115,26 @@ async function loadConfig(): Promise<void> {
   }
   if (!lockPermission) {
     configPromises.push(
-      Promise.resolve().then(async () => {
-        // Write a salted scrypt digest on the first persist (older versions wrote
-        // MD5('123456') here; see the notes in lock/credentials.ts). The default code 123456
-        // only exists for out-of-the-box trial use; the settings page prompts the user to
-        // change it soon.
+      Promise.resolve().then(() => {
+        // The screen is unlocked with the vault factors, so no passcode digest is seeded here any
+        // more; the toggle starts off until the user enables it from System data -> Vault.
         settingsStore.set('lock', {
-          code: await hashLockCode(DEFAULT_LOCK_CODE),
           view: false,
           autoLockMinutes: DEFAULT_AUTO_LOCK_MINUTES
         })
       })
     )
+  } else if (
+    lockPermission &&
+    typeof lockPermission === 'object' &&
+    !Array.isArray(lockPermission) &&
+    'code' in lockPermission
+  ) {
+    // Migration: older versions stored a 6-digit passcode digest in the lock section. The vault is
+    // the only unlock now, so remove the residual field from the settings file.
+    const migratedLock = { ...(lockPermission as Record<string, unknown>) }
+    delete migratedLock.code
+    settingsStore.set('lock', migratedLock)
   }
   if (!graphConfig) {
     configPromises.push(
@@ -422,13 +428,9 @@ async function performInitializationTasks(): Promise<boolean> {
       name: m.splash.stepLoadConfig,
       execute: async () => {
         await loadConfig()
-        // The lock-screen config may have been persisted for the first time just now: refresh
-        // the snapshot (default-code hint / toggle state). "Lock on startup" is handled in one
-        // place by startLockScreenWatcher() (before the window is created), and restoring the
-        // settings file from a backup happens even earlier (restore runs during context module
-        // evaluation), so do not call lockNow separately here — doing both would make it hard
-        // to tell who triggers the lock screen.
-        refreshLockScreenState()
+        // "Lock on startup" is handled in one place by startLockScreenWatcher() (before the window
+        // is created), and restoring the settings file from a backup happens even earlier (restore
+        // runs during context module evaluation), so do not call lockNow separately here.
       }
     },
     {

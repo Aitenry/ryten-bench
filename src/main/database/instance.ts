@@ -62,6 +62,18 @@ export function getDatabaseRef(): Database | null {
 }
 
 /**
+ * Whether the database is currently open.
+ *
+ * `false` during startup before initialization completes **and while the profile is sealed by the
+ * lock screen** (the seal deliberately closes the database so nothing is left open on disk). Background
+ * loops use this to pause quietly instead of hammering a closed database and logging an error every
+ * tick; the renderer-facing handlers treat it as "nothing to show right now" rather than a failure.
+ */
+export function isDatabaseReady(): boolean {
+  return database !== null
+}
+
+/**
  * Wait for initialization to **start** (returns immediately if it has already started).
  * The upper bound is `INIT_START_WAIT_MS`: better to report "not initialized" than to hang the
  * caller forever.
