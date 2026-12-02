@@ -6,6 +6,7 @@
  * pristine build never traverses any of it.
  */
 import type { StructuredToolInterface } from '../ai/tools'
+import { installDataPlatformSync } from './data-platform-sync'
 import { registerLatticeIpc } from '../ipc/lattice'
 import { hasLatticeSession } from '../lattice/session'
 import { pluginLatticeCapability } from '../lattice/plugin-api'
@@ -31,6 +32,10 @@ export function initCloudRuntime(): boolean {
 /** Register the plugin-center / account IPC channels and start the cloud services. */
 export function installCloud(): void {
   registerLatticeIpc()
+  // Data-platform cloud sync: only meaningful in a signed-in account and only when the account
+  // server advertises `/v1/data`. Idempotent, never throws at startup (a missing server endpoint
+  // simply leaves local features working).
+  installDataPlatformSync()
 }
 
 export function isCloudSignedIn(): boolean {

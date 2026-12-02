@@ -1,0 +1,347 @@
+/**
+ * Connected-only composition of the data-platform sync loop.
+ *
+ * Imported by `src/main/cloud/connected.ts` (the `@cloud` seam) and by nothing else: this is the
+ * only place that joins the edition-independent sync engine to a Lattice account, and the only
+ * place that reads the account session for it. A pristine build never traverses this file, so no
+ * `/v1/data` wire code reaches that bundle.
+ *
+ * Lifecycle
+ * ---------
+ * 1. `installDataPlatformSync()` runs from `installCloud()` and subscribes to login / logout /
+ *    identity changes (`onLatticePluginSessionChanged`, which `broadcastLatticeStatus()` emits).
+ * 2. On sign-in it asks the server for `/v1/data/capabilities`. A server that does not advertise
+ *    the data API (version 0, normally a 404) is reported once and the loop is simply not built —
+ *    local features keep working, nothing throws and nothing retries every minute.
+ * 3. When supported it builds the PGlite sync store (documents + todos appliers), the engine
+ *    (scope from `settings.json` → `dataPlatform.sync.scope`, shared HLC clock, same state id as
+ *    the IPC status reader) and the scheduler, then starts it.
+ * 4. Logout / an account switch stops the scheduler and drops the store, because the account data
+ *    space (and therefore the PGlite database, its cursor and its outbox) is swapped out; the next
+ *    sign-in rebuilds everything against the new database.
+ * 5. A locked vault pauses cycles through `SchedulerSignals.isVaultUnlocked`; the backup surface
+ *    uses the same gate. The loop keeps running and resumes on the next tick after unlock.
+ * 6. A changed per-dataset scope is observed on `settings.json` and forwarded to
+ *    `scheduler.onScopeChanged()` (reset progress + immediate resync), so enabling a previously
+ *    excluded dataset rebuilds it from a snapshot instead of leaving a cursor hole.
+ *
+ * Failure model
+ * -------------
+ * Every failure here is logged once and swallowed: this module must never reject at startup or
+ * break the app for a server that has not implemented `/v1/data` yet. A failing sync cycle is the
+ * scheduler's responsibility (backoff up to 5 minutes).
+ */
+import { net } from 'electron'
+import logger from 'electron-log'
+import { DATASET_IDS, type DatasetId } from '../../shared/data-platform/datasets.ts'
+import { DocumentsApplier } from '../data-platform/adapters/local/appliers/documents.ts'
+import { DatasetApplierRegistry } from '../data-platform/adapters/local/appliers/registry.ts'
+import { TodoApplier } from '../data-platform/adapters/local/appliers/todos.ts'
+import { PgliteSyncStore } from '../data-platform/adapters/local/sync-store.ts'
+import { SyncEngine } from '../data-platform/app/sync-engine.ts'
+import {
+  SyncScheduler,
+  type SchedulerClock,
+  type SchedulerSignals
+} from '../data-platform/app/sync-scheduler.ts'
+import {
+  createLatticeDataTransport,
+  DATA_API_VERSION
+} from '../data-platform/adapters/cloud/lattice-transport.ts'
+import {
+  DATA_PLATFORM_MAX_CONFLICT_ATTEMPTS,
+  DATA_PLATFORM_SYNC_STATE_ID,
+  isPlainRecord,
+  normalizeSyncScope
+} from '../data-platform/ipc/service.ts'
+import { getDataPlatformDeviceId, hlcClock } from '../data-platform/live.ts'
+import { getDataPlatformService } from '../ipc/data-platform.ts'
+import { getLatticeSessionSnapshot } from '../lattice/session.ts'
+import { isLatticeLoggedIn } from '../lattice/client.ts'
+import { onLatticePluginSessionChanged, type LatticeSessionView } from '../lattice/plugin-api.ts'
+import { getOrm } from '../database/orm.ts'
+import { isProfileSwitchInProgress } from '../profiles/runtime.ts'
+import { settingsStore } from '../context.ts'
+
+/** `settings.json` section that holds the Data Platform preferences (same key as the IPC layer). */
+const SETTINGS_SECTION = 'dataPlatform'
+const SYNC_SECTION = 'sync'
+const SCOPE_KEY = 'scope'
+
+/**
+ * Datasets this build can apply from a remote change.
+ *
+ * The scope provider is narrowed to these: the store's applier registry only knows documents and
+ * todos, and pulling a dataset without an applier aborts the cursor transaction (which would make
+ * every cycle fail). The user's switches still decide *within* this set; datasets are added here
+ * as their appliers land (`notes.images`, wikis, harness datasets …).
+ */
+const SYNCABLE_DATASETS: readonly DatasetId[] = ['notes.documents', 'notes.todos']
+
+const systemClock: SchedulerClock = {
+  setTimeout: (callback, ms) => {
+    const timer = setTimeout(callback, ms)
+    // Never keep the process alive just for a sync tick.
+    timer.unref?.()
+    return timer
+  },
+  clearTimeout: (handle) => clearTimeout(handle as NodeJS.Timeout),
+  now: () => Date.now()
+}
+
+/** Readiness of the cloud sync loop; exposed for the Data Platform page (wired in a follow-up). */
+export interface DataPlatformSyncAvailability {
+  /** True while the scheduler exists and pushes/pulls are allowed by the account. */
+  readonly enabled: boolean
+  /** `/v1/data` contract version the server advertised; 0 when it does not support the API. */
+  readonly dataApiVersion: number
+  /** Why the loop is not running; `null` while enabled. */
+  readonly reason: string | null
+}
+
+const NOT_SIGNED_IN = 'Not signed in'
+
+let availability: DataPlatformSyncAvailability = Object.freeze({
+  enabled: false,
+  dataApiVersion: 0,
+  reason: NOT_SIGNED_IN
+})
+let scheduler: SyncScheduler | null = null
+let starting: Promise<void> | null = null
+let sessionUnsubscribe: (() => void) | null = null
+let settingsUnsubscribe: (() => void) | null = null
+let activeUserId: string | null = null
+let lastScopeSignature = ''
+
+function scopeSignature(): string {
+  return readEnabledDatasets().join(',')
+}
+
+/** The enabled datasets from the Data Platform settings, narrowed to the datasets this build applies. */
+function readEnabledDatasets(): DatasetId[] {
+  const section = settingsStore.get(SETTINGS_SECTION) as unknown
+  const sync = isPlainRecord(section) ? section[SYNC_SECTION] : undefined
+  const persisted = isPlainRecord(sync) ? sync[SCOPE_KEY] : undefined
+  const scope = normalizeSyncScope(persisted)
+  // Registry order keeps the signature stable across settings writes.
+  return DATASET_IDS.filter((id) => scope[id] && SYNCABLE_DATASETS.includes(id))
+}
+
+function createApplierRegistry(): DatasetApplierRegistry {
+  return new DatasetApplierRegistry()
+    .register('notes.documents', new DocumentsApplier())
+    .register('notes.todos', new TodoApplier())
+}
+
+function isVaultUnlocked(): boolean {
+  // An uninitialized vault counts as "not unlocked", exactly like the backup surface: the design
+  // makes the vault the encryption boundary for cloud payloads, so nothing is sent before a key
+  // exists / while the profile is locked.
+  try {
+    const status = getDataPlatformService().status()
+    return status.ok && status.data.state === 'unlocked'
+  } catch (error) {
+    logger.warn('[DataPlatformSync] Failed to read the vault state:', error)
+    return false
+  }
+}
+
+function isOnline(): boolean {
+  try {
+    return net.isOnline()
+  } catch {
+    // If the platform probe itself fails, let the request decide: a network error backs off safely.
+    return true
+  }
+}
+
+function setAvailability(enabled: boolean, dataApiVersion: number, reason: string | null): void {
+  availability = Object.freeze({ enabled, dataApiVersion, reason })
+}
+
+/** Current loop readiness, for the Data Platform page's sync status. */
+export function getDataPlatformSyncAvailability(): DataPlatformSyncAvailability {
+  return availability
+}
+
+function identityOf(view: LatticeSessionView): string {
+  return view.user?.id || view.user?.username || 'lattice-session'
+}
+
+function handleSessionChanged(view: LatticeSessionView): void {
+  const userId = view.loggedIn ? identityOf(view) : null
+  void reconcileSession(userId).catch((error) => {
+    logger.warn(
+      '[DataPlatformSync] Failed to reconcile the sync loop with the account state:',
+      error
+    )
+  })
+}
+
+/**
+ * Entry point from the `@cloud` seam. Idempotent: only the first call subscribes, and the initial
+ * attempt is a no-op when there is no session yet.
+ */
+export function installDataPlatformSync(): void {
+  if (sessionUnsubscribe !== null) return
+  sessionUnsubscribe = onLatticePluginSessionChanged(handleSessionChanged)
+  const snapshot = getLatticeSessionSnapshot()
+  const userId = snapshot.loggedIn
+    ? snapshot.user?.id || snapshot.user?.username || 'lattice-session'
+    : null
+  void reconcileSession(userId).catch((error) => {
+    logger.warn('[DataPlatformSync] Failed to install the sync loop:', error)
+  })
+}
+
+/** Aligns the running loop with the current session (start, stop, or rebuild after a switch). */
+async function reconcileSession(userId: string | null): Promise<void> {
+  if (userId === null || !isLatticeLoggedIn()) {
+    activeUserId = null
+    await stopLoop('Signed out')
+    return
+  }
+  if (scheduler !== null && activeUserId === userId) return
+  if (scheduler !== null) await stopLoop('Account changed')
+  activeUserId = userId
+  await ensureStarted(userId)
+}
+
+/** Single-flight start: concurrent login broadcasts must not build two engines. */
+function ensureStarted(userId: string): Promise<void> {
+  if (scheduler !== null) return Promise.resolve()
+  if (starting !== null) return starting
+  const run = startLoop(userId).finally(() => {
+    if (starting === run) starting = null
+  })
+  starting = run
+  return run
+}
+
+async function startLoop(userId: string): Promise<void> {
+  // The account data space is being swapped: the database this loop would bind to is about to be
+  // closed (a store bound to it would fail forever afterwards). `resumeLatticeAfterProfileSwitch()`
+  // broadcasts the new session once the swap is done, and that broadcast retries this start.
+  if (isProfileSwitchInProgress()) {
+    setAvailability(false, 0, 'The account data space is switching')
+    return
+  }
+  // 1. Capability gate. A server without `/v1/data` answers 404 → version 0, which is the
+  //    negotiated "unsupported" outcome, not an error.
+  let transport: Awaited<ReturnType<typeof createLatticeDataTransport>>
+  let dataApiVersion: number
+  try {
+    transport = await createLatticeDataTransport()
+    const capabilities = await transport.capabilities()
+    dataApiVersion = capabilities.dataApiVersion
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    // Logged once per sign-in attempt (not per tick): the loop is not started, so there is no
+    // retry loop to spam the log. A transient failure is retried on the next login event.
+    logger.warn(
+      `[DataPlatformSync] Data API capability check failed; cloud sync stays off: ${message}`
+    )
+    setAvailability(false, 0, message)
+    return
+  }
+  if (dataApiVersion < DATA_API_VERSION) {
+    const message = 'The account server does not support the data API'
+    logger.info(
+      `[DataPlatformSync] Lattice advertises data API version ${dataApiVersion} (need ${DATA_API_VERSION}); ` +
+        'local data keeps working without cloud sync'
+    )
+    setAvailability(false, dataApiVersion, message)
+    return
+  }
+  if (!isCurrentSession(userId)) return
+
+  // 2. Store + engine against the current account database. `getOrm()` waits for the database
+  //    initialization that `installCloud()` runs before.
+  let db: Awaited<ReturnType<typeof getOrm>>
+  let store: PgliteSyncStore
+  try {
+    db = await getOrm()
+    store = new PgliteSyncStore(db, {
+      stateId: DATA_PLATFORM_SYNC_STATE_ID,
+      deviceId: getDataPlatformDeviceId(),
+      applier: createApplierRegistry()
+    })
+    await store.initialize()
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    logger.warn(
+      `[DataPlatformSync] Failed to open the local sync store; cloud sync stays off: ${message}`
+    )
+    setAvailability(false, dataApiVersion, message)
+    return
+  }
+  if (!isCurrentSession(userId)) return
+
+  const engine = new SyncEngine({
+    transport,
+    store,
+    deviceId: getDataPlatformDeviceId(),
+    scope: readEnabledDatasets,
+    // Shared with the change recorder: local edits must sort after remote changes already applied.
+    clock: hlcClock,
+    maxConflictAttempts: DATA_PLATFORM_MAX_CONFLICT_ATTEMPTS
+  })
+
+  // 3. Scheduler. The engine keeps its own lock; the scheduler only collapses triggers so at most
+  //    one cycle is in flight at a time.
+  const signals: SchedulerSignals = {
+    isOnline,
+    isVaultUnlocked,
+    isSignedIn: () => isLatticeLoggedIn()
+  }
+  const nextScheduler = new SyncScheduler({
+    runner: {
+      syncOnce: () => engine.syncOnce(),
+      resetSync: () => engine.resetSync()
+    },
+    clock: systemClock,
+    signals,
+    log: (message, error) => logger.warn(message, error)
+  })
+  scheduler = nextScheduler
+  lastScopeSignature = scopeSignature()
+  settingsUnsubscribe = settingsStore.onDidChange(SETTINGS_SECTION, handleSettingsChanged)
+  nextScheduler.start()
+  setAvailability(true, dataApiVersion, null)
+  logger.info(
+    `[DataPlatformSync] Sync loop started (data API v${dataApiVersion}, ` +
+      `datasets: ${lastScopeSignature || 'none'})`
+  )
+}
+
+/** True while the session that requested the start is still the active, signed-in one. */
+function isCurrentSession(userId: string): boolean {
+  return activeUserId === userId && isLatticeLoggedIn() && !isProfileSwitchInProgress()
+}
+
+/** Called by `settingsStore` when `dataPlatform.*` changes; only a real scope change matters. */
+function handleSettingsChanged(): void {
+  const current = scheduler
+  if (current === null) return
+  const signature = scopeSignature()
+  if (signature === lastScopeSignature) return
+  lastScopeSignature = signature
+  logger.info('[DataPlatformSync] Sync scope changed; resetting sync progress and resyncing')
+  void current.onScopeChanged().catch((error) => {
+    logger.warn('[DataPlatformSync] Resync after a scope change failed:', error)
+  })
+}
+
+async function stopLoop(reason: string): Promise<void> {
+  if (settingsUnsubscribe !== null) {
+    settingsUnsubscribe()
+    settingsUnsubscribe = null
+  }
+  const current = scheduler
+  scheduler = null
+  const dataApiVersion = availability.dataApiVersion
+  setAvailability(false, dataApiVersion, reason)
+  if (current === null) return
+  await current.stop()
+  logger.info(`[DataPlatformSync] Sync loop stopped (${reason})`)
+}
