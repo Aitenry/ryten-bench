@@ -1,8 +1,9 @@
-import { asc, count, desc, eq, ne, sql } from 'drizzle-orm'
-import type { PgUpdateSetSource } from 'drizzle-orm/pg-core'
+import { asc, count, desc, eq, ne } from 'drizzle-orm'
 import logger from 'electron-log'
+import { changeRecorder } from '../../../data-platform/live.ts'
 import { withOrm } from '../../orm'
 import { todo_items } from '../../schema'
+import { addTodoItemTx, deleteTodoItemTx, updateTodoItemTx } from './todo-transaction'
 
 /** Todo item row (fields inferred from schema) */
 export type TodoItemRow = typeof todo_items.$inferSelect
@@ -129,16 +130,14 @@ async function getTodoItemsByCategory(category: string): Promise<TodoItemRow[]> 
 }
 
 // --- Add a todo item ---
+// The write itself (domain row + transactional-outbox row in one transaction) lives in
+// `todo-transaction.ts`; this module supplies the app ORM, the process-wide change recorder and the
+// existing logging.
 async function addTodoItem(
   todoItem: Omit<TodoItemRow, 'id' | 'created_at' | 'updated_at'>
 ): Promise<number> {
   return withOrm('addTodoItem', async (db) => {
-    const { title, content, due_date, priority, status, category, started_at } = todoItem
-    const rows = await db
-      .insert(todo_items)
-      .values({ title, content, due_date, priority, status, category, started_at })
-      .returning({ id: todo_items.id })
-    const newId = rows[0].id
+    const newId = await addTodoItemTx(db, changeRecorder, todoItem)
     logger.info(`Inserted new todo item with ID: ${newId}`)
     return newId
   })
@@ -150,40 +149,9 @@ async function updateTodoItem(
   updates: Partial<Omit<TodoItemRow, 'id' | 'created_at'>>
 ): Promise<boolean> {
   return withOrm('updateTodoItem', async (db) => {
-    // PgUpdateSetSource allows each field to hold either a literal value or a SQL expression (e.g. now())
-    const patch: PgUpdateSetSource<typeof todo_items> = {}
-
-    if (updates.title !== undefined) patch.title = updates.title
-    if (updates.content !== undefined) patch.content = updates.content
-    if (updates.due_date !== undefined) patch.due_date = updates.due_date
-    if (updates.priority !== undefined) patch.priority = updates.priority
-    if (updates.status !== undefined) {
-      patch.status = updates.status
-      // Timestamps advance/roll back with status (fix: (1) when status=1, a caller passing started_at also set the same column, which made the whole UPDATE fail; (2) rolling the status back left stale timestamps, so the frontend's timestamp-based status check was wrong)
-      if (updates.status === 2) {
-        patch.completed_at = sql`now()`
-      } else if (updates.completed_at === undefined) {
-        patch.completed_at = null
-      }
-      if (updates.status === 1) {
-        if (updates.started_at === undefined) patch.started_at = sql`now()`
-      } else if (updates.started_at === undefined) {
-        patch.started_at = null
-      }
-    }
-    if (updates.category !== undefined) patch.category = updates.category
-    if (updates.started_at !== undefined) patch.started_at = updates.started_at
-    // Same as the previous implementation: updated_at is always refreshed unless explicitly provided (which made the old "no fields to update" early-exit branch unreachable)
-    patch.updated_at = updates.updated_at !== undefined ? updates.updated_at : sql`now()`
-
-    const updated = await db
-      .update(todo_items)
-      .set(patch)
-      .where(eq(todo_items.id, id))
-      .returning({ id: todo_items.id })
-
-    if (updated.length > 0) {
-      logger.info(`Updated todo item with ID: ${id}, ${updated.length} row(s) affected.`)
+    const updated = await updateTodoItemTx(db, changeRecorder, id, updates)
+    if (updated) {
+      logger.info(`Updated todo item with ID: ${id}, 1 row(s) affected.`)
       return true
     }
     logger.warn(`No rows updated for todo item with ID: ${id}`)
@@ -194,12 +162,9 @@ async function updateTodoItem(
 // --- Delete a todo item ---
 async function deleteTodoItem(id: number): Promise<boolean> {
   return withOrm('deleteTodoItem', async (db) => {
-    const deleted = await db
-      .delete(todo_items)
-      .where(eq(todo_items.id, id))
-      .returning({ id: todo_items.id })
-    if (deleted.length > 0) {
-      logger.info(`Deleted todo item with ID: ${id}, ${deleted.length} row(s) affected.`)
+    const deleted = await deleteTodoItemTx(db, changeRecorder, id)
+    if (deleted) {
+      logger.info(`Deleted todo item with ID: ${id}, 1 row(s) affected.`)
       return true
     }
     logger.warn(`No rows deleted for todo item with ID: ${id}`)

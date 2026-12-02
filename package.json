@@ -23,6 +23,7 @@
     "test:appliers": "node --no-warnings tests/data-platform-appliers.test.mts",
     "test:documents": "node --no-warnings tests/data-platform-documents.test.mts",
     "test:recorder": "node --no-warnings tests/data-platform-recorder.test.mts",
+    "test:recorder-wiring": "node --no-warnings tests/recorder-wiring.test.mts",
     "test:backup": "node --no-warnings tests/backup-core.test.mts",
     "test:queue": "node --no-warnings tests/queue-store.test.mts",
     "test:drain": "node --no-warnings tests/turn-drain.test.mts",

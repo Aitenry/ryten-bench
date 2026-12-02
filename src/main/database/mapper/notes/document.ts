@@ -12,11 +12,11 @@ import {
   sql,
   type SQL
 } from 'drizzle-orm'
-import type { PgUpdateSetSource } from 'drizzle-orm/pg-core'
 import logger from 'electron-log'
+import { changeRecorder } from '../../../data-platform/live.ts'
 import { withOrm, type Orm } from '../../orm'
 import { documents, documents_content, directory_documents, images } from '../../schema'
-import { saveImage } from './image'
+import { addDocTx, cleanGraphRefs, deleteDocTx, updateDocTx } from './document-transaction'
 
 type DocumentsTableRow = typeof documents.$inferSelect
 
@@ -193,6 +193,11 @@ async function getDocPage(
   })
 }
 
+// --- Writes ---
+// The transaction bodies (domain rows + transactional-outbox row in one transaction) live in
+// `document-transaction.ts`; this module supplies the app ORM, the process-wide change recorder and
+// the existing logging/return contracts.
+
 async function addDoc(
   doc: Omit<DocRow, 'id' | 'created_at' | 'updated_at'> & {
     image?: string | null
@@ -200,21 +205,7 @@ async function addDoc(
   }
 ): Promise<number> {
   return withOrm('addDoc', async (db) => {
-    const { title, summary, tags, image, content } = doc
-
-    const imageId = await saveImage(image ?? null)
-
-    const rows = await db
-      .insert(documents)
-      .values({ title, summary: summary || null, tags: tags || null })
-      .returning({ id: documents.id })
-
-    const docId = rows[0].id
-
-    await db
-      .insert(documents_content)
-      .values({ doc_id: docId, image_id: imageId, content: content || null })
-
+    const docId = await addDocTx(db, changeRecorder, doc)
     logger.info(`Inserted new doc with ID: ${docId}`)
     return docId
   })
@@ -230,127 +221,28 @@ async function updateDoc(
   >
 ): Promise<boolean> {
   return withOrm('updateDoc', async (db) => {
-    const docPatch: PgUpdateSetSource<typeof documents> = {}
-    if (updates.title !== undefined) docPatch.title = updates.title
-    if (updates.summary !== undefined) docPatch.summary = updates.summary
-    if (updates.tags !== undefined) docPatch.tags = updates.tags
-
-    const contentPatch: PgUpdateSetSource<typeof documents_content> = {}
-    if (updates.image !== undefined) contentPatch.image_id = await saveImage(updates.image ?? null)
-    if (updates.content !== undefined) contentPatch.content = updates.content
-
-    if (Object.keys(docPatch).length === 0 && Object.keys(contentPatch).length === 0) {
+    const outcome = await updateDocTx(db, changeRecorder, id, updates)
+    if (outcome === 'no-fields') {
       logger.warn('No fields to update for doc with id:', id)
       return false
     }
-
-    // Consistent with the original implementation: any field update refreshes documents.updated_at
-    docPatch.updated_at = sql`now()`
-
-    let hasChanges = false
-
-    const docUpdated = await db
-      .update(documents)
-      .set(docPatch)
-      .where(eq(documents.id, id))
-      .returning({ id: documents.id })
-    hasChanges = hasChanges || docUpdated.length > 0
-
-    if (Object.keys(contentPatch).length > 0) {
-      // Check if content row exists
-      const existing = await db
-        .select({ id: documents_content.id })
-        .from(documents_content)
-        .where(eq(documents_content.doc_id, id))
-        .limit(1)
-
-      if (existing.length > 0) {
-        contentPatch.updated_at = sql`now()`
-        const contentResult = await db
-          .update(documents_content)
-          .set(contentPatch)
-          .where(eq(documents_content.doc_id, id))
-          .returning({ id: documents_content.id })
-        hasChanges = hasChanges || contentResult.length > 0
-      } else {
-        const imageId = await saveImage(updates.image ?? null)
-        const content = updates.content || null
-
-        await db.insert(documents_content).values({ doc_id: id, image_id: imageId, content })
-        hasChanges = true
-      }
-    }
-
-    if (hasChanges) {
+    if (outcome === 'updated') {
       logger.info(`Updated doc with ID: ${id}`)
       return true
     }
-
     logger.warn(`No rows updated for doc with ID: ${id}`)
     return false
   })
 }
 
-/**
- * Remove a document ID from graph_entities / graph_relations source_note_ids (JSON array strings).
- * Keeps the raw SQL: jsonb_array_elements + jsonb_agg cannot be expressed with the query builder.
- */
-function stripSourceNoteId(table: 'graph_entities' | 'graph_relations', docId: number): SQL {
-  return sql`
-    UPDATE ${sql.identifier(table)}
-    SET source_note_ids = COALESCE((
-      SELECT jsonb_agg(elem)::text
-      FROM jsonb_array_elements(source_note_ids::jsonb) AS elem
-      WHERE (elem)::int != CAST(${docId} AS int)
-    ), '[]')
-    WHERE EXISTS (
-      SELECT 1 FROM jsonb_array_elements(source_note_ids::jsonb) a
-      WHERE (a)::int = CAST(${docId} AS int)
-    )
-  `
-}
-
-/** Entities/relations whose source_note_ids became empty have no source documents left; delete them outright */
-const DELETE_EMPTY_GRAPH_ROWS: SQL[] = [
-  sql`DELETE FROM graph_entities WHERE source_note_ids = '[]' OR source_note_ids IS NULL OR source_note_ids = ''`,
-  sql`DELETE FROM graph_relations WHERE source_note_ids = '[]' OR source_note_ids IS NULL OR source_note_ids = ''`
-]
-
-/** Clean up graph references for a batch of documents inside a transaction (shared by single and time-range deletion) */
-async function cleanGraphRefs(tx: Orm, docIds: number[]): Promise<void> {
-  for (const docId of docIds) {
-    await tx.execute(stripSourceNoteId('graph_entities', docId))
-    await tx.execute(stripSourceNoteId('graph_relations', docId))
-  }
-  for (const stmt of DELETE_EMPTY_GRAPH_ROWS) {
-    await tx.execute(stmt)
-  }
-}
-
 async function deleteDoc(id: number): Promise<boolean> {
   return withOrm('deleteDoc', async (db) => {
-    await db.transaction(async (tx) => {
-      // 1. Delete the document content
-      await tx.delete(documents_content).where(eq(documents_content.doc_id, id))
-
-      // 2. Delete the document itself
-      const deleted = await tx
-        .delete(documents)
-        .where(eq(documents.id, id))
-        .returning({ id: documents.id })
-      const changes = deleted.length
-
-      // 3. Remove references to this document from graph entities/relations (delete the row when
-      // source_note_ids becomes empty)
-      await cleanGraphRefs(tx, [id])
-
-      if (changes > 0) {
-        logger.info(`Deleted doc with ID: ${id}, ${changes} row(s) affected.`)
-      } else {
-        logger.warn(`No rows deleted for doc with ID: ${id}`)
-      }
-    })
-
+    const changes = await deleteDocTx(db, changeRecorder, id)
+    if (changes > 0) {
+      logger.info(`Deleted doc with ID: ${id}, ${changes} row(s) affected.`)
+    } else {
+      logger.warn(`No rows deleted for doc with ID: ${id}`)
+    }
     return true
   })
 }
