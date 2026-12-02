@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rytenbench.local/rytenbench.config.schema.json",
+  "title": "RytenBench build configuration",
+  "description": "Selects the edition produced by `electron-vite build` and the installer packaging step. Committed alongside the branch so a release build is reproducible.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "pristine": {
+      "type": "boolean",
+      "default": false,
+      "description": "When true, the build excludes the Lattice account, plugin hub and cloud transport; the app runs entirely on local data."
+    },
+    "cloud": {
+      "type": "object",
+      "description": "Only valid when `pristine` is false.",
+      "additionalProperties": false,
+      "properties": {
+        "baseUrl": {
+          "type": ["string", "null"],
+          "format": "uri",
+          "pattern": "^https?://",
+          "description": "Default Lattice base URL baked into a connected build. Null leaves it unset."
+        }
+      }
+    }
+  }
+}

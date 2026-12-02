@@ -15,6 +15,7 @@
     "test:lock": "node --no-warnings tests/lock-credentials.test.mts",
     "test:settings": "node --no-warnings tests/settings-recovery.test.mts",
     "test:merge": "node --no-warnings tests/lattice-merge-base.test.mts",
+    "test:edition": "node --no-warnings tests/edition-config.test.mts",
     "test:queue": "node --no-warnings tests/queue-store.test.mts",
     "test:drain": "node --no-warnings tests/turn-drain.test.mts",
     "test:turn-guard": "node --no-warnings tests/turn-guard.test.mts",
