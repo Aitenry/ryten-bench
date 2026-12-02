@@ -21,9 +21,10 @@
  * - `GET  /v1/data/snapshot?datasets=` → latest state per dataset.
  *
  * Payloads cross the wire as base64 of the port's payload string. The port payload is an opaque
- * canonical string (today canonical JSON, later ciphertext); the transport encodes/decodes the
- * bytes at the boundary and never changes `payload_hash`, which both ends compute over the decoded
- * payload. That keeps the engine's integrity check independent of the transport encoding.
+ * string: `EncryptedCloudTransport` hands this adapter the vault AEAD envelope, while plain-Node
+ * tests hand it canonical JSON. The transport encodes/decodes the bytes at the boundary and never
+ * changes `payload_hash`, which both ends compute over the decoded payload. That keeps the
+ * engine's integrity check independent of the transport encoding.
  */
 import type { DatasetId } from '../../../../shared/data-platform/datasets.ts'
 import { isDatasetId } from '../../../../shared/data-platform/datasets.ts'

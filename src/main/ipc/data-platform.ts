@@ -43,6 +43,7 @@ import {
   normalizeSyncScope,
   type SyncScopeStore
 } from '../data-platform/ipc/service.ts'
+import { getVaultService } from '../data-platform/vault/runtime.ts'
 
 /** `settings.json` section that holds the Data Platform preferences (RFC §7). */
 const SETTINGS_SECTION = 'dataPlatform'
@@ -107,6 +108,10 @@ let dataPlatformService: DataPlatformService | null = null
  * scope from `settings.json`, and the exporter/importer from `getOrm()`. The importer reuses the
  * same dataset applier registry the sync engine uses for remote changes, so restore and sync write
  * through one code path.
+ *
+ * The vault is the process-wide instance from `vault/runtime.ts`, not a freshly constructed one:
+ * the cloud sync wiring wraps the transport with the same instance, so there is exactly one
+ * unlocked key in the process (unlocking here is what allows syncing, and vice versa).
  */
 export function createDataPlatformService(): DataPlatformService {
   const userDataDir = app.getPath('userData')
@@ -115,6 +120,7 @@ export function createDataPlatformService(): DataPlatformService {
     .register('notes.todos', new TodoApplier())
   return new DataPlatformService({
     vaultDir: join(userDataDir, 'vault'),
+    vaultService: getVaultService(userDataDir),
     backupsDir: join(userDataDir, 'backups'),
     scopeStore: settingsScopeStore,
     exporter: createPgliteDatasetExporter(getOrm, {

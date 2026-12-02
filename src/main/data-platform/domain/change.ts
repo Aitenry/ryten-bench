@@ -20,7 +20,10 @@ export interface ChangeInput {
   /** Server cursor the edit was based on; 0 for a new entity or an offline-first edit. */
   baseCursor?: number
   hlc: string
-  /** Canonical payload string (already encrypted when a vault key is active). */
+  /**
+   * Canonical payload string. It stays plaintext in the local outbox; the cloud transport
+   * decorator seals it into a vault envelope on the wire.
+   */
   payload: string
   opId?: string
 }
