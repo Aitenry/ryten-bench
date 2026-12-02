@@ -4,14 +4,15 @@ import { registerSettingsIpc } from './settings'
 import { registerProviderIpc } from './provider'
 import { registerDialogIpc } from './dialog'
 import { registerPluginsIpc } from './plugins'
-import { registerLatticeIpc } from './lattice'
 import { registerUpdateIpc } from './update'
 import { registerPluginInboxIpc } from './inbox'
+import { installCloud } from '@cloud'
 
 /**
  * core (shell) IPC: window misc / system settings / lock screen / model providers / dialogs /
- * plugin management / Lattice plugin center (login, catalog, upload, download-install, data
- * sync).
+ * plugin management / system updates. The connected edition additionally registers the Lattice
+ * plugin center (login, catalog, upload, download-install, data sync) through `installCloud()`,
+ * which is provided by the `@cloud` seam (`src/main/cloud/connected.ts`).
  *
  * Ownership boundary:
  * - **only** shell capabilities live here;
@@ -39,7 +40,7 @@ export function registerCoreIpc(): void {
   // App updates: snapshot / check / download / restart. The source (GitHub now, Lattice later) is
   // resolved in the main-process service, never by the renderer.
   registerUpdateIpc()
-  // Plugin center: channel registration + restore login state / fetch cloud install records at
-  // startup (initializes lattice/index.ts internally)
-  registerLatticeIpc()
+  // Edition-specific shell capabilities (connected: plugin center / account / cloud sync IPC;
+  // pristine: no-op). Kept behind the `@cloud` seam so the pristine bundle contains none of it.
+  installCloud()
 }

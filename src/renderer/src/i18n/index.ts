@@ -5,7 +5,7 @@ import 'dayjs/locale/zh-cn'
 import 'dayjs/locale/en'
 
 import { DEFAULT_NS, resources } from './resources'
-import { DEFAULT_LANGUAGE, LANGUAGES, detectSystemLanguage, type ResolvedLanguage } from './types'
+import { DEFAULT_LANGUAGE, LANGUAGES, SUPPORTED_LANGUAGES, detectSystemLanguage, type ResolvedLanguage } from './types'
 
 export * from './types'
 export { DEFAULT_NS, resources }
@@ -31,9 +31,30 @@ i18n.use(initReactI18next).init({
   returnNull: false
 })
 
+/**
+ * Registers the edition-specific locale bundles (today: the connected cloud strings) into the
+ * already-initialized instance. Called once by `App.tsx` before the first render, with the
+ * `cloudI18n` value exported by the `@cloud-ui` seam; a pristine build passes `undefined`.
+ */
+export function registerCloudResources(
+  cloudResources?:
+    | {
+        'zh-CN': Record<string, unknown>
+        'en-US': Record<string, unknown>
+      }
+    | undefined
+): void {
+  if (!cloudResources) return
+  for (const language of SUPPORTED_LANGUAGES) {
+    const bundle = cloudResources[language]
+    if (!bundle) continue
+    // deep merge + overwrite: cloud keys are a disjunct namespace from the base resources
+    i18n.addResourceBundle(language, DEFAULT_NS, bundle, true, true)
+  }
+}
+
 /** Synchronize language-related global state outside React: `<html lang>` and the dayjs locale */
-export function applyLanguageGlobals(language: ResolvedLanguage): void {
-  if (typeof document !== 'undefined') {
+export function applyLanguageGlobals(language: ResolvedLanguage): void {  if (typeof document !== 'undefined') {
     document.documentElement.lang = language
   }
   dayjs.locale(LANGUAGES[language].dayjs)

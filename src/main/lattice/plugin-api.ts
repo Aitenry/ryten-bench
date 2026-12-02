@@ -2,6 +2,13 @@ import logger from 'electron-log'
 import { ensureLatticeAccessToken, latticeRequest, type LatticeRequestOptions } from './client'
 import { getLatticeSessionSnapshot, hasLatticeSession } from './session'
 import { getLatticeBaseUrl, getLatticeDeviceFingerprint } from './settings'
+import type {
+  LatticePluginRequestOptions,
+  LatticeSessionView,
+  PluginLatticeCapability
+} from '../plugins/lattice-capability'
+
+export type { LatticePluginRequestOptions, LatticeSessionView }
 
 /**
  * **Plugin-facing Lattice capability surface** (P0-1 / P0-2 in the IM plugin plan).
@@ -20,25 +27,6 @@ import { getLatticeBaseUrl, getLatticeDeviceFingerprint } from './settings'
  * Permission gates (`plugin.json.permissions`) are enforced in `plugins/context.ts`:
  * `lattice-session` for the view/token, `lattice-request` for the proxy.
  */
-
-/** Read-only snapshot of the host session handed to plugins */
-export interface LatticeSessionView {
-  configured: boolean
-  baseUrl: string
-  loggedIn: boolean
-  user?: { id: string; username: string; displayName?: string | null; avatar?: string | null }
-  role?: string
-  /** Device fingerprint used by the WS `hello` frame (stable per install) */
-  deviceFingerprint: string
-}
-
-/** Options a plugin may pass through the proxy (a deliberately reduced subset) */
-export interface LatticePluginRequestOptions {
-  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
-  body?: unknown
-  query?: Record<string, string | number | boolean | undefined>
-  timeoutMs?: number
-}
 
 /**
  * Path families a plugin may reach through the proxy.
@@ -162,4 +150,43 @@ export function emitLatticePluginSessionChanged(): void {
       logger.warn('[Lattice] Plugin session listener failed:', err)
     }
   }
+}
+
+/**
+ * The connected build's implementation of `ctx.lattice`, injected into the plugin host by the main
+ * cloud seam (`src/main/cloud/connected.ts`) instead of being imported there statically.
+ *
+ * Permission model (declared in `plugin.json.permissions`):
+ * - `lattice-session`: `session` / `getAccessToken` / `onSessionChanged` — a plugin reuses the host
+ *   login instead of asking the user for a second password. The view never contains the refresh
+ *   token; the access token is a short-lived JWT for the plugin's own `/v1/ws` handshake.
+ * - `lattice-request`: `request` proxies REST calls through the host transport (Authorization +
+ *   401 refresh/retry) and only allows the IM/user-facing path families (`/v1/admin/**` and
+ *   `/v1/hub/**` stay host-only).
+ *
+ * The host enforces the allowlist and the permission on every call, so a missing permission is a
+ * readable error rather than a silent 401.
+ */
+export const pluginLatticeCapability: PluginLatticeCapability = {
+  bind: (host) => ({
+    session: () => {
+      host.assertPermission('lattice-session', 'ctx.lattice.session()')
+      return getLatticePluginSessionView()
+    },
+    getAccessToken: async () => {
+      host.assertPermission('lattice-session', 'ctx.lattice.getAccessToken()')
+      return await getLatticePluginAccessToken()
+    },
+    onSessionChanged: (listener) => {
+      host.assertPermission('lattice-session', 'ctx.lattice.onSessionChanged()')
+      const unsubscribe = onLatticePluginSessionChanged(listener)
+      // Registered like any other reversible effect: the listener is dropped on disable/uninstall
+      host.registerEffect(unsubscribe)
+      return unsubscribe
+    },
+    request: async <T>(pathname: string, options?: LatticePluginRequestOptions) => {
+      host.assertPermission('lattice-request', 'ctx.lattice.request()')
+      return await latticePluginRequest<T>(pathname, options)
+    }
+  })
 }

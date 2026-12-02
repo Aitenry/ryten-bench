@@ -2,6 +2,7 @@ import 'i18next'
 import type { zhCN } from './locales/zh-CN'
 import type { harnessZhCN } from './locales/zh-CN/harness'
 import type { notesZhCN } from './locales/zh-CN/notes'
+import type { zhCNLattice } from './locales/zh-CN/lattice'
 
 /**
  * Injects resource types into i18next: `t()` key paths are derived from the Chinese source
@@ -14,12 +15,16 @@ import type { notesZhCN } from './locales/zh-CN/notes'
  * unioned here (the two do not overlap).
  * Third-party plugins (such as `task-planner` / `music-player`) do not go through here: the host
  * does not know their keys, so they validate their own entries in their own repositories.
+ *
+ * The cloud (login / account / hub / sync) entries are type-only here: their **runtime** resources
+ * are registered by the connected renderer seam, and a pristine build has no such strings at all.
+ * The key-space union keeps `t()` checking uniform across editions.
  */
 declare module 'i18next' {
   interface CustomTypeOptions {
     defaultNS: 'translation'
     resources: {
-      translation: typeof zhCN & typeof notesZhCN & typeof harnessZhCN
+      translation: typeof zhCN & typeof notesZhCN & typeof harnessZhCN & typeof zhCNLattice
     }
     returnNull: false
   }

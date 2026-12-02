@@ -18,12 +18,22 @@ const editionDefine = {
   __RBT_EDITION__: JSON.stringify(edition.edition)
 }
 
+/**
+ * Edition seams: exactly one implementation per process is bundled. The connected and pristine
+ * modules export the same contract (one `contract.ts` per process under `src/`), and both are
+ * type-checked, so the two editions cannot drift apart silently.
+ */
+const cloudMainSeam = resolve('src/main/cloud/' + edition.edition)
+const cloudPreloadSeam = resolve('src/preload/cloud/' + edition.edition)
+const cloudUiSeam = resolve('src/renderer/src/cloud/' + edition.edition)
+
 export default defineConfig({
   main: {
     define: editionDefine,
     resolve: {
       alias: {
-        '@shared': resolve('src/shared')
+        '@shared': resolve('src/shared'),
+        '@cloud': cloudMainSeam
       }
     },
     build: {
@@ -37,6 +47,11 @@ export default defineConfig({
   },
   preload: {
     define: editionDefine,
+    resolve: {
+      alias: {
+        '@cloud-preload': cloudPreloadSeam
+      }
+    },
     build: {
       externalizeDeps: true
     }
@@ -46,7 +61,8 @@ export default defineConfig({
     resolve: {
       alias: {
         '@renderer': resolve('src/renderer/src'),
-        '@shared': resolve('src/shared')
+        '@shared': resolve('src/shared'),
+        '@cloud-ui': cloudUiSeam
       }
     },
     plugins: [tailwindcss(), react()],

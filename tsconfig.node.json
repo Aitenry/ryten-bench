@@ -19,7 +19,9 @@
     "types": ["electron-vite/node"],
     "baseUrl": ".",
     "paths": {
-      "@shared/*": ["src/shared/*"]
+      "@shared/*": ["src/shared/*"],
+      "@cloud": ["src/main/cloud/connected"],
+      "@cloud-preload": ["src/preload/cloud/connected"]
     }
   }
 }

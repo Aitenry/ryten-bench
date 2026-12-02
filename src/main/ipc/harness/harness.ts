@@ -60,7 +60,7 @@ import { currentMcpTools } from '../../runtime/harness/mcp'
 import { HarnessService } from '../../services/harness/harness'
 import { buildTools, listAvailableTools } from '../../tools/harness/builders'
 import { scheduleSelectionValues, modelSelectionValues } from '../../tools/harness/capabilities'
-import { hasLatticeSession } from '../../lattice/session'
+import { isCloudSignedIn } from '@cloud'
 import {
   isUserSelectedRoot,
   rememberSelectedRoot,
@@ -756,7 +756,7 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
     },
     {
       pluginMode,
-      signedIn: hasLatticeSession()
+      signedIn: isCloudSignedIn()
     }
   )
   const tools = buildTools(selectedTools)
@@ -2159,7 +2159,7 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
         },
         {
           pluginMode,
-          signedIn: hasLatticeSession()
+          signedIn: isCloudSignedIn()
         }
       )
       const tools = buildTools(selectedTools)

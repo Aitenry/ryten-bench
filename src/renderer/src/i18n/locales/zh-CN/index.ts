@@ -6,7 +6,6 @@ import { zhCNShell } from './shell'
 import { zhCNMarkdown } from './markdown'
 import { harnessZhCN } from './harness'
 import { notesZhCN } from './notes'
-import { zhCNLattice } from './lattice'
 
 /**
  * Simplified Chinese is the **source language**: entry structure and copy are defined here.
@@ -14,6 +13,9 @@ import { zhCNLattice } from './lattice'
  *
  * harness / notes are no longer plugins; their entries are now bundled statically with system
  * features (no longer registered by plugin install).
+ *
+ * Login / account / plugin-hub / sync strings are edition-specific and live in `lattice.ts`, which
+ * is only registered by the connected renderer seam (`cloud/connected.tsx` → `cloudI18n`).
  */
 export const zhCN = {
   common: zhCNCommon,
@@ -23,7 +25,5 @@ export const zhCN = {
   shell: zhCNShell,
   markdown: zhCNMarkdown,
   ...harnessZhCN,
-  ...notesZhCN,
-  /* Login / account / Lattice plugin hub / sync (login.*, lattice.*, plugins.hub.*, sync.*) */
-  ...zhCNLattice
+  ...notesZhCN
 }

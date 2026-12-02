@@ -1,3 +1,11 @@
+/**
+ * Connected edition only.
+ *
+ * This page mixes the Lattice plugin-hub UI with local plugin management (install from a local
+ * package, workshop, per-plugin settings). It is imported exclusively by the `@cloud-ui` seam
+ * (`cloud/connected.tsx`), so a pristine build never bundles it; that edition uses the local-only
+ * pages under `pages/local/`.
+ */
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { App, Button, Dropdown, Modal, Select, Switch, Tooltip, theme } from 'antd'
 import type { MenuProps } from 'antd'
@@ -28,11 +36,11 @@ import { PluginBoundary } from '@renderer/plugin-host/PluginBoundary'
 import PluginIcon from '@renderer/components/system/PluginIcon'
 import { SkeletonBlock, SkeletonStyle } from '@renderer/components/system/Skeleton'
 import { skeletonVars, useSkeletonPalette } from '@renderer/components/system/skeleton-palette'
-import WorkshopSettings from '../components/harness/settings/WorkshopSettings'
+import WorkshopSettings from '@renderer/components/harness/settings/WorkshopSettings'
 import {
   subscribeWorkshopModalRequest,
   takeWorkshopModalRequest
-} from '../components/harness/workshop/workshop-modal-request'
+} from '@renderer/components/harness/workshop/workshop-modal-request'
 import { useLattice } from '@renderer/lattice/useLattice'
 import UploadProgressModal from '@renderer/lattice/UploadProgressModal'
 import { latticeErrorMessage } from '@renderer/lattice/api'

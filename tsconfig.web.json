@@ -25,6 +25,9 @@
       ],
       "@shared/*": [
         "src/shared/*"
+      ],
+      "@cloud-ui": [
+        "src/renderer/src/cloud/connected"
       ]
     }
   }
