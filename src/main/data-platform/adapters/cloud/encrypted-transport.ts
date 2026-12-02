@@ -18,6 +18,8 @@
  * data must fail closed, never be applied. A locked vault surfaces as
  * `CloudTransportError('vault-locked')` from the cipher; the scheduler treats it as a pause (see
  * `sync-scheduler.ts`), not as a backoff-worthy failure. `capabilities()` is delegated untouched.
+ * `forgetEntity()` carries only routing metadata (dataset + entity id) and no payload, so it is
+ * passed straight through: there is nothing to seal and no ciphertext to authenticate.
  *
  * The decorator never inspects or logs payload content, and the wrapped transport only ever sees
  * envelopes: no plaintext can appear in an outgoing request.
@@ -27,6 +29,7 @@ import {
   CloudTransportError,
   type CloudCapabilities,
   type CloudTransport,
+  type ForgetEntityRequest,
   type PullRequest,
   type PullResult,
   type PushChange,
@@ -108,6 +111,22 @@ export class EncryptedCloudTransport implements CloudTransport {
       entities[dataset] = changes.map((change) => this.openChange(change))
     }
     return { entities, cursor: result.cursor }
+  }
+
+  /**
+   * Passes a forget request through unchanged: it carries only routing metadata (dataset + entity id)
+   * and no payload, so there is nothing to seal and no server ciphertext to authenticate. The wrapped
+   * transport is still the only one that talks to the account.
+   */
+  async forgetEntity(request: ForgetEntityRequest): Promise<void> {
+    const forget = this.inner.forgetEntity
+    if (typeof forget !== 'function') {
+      throw new CloudTransportError(
+        'unsupported',
+        'The wrapped transport does not support per-entity forget'
+      )
+    }
+    await forget.call(this.inner, request)
   }
 
   // ── Internals ────────────────────────────────────────────────────────────────────────────────

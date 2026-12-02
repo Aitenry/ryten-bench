@@ -20,9 +20,13 @@ import type {
   BackupRestoreResultDto,
   DataPlatformResult,
   EnrollPrfRequest,
+  ForgetEntityRequest,
+  ForgetEntityResultDto,
   InitializeVaultRequest,
   InitializeVaultResultDto,
+  ListSyncEntitiesRequest,
   SetSyncScopeRequest,
+  SyncEntitySummaryDto,
   SyncScope,
   SyncStatusDto,
   UnlockVaultRequest,
@@ -191,6 +195,17 @@ interface Api {
     getScope: () => Promise<DataPlatformResult<SyncScope>>
     /** Persist a complete scope record; a partial record is rejected. */
     setScope: (request: SetSyncScopeRequest) => Promise<DataPlatformResult<SyncScope>>
+    /** List the mapped entities of one dataset for the "Synced items" picker. */
+    listSyncedEntities: (
+      request: ListSyncEntitiesRequest
+    ) => Promise<DataPlatformResult<SyncEntitySummaryDto[]>>
+    /**
+     * Remove one item from sync: local delete + queued tombstone + account purge. Resolves with
+     * `pending: true` when the account purge has to wait (offline, locked vault, older server).
+     */
+    forgetEntity: (
+      request: ForgetEntityRequest
+    ) => Promise<DataPlatformResult<ForgetEntityResultDto>>
   }
   window: {
     minimize: () => void

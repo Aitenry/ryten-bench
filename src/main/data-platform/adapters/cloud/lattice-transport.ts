@@ -18,7 +18,10 @@
  *   exist (the account's server is too old) and map to version `0`, not to an error;
  * - `POST /v1/data/changes:push` with `{ device_id, device_seq, changes: [...] }`;
  * - `GET  /v1/data/changes?cursor=&limit=` → the global, `seq`-dense change stream;
- * - `GET  /v1/data/snapshot?datasets=` → latest state per dataset.
+ * - `GET  /v1/data/snapshot?datasets=` → latest state per dataset;
+ * - `DELETE /v1/data/entities/{dataset}/{entityId}` → purge one entity from the account. A `404`
+ *   means the entity is already gone (a retried forget must succeed); `401`, `5xx` and network
+ *   failures keep the local tombstone queued as a pending push.
  *
  * Payloads cross the wire as base64 of the port's payload string. The port payload is an opaque
  * string: `EncryptedCloudTransport` hands this adapter the vault AEAD envelope, while plain-Node
@@ -32,6 +35,7 @@ import { CloudTransportError } from '../../ports/cloud.ts'
 import type {
   CloudCapabilities,
   CloudTransport,
+  ForgetEntityRequest,
   PullRequest,
   PullResult,
   PushChange,
@@ -53,20 +57,21 @@ const ENDPOINTS = {
   capabilities: `${DATA_API_PREFIX}/capabilities`,
   push: `${DATA_API_PREFIX}/changes:push`,
   pull: `${DATA_API_PREFIX}/changes`,
-  snapshot: `${DATA_API_PREFIX}/snapshot`
+  snapshot: `${DATA_API_PREFIX}/snapshot`,
+  entities: `${DATA_API_PREFIX}/entities`
 } as const
 
 // ---------------------------------------------------------------------------------------------
 // HTTP port
 // ---------------------------------------------------------------------------------------------
 
-export type HttpMethod = 'GET' | 'POST'
+export type HttpMethod = 'GET' | 'POST' | 'DELETE'
 
 export interface HttpClientRequest {
   readonly method: HttpMethod
   /** Absolute path below the account base URL; may carry a query string. */
   readonly path: string
-  /** JSON request body for `POST`; omitted for `GET`. */
+  /** JSON request body for `POST`; omitted for `GET` and `DELETE`. */
   readonly body?: unknown
 }
 
@@ -289,7 +294,7 @@ function readServerErrorCode(json: unknown): string | null {
 // Transport
 // ---------------------------------------------------------------------------------------------
 
-type TransportContext = 'capabilities' | 'push' | 'pull' | 'snapshot'
+type TransportContext = 'capabilities' | 'push' | 'pull' | 'snapshot' | 'forget'
 
 export class LatticeDataTransport implements CloudTransport {
   private readonly http: HttpClient
@@ -373,6 +378,20 @@ export class LatticeDataTransport implements CloudTransport {
       entities: parseSnapshotEntities(pick(record, 'entities', 'datasets')),
       cursor: requiredNumber(record, 'snapshot body', 'cursor')
     }
+  }
+
+  /**
+   * Purges one entity from the account. Both path segments are URL-encoded even though a dataset id
+   * and a UUID normally need no escaping: the caller-supplied entity id must never be able to
+   * reshape the path. `404` is success because the endpoint is idempotent (the entity is gone).
+   */
+  async forgetEntity(request: ForgetEntityRequest): Promise<void> {
+    const path = `${ENDPOINTS.entities}/${encodeURIComponent(request.dataset)}/${encodeURIComponent(
+      request.entityId
+    )}`
+    const response = await this.send({ method: 'DELETE', path })
+    if (response.status === 404) return
+    this.throwForStatus(response, 'forget')
   }
 
   // ── Internals ────────────────────────────────────────────────────────────────────────────────

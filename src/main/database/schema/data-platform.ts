@@ -81,3 +81,23 @@ export const data_entity_map = pgTable(
     unique('data_entity_map_sync_id_key').on(table.dataset, table.sync_id)
   ]
 )
+
+/**
+ * Tombstones for "remove one synced item" (forget): the entity was deleted locally **and** purged
+ * from the account, so a later pull of the same dataset/sync id must never resurrect it. The
+ * marker outlives the local row and its identity mapping (the mapping is kept as a tombstone too).
+ *
+ * A row is written in the same transaction that deletes the local row and records the outbox
+ * delete change; the sync store skips inbound upserts for every `(dataset, sync_id)` present here.
+ * There is deliberately no TTL column: a forgotten entity must stay forgotten (the server purge is
+ * the durable half; this table is the local half).
+ */
+export const data_forgotten = pgTable(
+  'data_forgotten',
+  {
+    dataset: text().notNull(),
+    sync_id: uuid().notNull(),
+    forgotten_at: timestamp({ mode: 'string' }).defaultNow().notNull()
+  },
+  (table) => [primaryKey({ columns: [table.dataset, table.sync_id] })]
+)

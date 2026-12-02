@@ -21,9 +21,13 @@ import {
   type BackupRestoreResultDto,
   type DataPlatformResult,
   type EnrollPrfRequest,
+  type ForgetEntityRequest,
+  type ForgetEntityResultDto,
   type InitializeVaultRequest,
   type InitializeVaultResultDto,
+  type ListSyncEntitiesRequest,
   type SetSyncScopeRequest,
+  type SyncEntitySummaryDto,
   type SyncScope,
   type SyncStatusDto,
   type UnlockVaultRequest,
@@ -319,6 +323,19 @@ const baseApi = {
     setScope: (request: SetSyncScopeRequest) =>
       ipcRenderer.invoke(DATA_PLATFORM_IPC.syncScopeSet, request) as Promise<
         DataPlatformResult<SyncScope>
+      >,
+    /** List the mapped entities of one dataset for the "Synced items" picker. */
+    listSyncedEntities: (request: ListSyncEntitiesRequest) =>
+      ipcRenderer.invoke(DATA_PLATFORM_IPC.entityList, request) as Promise<
+        DataPlatformResult<SyncEntitySummaryDto[]>
+      >,
+    /**
+     * Remove one item from sync: local delete + queued tombstone + account purge. Resolves with
+     * `pending: true` when the account purge has to wait (offline, locked vault, older server).
+     */
+    forgetEntity: (request: ForgetEntityRequest) =>
+      ipcRenderer.invoke(DATA_PLATFORM_IPC.entityForget, request) as Promise<
+        DataPlatformResult<ForgetEntityResultDto>
       >
   },
   window: {

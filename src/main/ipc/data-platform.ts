@@ -33,6 +33,7 @@ import { DocumentsApplier } from '../data-platform/adapters/local/appliers/docum
 import { TodoApplier } from '../data-platform/adapters/local/appliers/todos.ts'
 import { createPgliteBackupImporter } from '../data-platform/adapters/local/backup-importer.ts'
 import { createPgliteDatasetExporter } from '../data-platform/adapters/local/dataset-exporter.ts'
+import { createPgliteSyncedEntityStore } from '../data-platform/adapters/local/synced-entities.ts'
 import { getSyncStatus } from '../data-platform/adapters/local/sync-status.ts'
 import { changeRecorder } from '../data-platform/live.ts'
 import {
@@ -42,6 +43,7 @@ import {
   NO_SYNC_RUNTIME_STATUS,
   isPlainRecord,
   normalizeSyncScope,
+  type EntityForgetTransportProvider,
   type SyncRuntimeStatus,
   type SyncRuntimeStatusProvider,
   type SyncScopeStore,
@@ -136,6 +138,37 @@ function readSyncRuntimeStatus(): SyncRuntimeStatus {
   }
 }
 
+/**
+ * Connected transport for the per-entity forget purge, registered by the connected composition.
+ *
+ * Same lazy-provider pattern as the runtime status above: the transport only exists while a sync
+ * loop is running, and the provider re-checks signed-in / unlocked state on every call. A pristine
+ * build never registers one, so a forget succeeds locally and reports `pending: true`.
+ */
+let entityForgetTransportProvider: EntityForgetTransportProvider | null = null
+
+/**
+ * Registers (or with `null` clears) the connected transport used to purge a forgotten entity from
+ * the account. Exported for the connected cloud composition only.
+ */
+export function setEntityForgetTransportProvider(
+  provider: EntityForgetTransportProvider | null
+): void {
+  entityForgetTransportProvider = provider
+}
+
+/** Current forget transport, or `null` when the local removal must stay pending. */
+function readEntityForgetTransport(): ReturnType<EntityForgetTransportProvider['read']> {
+  const provider = entityForgetTransportProvider
+  if (provider === null) return null
+  try {
+    return provider.read()
+  } catch (error) {
+    logger.warn('[DataPlatform] Failed to read the forget transport:', error)
+    return null
+  }
+}
+
 let dataPlatformService: DataPlatformService | null = null
 
 /**
@@ -165,10 +198,18 @@ export function createDataPlatformService(): DataPlatformService {
       stateId: DATA_PLATFORM_SYNC_STATE_ID
     }),
     importer: createPgliteBackupImporter({ getDb: getOrm, appliers }),
+    // "Remove one synced item": the same applier registry and recorder the sync engine uses, so the
+    // local removal is exactly the mapper delete path plus the forgotten tombstone.
+    syncedEntities: createPgliteSyncedEntityStore({
+      getDb: getOrm,
+      appliers,
+      recorder: changeRecorder
+    }),
     syncStatusReader: { read: readSyncStatus },
     // Delegating provider: the connected composition may register its live status before or after
     // this service is created (sign-in happens later), and a pristine build leaves it null.
-    syncRuntimeStatus: { read: readSyncRuntimeStatus }
+    syncRuntimeStatus: { read: readSyncRuntimeStatus },
+    entityForgetTransport: { read: readEntityForgetTransport }
   })
 }
 
@@ -282,6 +323,26 @@ function parseScopeRequest(request: unknown): SetSyncScopeRequest | null {
   return { scope: scope as SetSyncScopeRequest['scope'] }
 }
 
+/** Validates the dataset of the synced-entity picker; support is decided by the service. */
+function parseEntityListRequest(request: unknown): { dataset: DatasetId } | null {
+  if (!isPlainRecord(request)) return null
+  const dataset = request['dataset']
+  if (typeof dataset !== 'string' || !isDatasetId(dataset)) return null
+  return { dataset }
+}
+
+/** Validates a forget request; the service additionally checks that the sync id is a UUID. */
+function parseForgetEntityRequest(
+  request: unknown
+): { dataset: DatasetId; entityId: string } | null {
+  if (!isPlainRecord(request)) return null
+  const dataset = request['dataset']
+  const entityId = request['entityId']
+  if (typeof dataset !== 'string' || !isDatasetId(dataset)) return null
+  if (typeof entityId !== 'string' || entityId.length === 0 || entityId.length > 64) return null
+  return { dataset, entityId }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Registration
 // ---------------------------------------------------------------------------------------------
@@ -364,5 +425,17 @@ export function registerDataPlatformIpc(): void {
     const parsed = parseScopeRequest(request)
     if (!parsed) return invalidArgument('A scope object is required')
     return getDataPlatformService().setScope(parsed.scope)
+  })
+
+  register(DATA_PLATFORM_IPC.entityList, (request) => {
+    const parsed = parseEntityListRequest(request)
+    if (!parsed) return invalidArgument('A registry dataset id is required')
+    return getDataPlatformService().listSyncedEntities(parsed)
+  })
+
+  register(DATA_PLATFORM_IPC.entityForget, (request) => {
+    const parsed = parseForgetEntityRequest(request)
+    if (!parsed) return invalidArgument('A registry dataset id and an entity id are required')
+    return getDataPlatformService().forgetEntity(parsed)
   })
 }
