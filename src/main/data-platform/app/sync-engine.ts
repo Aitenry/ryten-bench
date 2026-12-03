@@ -17,6 +17,7 @@
 import { getDataset, type DatasetId } from '../../../shared/data-platform/datasets.ts'
 import { hashPayload } from '../domain/change.ts'
 import { compareHlc, decodeHlc, type HlcClock } from '../domain/hlc.ts'
+import { pendingEntityKey } from '../ports/sync-store.ts'
 import {
   CloudTransportError,
   type CloudTransport,
@@ -56,6 +57,11 @@ export interface PullReport {
   applied: number
   snapshots: number
   cursor: number
+  /**
+   * Remote changes that were older (by HLC) than a local edit still waiting to be pushed, so the
+   * local row was kept and the edit is pushed with a rebased base cursor instead.
+   */
+  supersededByLocal: number
 }
 
 export interface SyncReport {
@@ -182,15 +188,48 @@ export class SyncEngine {
     if (hlc) this.clock.observe(hlc)
   }
 
+  /**
+   * Drops pulled changes that a newer *local pending* edit supersedes.
+   *
+   * The account stream is account-global, so a device also receives the changes it pushed itself
+   * (and, on a conflict retry, the older account version of an entity). Applying those blindly would
+   * let an older payload overwrite a local edit that is newer by HLC but not pushed yet. Last-writer
+   * -wins is decided by HLC, so the local pending edit wins and is pushed with a rebased base
+   * cursor; the remote change is simply skipped (the cursor still advances).
+   */
+  private async filterSupersededByLocal(
+    changes: readonly RemoteChange[]
+  ): Promise<readonly RemoteChange[]> {
+    if (changes.length === 0) return changes
+    const pending = await this.store.pendingHlcs(
+      changes.map((change) => ({ dataset: change.dataset, entityId: change.entityId }))
+    )
+    if (pending.size === 0) return changes
+    return changes.filter((change) => {
+      const local = pending.get(pendingEntityKey(change))
+      if (local === undefined) return true
+      const localHlc = decodeHlc(local)
+      const remoteHlc = decodeHlc(change.hlc)
+      if (!localHlc || !remoteHlc) return true
+      return compareHlc(localHlc, remoteHlc) <= 0
+    })
+  }
+
   private async pullInternal(): Promise<PullReport> {
     const datasets = [...(await this.scope())]
     if (datasets.length === 0) {
-      return { applied: 0, snapshots: 0, cursor: (await this.store.readState()).cursor }
+      return {
+        applied: 0,
+        snapshots: 0,
+        cursor: (await this.store.readState()).cursor,
+        supersededByLocal: 0
+      }
     }
     const enabled = new Set<string>(datasets)
 
     let { cursor } = await this.store.readState()
     let applied = 0
+    let supersededByLocal = 0
 
     for (let page = 0; page < this.maxPullPages; page += 1) {
       const result: PullResult = await this.transport.pull({
@@ -209,7 +248,8 @@ export class SyncEngine {
           applied:
             applied + Object.values(snapshot.entities).reduce((sum, list) => sum + list.length, 0),
           snapshots: 1,
-          cursor: snapshot.cursor
+          cursor: snapshot.cursor,
+          supersededByLocal
         }
       }
 
@@ -220,7 +260,7 @@ export class SyncEngine {
             `Empty pull page advanced the cursor from ${cursor} to ${result.cursor}`
           )
         }
-        return { applied, snapshots: 0, cursor }
+        return { applied, snapshots: 0, cursor, supersededByLocal }
       }
 
       const first = result.changes[0].seq
@@ -247,15 +287,21 @@ export class SyncEngine {
       // datasets are rebuilt from a snapshot if the user enables them later, which is why changing
       // the scope must call `resetSync()` first.
       const applicable = result.changes.filter((change) => enabled.has(change.dataset))
-      await this.store.applyRemote(applicable, result.cursor)
-      applied += applicable.length
+      // A device can be handed back its own unpushed edit's older version (or another device's
+      // stale write) in the same page. LWW is decided by HLC, not arrival order, so a remote change
+      // older than a local pending edit must not overwrite the local row: that edit is the newer
+      // writer and is pushed below with a rebased base cursor.
+      const kept = await this.filterSupersededByLocal(applicable)
+      applied += kept.length
+      supersededByLocal += applicable.length - kept.length
+      await this.store.applyRemote(kept, result.cursor)
       cursor = result.cursor
-      if (!result.hasMore) return { applied, snapshots: 0, cursor }
+      if (!result.hasMore) return { applied, snapshots: 0, cursor, supersededByLocal }
       if (page === this.maxPullPages - 1) {
         throw new SyncEngineError('integrity', 'Pull did not finish within the page limit')
       }
     }
-    return { applied, snapshots: 0, cursor }
+    return { applied, snapshots: 0, cursor, supersededByLocal }
   }
 
   private async pushInternal(): Promise<PushReport | null> {
