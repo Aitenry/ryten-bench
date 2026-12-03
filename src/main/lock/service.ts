@@ -1,32 +1,43 @@
 import { app, BrowserWindow, powerMonitor } from 'electron'
 import logger from 'electron-log'
-import { activeHarnessStreams, settingsStore, streamAbortControllers } from '../context'
+import { activeHarnessStreams, settingsStore } from '../context'
 import { stopProfileBackupMaintenance } from '../data-platform/app/backup-maintenance-job'
 import { sealProfileForLock } from '../data-platform/vault/profile-vault-runtime'
 import { getVaultService } from '../data-platform/vault/runtime'
+import { scheduleRunner } from '../runtime/harness/schedule-runner'
 import { safeSend } from '../safe-send'
 import { getMainWindow } from '../windows/window-manager'
 import type { Lock, LockScreenSnapshot, LockUnlockResult } from '../types/settings'
 import { DEFAULT_AUTO_LOCK_MINUTES, isAutoLockMinutes } from './constants'
+import { DeferredSealCoordinator, hasRegisteredActiveWork } from './deferred-seal'
 
 /**
  * Lock-screen state machine (the main process is the **single source of truth**).
  *
- * The lock screen is implemented by the vault. When a vault exists, locking:
+ * The lock screen is implemented by the vault: the renderer presents the shared unlock panel
+ * (fingerprint / passphrase / recovery code — see `components/system/UnlockPanel.tsx`), and the
+ * legacy 6-digit app passcode has been removed. A profile without a vault has no factor to offer,
+ * so the screen refuses to lock rather than showing a screen nobody can get past.
  *
- *  1. seals the local profile with the live vault key,
- *  2. drops the in-memory vault master key,
- *  3. and flips the screen state, so the renderer presents the shared vault unlock panel
- *     (fingerprint / passphrase / recovery code — see `components/system/UnlockPanel.tsx`).
+ * Locking is a **two-phase** transition (user requirement, 2026-12): locking must not interrupt an
+ * in-progress AI turn, scheduled run or background job.
  *
- * The legacy 6-digit app passcode (its digest, verification, throttling and settings UI) has been
- * removed: the vault factors are the only unlock. A profile without a vault has no factor to offer,
- * so the screen refuses to lock at all rather than showing a screen nobody can get past.
+ * 1. **Screen phase, immediate:** the lock state flips, content protection is enabled and the
+ *    renderer shows the lock screen. The profile stays plaintext, the database stays open and the
+ *    vault master key stays in memory, so all in-flight work continues normally (no aborted turns,
+ *    no `Database has not been initialized yet` bursts).
+ * 2. **At-rest phase, deferred:** once `activeHarnessStreams`, the schedule runner and every
+ *    registered background probe have drained, the profile is sealed (which closes the database),
+ *    the backup-maintenance loop is stopped and the vault master key is dropped. From that point the
+ *    lock screen is a real vault gate: unlocking verifies a vault factor.
+ *
+ * Unlocking before the deferred transition runs simply cancels it (nothing was sealed and no key was
+ * dropped for this lock). Quitting the app is unaffected: the lifecycle path still aborts streams
+ * and seals the profile on exit.
  *
  * The old fatal problems remain solved:
  *  - `locked` lives in the main process (reload / window recreation never reveals content);
- *  - verification runs in the main process (the vault service authenticates the factor; no secret
- *    material ever reaches the renderer);
+ *  - verification runs in the main process (the vault service authenticates the factor);
  *  - idle auto-lock (`powerMonitor.getSystemIdleTime`), minimize/hide, and system lock/suspend lock
  *    immediately;
  *  - while locked, window-level content protection is on: screenshots/recordings/shares show a
@@ -35,47 +46,10 @@ import { DEFAULT_AUTO_LOCK_MINUTES, isAutoLockMinutes } from './constants'
 
 /** Idle check interval (second-level precision is enough; a tighter loop only wastes power) */
 const IDLE_TICK_MS = 15_000
-/** How long a lock waits for aborted AI turns to persist their partial output before sealing */
-const STREAM_ABORT_WAIT_MS = 3000
 
 let locked = false
 let idleTimer: ReturnType<typeof setInterval> | null = null
 let watcherStarted = false
-
-const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
-
-/** Whether a harness turn (user, scheduled task or goal follow-up) is currently running. */
-function hasActiveHarnessTurn(): boolean {
-  return activeHarnessStreams.size > 0
-}
-
-/**
- * Stops in-flight AI turns before the profile is sealed.
- *
- * Sealing closes the database, so a turn that is still reading/writing would fail mid-step (and a
- * close could interrupt a write). Abort the turns and wait — bounded — for the turn pipeline to
- * persist what it has, exactly like the quit path does, then let the seal close the database. This
- * is why an explicit lock (Esc / minimize / system lock) interrupts AI work cleanly instead of
- * leaving it to crash against a closed database.
- */
-async function quiesceHarnessTurns(): Promise<void> {
-  if (activeHarnessStreams.size === 0) return
-  logger.info('[LockScreen] Aborting active AI turns before sealing the local profile')
-  for (const controller of streamAbortControllers.values()) {
-    try {
-      controller.abort()
-    } catch {
-      // A controller that is already settled must not stop the lock
-    }
-  }
-  await Promise.race([
-    Promise.allSettled([...activeHarnessStreams]).then(() => undefined),
-    sleep(STREAM_ABORT_WAIT_MS)
-  ])
-  if (activeHarnessStreams.size > 0) {
-    logger.warn('[LockScreen] Some AI turns did not settle before the profile was sealed')
-  }
-}
 
 /** Reads the persisted lock object (the settings file may have been hand-edited into a string/array; fall back to an empty object) */
 function readLockObject(): Partial<Lock> {
@@ -105,8 +79,8 @@ function writeStoredLock(patch: Partial<Lock>): void {
 /**
  * Reads the current vault state without unlocking anything (metadata only).
  *
- * The lock screen may only appear while a vault exists (and is locked), because the vault factors
- * are the only unlock. A failed read is treated as "uninitialized", which refuses locking.
+ * A profile without a vault cannot be unlocked, so it never locks; a failed read is treated as
+ * "uninitialized" for the same reason.
  */
 function readVaultState(): 'uninitialized' | 'locked' | 'unlocked' {
   try {
@@ -164,6 +138,20 @@ function applyContentProtection(on: boolean): void {
 }
 
 /**
+ * True while AI turns, scheduled runs, the sync loop or another registered background job still
+ * uses the open profile. The deferred seal waits for this to turn false.
+ */
+function hasDrainingProfileWork(): boolean {
+  if (activeHarnessStreams.size > 0) return true
+  try {
+    if (scheduleRunner.isBusy()) return true
+  } catch {
+    // The schedule store is not configured in this build: nothing can be running.
+  }
+  return hasRegisteredActiveWork()
+}
+
+/**
  * Drops the in-memory vault master key after the profile has been sealed with it.
  *
  * This is what makes the lock screen a **vault gate**: the lock screen presents the vault factors,
@@ -189,17 +177,55 @@ async function lockVaultForScreen(): Promise<boolean> {
 }
 
 /**
- * Enters the lock screen and returns whether it actually locked.
+ * The at-rest phase of a lock: seal the profile (closes the database), stop the maintenance loop and
+ * drop the vault key. Runs only after the deferred drain has finished — never while AI/scheduled
+ * work is still using the database.
+ */
+async function sealProfileForDeferredLock(): Promise<void> {
+  const sealed = await sealProfileForLock()
+  if (!sealed.ok) {
+    logger.warn(
+      `[LockScreen] Profile sealing failed (${sealed.reason ?? 'unknown reason'}); the lock screen stays up with the plaintext profile kept usable`
+    )
+  }
+  await lockVaultForScreen()
+}
+
+/** Single-flight deferred at-rest transition for the current lock session. */
+const deferredSeal = new DeferredSealCoordinator({
+  hasActiveWork: hasDrainingProfileWork,
+  seal: sealProfileForDeferredLock,
+  logger: {
+    info: (message) => logger.info(message),
+    warn: (message, error) => logger.warn(message, error)
+  }
+})
+
+/** Kicks off (idempotently) the deferred at-rest transition after the lock screen is already up. */
+function startDeferredSeal(reason: string): void {
+  void deferredSeal.schedule().then((outcome) => {
+    if (outcome === 'sealed') {
+      logger.info(
+        `[LockScreen] Deferred seal completed after the ${reason} lock; the local profile is sealed and the vault key is dropped`
+      )
+    }
+  })
+}
+
+/**
+ * Puts the lock screen up immediately (screen phase of the lock).
  *
- * The screen is only shown while the vault exists and is **locked**: the renderer's unlock panel
- * asks for the vault factors, so without that precondition the screen would be a dead end.
+ * The profile stays plaintext, the database stays open and the vault key stays in memory: in-flight
+ * AI turns, scheduled runs and background jobs continue unaffected. The seal/key-drop runs later via
+ * the deferred coordinator.
  */
 function enterLocked(reason: string): boolean {
   const lock = readStoredLock()
   if (locked) return false
   if (!lock.view) return false
-  if (readVaultState() !== 'locked') {
-    logger.debug('[LockScreen] Not locking: the vault is not available as the unlock factor')
+  // A profile without a vault has no unlock factor, so the screen would be a dead end.
+  if (readVaultState() === 'uninitialized') {
+    logger.debug('[LockScreen] Not locking: no vault exists to unlock the screen with')
     return false
   }
 
@@ -214,23 +240,26 @@ function enterLocked(reason: string): boolean {
     }
   }
   applyContentProtection(true)
-  logger.info(`[LockScreen] Locked (${reason})`)
+  logger.info(`[LockScreen] Locked (${reason}); the profile seal waits for active work to drain`)
   broadcast()
   return true
 }
 
-/** In-flight lock operation; concurrent lock triggers (idle + minimize + system) share one seal. */
+/** Clears the locked state (screen phase) and restores content protection. */
+function clearLocked(reason: string): void {
+  locked = false
+  applyContentProtection(false)
+  logger.info(`[LockScreen] Unlocked (${reason})`)
+  broadcast()
+}
+
+/** In-flight lock operation; concurrent lock triggers (idle + minimize + system) share one lock. */
 let pendingLock: Promise<boolean> | null = null
 
 /**
- * Locks the app: seals the local profile first, then locks the vault, then shows the lock screen.
- *
- * Order matters: the seal needs the live vault key, and dropping the key afterwards turns the lock
- * screen into the vault gate. The seal must complete (at least the database quiesce) before the lock
- * screen is shown, so the plaintext profile is not left open underneath the overlay. A **failed**
- * seal does not prevent locking: the controller keeps/reopens the plaintext and the vault factor
- * still unlocks the screen, so the failure is logged and surfaced in the Vault settings page
- * (`vault-profile-status`).
+ * Locks the app. Resolves as soon as the lock screen is up (screen phase); the at-rest transition
+ * (seal + key drop) runs in the background after the active work drains, so locking never interrupts
+ * an AI turn or a scheduled run.
  */
 export function lockNow(reason: string): Promise<boolean> {
   if (pendingLock) return pendingLock
@@ -240,54 +269,50 @@ export function lockNow(reason: string): Promise<boolean> {
   return pendingLock
 }
 
-async function performLock(reason: string): Promise<boolean> {
-  const lock = readStoredLock()
-  if (locked) return false
-  if (!lock.view) return false
-  if (readVaultState() === 'uninitialized') {
-    logger.debug('[LockScreen] Not locking: no vault exists to unlock the screen with')
-    return false
-  }
-
-  // AI work must not be cut off half-way by the database close: abort it and wait briefly for the
-  // partial output to be persisted before sealing.
-  await quiesceHarnessTurns()
-
-  const sealed = await sealProfileForLock()
-  if (!sealed.ok) {
-    logger.warn(
-      `[LockScreen] Profile sealing failed (${sealed.reason ?? 'unknown reason'}); locking anyway with the plaintext profile kept usable`
-    )
-  }
-  // Sealed with the live key: now drop the key so the vault factors presented by the lock screen
-  // are verified rather than being a no-op on an already unlocked vault.
-  const vaultLocked = await lockVaultForScreen()
-  if (!vaultLocked) {
-    logger.warn('[LockScreen] Not locking: the vault could not be locked for the gate')
-    return false
-  }
-  return enterLocked(reason)
+function performLock(reason: string): Promise<boolean> {
+  if (!enterLocked(reason)) return Promise.resolve(false)
+  startDeferredSeal(reason)
+  return Promise.resolve(true)
 }
 
 /**
- * Releases the lock screen after the renderer unlocked the vault with a vault factor (merged gate).
+ * Releases the lock screen after the renderer unlocked the vault with a vault factor.
  *
- * The lock screen **is** the vault unlock: locking sealed the profile and dropped the master key,
- * so the passphrase / fingerprint / recovery code the panel asked for were genuinely authenticated
- * by `data-platform:vault-unlock`. The renderer calls this right after that succeeds, and the main
- * process stays the authority for the screen: it only clears `locked` when the vault is unlocked
- * now. A locked vault means no factor has been verified yet, so a renderer bug cannot reveal the
- * app.
+ * Three cases:
+ *  - the deferred seal has not started yet (active work is still draining): the unlock cancels it —
+ *    nothing was sealed and no vault key was dropped for this lock session;
+ *  - the seal is running right now: the unlock is refused (the renderer retries after it finishes,
+ *    when the factors can be verified);
+ *  - the seal already ran: the lock screen is a real vault gate, so the vault must be unlocked now
+ *    (which the data-platform unlock just achieved by verifying the factor).
  */
 export function unlockScreenAfterVaultUnlock(): LockUnlockResult {
   if (!locked) return { ok: true }
-  if (readVaultState() !== 'unlocked') return { ok: false, reason: 'unavailable' }
 
-  locked = false
-  applyContentProtection(false)
-  logger.info('[LockScreen] Unlocked through the vault')
-  broadcast()
+  if (deferredSeal.cancel()) {
+    clearLocked('the deferred profile seal was cancelled by the user')
+    return { ok: true }
+  }
+  if (deferredSeal.isSealing()) {
+    logger.info('[LockScreen] Unlock requested while the deferred seal is running; retry after it')
+    return { ok: false, reason: 'busy' }
+  }
+  if (deferredSeal.getState() === 'sealed' && readVaultState() !== 'unlocked') {
+    return { ok: false, reason: 'unavailable' }
+  }
+
+  // A failed deferred seal leaves the plaintext profile open; unlocking is still allowed (the lock
+  // was privacy-only for this session) and the failure is surfaced in the Vault settings page.
+  clearLocked('the vault unlock completed')
   return { ok: true }
+}
+
+/**
+ * App quit performs its own final seal (`sealProfileForQuit` in `lifecycle.ts`); forget any pending
+ * deferred seal so it cannot race the quit path. A seal that is already running is left to finish.
+ */
+export function cancelDeferredSealForQuit(): void {
+  deferredSeal.dispose()
 }
 
 /** Settings-page switch / auto-lock duration (both can be changed through dedicated channels besides the general settings channel) */
@@ -302,6 +327,12 @@ export function configureLock(patch: {
     if (patch.enabled && !next.view) {
       logger.info('[LockScreen] Cannot enable the lock screen before a vault exists')
     }
+    if (!next.view && locked && deferredSeal.isSealing()) {
+      // The at-rest transition is already closing the database; disabling the screen now would
+      // reveal the app with a sealed profile. Keep it enabled and let the seal finish.
+      logger.warn('[LockScreen] Cannot disable the lock screen while the deferred seal is running')
+      delete next.view
+    }
   }
   if (patch.autoLockMinutes !== undefined && isAutoLockMinutes(patch.autoLockMinutes)) {
     next.autoLockMinutes = patch.autoLockMinutes
@@ -309,9 +340,8 @@ export function configureLock(patch: {
   if (Object.keys(next).length > 0) writeStoredLock(next)
 
   if (next.view === false && locked) {
-    locked = false
-    applyContentProtection(false)
-    logger.info('[LockScreen] Unlocked by disabling lock screen')
+    deferredSeal.cancel()
+    clearLocked('the lock screen was disabled')
   }
   broadcast()
   return getLockScreenSnapshot()
@@ -320,13 +350,11 @@ export function configureLock(patch: {
 function checkIdleLock(): void {
   const lock = readStoredLock()
   if (locked || !lock.view || lock.autoLockMinutes <= 0) return
-  // Idle auto-lock must never interrupt a running AI turn (a user turn, a scheduled task or a goal
-  // follow-up): wait for the next idle tick. The turn finishes with the database still open, and
-  // the screen locks once the app is actually idle. Explicit locks (Esc / minimize / system lock)
-  // still stop the turn cleanly before sealing — see quiesceHarnessTurns().
-  if (hasActiveHarnessTurn()) return
   try {
     const idleSeconds = powerMonitor.getSystemIdleTime()
+    // Idle locking uses the same deferred seal: the screen covers the window immediately and the
+    // profile is sealed after running AI/scheduled work drains, so an idle timeout never interrupts
+    // a background turn.
     if (idleSeconds >= lock.autoLockMinutes * 60) void lockNow('idle')
   } catch (error) {
     // Some platforms / headless sessions cannot read idle time: auto-lock degrades to off, manual locking is unaffected
@@ -344,14 +372,14 @@ function checkIdleLock(): void {
  *
  * Called before the window is created: the snapshot re-sent by the main window's `attachLockScreen`
  * on the first `did-finish-load` is already `locked=true`, so the UI never flashes the content
- * before the overlay covers it.
+ * before the overlay covers it. The deferred seal is scheduled as usual; at startup it is a no-op
+ * for an already-sealed profile (and the database is not open yet).
  */
 export function lockOnStartup(): boolean {
   // Synchronous on purpose: the first frame of every launch must already be behind the lock screen.
-  // No sealing happens here — the database has not been opened yet, and a profile that was sealed by
-  // the previous run is handled by the startup vault gate (the splash page asks for the vault
-  // unlock before the database is opened).
-  return enterLocked('startup')
+  const entered = enterLocked('startup')
+  if (entered) startDeferredSeal('startup')
+  return entered
 }
 
 /** Starts the auto-lock watcher (idempotent; registerLockIpc calls it once after the app is ready) */

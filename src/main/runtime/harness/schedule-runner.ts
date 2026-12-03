@@ -100,6 +100,8 @@ export class ScheduleRunner {
   private timer: NodeJS.Timeout | null = null
   /** Ids of tasks currently executing (single flight) */
   private readonly running = new Set<string>()
+  /** In-flight tick (store read + due task execution); read by the deferred lock seal drain check. */
+  private tickInFlight: Promise<number> | null = null
 
   constructor(options: ScheduleRunnerOptions) {
     this.store = options.store
@@ -148,17 +150,40 @@ export class ScheduleRunner {
   }
 
   /**
+   * Whether a tick (and therefore DB access / a scheduled turn) is currently in flight. The lock
+   * screen's deferred seal waits for this to turn false before closing the database.
+   */
+  isBusy(): boolean {
+    return this.running.size > 0 || this.tickInFlight !== null
+  }
+
+  /**
    * Check and execute due tasks; returns how many were actually executed this round.
    *
    * Safe to call repeatedly (manual trigger / tests); a failure only affects that task, which is
-   * recorded as failed while the next run is still scheduled.
+   * recorded as failed while the next run is still scheduled. Concurrent callers share the in-flight
+   * tick so the store is never read twice at once and `isBusy()` covers the whole operation.
    */
   async tick(now = new Date()): Promise<number> {
     const drive = this.drive
     if (!drive) return 0
-    // The profile is sealed (app locked) or the database is still starting: skip quietly. The next
-    // tick after the unlock / initialization catches due tasks; nothing is recorded as failed.
+    // The profile is sealed (app locked after the deferred transition) or the database is still
+    // starting: skip quietly. The next tick after the unlock / initialization catches due tasks;
+    // nothing is recorded as failed.
     if (!this.canRun()) return 0
+    if (this.tickInFlight) return this.tickInFlight
+    const promise = this.runTick(now)
+    this.tickInFlight = promise
+    try {
+      return await promise
+    } finally {
+      if (this.tickInFlight === promise) this.tickInFlight = null
+    }
+  }
+
+  private async runTick(now: Date): Promise<number> {
+    const drive = this.drive
+    if (!drive) return 0
     const tasks = await this.store.list()
     const dueIds = selectDueTaskIds(tasks, now, {
       running: this.running,

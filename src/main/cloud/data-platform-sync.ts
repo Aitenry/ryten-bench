@@ -86,6 +86,7 @@ import {
   setSyncRuntimeStatusProvider
 } from '../ipc/data-platform.ts'
 import { getLatticeSessionSnapshot } from '../lattice/session.ts'
+import { registerDeferredSealWorkProbe } from '../lock/deferred-seal.ts'
 import { isLatticeLoggedIn } from '../lattice/client.ts'
 import { onLatticePluginSessionChanged, type LatticeSessionView } from '../lattice/plugin-api.ts'
 import { getOrm } from '../database/orm.ts'
@@ -143,6 +144,11 @@ let availability: DataPlatformSyncAvailability = Object.freeze({
   reason: NOT_SIGNED_IN
 })
 let scheduler: SyncScheduler | null = null
+/**
+ * Registers the sync loop with the lock screen's deferred seal: the profile must not be sealed
+ * (database closed) while a sync cycle is still reading/writing it.
+ */
+let deferredSealProbeOff: (() => void) | null = null
 /**
  * The transport of the running loop, used by the per-entity forget purge. Null whenever the loop is
  * not running, so a forget stays local (`pending: true`) instead of calling the account.
@@ -402,6 +408,8 @@ async function startLoop(userId: string): Promise<void> {
   lastScopeSignature = scopeSignature()
   settingsUnsubscribe = settingsStore.onDidChange(SETTINGS_SECTION, handleSettingsChanged)
   nextScheduler.start()
+  // The lock screen seals the profile only after active work drains; include a running sync cycle.
+  deferredSealProbeOff = registerDeferredSealWorkProbe(() => nextScheduler.getState().running)
   setAvailability(true, dataApiVersion, null)
   logger.info(
     `[DataPlatformSync] Sync loop started (data API v${dataApiVersion}, ` +
@@ -432,6 +440,10 @@ async function stopLoop(reason: string): Promise<void> {
   // lands during shutdown must not reach a transport that is about to disappear.
   setLocalChangeListener(null)
   forgetTransport = null
+  if (deferredSealProbeOff !== null) {
+    deferredSealProbeOff()
+    deferredSealProbeOff = null
+  }
   if (settingsUnsubscribe !== null) {
     settingsUnsubscribe()
     settingsUnsubscribe = null

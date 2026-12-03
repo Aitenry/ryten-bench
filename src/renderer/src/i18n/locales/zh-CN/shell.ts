@@ -57,6 +57,7 @@ export const zhCNShell = {
     forgotPassphrase: '忘记口令？使用恢复码',
     usePassphraseInstead: '改回使用口令',
     vaultInvalidFactor: '保险库口令或恢复码不正确，请重试。',
+    vaultSealBusy: '保险库正在完成锁定，请稍后重试。',
     vaultScreenUnavailable: '保险库已解锁，但锁屏未能解除，请重启应用后再试。'
   },
   errorBoundary: {
