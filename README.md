@@ -635,7 +635,7 @@ from the hub or from a local package, and both paths end in the same host instal
   wire compression, while an **incompressible** one above the 1 MiB wire cap is pinned as stalled
   (`payload-too-large`) and shown in the Sync panel — both are recorded as residual gaps.
 - **Lattice console is the data platform** — the Lattice repository's web console (`lattice/web/`)
-  is now organised around account data: a three-level **group → subgroup → page** navigation that
+  is now organised around account data: a two-level **area → page** navigation that
   leads with **Data platform** (Data overview, Account data, Datasets, Devices & cursors, Forgotten
   records, Backup directory), an account-level backup catalog with per-dataset breakdowns, and a
   read-only operator API `/v1/admin/data/*` gated to `admin`/`ops`. Plugin data browsing was
