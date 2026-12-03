@@ -163,6 +163,11 @@ async function resumeLatticeSession(stage: 'startup' | 'profile-switch'): Promis
  * Invoked by `profiles/live.ts` after the data directory swap, DB reconnect and plugin reload. It
  * does not switch data itself; it only restarts the sync layer from the new space + new session
  * (no token refresh: the state is fresh right after login/logout).
+ *
+ * Ordering contract: the caller (`restoreRuntimeAfterSwitch`) has already run
+ * `startSystemModules()`, so this is the first point after an account switch where publishing the
+ * session state to the renderer is safe — the `harness:*` / `notes:*` IPC handlers are registered
+ * again. Do not call this while the system modules are stopped.
  */
 export async function resumeLatticeAfterProfileSwitch(): Promise<void> {
   lastError = null
@@ -218,6 +223,17 @@ function alignProfileAfterAuthLost(): void {
 }
 
 /**
+ * Whether the data space still has to move back to anonymous because the login state was dropped
+ * (the same preconditions `alignProfileAfterAuthLost` checks before it starts the switch).
+ */
+function needsAnonymousSwitchAfterAuthLoss(): boolean {
+  if (session.hasLatticeSession()) return false
+  if (isProfileRestartScheduled()) return false
+  const active = getActiveProfileKey()
+  return isAccountProfileReady() && active !== null && active !== ANONYMOUS_PROFILE
+}
+
+/**
  * Initialization (called once by `registerLatticeIpc()` before windows are created).
  *
  * Must run after app ready (it depends on `safeStorage`/`app.getPath`); the current call site
@@ -250,7 +266,14 @@ export function initLattice(): void {
   // data space back to anonymous
   client.setLatticeAuthLostHandler(() => {
     lastError = '登录已过期，请重新登录'
-    broadcastLatticeStatus()
+    /**
+     * Same ordering rule as login/logout: when a data-space switch is imminent it starts by
+     * stopping the system modules, so publishing the logged-out state now would let the still
+     * mounted renderer invoke `harness:*` channels after they were unregistered. The switch path
+     * publishes the logged-out state itself once the modules are restarted
+     * (`resumeLatticeAfterProfileSwitch`). Without a switch there is nothing to wait for.
+     */
+    if (!needsAnonymousSwitchAfterAuthLoss()) broadcastLatticeStatus()
     alignProfileAfterAuthLost()
   })
 

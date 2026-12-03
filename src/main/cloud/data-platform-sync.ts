@@ -20,22 +20,29 @@
  * 4. Logout / an account switch stops the scheduler and drops the store, because the account data
  *    space (and therefore the PGlite database, its cursor and its outbox) is swapped out; the next
  *    sign-in rebuilds everything against the new database.
- * 5. Payloads are encrypted end to end: the Lattice transport is wrapped by
+ * 5. The same rebuild happens on an in-place **database instance swap**: creating the vault migrates
+ *    the running legacy cluster to encrypted-at-rest storage, an account switch reconnects the
+ *    profile directory and the startup gate reopens after an unlock. `setDatabaseInstance()` is the
+ *    one swap signal (`onDatabaseInstanceChanged`); the loop is stopped cleanly and rebound to the
+ *    newly installed instance, so it never keeps querying the closed one (live-test bug: every
+ *    cycle failed with `Failed query ... data_sync_state` while the vault was unlocked and the
+ *    pending change stayed stuck).
+ * 6. Payloads are encrypted end to end: the Lattice transport is wrapped by
  *    `EncryptedCloudTransport`, whose cipher is bound to the same process-wide `VaultService` the
  *    Data Platform IPC/backup surface uses (`getVaultService(userData)`). The server stores only
  *    opaque envelopes plus routing metadata. A locked vault pauses cycles through
  *    `SchedulerSignals.isVaultUnlocked`; if the vault is locked in the middle of a cycle the cipher
  *    raises `vault-locked`, which the scheduler treats as a pause (no backoff) and reports in its
  *    state. The loop keeps running and resumes on the next tick after unlock.
- * 6. A changed per-dataset scope is observed on `settings.json` and forwarded to
+ * 7. A changed per-dataset scope is observed on `settings.json` and forwarded to
  *    `scheduler.onScopeChanged()` (reset progress + immediate resync), so enabling a previously
  *    excluded dataset rebuilds it from a snapshot instead of leaving a cursor hole.
- * 7. Local writes wake the loop: the notes write cores call the edition-neutral local-change hook
+ * 8. Local writes wake the loop: the notes write cores call the edition-neutral local-change hook
  *    after a recorded write commits, and this module registers `scheduler.requestPush()` as that
  *    listener (cleared on stop), so an edit schedules a debounced push instead of waiting a tick.
- * 8. The Data Platform page reads the live scheduler and data-API state from the `syncStatus` DTO;
+ * 9. The Data Platform page reads the live scheduler and data-API state from the `syncStatus` DTO;
  *    this module registers the runtime-status provider with the edition-independent IPC layer.
- * 9. Removing one synced item also purges it from the account: while a loop runs and the vault is
+ * 10. Removing one synced item also purges it from the account: while a loop runs and the vault is
  *    unlocked, this module registers the loop's transport as the forget transport, so
  *    `data-platform:entity:forget` can call `DELETE /v1/data/entities/{dataset}/{id}` after the
  *    local tombstone commits. Without it the forget stays local and reports `pending`.
@@ -74,6 +81,7 @@ import {
 import { EncryptedCloudTransport } from '../data-platform/adapters/cloud/encrypted-transport.ts'
 import { VaultPayloadCipher } from '../data-platform/vault/payload-cipher.ts'
 import { getVaultService } from '../data-platform/vault/runtime.ts'
+import { SyncLoopRuntime, type SyncLoopHandle } from '../data-platform/app/sync-loop-runtime.ts'
 import type { CloudTransport } from '../data-platform/ports/cloud.ts'
 import {
   DATA_PLATFORM_MAX_CONFLICT_ATTEMPTS,
@@ -92,7 +100,13 @@ import { getLatticeSessionSnapshot } from '../lattice/session.ts'
 import { registerDeferredSealWorkProbe } from '../lock/deferred-seal.ts'
 import { isLatticeLoggedIn } from '../lattice/client.ts'
 import { onLatticePluginSessionChanged, type LatticeSessionView } from '../lattice/plugin-api.ts'
-import { getOrm } from '../database/orm.ts'
+import {
+  getDatabaseInstanceWhenAvailable,
+  getDatabaseRef,
+  onDatabaseInstanceChanged
+} from '../database/instance.ts'
+import type { Database } from '../database/loading.ts'
+import { ormForClient, type Orm } from '../database/orm.ts'
 import { isProfileSwitchInProgress } from '../profiles/runtime.ts'
 import { settingsStore } from '../context.ts'
 
@@ -148,24 +162,40 @@ let availability: DataPlatformSyncAvailability = Object.freeze({
   dataApiVersion: 0,
   reason: NOT_SIGNED_IN
 })
-let scheduler: SyncScheduler | null = null
 /**
  * Registers the sync loop with the lock screen's deferred seal: the profile must not be sealed
  * (database closed) while a sync cycle is still reading/writing it.
  */
 let deferredSealProbeOff: (() => void) | null = null
-/**
- * The transport of the running loop, used by the per-entity forget purge. Null whenever the loop is
- * not running, so a forget stays local (`pending: true`) instead of calling the account.
- */
-let forgetTransport: CloudTransport | null = null
-let starting: Promise<void> | null = null
 /** Last unsupported data-API version that was logged, so repeated start attempts stay quiet. */
 let lastUnsupportedVersion: number | null = null
 let sessionUnsubscribe: (() => void) | null = null
+let databaseUnsubscribe: (() => void) | null = null
 let settingsUnsubscribe: (() => void) | null = null
 let activeUserId: string | null = null
 let lastScopeSignature = ''
+/**
+ * A database swap detached the running loop. Report the rebuild once the loop is back up on the new
+ * instance, rather than once per stop/start step.
+ */
+let databaseReplacementPending = false
+
+/**
+ * Binding lifecycle of the loop. The store/engine capture the PGlite instance they were built
+ * against, so a swap (vault creation migration, account-switch reconnect, unlock reopen) must
+ * rebuild them; `startLoop()` reports the instance it bound to and `rebind()` recreates the loop for
+ * the instance installed now.
+ */
+const loopRuntime = new SyncLoopRuntime({
+  open: () => (activeUserId === null ? Promise.resolve(null) : startLoop(activeUserId)),
+  currentDatabase: () => getDatabaseRef(),
+  isSignedIn: () => isLatticeLoggedIn(),
+  onStopped: (reason) => {
+    setAvailability(false, availability.dataApiVersion, reason)
+    logger.info(`[DataPlatformSync] Sync loop stopped (${reason})`)
+  },
+  log: (message, error) => logger.warn(message, error)
+})
 
 function scopeSignature(): string {
   return readEnabledDatasets().join(',')
@@ -238,9 +268,8 @@ export function getDataPlatformSyncAvailability(): DataPlatformSyncAvailability 
  * availability half is always reported so the page can explain why sync is off.
  */
 function readSyncRuntimeStatus(): SyncRuntimeStatus {
-  const current = scheduler
   return {
-    scheduler: current === null ? null : current.getState(),
+    scheduler: loopRuntime.scheduler === null ? null : loopRuntime.scheduler.getState(),
     availability
   }
 }
@@ -254,10 +283,17 @@ function readSyncRuntimeStatus(): SyncRuntimeStatus {
  * `pending: true` and the queued tombstone converges on a later cycle.
  */
 function readForgetTransport(): CloudTransport | null {
-  const current = forgetTransport
+  const current = loopRuntime.transport
   if (current === null) return null
   if (!isLatticeLoggedIn() || !isVaultUnlocked()) return null
   return current
+}
+
+/** The signed-in account's identity, or `null` when the session is logged out. */
+function currentSessionUserId(): string | null {
+  const snapshot = getLatticeSessionSnapshot()
+  if (!snapshot.loggedIn) return null
+  return snapshot.user?.id || snapshot.user?.username || 'lattice-session'
 }
 
 function identityOf(view: LatticeSessionView): string {
@@ -275,21 +311,64 @@ function handleSessionChanged(view: LatticeSessionView): void {
 }
 
 /**
+ * Database swap signal: `setDatabaseInstance()` installed a new PGlite instance (or detached the
+ * old one). A loop bound to the previous instance can no longer query it, so it is stopped cleanly
+ * and rebuilt against the instance that is installed now.
+ */
+function handleDatabaseInstanceChanged(db: Database | null): void {
+  if (db === null) {
+    // The current instance is already closed at this point: stop the loop so no cycle keeps
+    // querying it while the swap (vault migration / profile reconnect) is in progress.
+    if (loopRuntime.scheduler !== null) databaseReplacementPending = true
+    void loopRuntime.stop('The database is being replaced').catch((error) => {
+      logger.warn('[DataPlatformSync] Failed to stop the sync loop for the database swap:', error)
+    })
+    return
+  }
+  void alignWithDatabase(db).catch((error) => {
+    logger.warn('[DataPlatformSync] Failed to rebind the sync loop to the new database:', error)
+  })
+}
+
+/**
+ * Aligns the loop with the database that is installed now: rebuild when it is bound to another
+ * instance, start it when it is not running, and report the rebind so the log shows the recovery.
+ */
+async function alignWithDatabase(db: Database): Promise<void> {
+  const wasReplaced = databaseReplacementPending
+  databaseReplacementPending = false
+  const userId = currentSessionUserId()
+  if (userId === null || !isLatticeLoggedIn()) {
+    activeUserId = null
+    await loopRuntime.stop('Signed out')
+    return
+  }
+  const accountChanged = activeUserId !== null && activeUserId !== userId
+  const running = loopRuntime.scheduler !== null
+  activeUserId = userId
+  if (running && loopRuntime.database !== db) {
+    await loopRuntime.rebind(accountChanged ? 'Account changed' : 'Database instance changed')
+  } else if (!running) {
+    await loopRuntime.ensureStarted()
+  }
+  if (wasReplaced && loopRuntime.scheduler !== null) {
+    logger.info('[DataPlatformSync] Sync rebound to the new database instance')
+  }
+}
+
+/**
  * Entry point from the `@cloud` seam. Idempotent: only the first call subscribes, and the initial
  * attempt is a no-op when there is no session yet.
  */
 export function installDataPlatformSync(): void {
-  if (sessionUnsubscribe !== null) return
+  if (sessionUnsubscribe !== null || databaseUnsubscribe !== null) return
   // Registered once for the connected lifetime: the provider reads the current globals, so it also
   // reports "signed out" / "unsupported" before a loop exists. A pristine build never gets here.
   setSyncRuntimeStatusProvider({ read: readSyncRuntimeStatus })
   setEntityForgetTransportProvider({ read: readForgetTransport })
   sessionUnsubscribe = onLatticePluginSessionChanged(handleSessionChanged)
-  const snapshot = getLatticeSessionSnapshot()
-  const userId = snapshot.loggedIn
-    ? snapshot.user?.id || snapshot.user?.username || 'lattice-session'
-    : null
-  void reconcileSession(userId).catch((error) => {
+  databaseUnsubscribe = onDatabaseInstanceChanged(handleDatabaseInstanceChanged)
+  void reconcileSession(currentSessionUserId()).catch((error) => {
     logger.warn('[DataPlatformSync] Failed to install the sync loop:', error)
   })
 }
@@ -298,33 +377,32 @@ export function installDataPlatformSync(): void {
 async function reconcileSession(userId: string | null): Promise<void> {
   if (userId === null || !isLatticeLoggedIn()) {
     activeUserId = null
-    await stopLoop('Signed out')
+    await loopRuntime.stop('Signed out')
     return
   }
-  if (scheduler !== null && activeUserId === userId) return
-  if (scheduler !== null) await stopLoop('Account changed')
+  const accountChanged = activeUserId !== null && activeUserId !== userId
+  if (
+    loopRuntime.scheduler !== null &&
+    activeUserId === userId &&
+    loopRuntime.database === getDatabaseRef()
+  ) {
+    return
+  }
   activeUserId = userId
-  await ensureStarted(userId)
+  if (loopRuntime.scheduler !== null) {
+    await loopRuntime.rebind(accountChanged ? 'Account changed' : 'Database instance changed')
+    return
+  }
+  await loopRuntime.ensureStarted()
 }
 
-/** Single-flight start: concurrent login broadcasts must not build two engines. */
-function ensureStarted(userId: string): Promise<void> {
-  if (scheduler !== null) return Promise.resolve()
-  if (starting !== null) return starting
-  const run = startLoop(userId).finally(() => {
-    if (starting === run) starting = null
-  })
-  starting = run
-  return run
-}
-
-async function startLoop(userId: string): Promise<void> {
+async function startLoop(userId: string): Promise<SyncLoopHandle | null> {
   // The account data space is being swapped: the database this loop would bind to is about to be
   // closed (a store bound to it would fail forever afterwards). `resumeLatticeAfterProfileSwitch()`
   // broadcasts the new session once the swap is done, and that broadcast retries this start.
   if (isProfileSwitchInProgress()) {
     setAvailability(false, 0, 'The account data space is switching')
-    return
+    return null
   }
   // 1. Capability gate. A server without `/v1/data` answers 404 → version 0, which is the
   //    negotiated "unsupported" outcome, not an error. The decorator is built first so the same
@@ -348,7 +426,7 @@ async function startLoop(userId: string): Promise<void> {
       `[DataPlatformSync] Data API capability check failed; cloud sync stays off: ${message}`
     )
     setAvailability(false, 0, message)
-    return
+    return null
   }
   if (dataApiVersion < DATA_API_VERSION) {
     const message = 'The account server does not support the data API'
@@ -362,17 +440,20 @@ async function startLoop(userId: string): Promise<void> {
       )
     }
     setAvailability(false, dataApiVersion, message)
-    return
+    return null
   }
   lastUnsupportedVersion = null
-  if (!isCurrentSession(userId)) return
+  if (!isCurrentSession(userId)) return null
 
-  // 2. Store + engine against the current account database. `getOrm()` waits for the database
-  //    initialization that `installCloud()` runs before.
-  let db: Awaited<ReturnType<typeof getOrm>>
+  // 2. Store + engine against the database instance installed right now. The instance is also the
+  //    binding identity returned to `SyncLoopRuntime`: when a later swap replaces it, `rebind()`
+  //    rebuilds against the new one instead of querying the closed PGlite instance forever.
+  let database: Database
+  let db: Orm
   let store: PgliteSyncStore
   try {
-    db = await getOrm()
+    database = await getDatabaseInstanceWhenAvailable()
+    db = ormForClient(database.getDatabase())
     store = new PgliteSyncStore(db, {
       stateId: DATA_PLATFORM_SYNC_STATE_ID,
       deviceId: getDataPlatformDeviceId(),
@@ -385,9 +466,9 @@ async function startLoop(userId: string): Promise<void> {
       `[DataPlatformSync] Failed to open the local sync store; cloud sync stays off: ${message}`
     )
     setAvailability(false, dataApiVersion, message)
-    return
+    return null
   }
-  if (!isCurrentSession(userId)) return
+  if (!isCurrentSession(userId)) return null
 
   const engine = new SyncEngine({
     transport,
@@ -415,12 +496,11 @@ async function startLoop(userId: string): Promise<void> {
     signals,
     log: (message, error) => logger.warn(message, error)
   })
-  scheduler = nextScheduler
   // Expose the same transport to the per-entity forget purge. It is only read while the loop exists
-  // and the vault is unlocked (`readForgetTransport`); `stopLoop()` clears it.
-  forgetTransport = transport
+  // and the vault is unlocked (`readForgetTransport`); the handle's `release()` drops it with the
+  // loop.
   // Wake the loop after every recorded local write (debounced by the scheduler). Registered only
-  // while a loop exists; `stopLoop()` clears it so a stale scheduler is never poked.
+  // while a loop exists; the handle's `release()` clears it so a stale scheduler is never poked.
   setLocalChangeListener(() => nextScheduler.requestPush())
   lastScopeSignature = scopeSignature()
   settingsUnsubscribe = settingsStore.onDidChange(SETTINGS_SECTION, handleSettingsChanged)
@@ -432,6 +512,24 @@ async function startLoop(userId: string): Promise<void> {
     `[DataPlatformSync] Sync loop started (data API v${dataApiVersion}, ` +
       `datasets: ${lastScopeSignature || 'none'})`
   )
+  return {
+    database,
+    scheduler: nextScheduler,
+    transport,
+    release: () => {
+      // Clear the local-write hook and the lock-screen probe before the scheduler stops: a write
+      // that lands during shutdown must not reach a loop that is about to disappear.
+      setLocalChangeListener(null)
+      if (deferredSealProbeOff !== null) {
+        deferredSealProbeOff()
+        deferredSealProbeOff = null
+      }
+      if (settingsUnsubscribe !== null) {
+        settingsUnsubscribe()
+        settingsUnsubscribe = null
+      }
+    }
+  }
 }
 
 /** True while the session that requested the start is still the active, signed-in one. */
@@ -441,7 +539,7 @@ function isCurrentSession(userId: string): boolean {
 
 /** Called by `settingsStore` when `dataPlatform.*` changes; only a real scope change matters. */
 function handleSettingsChanged(): void {
-  const current = scheduler
+  const current = loopRuntime.scheduler
   if (current === null) return
   const signature = scopeSignature()
   if (signature === lastScopeSignature) return
@@ -450,26 +548,4 @@ function handleSettingsChanged(): void {
   void current.onScopeChanged().catch((error) => {
     logger.warn('[DataPlatformSync] Resync after a scope change failed:', error)
   })
-}
-
-async function stopLoop(reason: string): Promise<void> {
-  // Clear the local-write hook and the forget transport before stopping: a write or a forget that
-  // lands during shutdown must not reach a transport that is about to disappear.
-  setLocalChangeListener(null)
-  forgetTransport = null
-  if (deferredSealProbeOff !== null) {
-    deferredSealProbeOff()
-    deferredSealProbeOff = null
-  }
-  if (settingsUnsubscribe !== null) {
-    settingsUnsubscribe()
-    settingsUnsubscribe = null
-  }
-  const current = scheduler
-  scheduler = null
-  const dataApiVersion = availability.dataApiVersion
-  setAvailability(false, dataApiVersion, reason)
-  if (current === null) return
-  await current.stop()
-  logger.info(`[DataPlatformSync] Sync loop stopped (${reason})`)
 }

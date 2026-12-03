@@ -1,3 +1,4 @@
+import logger from 'electron-log'
 import { Database } from './loading'
 import { DATABASE_NOT_INITIALIZED_MESSAGE } from './readiness'
 
@@ -10,6 +11,8 @@ let initializationPromise: Promise<void> | null = null
 let initializationSettled = false
 // Resolvers waiting for a database instance to be installed (see waitForDatabaseAvailability).
 let databaseAvailableWaiters: Array<() => void> = []
+// Observers notified after the installed instance changed (see onDatabaseInstanceChanged).
+const instanceListeners = new Set<(db: Database | null) => void>()
 
 /**
  * Signal that initialization has **started**.
@@ -45,8 +48,38 @@ function noteInitStarted(): void {
  */
 const INIT_START_WAIT_MS = 20_000
 
+/**
+ * Subscribe to database instance changes (swap signal).
+ *
+ * {@link setDatabaseInstance} is the single point where a PGlite instance replaces the current one:
+ * the startup hand-off, the vault-creation migration to encrypted-at-rest storage, the in-place
+ * account-switch reconnect and the unlock reopen all go through it. Background loops that capture
+ * the instance (the cloud sync loop's store/engine) cannot survive such a swap, so they rebuild on
+ * this signal instead of polling or failing one cycle per query.
+ *
+ * @returns Unsubscribe function.
+ */
+export function onDatabaseInstanceChanged(listener: (db: Database | null) => void): () => void {
+  instanceListeners.add(listener)
+  return () => {
+    instanceListeners.delete(listener)
+  }
+}
+
+/** Notifies observers after an actual change; a listener failure must never break the swap itself. */
+function notifyDatabaseInstanceChanged(db: Database | null): void {
+  for (const listener of [...instanceListeners]) {
+    try {
+      listener(db)
+    } catch (error) {
+      logger.warn('[Database] Database instance change listener failed:', error)
+    }
+  }
+}
+
 /** Inject the database instance (called by the initialization flow) */
 export function setDatabaseInstance(db: Database | null): void {
+  const previous = database
   database = db
   if (db) {
     noteInitStarted()
@@ -56,6 +89,9 @@ export function setDatabaseInstance(db: Database | null): void {
     databaseAvailableWaiters = []
     for (const resolve of waiters) resolve()
   }
+  // Notify on install *and* on detach (the old instance is closed at that point): a loop bound to
+  // either side must rebuild, and detaching is the moment the old binding becomes invalid.
+  if (db !== previous) notifyDatabaseInstanceChanged(db)
 }
 
 /** Inject the initialization Promise (called by the loading-window creation flow) */

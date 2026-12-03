@@ -1,5 +1,6 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { renameSyncWithRetry } from './shared/rename-with-retry.ts'
 
 /**
  * Startup self-check and backup for `settings.json` (pure file operations, no electron import —
@@ -151,8 +152,9 @@ export function writeSettingsBackup(userDataDir: string): boolean {
   try {
     fs.writeFileSync(temp, raw, 'utf8')
     // On Windows, rename replaces an existing target; a same-directory rename is atomic and never
-    // leaves a partial backup
-    fs.renameSync(temp, backup)
+    // leaves a partial backup. A transient EPERM/EBUSY (antivirus/indexer holding the file) is
+    // retried instead of dropping the backup write.
+    renameSyncWithRetry(temp, backup)
     return true
   } catch {
     try {

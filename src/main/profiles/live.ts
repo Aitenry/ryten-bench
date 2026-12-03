@@ -231,7 +231,10 @@ function restoreRuntimeAfterSwitch(): void {
    * revs/conflicts wholesale into the new space's `lattice-sync.json`.
    */
   sync.reloadLatticeSyncCache()
-  // Same order as startup: system features (AI assistant's tool table) -> third-party plugins
+  // Same order as startup: system features (AI assistant's tool table) -> third-party plugins.
+  // The renderer state broadcast must come after this line: while the modules are stopped their
+  // `harness:*` IPC handlers are unregistered, and a renderer that sees "session active" too early
+  // mounts pages that invoke exactly those channels (see `lattice/account-transition.ts`).
   startSystemModules()
   reloadAllExternalMains()
 

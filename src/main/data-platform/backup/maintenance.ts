@@ -27,7 +27,7 @@
  * what makes the daily schedule and the single-flight behaviour testable with a fake clock. The app
  * module (`app/backup-maintenance-job.ts`) supplies the real `setInterval` clock and `electron-log`.
  */
-import { BackupError, describeError } from './errors.ts'
+import { BackupError, describeError, isBackupError } from './errors.ts'
 import {
   DEFAULT_KEEP_LAST,
   DEFAULT_KEEP_WEEKLY_DAYS,
@@ -127,6 +127,17 @@ export interface BackupMaintenanceOptions {
 
 function errorMessage(error: unknown): string {
   return describeError(error)
+}
+
+/**
+ * Whether a cycle failed only because the vault locked while it ran.
+ *
+ * A locked profile is a paused state, not a backup defect: the app layer stops the loop before
+ * locking the vault, so this is the defensive race case. It must not produce an `[error]` line or a
+ * `lastError` the UI would show as a maintenance failure.
+ */
+function isVaultLockedFailure(error: unknown): boolean {
+  return isBackupError(error) && error.code === 'vault-locked'
 }
 
 function readIntegerOption(
@@ -400,8 +411,14 @@ export class BackupMaintenance {
         )
       }
     } catch (error) {
-      failure = errorMessage(error)
-      this.logger.error(`[BackupMaintenance] Maintenance cycle (${reason}) failed`, error)
+      if (isVaultLockedFailure(error)) {
+        // The profile held a locked/uninitialized vault when the cycle read the store: report the
+        // run as paused (no `lastError`) and let the app re-arm the loop after the next unlock.
+        this.logger.info('[BackupMaintenance] Maintenance cycle skipped: the vault is locked')
+      } else {
+        failure = errorMessage(error)
+        this.logger.error(`[BackupMaintenance] Maintenance cycle (${reason}) failed`, error)
+      }
     } finally {
       this.running = false
       this.lastRunAt = this.clock.now()

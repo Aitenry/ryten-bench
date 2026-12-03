@@ -7,6 +7,7 @@ import logger from 'electron-log'
 import { releaseWorkspaceWatcherFor, withWorkspaceWatcherReleased } from '../workspace'
 import { extractZipToTemp } from '../plugins/package-install'
 import { assertDraftId, draftDir, hasPluginsRoot } from '../workshop/paths'
+import { renameSyncWithRetry } from '../shared/rename-with-retry.ts'
 import type { LatticeSourceManaged } from './types'
 
 /**
@@ -182,7 +183,7 @@ function writeJsonAtomic(file: string, value: unknown): void {
   const tmp = `${file}.tmp`
   fs.mkdirSync(path.dirname(file), { recursive: true })
   fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, 'utf-8')
-  fs.renameSync(tmp, file)
+  renameSyncWithRetry(tmp, file)
 }
 
 /** Move a directory (rename yields EXDEV across drives, fall back to copy + delete) */

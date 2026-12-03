@@ -31,6 +31,7 @@ import * as path from 'node:path'
 import { app } from 'electron'
 import logger from 'electron-log'
 import { IS_CONNECTED_BUILD } from '../../shared/edition/runtime.ts'
+import { renameSyncWithRetry } from '../shared/rename-with-retry.ts'
 import { ChangeRecorder } from './app/change-recorder.ts'
 import { createHlcClock, type HlcClock } from './domain/hlc.ts'
 
@@ -70,7 +71,7 @@ function writeDeviceFile(deviceId: string): void {
       `${JSON.stringify({ version: DEVICE_FILE_VERSION, deviceId }, null, 2)}\n`,
       'utf-8'
     )
-    fs.renameSync(tmp, file)
+    renameSyncWithRetry(tmp, file)
   } catch (error) {
     logger.warn('[DataPlatform] Failed to persist the device id:', error)
     try {
