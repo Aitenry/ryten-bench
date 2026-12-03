@@ -20,7 +20,12 @@
  *  - `cancel()` (the user unlocked before the seal started) invalidates the pending seal; a later
  *    lock schedules a fresh one;
  *  - once `seal()` has started it cannot be cancelled (`cancel()` returns false) — the screen stays
- *    locked and the user retries after the transition finishes.
+ *    locked and the user retries after the transition finishes;
+ *  - while a **critical section** (startup database initialization, vault migration) is registered,
+ *    the seal waits instead of dropping the vault key mid-initialization. The wait is bounded by
+ *    `criticalWaitMs`; if the section is still running after the bound, the seal is **skipped** with
+ *    a warning rather than interrupting the work (the encrypted on-disk data stays ciphertext, so
+ *    keeping the key in memory is the safe outcome).
  */
 
 /** A probe that returns true while a subsystem still has work using the open profile. */
@@ -51,9 +56,9 @@ export function hasRegisteredActiveWork(): boolean {
   return false
 }
 
-export type DeferredSealState = 'idle' | 'waiting' | 'sealing' | 'sealed' | 'failed'
+export type DeferredSealState = 'idle' | 'waiting' | 'sealing' | 'sealed' | 'failed' | 'skipped'
 
-export type DeferredSealOutcome = 'sealed' | 'cancelled' | 'failed'
+export type DeferredSealOutcome = 'sealed' | 'cancelled' | 'failed' | 'skipped'
 
 export interface DeferredSealLogger {
   info(message: string): void
@@ -68,15 +73,30 @@ export interface DeferredSealOptions {
    * Called exactly once per non-cancelled schedule; rejects are captured as the `failed` outcome.
    */
   seal: () => Promise<void>
+  /**
+   * True while a critical section is running that must not observe a dropped vault key (startup
+   * database initialization, vault migration). Unlike normal work this wait is bounded, so a stuck
+   * startup step cannot keep the vault key in memory forever without a trace.
+   */
+  hasCriticalWork?: () => boolean
+  /** Upper bound for waiting on a critical section before the seal is skipped (default 60 s). */
+  criticalWaitMs?: number
+  /** Diagnostic names of the active critical sections (used in the bounded-wait warning). */
+  describeCriticalWork?: () => string
   /** How often the drain state is re-checked (default 250 ms). */
   pollIntervalMs?: number
   /** Injected sleep (tests pass a controllable one); defaults to `setTimeout`. */
   sleep?: (ms: number) => Promise<void>
+  /** Injected clock (tests advance it to exercise the bounded critical wait). */
+  now?: () => number
   logger?: DeferredSealLogger
 }
 
 /** Default poll interval for re-checking the drain state. */
 const DEFAULT_POLL_INTERVAL_MS = 250
+
+/** Default bound for waiting on a critical section before skipping the at-rest transition. */
+export const DEFAULT_CRITICAL_WAIT_MS = 60_000
 
 /** Sleep helper over the ambient timer (tests inject their own). */
 function defaultSleep(ms: number): Promise<void> {
@@ -86,8 +106,12 @@ function defaultSleep(ms: number): Promise<void> {
 export class DeferredSealCoordinator {
   private readonly hasActiveWork: () => boolean
   private readonly seal: () => Promise<void>
+  private readonly hasCriticalWork: () => boolean
+  private readonly criticalWaitMs: number
+  private readonly describeCriticalWork: (() => string) | undefined
   private readonly pollIntervalMs: number
   private readonly sleep: (ms: number) => Promise<void>
+  private readonly now: () => number
   private readonly logger: DeferredSealLogger | undefined
   /** Incremented on every schedule/cancel: a running drain stops when its token is stale. */
   private token = 0
@@ -106,11 +130,18 @@ export class DeferredSealCoordinator {
     }
     this.hasActiveWork = options.hasActiveWork
     this.seal = options.seal
+    this.hasCriticalWork = options.hasCriticalWork ?? ((): boolean => false)
+    this.criticalWaitMs =
+      typeof options.criticalWaitMs === 'number' && Number.isFinite(options.criticalWaitMs)
+        ? Math.max(0, options.criticalWaitMs)
+        : DEFAULT_CRITICAL_WAIT_MS
+    this.describeCriticalWork = options.describeCriticalWork
     this.pollIntervalMs =
       typeof options.pollIntervalMs === 'number' && options.pollIntervalMs >= 0
         ? options.pollIntervalMs
         : DEFAULT_POLL_INTERVAL_MS
     this.sleep = options.sleep ?? defaultSleep
+    this.now = options.now ?? Date.now
     this.logger = options.logger
   }
 
@@ -178,9 +209,34 @@ export class DeferredSealCoordinator {
     this.state = 'idle'
   }
 
+  private criticalWorkActive(): boolean {
+    try {
+      return this.hasCriticalWork()
+    } catch {
+      // A broken probe must never break the lock transition (or the bounded-wait accounting)
+      return false
+    }
+  }
+
   private async run(token: number): Promise<DeferredSealOutcome> {
+    /** First poll at which the critical section was observed (null while no section is active). */
+    let criticalSince: number | null = null
     while (this.hasActiveWork()) {
       if (this.token !== token) return 'cancelled'
+      if (this.criticalWorkActive()) {
+        criticalSince ??= this.now()
+        const waited = Math.max(0, this.now() - criticalSince)
+        if (waited >= this.criticalWaitMs) {
+          this.state = 'skipped'
+          const detail = this.describeCriticalWork?.() ?? 'unknown critical section'
+          this.logger?.warn(
+            `[LockScreen] Deferred profile seal skipped: critical work is still running after ${waited} ms (${detail}); the vault key stays in memory and the encrypted database remains unchanged on disk`
+          )
+          return 'skipped'
+        }
+      } else if (criticalSince !== null) {
+        criticalSince = null
+      }
       await this.sleep(this.pollIntervalMs)
     }
     if (this.token !== token) return 'cancelled'

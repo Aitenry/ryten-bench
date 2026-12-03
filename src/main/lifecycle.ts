@@ -10,10 +10,20 @@ import { APP_BEFORE_QUIT, type AppHook } from './plugins/app-hooks'
 import { cancelDeferredSealForQuit } from './lock/service'
 import { closeHarnessResources, stopHarness } from './system/harness'
 import { stopNotes } from './system/notes'
+import {
+  QUIT_FINAL_SNAPSHOT_TIMEOUT_MS,
+  QUIT_HARD_EXIT_TIMEOUT_MS,
+  raceWithTimeout,
+  runQuitTeardown
+} from './lifecycle-quit'
 
 let isQuitting = false
 /** Whether resource cleanup has finished (the final quit is allowed once it has) */
 let cleanupDone = false
+/** Hard-exit watchdog: no matter where the quit is stuck, force the process down after the bound. */
+let hardExitTimer: ReturnType<typeof setTimeout> | null = null
+/** Upper bound for waiting on aborted streams to be persisted (5 s). */
+const STREAM_ABORT_WAIT_MS = 5_000
 
 /** Whether the app is quitting (used by the tray's "close window → hide" interceptor: let real quits through) */
 export function isQuittingNow(): boolean {
@@ -23,6 +33,131 @@ export function isQuittingNow(): boolean {
 /** Marks the app as quitting (lets the close interceptor through early, e.g. on system shutdown) */
 export function markQuitting(): void {
   isQuitting = true
+}
+
+/** Exit immediately (the quit path is already stuck or its bound expired). */
+function forceExit(reason: string): void {
+  logger.warn(reason)
+  try {
+    app.exit(0)
+  } catch {
+    process.exit(0)
+  }
+}
+
+/**
+ * Arms the hard-exit watchdog once per quit.
+ *
+ * The teardown itself is bounded (`runQuitTeardown`), but a hang can also happen after it — for
+ * example a renderer that never acknowledges `close` during `app.quit()` — so a second, slightly
+ * later bound guarantees the process actually exits.
+ */
+function armHardExitWatchdog(): void {
+  if (hardExitTimer) return
+  hardExitTimer = setTimeout(() => {
+    forceExit(
+      `[Lifecycle] Quit did not finish within the ${QUIT_HARD_EXIT_TIMEOUT_MS} ms hard-exit watchdog; forcing exit`
+    )
+  }, QUIT_HARD_EXIT_TIMEOUT_MS)
+  // The watchdog is a safety net, not a reason to keep the process alive by itself.
+  hardExitTimer.unref?.()
+}
+
+/** Aborts running AI turns and waits (bounded) for their stream persistence. */
+async function abortAndDrainStreams(): Promise<void> {
+  if (activeHarnessStreams.size === 0) return
+  try {
+    for (const controller of streamAbortControllers.values()) {
+      controller.abort()
+    }
+    await Promise.race([
+      Promise.allSettled([...activeHarnessStreams]),
+      new Promise((resolve) => setTimeout(resolve, STREAM_ABORT_WAIT_MS))
+    ])
+  } catch (error) {
+    logger.error('Error during stream abort:', error)
+  }
+}
+
+/**
+ * Writes the final snapshot and closes the database with a hard bound.
+ *
+ * The encrypted store writes atomically (temp file -> fsync -> rename): if the bound expires, the
+ * previous complete snapshot stays authoritative and the process may exit. The in-memory snapshot
+ * key is wiped either way.
+ */
+async function flushAndCloseDatabase(): Promise<void> {
+  const database = getDatabaseRef()
+  try {
+    if (!database) return
+    const flushed = await database.flushSnapshot({ timeoutMs: QUIT_FINAL_SNAPSHOT_TIMEOUT_MS })
+    if (!flushed) {
+      logger.warn(
+        `[Lifecycle] Final database snapshot did not finish within ${QUIT_FINAL_SNAPSHOT_TIMEOUT_MS} ms; the previous snapshot stays authoritative`
+      )
+    }
+    const closed = await raceWithTimeout(database.close(), QUIT_FINAL_SNAPSHOT_TIMEOUT_MS)
+    if (closed.status === 'timeout') {
+      logger.warn(
+        `[Lifecycle] Database close did not finish within ${QUIT_FINAL_SNAPSHOT_TIMEOUT_MS} ms; exiting with the last complete snapshot`
+      )
+    }
+  } catch (error) {
+    logger.warn('[Lifecycle] Failed to close the database during quit:', error)
+  } finally {
+    // The final snapshot has been attempted (or the process is about to exit): the in-memory
+    // snapshot key is no longer needed and is wiped before the process exits.
+    clearDatabaseEncryptionKey()
+  }
+}
+
+/**
+ * Pre-quit teardown: abort streams, stop background loops, seal/flush the profile, close the
+ * database and release system/plugin resources.
+ *
+ * Every step is guarded individually so one failure cannot skip the later steps; the whole sequence
+ * is bounded by `runQuitTeardown` in the `before-quit` handler.
+ */
+async function performQuitTeardown(): Promise<void> {
+  // Quit performs its own final seal below; forget any deferred lock seal so the two transitions
+  // cannot race each other.
+  cancelDeferredSealForQuit()
+  await abortAndDrainStreams()
+  try {
+    // Stop the background backup maintenance loop before the profile is sealed: its cycle
+    // reads and writes the backup store through the vault key and must not run during exit.
+    await stopProfileBackupMaintenance()
+  } catch (error) {
+    logger.warn('[Lifecycle] Failed to stop backup maintenance before quit:', error)
+  }
+  try {
+    // Seal the local profile while the vault master key is still in memory (the vault stays
+    // unlocked for the lifetime of the process). With encrypted-at-rest storage this is a
+    // no-op: the database directory is already ciphertext and the final snapshot is taken by
+    // `database.close()` below. For the legacy plaintext layout it quiesces the database and
+    // packs it into the container; a failed seal keeps the plaintext on disk and the next
+    // startup opens it normally (the sealed marker is only written after a verified seal).
+    // Note: `app.exit()` bypasses `before-quit`, so a forced exit cannot seal.
+    const sealed = await sealProfileForQuit()
+    if (!sealed.ok) {
+      logger.warn(
+        '[Lifecycle] Profile seal before quit failed; the next startup will use the plaintext profile:',
+        sealed.reason
+      )
+    }
+  } catch (error) {
+    logger.warn('[Lifecycle] Unexpected error while sealing the profile before quit:', error)
+  }
+  await flushAndCloseDatabase()
+  try {
+    // Release plugin resources before quit (the `app.before-quit` contribution point, e.g.
+    // harness shutting down the Mnemon singleton): await + catch each one — a single plugin
+    // failing cleanup must not block process exit. Contributions are removed when a plugin is
+    // disabled, so disabled plugins are never called (core knows no plugin modules).
+    await runBeforeQuitHooks()
+  } catch (err) {
+    logger.warn('[Lifecycle] Failed to run before-quit hooks:', err)
+  }
 }
 
 /** Pre-quit cleanup: system features (AI assistant / notes) + hooks contributed by third-party plugins (`app.before-quit`) */
@@ -63,76 +198,22 @@ export function registerLifecycleHooks(): void {
     // Intercept this quit uniformly and really quit after cleanup (fix: it used to return early when
     // no stream was active, so database.close()/closeAllMnemon() never ran)
     event.preventDefault()
+    armHardExitWatchdog()
 
     void (async () => {
-      // Quit performs its own final seal below; forget any deferred lock seal so the two transitions
-      // cannot race each other.
-      cancelDeferredSealForQuit()
-      try {
-        // With active streams, abort them first and wait for them to be persisted (5s max)
-        if (activeHarnessStreams.size > 0) {
-          for (const controller of streamAbortControllers.values()) {
-            controller.abort()
-          }
-          await Promise.race([
-            Promise.allSettled([...activeHarnessStreams]),
-            new Promise((resolve) => setTimeout(resolve, 5000))
-          ])
+      // The whole teardown is bounded: a slow final snapshot, a plugin hook that never resolves or a
+      // stream that ignores its abort must never keep the user's quit hanging forever.
+      const outcome = await runQuitTeardown(performQuitTeardown, {
+        logger: {
+          warn: (message, error) => logger.warn(message, error)
         }
-      } catch (error) {
-        logger.error('Error during stream abort:', error)
-      } finally {
-        try {
-          // Stop the background backup maintenance loop before the profile is sealed: its cycle
-          // reads and writes the backup store through the vault key and must not run during exit.
-          await stopProfileBackupMaintenance()
-        } catch (error) {
-          logger.warn('[Lifecycle] Failed to stop backup maintenance before quit:', error)
-        }
-        try {
-          // Seal the local profile while the vault master key is still in memory (the vault stays
-          // unlocked for the lifetime of the process). With encrypted-at-rest storage this is a
-          // no-op: the database directory is already ciphertext and the final snapshot is taken by
-          // `database.close()` below. For the legacy plaintext layout it quiesces the database and
-          // packs it into the container; a failed seal keeps the plaintext on disk and the next
-          // startup opens it normally (the sealed marker is only written after a verified seal).
-          // Note: `app.exit()` bypasses `before-quit`, so a forced exit cannot seal.
-          const sealed = await sealProfileForQuit()
-          if (!sealed.ok) {
-            logger.warn(
-              '[Lifecycle] Profile seal before quit failed; the next startup will use the plaintext profile:',
-              sealed.reason
-            )
-          }
-        } catch (error) {
-          logger.warn('[Lifecycle] Unexpected error while sealing the profile before quit:', error)
-        }
-        try {
-          const database = getDatabaseRef()
-          if (database) {
-            // Encrypted storage: close() takes the final snapshot, so "quit flushes" is covered here
-            // even though `sealProfileForQuit()` is a no-op for this layout.
-            await database.close()
-          }
-        } catch (error) {
-          logger.warn('[Lifecycle] Failed to close the database during quit:', error)
-        } finally {
-          // The database is closed (its final snapshot is written): the in-memory snapshot key is no
-          // longer needed and is wiped before the process exits.
-          clearDatabaseEncryptionKey()
-          try {
-            // Release plugin resources before quit (the `app.before-quit` contribution point, e.g.
-            // harness shutting down the Mnemon singleton): await + catch each one — a single plugin
-            // failing cleanup must not block process exit. Contributions are removed when a plugin is
-            // disabled, so disabled plugins are never called (core knows no plugin modules).
-            await runBeforeQuitHooks()
-          } catch (err) {
-            logger.warn('[Lifecycle] Failed to run before-quit hooks:', err)
-          }
-          cleanupDone = true
-          app.quit()
-        }
+      })
+      if (outcome === 'timeout') {
+        forceExit('[Lifecycle] Quit teardown exceeded its bound; forcing exit')
+        return
       }
+      cleanupDone = true
+      app.quit()
     })()
   })
 

@@ -5,6 +5,12 @@ import { createDatabase, getDatabaseDir, type Database } from '../database/loadi
 import { runMigrations } from '../database/orm'
 import { applyWorkspaceSettings } from '../database/workspace-settings'
 import { setDatabaseInstance, setInitializationPromise, getDatabaseRef } from '../database/instance'
+import { isDatabaseKeyRequiredError } from '../database/readiness'
+import {
+  withDeferredSealCriticalSection,
+  enterDeferredSealCriticalSection
+} from '../lock/critical-section'
+import { releaseStartupDeferredSeal } from '../lock/service'
 import { initKeystore } from '../crypto/provider-key'
 import { settingsStore } from '../context'
 import { isProfileSealedOnDisk } from '../data-platform/vault/profile-vault-runtime'
@@ -306,51 +312,103 @@ function createVaultGate(): void {
   vaultGate = { promise, resolve, reject }
 }
 
+/**
+ * Puts the startup flow back at the vault-unlock gate (splash unlock).
+ *
+ * Used both for a profile that is sealed on disk and for the recoverable case where opening the
+ * database failed because its directory is encrypted at rest and no vault key is installed (for
+ * example a stale legacy `vault-profile.bin` next to an already-encrypted database directory). The
+ * existing gate promise is reused: callers already awaiting it stay parked until a later unlock
+ * succeeds, and `resumeStartupAfterVaultUnlock()` can run again.
+ */
+function armVaultGate(): void {
+  if (!vaultGate) createVaultGate()
+  vaultUnlockRequiredFlag = true
+  initSnapshot.vaultUnlockRequired = true
+  initSnapshot.error = null
+  const m = mainMessages()
+  sendInitProgress(
+    m.splash.stepUnlockVault,
+    (PRE_STEPS / TOTAL_STEPS) * 100,
+    PRE_STEPS + 1,
+    TOTAL_STEPS
+  )
+  sendToMainWindow('init-vault-unlock-required')
+}
+
+/** Sleep helper for bounded cleanup waits (timer does not hold the process). */
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms)
+    timer.unref?.()
+  })
+}
+
+/**
+ * Clears the partially opened database after a recoverable "vault key missing" open failure so the
+ * next unlock starts from a clean state. Never throws.
+ */
+async function discardPartialStartupDatabase(): Promise<void> {
+  const partial = startupDatabase
+  startupDatabase = null
+  if (!partial) return
+  try {
+    await Promise.race([partial.close(), sleep(2000)])
+  } catch (error) {
+    logger.warn('[Init] Failed to close the partially opened database:', error)
+  }
+  if (getDatabaseRef() === partial) setDatabaseInstance(null)
+}
+
 /** Runs the connect/migrations/workspace steps (also the resume path after a vault unlock). */
 async function runDatabaseInitializationSteps(): Promise<void> {
-  const m = mainMessages()
-  const steps: { name: string; execute: () => Promise<void> }[] = [
-    {
-      name: m.splash.stepConnectDatabase,
-      execute: async () => {
-        // The vault-unlock path already reopened the database through the profile controller
-        // (`profile-vault-runtime` Handle.reopen); opening a second PGlite instance on the same
-        // directory would corrupt it. Reuse the existing connection when one is present.
-        const existing = getDatabaseRef()
-        if (existing?.isInitialized()) {
-          startupDatabase = existing
-          return
+  // Critical section: the lock screen's deferred at-rest transition must not drop the vault key
+  // while the startup steps (including a legacy -> encrypted migration) are running.
+  await withDeferredSealCriticalSection('startup-database-initialization', async () => {
+    const m = mainMessages()
+    const steps: { name: string; execute: () => Promise<void> }[] = [
+      {
+        name: m.splash.stepConnectDatabase,
+        execute: async () => {
+          // The vault-unlock path already reopened the database through the profile controller
+          // (`profile-vault-runtime` Handle.reopen); opening a second PGlite instance on the same
+          // directory would corrupt it. Reuse the existing connection when one is present.
+          const existing = getDatabaseRef()
+          if (existing?.isInitialized()) {
+            startupDatabase = existing
+            return
+          }
+          startupDatabase = await createDatabase()
         }
-        startupDatabase = await createDatabase()
+      },
+      {
+        name: m.splash.stepRunMigrations,
+        execute: async () => {
+          await runMigrations(startupDatabase!.getDatabase())
+        }
+      },
+      {
+        name: m.splash.stepInitWorkspace,
+        execute: async () => {
+          await applyWorkspaceSettings(startupDatabase!.getDatabase())
+          // Encrypted storage: migrations and the workspace reconciliation so far live only in the
+          // in-memory database. Take one snapshot before the splash page reports ready, otherwise a
+          // crash right after startup would lose the migration writes. No-op for the legacy layout.
+          await startupDatabase!.flushSnapshot()
+        }
       }
-    },
-    {
-      name: m.splash.stepRunMigrations,
-      execute: async () => {
-        await runMigrations(startupDatabase!.getDatabase())
-      }
-    },
-    {
-      name: m.splash.stepInitWorkspace,
-      execute: async () => {
-        await applyWorkspaceSettings(startupDatabase!.getDatabase())
-        // Encrypted storage: migrations and the workspace reconciliation so far live only in the
-        // in-memory database. Take one snapshot before the splash page reports ready, otherwise a
-        // crash right after startup would lose the migration writes. No-op for the legacy layout.
-        await startupDatabase!.flushSnapshot()
-      }
+    ]
+    for (let i = 0; i < steps.length; i += 1) {
+      const index = PRE_STEPS + i
+      sendInitProgress(steps[i].name, (index / TOTAL_STEPS) * 100, index + 1, TOTAL_STEPS)
+      await steps[i].execute()
     }
-  ]
-  for (let i = 0; i < steps.length; i += 1) {
-    const index = PRE_STEPS + i
-    sendInitProgress(steps[i].name, (index / TOTAL_STEPS) * 100, index + 1, TOTAL_STEPS)
-    await steps[i].execute()
-  }
-  // Expose database access only after table creation and workspace migration have finished:
-  // during warm-up the renderer may already issue queries, and exposing it early causes
-  // "relation ... does not exist".
-  setDatabaseInstance(startupDatabase)
-  sendInitProgress(m.splash.stepCompleted, 100, TOTAL_STEPS, TOTAL_STEPS)
+    // Expose database access only after table creation and workspace migration have finished:
+    // during warm-up the renderer may already issue queries, and exposing it early causes
+    // "relation ... does not exist".
+    setDatabaseInstance(startupDatabase)
+    sendInitProgress(m.splash.stepCompleted, 100, TOTAL_STEPS, TOTAL_STEPS)
+  })
 }
 
 /**
@@ -358,11 +416,25 @@ async function runDatabaseInitializationSteps(): Promise<void> {
  *
  * Kept separate from `performInitializationTasks` because it also runs on the resume path after the
  * startup vault gate is satisfied.
+ *
+ * The missing-key case is **recoverable**, not fatal: the database directory is encrypted at rest
+ * and the vault key was not installed yet (startup raced a lock or the profile gate was missed).
+ * Re-arm the vault gate so the next unlock can resume; only any other error surfaces normally.
  */
-async function initializeDatabase(): Promise<void> {
+type DatabaseInitializationOutcome = 'ready' | 'vault-required'
+
+async function initializeDatabase(): Promise<DatabaseInitializationOutcome> {
   try {
     await runDatabaseInitializationSteps()
+    return 'ready'
   } catch (err) {
+    if (isDatabaseKeyRequiredError(err)) {
+      logger.warn(
+        '[Init] The database is encrypted at rest and the vault key is not installed; re-arming the vault unlock gate instead of failing initialization'
+      )
+      await discardPartialStartupDatabase()
+      return 'vault-required'
+    }
     // Database failed to start: close the failed instance first (on Windows an unreleased handle
     // makes renaming the directory fail), then offer the user an actionable way out; other errors
     // are rethrown as-is (the splash page shows a failure notice)
@@ -389,6 +461,7 @@ async function initializeDatabase(): Promise<void> {
     }
     startupDatabase = null
     await runDatabaseInitializationSteps()
+    return 'ready'
   }
 }
 
@@ -405,9 +478,19 @@ export function resumeStartupAfterVaultUnlock(): boolean {
   vaultUnlockRequiredFlag = false
   initSnapshot.vaultUnlockRequired = false
   const gate = vaultGate
+  // Covers the "pending runDatabaseInitializationSteps resume": from this call until the resumed
+  // steps settle, the deferred lock seal must not drop the vault key.
+  const releaseResumeSection = enterDeferredSealCriticalSection('startup-vault-resume')
   logger.info('[Init] Vault unlocked; continuing database initialization')
   void initializeDatabase()
-    .then(() => {
+    .then((outcome) => {
+      if (outcome === 'vault-required') {
+        // The key was missing again (for example a concurrent lock dropped it): stay parked at the
+        // gate instead of failing the splash page; the next unlock resumes again.
+        logger.warn('[Init] The database key is still missing; the vault gate stays armed')
+        armVaultGate()
+        return
+      }
       gate.resolve()
     })
     .catch((error) => {
@@ -417,6 +500,7 @@ export function resumeStartupAfterVaultUnlock(): boolean {
       gate.reject(error)
     })
     .finally(() => {
+      releaseResumeSection()
       resumingAfterVaultUnlock = false
     })
   return true
@@ -455,23 +539,20 @@ async function performInitializationTasks(): Promise<boolean> {
   // unlock from the splash page instead; the data-platform unlock handler calls
   // `resumeStartupAfterVaultUnlock()`.
   if (isProfileSealedOnDisk()) {
-    vaultUnlockRequiredFlag = true
-    initSnapshot.vaultUnlockRequired = true
-    createVaultGate()
-    sendInitProgress(
-      m.splash.stepUnlockVault,
-      (PRE_STEPS / TOTAL_STEPS) * 100,
-      PRE_STEPS + 1,
-      TOTAL_STEPS
-    )
-    sendToMainWindow('init-vault-unlock-required')
+    armVaultGate()
     logger.info(
       '[Init] The local profile is sealed; waiting for a vault unlock before opening the database'
     )
     return false
   }
 
-  await initializeDatabase()
+  const outcome = await initializeDatabase()
+  if (outcome === 'vault-required') {
+    // Recoverable: the directory is encrypted at rest but no key is installed. Park at the gate and
+    // let the next unlock resume instead of marking initialization permanently failed.
+    armVaultGate()
+    return false
+  }
   return true
 }
 
@@ -486,26 +567,44 @@ async function performInitializationTasks(): Promise<boolean> {
  * event plus the `init-state` snapshot.
  */
 export function runStartupInitialization(): Promise<void> {
-  const initPromise = performInitializationTasks()
-    .then(async (databaseReady) => {
-      // A sealed profile pauses the flow until the user unlocks the vault on the splash page.
-      if (!databaseReady && vaultGate) await vaultGate.promise
-      logger.info('All initialization tasks completed.')
-      // Preload data (done during the splash phase): the AI assistant preload is called
-      // directly, while third-party plugin preload is provided by the `app.preload` hooks they
-      // contribute — disabling a plugin stops its preload.
-      await runPreloadHooks()
-      initSnapshot.complete = true
-      initSnapshot.progress = 100
-      initSnapshot.error = null
-      sendToMainWindow('init-complete')
-      markInitComplete()
-    })
-    .catch((err) => {
-      logger.error('Initialization failed:', err)
-      initSnapshot.error = describeErrorChain(err)
-      sendToMainWindow('init-error', initSnapshot.error)
-    })
+  const initPromise = performStartupInitialization()
   setInitializationPromise(initPromise)
   return initPromise
+}
+
+async function performStartupInitialization(): Promise<void> {
+  try {
+    // Critical section around the whole startup pass (config/keystore + database open/migrations):
+    // a lock triggered while the window is already visible must not seal/drop the vault key in the
+    // middle of it. The section ends before the splash waits at the vault gate.
+    const databaseReady = await withDeferredSealCriticalSection(
+      'startup-initialization',
+      performInitializationTasks
+    )
+    if (!databaseReady) {
+      // Startup is parked at the vault gate: the lock screen may now perform its at-rest phase
+      // (the database is not open and no key has been installed yet).
+      releaseStartupDeferredSeal('startup (parked at the vault gate)')
+      // A sealed profile pauses the flow until the user unlocks the vault on the splash page.
+      if (vaultGate) await vaultGate.promise
+    }
+    logger.info('All initialization tasks completed.')
+    // Preload data (done during the splash phase): the AI assistant preload is called
+    // directly, while third-party plugin preload is provided by the `app.preload` hooks they
+    // contribute — disabling a plugin stops its preload.
+    await runPreloadHooks()
+    if (databaseReady) {
+      // Initialization finished: only now may the startup lock schedule its deferred seal.
+      releaseStartupDeferredSeal('startup')
+    }
+    initSnapshot.complete = true
+    initSnapshot.progress = 100
+    initSnapshot.error = null
+    sendToMainWindow('init-complete')
+    markInitComplete()
+  } catch (err) {
+    logger.error('Initialization failed:', err)
+    initSnapshot.error = describeErrorChain(err)
+    sendToMainWindow('init-error', initSnapshot.error)
+  }
 }

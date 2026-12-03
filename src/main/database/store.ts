@@ -35,6 +35,7 @@ import {
   ensureEncryptedDatabaseStorage,
   requiresDatabaseKey
 } from './encrypted-migration.ts'
+import { withDeferredSealCriticalSection } from '../lock/critical-section.ts'
 
 /** Default trailing debounce of the write-triggered snapshot (10 s). */
 export const DEFAULT_SNAPSHOT_DEBOUNCE_MS = 10_000
@@ -190,8 +191,18 @@ export class DatabaseStore {
    *   migration cannot be verified), an existing encrypted store is authenticated and loaded;
    * - `key` absent: the legacy nodefs layout. Opening is refused when the directory holds an
    *   encrypted store (or a leftover migration) — writing plaintext over it would destroy data.
+   *
+   * Opening (and a legacy -> encrypted migration, which can take seconds) registers a deferred-seal
+   * critical section: the lock screen's at-rest transition must not drop the vault key while the
+   * database is being opened for startup or after a vault unlock.
    */
-  static async open(options: DatabaseStoreOptions): Promise<DatabaseStore> {
+  static open(options: DatabaseStoreOptions): Promise<DatabaseStore> {
+    return withDeferredSealCriticalSection('database-open', () =>
+      DatabaseStore.openInternal(options)
+    )
+  }
+
+  private static async openInternal(options: DatabaseStoreOptions): Promise<DatabaseStore> {
     if (!options || typeof options !== 'object') {
       throw new TypeError('DatabaseStore.open requires an options object')
     }

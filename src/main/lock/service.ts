@@ -11,6 +11,11 @@ import { getMainWindow } from '../windows/window-manager'
 import type { Lock, LockScreenSnapshot, LockUnlockResult } from '../types/settings'
 import { DEFAULT_AUTO_LOCK_MINUTES, isAutoLockMinutes } from './constants'
 import { DeferredSealCoordinator, hasRegisteredActiveWork } from './deferred-seal'
+import {
+  describeActiveDeferredSealCriticalSections,
+  hasActiveDeferredSealCriticalSection
+} from './critical-section'
+import { StartupSealGate } from './startup-seal'
 
 /**
  * Lock-screen state machine (the main process is the **single source of truth**).
@@ -31,6 +36,10 @@ import { DeferredSealCoordinator, hasRegisteredActiveWork } from './deferred-sea
  *    registered background probe have drained, the profile is sealed (which closes the database),
  *    the backup-maintenance loop is stopped and the vault master key is dropped. From that point the
  *    lock screen is a real vault gate: unlocking verifies a vault factor.
+ *    The drain also covers **critical sections** registered by startup database initialization and
+ *    vault migration (`./critical-section`), so a lock trigger during startup waits (bounded) instead
+ *    of dropping the vault key mid-open. With lock-on-startup the seal is not even scheduled until
+ *    initialization finished or parked at the vault gate (`./startup-seal`).
  *
  * Unlocking before the deferred transition runs simply cancels it (nothing was sealed and no key was
  * dropped for this lock). Quitting the app is unaffected: the lifecycle path still aborts streams
@@ -49,10 +58,18 @@ import { DeferredSealCoordinator, hasRegisteredActiveWork } from './deferred-sea
 const IDLE_TICK_MS = 15_000
 /** Upper bound for the lock-time encrypted snapshot; the screen is already up, work keeps running. */
 const LOCK_SNAPSHOT_TIMEOUT_MS = 10_000
+/**
+ * Upper bound for waiting on a critical section (startup initialization / vault migration) before
+ * the at-rest transition is skipped. Skipping is safe: the on-disk encrypted snapshot is unchanged
+ * and the vault key stays in memory instead of being dropped mid-initialization.
+ */
+const DEFERRED_SEAL_CRITICAL_WAIT_MS = 60_000
 
 let locked = false
 let idleTimer: ReturnType<typeof setInterval> | null = null
 let watcherStarted = false
+/** Startup lock ordering: the screen is immediate, the at-rest phase waits for initialization. */
+const startupSealGate = new StartupSealGate()
 
 /** Reads the persisted lock object (the settings file may have been hand-edited into a string/array; fall back to an empty object) */
 function readLockObject(): Partial<Lock> {
@@ -156,6 +173,9 @@ function hasEncryptedDatabase(): boolean {
  * uses the open profile. The deferred seal waits for this to turn false.
  */
 function hasDrainingProfileWork(): boolean {
+  // Critical sections first: startup database initialization / vault migration must never observe
+  // a vault key drop, even though the encrypted layout otherwise has "nothing to drain".
+  if (hasActiveDeferredSealCriticalSection()) return true
   // Encrypted-at-rest storage: there is nothing to seal or close, so there is nothing to drain.
   // Locking flushes a bounded snapshot and drops the vault master key while all work keeps running.
   if (hasEncryptedDatabase()) return false
@@ -250,6 +270,9 @@ async function sealProfileForDeferredLock(): Promise<void> {
 /** Single-flight deferred at-rest transition for the current lock session. */
 const deferredSeal = new DeferredSealCoordinator({
   hasActiveWork: hasDrainingProfileWork,
+  hasCriticalWork: hasActiveDeferredSealCriticalSection,
+  criticalWaitMs: DEFERRED_SEAL_CRITICAL_WAIT_MS,
+  describeCriticalWork: () => describeActiveDeferredSealCriticalSections(),
   seal: sealProfileForDeferredLock,
   logger: {
     info: (message) => logger.info(message),
@@ -259,6 +282,12 @@ const deferredSeal = new DeferredSealCoordinator({
 
 /** Kicks off (idempotently) the deferred at-rest transition after the lock screen is already up. */
 function startDeferredSeal(reason: string): void {
+  if (startupSealGate.isArmed()) {
+    // Startup lock ordering: the screen is already up, but initialization has not finished / parked
+    // at the gate yet. `releaseStartupDeferredSeal()` schedules this later.
+    logger.info('[LockScreen] Deferred seal waits for startup initialization to settle')
+    return
+  }
   void deferredSeal.schedule().then((outcome) => {
     if (outcome === 'sealed') {
       logger.info(
@@ -266,8 +295,24 @@ function startDeferredSeal(reason: string): void {
           ? `[LockScreen] At-rest transition completed after the ${reason} lock; the database stayed open on encrypted storage and the vault key is dropped`
           : `[LockScreen] Deferred seal completed after the ${reason} lock; the local profile is sealed and the vault key is dropped`
       )
+    } else if (outcome === 'skipped') {
+      // The coordinator already logged the bounded critical-section warning; keep this line short so
+      // the skip is also visible in the ordinary lock timeline.
+      logger.warn(
+        `[LockScreen] At-rest transition after the ${reason} lock was skipped; the vault key stays installed`
+      )
     }
   })
+}
+
+/**
+ * Startup lock ordering: called by the startup flow once initialization has finished or is parked at
+ * the vault gate. Until then the lock screen is up but no seal/key-drop is scheduled.
+ */
+export function releaseStartupDeferredSeal(reason: string): void {
+  if (!startupSealGate.release()) return
+  if (!locked) return
+  startDeferredSeal(reason)
 }
 
 /**
@@ -351,6 +396,9 @@ function performLock(reason: string): Promise<boolean> {
  */
 export function unlockScreenAfterVaultUnlock(): LockUnlockResult {
   if (!locked) return { ok: true }
+  // The user is unlocking before startup released the lock: nothing was scheduled and nothing will
+  // be (a later lock schedules a fresh at-rest transition).
+  startupSealGate.clear()
 
   if (deferredSeal.cancel()) {
     clearLocked('the deferred profile seal was cancelled by the user')
@@ -376,6 +424,7 @@ export function unlockScreenAfterVaultUnlock(): LockUnlockResult {
  */
 export function cancelDeferredSealForQuit(): void {
   deferredSeal.dispose()
+  startupSealGate.clear()
 }
 
 /** Settings-page switch / auto-lock duration (both can be changed through dedicated channels besides the general settings channel) */
@@ -403,6 +452,7 @@ export function configureLock(patch: {
   if (Object.keys(next).length > 0) writeStoredLock(next)
 
   if (next.view === false && locked) {
+    startupSealGate.clear()
     deferredSeal.cancel()
     clearLocked('the lock screen was disabled')
   }
@@ -435,13 +485,20 @@ function checkIdleLock(): void {
  *
  * Called before the window is created: the snapshot re-sent by the main window's `attachLockScreen`
  * on the first `did-finish-load` is already `locked=true`, so the UI never flashes the content
- * before the overlay covers it. The deferred seal is scheduled as usual; at startup it is a no-op
- * for an already-sealed profile (and the database is not open yet).
+ * before the overlay covers it. Unlike a runtime lock, the at-rest phase is **not** scheduled here:
+ * startup is about to open the database / run migrations, and dropping the vault key in the middle
+ * of that would make initialization fail. `releaseStartupDeferredSeal()` is called by the startup
+ * flow once initialization finished or is parked at the vault gate.
  */
 export function lockOnStartup(): boolean {
   // Synchronous on purpose: the first frame of every launch must already be behind the lock screen.
   const entered = enterLocked('startup')
-  if (entered) startDeferredSeal('startup')
+  if (entered) {
+    startupSealGate.arm()
+    logger.info(
+      '[LockScreen] Startup lock is up; the at-rest transition waits for initialization to finish or park at the vault gate'
+    )
+  }
   return entered
 }
 

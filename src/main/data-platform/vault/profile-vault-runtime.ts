@@ -188,7 +188,12 @@ export function getProfileVaultController(): ProfileVaultController {
  *   broader than "an encrypted snapshot exists" — after the upgrade every start requires the vault.
  */
 export function isProfileSealedOnDisk(userDataDir = app.getPath('userData')): boolean {
-  if (existsSync(getProfileContainerPath(userDataDir))) {
+  // An initialized vault always gates startup: the database key only exists after an unlock, and
+  // with encrypted-at-rest storage the profile directory is non-empty by design (it holds the
+  // encrypted snapshot). Checking the legacy container first used to misread a stale
+  // `vault-profile.bin` next to an encrypted directory as "the plaintext profile is already open",
+  // so startup tried to open the encrypted store without a key and initialization failed.
+  if (!isVaultInitializedOnDisk(userDataDir) && existsSync(getProfileContainerPath(userDataDir))) {
     const profileRoot = getSealedProfileRoot()
     try {
       return readdirSync(profileRoot).length === 0

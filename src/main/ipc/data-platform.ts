@@ -31,7 +31,7 @@ import { settingsStore } from '../context.ts'
 import { createSettingsAppStorePort } from '../data-platform/app/settings-sync.ts'
 import { getOrm, runMigrations } from '../database/orm.ts'
 import { createDatabase } from '../database/loading.ts'
-import { getDatabaseRef, setDatabaseInstance } from '../database/instance.ts'
+import { getDatabaseRef, isDatabaseReady, setDatabaseInstance } from '../database/instance.ts'
 import {
   clearDatabaseEncryptionKey,
   installDatabaseEncryptionKey
@@ -121,6 +121,20 @@ const settingsScopeStore: SyncScopeStore = {
  * injected runtime-status provider, so this reader stays a plain database query.
  */
 async function readSyncStatus(): Promise<SyncStatusCounters> {
+  if (!isDatabaseReady()) {
+    // The status page polls this channel: while the profile is locked/starting there is simply
+    // nothing to read, so answer with empty counters instead of raising into the IPC error log.
+    logger.debug('[DataPlatform] Sync status skipped: the local profile is unavailable')
+    return {
+      cursor: 0,
+      deviceSeq: 0,
+      pending: 0,
+      inflight: 0,
+      acked: 0,
+      stalled: 0,
+      datasets: []
+    }
+  }
   const scope = normalizeSyncScope(settingsScopeStore.readScope())
   const enabled: DatasetId[] = DATASET_IDS.filter((id) => scope[id])
   const db = await getOrm()
