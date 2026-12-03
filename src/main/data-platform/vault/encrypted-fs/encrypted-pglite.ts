@@ -3,9 +3,9 @@
  *
  * The database itself runs on PGlite's in-memory filesystem; the only thing written to the user's
  * disk is an encrypted snapshot produced by `PGlite.dumpDataDir('gzip')` and stored through
- * `EncryptedSnapshotFile` (vault payload envelope: AES-256-GCM, AAD-bound). On open the snapshot is
- * decrypted and handed to PGlite as `loadDataDir`, which restores the tarball into a fresh in-memory
- * filesystem before Postgres starts (normal crash recovery runs on top of it).
+ * `EncryptedSnapshotFile` (binary vault payload envelope: AES-256-GCM, AAD-bound). On open the
+ * snapshot is decrypted and handed to PGlite as `loadDataDir`, which restores the tarball into a
+ * fresh in-memory filesystem before Postgres starts (normal crash recovery runs on top of it).
  *
  * ## Why this shape
  *
@@ -237,6 +237,9 @@ export class EncryptedPGlite {
       await this.engine.close()
     } catch (error) {
       if (failure === null) failure = error
+    } finally {
+      // The snapshot file holds its own copy of the vault key; wipe it once the database is closed.
+      this.snapshotFile.dispose()
     }
     if (failure !== null) throw failure
   }

@@ -1,5 +1,5 @@
 /**
- * Encrypted PGlite snapshot file (prototype).
+ * Encrypted PGlite snapshot file.
  *
  * One PGlite database is persisted as **one file** that contains a gzipped `PGDATA` tarball
  * (`PGlite.dumpDataDir('gzip')`) inside a vault payload envelope (`vault/envelope.ts`, AES-256-GCM
@@ -9,9 +9,10 @@
  * ## File layout
  *
  * ```
- * <file> = SNAPSHOT_HEADER '\n' <payload envelope>
- * SNAPSHOT_HEADER   = 'RYTENBENCH-PGLITE-SNAPSHOT/1 gzip'   (UTF-8, no NUL bytes)
- * payload envelope  = 'v1.' base64url(12-byte nonce) '.' base64url(ciphertext || 16-byte GCM tag)
+ * <file> = SNAPSHOT_HEADER '\n' <binary payload envelope>
+ * SNAPSHOT_HEADER      = 'RYTENBENCH-PGLITE-SNAPSHOT/1 gzip'   (UTF-8, no NUL bytes)
+ * binary payload envelope = 0x01 || 12-byte nonce || ciphertext || 16-byte GCM tag
+ *                           → vault/envelope.ts sealPayloadBytes()
  * ```
  *
  * - The header is plaintext and holds no user data: it only names the format version and the
@@ -20,8 +21,11 @@
  * - The payload is the gzipped tarball **byte for byte**, sealed with the vault master key and the
  *   fixed associated data `SNAPSHOT_AAD`. The AAD binds the envelope to "PGlite snapshot v1", so a
  *   sync-payload envelope can never be replayed as a database snapshot (and vice versa).
- * - The key is derived inside `sealPayload`/`openPayload` with HKDF-SHA256 and a
- *   purpose-specific `info`, exactly like every other vault payload.
+ * - The key is derived inside `sealPayloadBytes`/`openPayloadBytes` with HKDF-SHA256 and a
+ *   purpose-specific `info`, exactly like every other vault payload. The binary encoding avoids the
+ *   base64 pass of the string envelope, which would add 33% to a multi-MB database image.
+ * - The caller can wipe its key buffer after `open()`: this object keeps its own copy and wipes it
+ *   on `dispose()`.
  *
  * ## Atomicity
  *
@@ -40,7 +44,7 @@ import { readFile, readdir, rm, stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { writeFileAtomic } from '../atomic-file.ts'
 import { MASTER_KEY_BYTES } from '../encoding.ts'
-import { openPayload, sealPayload } from '../envelope.ts'
+import { openPayloadBytes, sealPayloadBytes } from '../envelope.ts'
 import { VaultError, describeError } from '../errors.ts'
 
 /** Default file name of the encrypted snapshot inside the encrypted data directory. */
@@ -48,6 +52,9 @@ export const ENCRYPTED_SNAPSHOT_FILE = 'pglite-snapshot.bin'
 
 /** Plaintext format header; version 1 means gzip-compressed pgdata tarball in a vault envelope. */
 export const SNAPSHOT_HEADER = 'RYTENBENCH-PGLITE-SNAPSHOT/1 gzip'
+
+/** UTF-8 bytes of the header line (including the trailing newline) that precedes the envelope. */
+const SNAPSHOT_HEADER_BYTES = Buffer.from(`${SNAPSHOT_HEADER}\n`, 'utf8')
 
 /**
  * Associated data of the snapshot envelope. Stable for format version 1: changing it would make
@@ -61,12 +68,12 @@ const MIN_PAYLOAD_BYTES = 16
 export interface EncryptedSnapshotFileOptions {
   /** Absolute path of the encrypted snapshot file. */
   readonly filePath: string
-  /** 32-byte vault master key. The caller owns and wipes it; this module only reads it. */
+  /** 32-byte vault master key. The caller owns and wipes it; this module keeps its own copy. */
   readonly masterKey: Buffer
 }
 
 export interface SnapshotWriteResult {
-  /** Bytes written to disk (plaintext header + base64url envelope). */
+  /** Bytes written to disk (plaintext header + binary envelope). */
   readonly fileBytes: number
   /** Plaintext bytes that were encrypted (the gzipped tarball). */
   readonly payloadBytes: number
@@ -75,6 +82,7 @@ export interface SnapshotWriteResult {
 /** Minimal snapshot file API: `read`/`write` of the whole encrypted payload plus temp cleanup. */
 export class EncryptedSnapshotFile {
   readonly filePath: string
+  /** Private copy of the key so the caller may wipe the buffer it passed in. */
   readonly masterKey: Buffer
 
   constructor(options: EncryptedSnapshotFileOptions) {
@@ -86,7 +94,12 @@ export class EncryptedSnapshotFile {
     }
     assertMasterKey(options.masterKey)
     this.filePath = options.filePath
-    this.masterKey = options.masterKey
+    this.masterKey = Buffer.from(options.masterKey)
+  }
+
+  /** Wipes this object's copy of the key. Idempotent; the instance must not be used afterwards. */
+  dispose(): void {
+    this.masterKey.fill(0)
   }
 
   /** True when a snapshot file exists (does not authenticate it; `read` does). */
@@ -123,23 +136,34 @@ export class EncryptedSnapshotFile {
         `Cannot read the encrypted PGlite snapshot: ${describeError(error)}`
       )
     }
-    const text = raw.toString('utf8')
-    const separator = text.indexOf('\n')
-    if (separator < 0) {
-      throw new VaultError('container-corrupt', 'The PGlite snapshot has no format header')
+    if (raw.length < SNAPSHOT_HEADER_BYTES.length + 1 + 12 + 16) {
+      throw new VaultError('container-corrupt', 'The PGlite snapshot is truncated')
     }
-    const header = text.slice(0, separator)
-    if (header !== SNAPSHOT_HEADER) {
+    if (!raw.subarray(0, SNAPSHOT_HEADER_BYTES.length).equals(SNAPSHOT_HEADER_BYTES)) {
+      const header = raw.subarray(0, Math.min(raw.length, 80)).toString('utf8').split('\n')[0]
       throw new VaultError(
         'container-corrupt',
         `Unsupported PGlite snapshot format "${header.slice(0, 80)}"`
       )
     }
-    const envelope = text.slice(separator + 1)
+    const envelope = raw.subarray(SNAPSHOT_HEADER_BYTES.length)
     if (envelope.length === 0) {
       throw new VaultError('container-corrupt', 'The PGlite snapshot has an empty payload')
     }
-    const payload = openPayload(this.masterKey, envelope, SNAPSHOT_AAD)
+    let payload: Buffer
+    try {
+      payload = openPayloadBytes(this.masterKey, envelope, SNAPSHOT_AAD)
+    } catch (error) {
+      // A structurally invalid binary envelope means the file itself is corrupt, not that the key
+      // was wrong; keep the two failure modes distinguishable like the string envelope API does.
+      if (error instanceof VaultError && error.code === 'invalid-envelope') {
+        throw new VaultError(
+          'container-corrupt',
+          `The PGlite snapshot envelope is malformed: ${error.message}`
+        )
+      }
+      throw error
+    }
     if (payload.length < MIN_PAYLOAD_BYTES) {
       throw new VaultError('container-corrupt', 'The decrypted PGlite snapshot is too small')
     }
@@ -160,10 +184,10 @@ export class EncryptedSnapshotFile {
         'Refusing to write an empty or non-byte PGlite snapshot payload'
       )
     }
-    const envelope = sealPayload(this.masterKey, payload, SNAPSHOT_AAD)
-    const body = `${SNAPSHOT_HEADER}\n${envelope}`
+    const envelope = sealPayloadBytes(this.masterKey, payload, SNAPSHOT_AAD)
+    const body = Buffer.concat([SNAPSHOT_HEADER_BYTES, envelope])
     await writeFileAtomic(this.filePath, body, 0o600)
-    return { fileBytes: Buffer.byteLength(body, 'utf8'), payloadBytes: payload.length }
+    return { fileBytes: body.length, payloadBytes: payload.length }
   }
 
   /**

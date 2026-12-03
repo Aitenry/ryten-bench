@@ -18,7 +18,14 @@ export {
   formatRecoveryCode,
   normalizeRecoveryCode
 } from './encoding.ts'
-export { ENVELOPE_VERSION, openPayload, sealPayload } from './envelope.ts'
+export {
+  BINARY_ENVELOPE_VERSION,
+  ENVELOPE_VERSION,
+  openPayload,
+  openPayloadBytes,
+  sealPayload,
+  sealPayloadBytes
+} from './envelope.ts'
 export {
   passphraseFactor,
   recoveryCodeFactor,

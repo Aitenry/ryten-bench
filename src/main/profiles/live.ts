@@ -204,6 +204,9 @@ async function reconnectDatabase(): Promise<void> {
     // account database: after switching accounts it must be realigned, otherwise it points to a
     // nonexistent row
     await applyWorkspaceSettings(database.getDatabase())
+    // Encrypted storage only becomes durable via a snapshot; the previous account's close() wrote
+    // one, and the new account's migrated schema must be durable before work resumes.
+    await database.flushSnapshot()
   } catch (err) {
     await database.close().catch((closeErr) => {
       logger.warn('[Profiles] Failed to close half-opened database after switch:', closeErr)
@@ -246,7 +249,9 @@ function scheduleRendererReload(reason: string): void {
   if (!win || win.isDestroyed()) return
   setTimeout(() => {
     if (win.isDestroyed()) return
-    logger.info(`[Profiles] Account data space switched, refreshing the renderer (no app restart): ${reason}`)
+    logger.info(
+      `[Profiles] Account data space switched, refreshing the renderer (no app restart): ${reason}`
+    )
     win.webContents.reload()
   }, 60)
 }
@@ -280,7 +285,9 @@ export async function switchAccountProfile(
     return { ok: true, key: desired, from: current, reason }
   }
   if (!canSwitchInPlace()) {
-    logger.info(`[Profiles] Initialization not finished, restarting to switch the account data space: ${reason}`)
+    logger.info(
+      `[Profiles] Initialization not finished, restarting to switch the account data space: ${reason}`
+    )
     requestProfileRestart(reason)
     return { ok: false, key: desired, from: current, reason, restarted: true }
   }

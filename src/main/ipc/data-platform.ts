@@ -29,7 +29,14 @@ import {
 import { DATASET_IDS, isDatasetId, type DatasetId } from '../../shared/data-platform/datasets.ts'
 import { settingsStore } from '../context.ts'
 import { createSettingsAppStorePort } from '../data-platform/app/settings-sync.ts'
-import { getOrm } from '../database/orm.ts'
+import { getOrm, runMigrations } from '../database/orm.ts'
+import { createDatabase } from '../database/loading.ts'
+import { getDatabaseRef, setDatabaseInstance } from '../database/instance.ts'
+import {
+  clearDatabaseEncryptionKey,
+  installDatabaseEncryptionKey
+} from '../database/encryption-key.ts'
+import { applyWorkspaceSettings } from '../database/workspace-settings.ts'
 import { DatasetApplierRegistry } from '../data-platform/adapters/local/appliers/registry.ts'
 import { DocumentLinksApplier } from '../data-platform/adapters/local/appliers/document-links.ts'
 import { DocumentsApplier } from '../data-platform/adapters/local/appliers/documents.ts'
@@ -386,6 +393,52 @@ function parseForgetEntityRequest(
 }
 
 // ---------------------------------------------------------------------------------------------
+// Encrypted-at-rest database activation
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Installs the database snapshot key and moves the currently open legacy database onto the
+ * encrypted-at-rest store.
+ *
+ * Creating a vault is the only moment the master key becomes available while an already-running
+ * legacy database is open, and from that moment the requirement is "with a vault initialized, the
+ * database is always ciphertext on disk". Switching layouts needs one close/migrate/reopen cycle:
+ * the nodefs cluster must not be open while it is dumped and renamed. It is bounded and only runs
+ * for the explicit "create vault" action.
+ */
+async function activateEncryptedDatabaseAfterVaultCreation(): Promise<void> {
+  const existing = getDatabaseRef()
+  if (existing?.isInitialized()) {
+    await existing.close()
+    setDatabaseInstance(null)
+  }
+  // The first open also performs the crash-safe legacy→encrypted migration; recovery runs at the
+  // start of every open, so one retry handles a transient failure without losing the vault.
+  const database = await createDatabase().catch(async (firstError: unknown) => {
+    logger.warn(
+      '[DataPlatform] Opening the encrypted database after vault creation failed; retrying:',
+      firstError
+    )
+    return createDatabase()
+  })
+  try {
+    await runMigrations(database.getDatabase())
+    await applyWorkspaceSettings(database.getDatabase())
+    // Make the migrated schema durable on encrypted disk before reporting the vault as ready.
+    await database.flushSnapshot()
+  } catch (error) {
+    await database.close().catch((closeError: unknown) => {
+      logger.warn('[DataPlatform] Failed to close the half-migrated database:', closeError)
+    })
+    throw error
+  }
+  setDatabaseInstance(database)
+  logger.info(
+    '[DataPlatform] Database switched to encrypted-at-rest storage after the vault was initialized'
+  )
+}
+
+// ---------------------------------------------------------------------------------------------
 // Registration
 // ---------------------------------------------------------------------------------------------
 
@@ -420,6 +473,35 @@ export function registerDataPlatformIpc(): void {
       return invalidArgument('A non-empty passphrase is required')
     }
     const result = await getDataPlatformService().initializeVault(passphrase)
+    if (result.ok) {
+      // The new vault is unlocked: derive the database snapshot key and move the running legacy
+      // database to encrypted-at-rest storage. A migration failure is logged instead of failing the
+      // vault creation — the vault exists, the legacy cluster is kept and the next unlock retries.
+      try {
+        installDatabaseEncryptionKey(getVaultService(app.getPath('userData')))
+        await activateEncryptedDatabaseAfterVaultCreation()
+      } catch (error) {
+        logger.error(
+          '[DataPlatform] The vault was created but the database could not be switched to encrypted storage yet; the legacy cluster is kept and the migration retries on the next unlock:',
+          error
+        )
+        // Keep the app usable for this session: the failed migration left the legacy cluster in
+        // place (or a verified encrypted store that could not be opened). Reopen whichever layout is
+        // still available; the next unlock/start retries the migration.
+        clearDatabaseEncryptionKey()
+        try {
+          setDatabaseInstance(await createDatabase())
+          logger.warn(
+            '[DataPlatform] Fell back to the previous database layout for this session after the failed migration'
+          )
+        } catch (fallbackError) {
+          logger.error(
+            '[DataPlatform] No database layout could be reopened after the failed migration:',
+            fallbackError
+          )
+        }
+      }
+    }
     // Initialization leaves the vault unlocked, so the profile's maintenance loop can start now.
     // It is not awaited: the unlock must not wait for the startup verify/retention/GC cycle; the
     // running state is part of the maintenance status response while that cycle is in flight.
@@ -433,9 +515,25 @@ export function registerDataPlatformIpc(): void {
     if (!factor) return invalidArgument('The unlock factor is malformed or unsupported')
     const result = await getDataPlatformService().unlockVault(factor)
     if (!result.ok) return result
-    // The master key is available again: extract the sealed profile (a no-op when it is already
-    // open) before telling the caller the unlock succeeded. This is what makes the startup vault
-    // gate and a runtime Vault-page unlock bring the database back.
+    // Derive the database snapshot key while the master key is available. This must happen before
+    // the database is opened: the encrypted store authenticates with it, and a locked vault is what
+    // gates startup (see `isProfileSealedOnDisk`). The key stays in memory across a later lock so
+    // the open database keeps taking snapshots while AI/scheduled work continues.
+    try {
+      installDatabaseEncryptionKey(getVaultService(app.getPath('userData')))
+    } catch (error) {
+      logger.error('[DataPlatform] Failed to derive the database snapshot key:', error)
+      await stopProfileBackupMaintenance().catch(() => undefined)
+      getDataPlatformService().lockVault()
+      return {
+        ok: false,
+        code: 'io-error',
+        message: 'The vault unlocked but the database key could not be derived'
+      } satisfies DataPlatformFailure
+    }
+    // The master key is available again: open the encrypted database if it is not open yet (the
+    // startup vault gate is the main case). A runtime lock/unlock keeps the database open, so this
+    // is a no-op there.
     const opened = await openProfileAfterUnlock()
     if (!opened.ok) {
       logger.error(

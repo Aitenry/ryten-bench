@@ -2,10 +2,16 @@
  * Deferred at-rest sealing for the lock screen.
  *
  * User requirement (2026-12): locking must **not** interrupt an in-progress AI turn or other system
- * work. The lock screen therefore goes up immediately (UI locked, content protection on), while the
- * profile stays plaintext and the vault master key stays in memory until the active work drains.
- * Only then is the profile sealed, the maintenance loop stopped and the vault key dropped — after
- * that point the lock screen is a real vault gate.
+ * work. For the legacy plaintext layout the lock screen therefore goes up immediately (UI locked,
+ * content protection on), while the profile stays plaintext and the vault master key stays in memory
+ * until the active work drains. Only then is the profile sealed, the maintenance loop stopped and
+ * the vault key dropped — after that point the lock screen is a real vault gate.
+ *
+ * With encrypted-at-rest storage there is nothing to defer: the database is already ciphertext on
+ * disk and must stay open, so the lock service's work probe reports "nothing active" and this
+ * coordinator performs the at-rest transition (bounded snapshot + vault key drop) immediately. The
+ * coordinator itself is layout-agnostic and is kept unchanged for the legacy path and future
+ * profile items.
  *
  * The coordinator is pure (no Electron imports, injected sleep/probes) so the drain/cancel semantics
  * are unit-testable under plain Node:

@@ -20,7 +20,7 @@
  * renderer), so its provider declares `enrollsAtInitialization = false` and its slot is appended by
  * `addPrfSlot` without changing vault.json's format.
  */
-import { randomBytes } from 'node:crypto'
+import { hkdfSync, randomBytes } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -38,7 +38,12 @@ import {
   type VerifyContainerResult
 } from './container.ts'
 import { MASTER_KEY_BYTES } from './encoding.ts'
-import { openPayload as openEnvelope, sealPayload as sealEnvelope } from './envelope.ts'
+import {
+  openPayload as openEnvelope,
+  openPayloadBytes as openEnvelopeBytes,
+  sealPayload as sealEnvelope,
+  sealPayloadBytes as sealEnvelopeBytes
+} from './envelope.ts'
 import { VaultError, describeError, isVaultError } from './errors.ts'
 import {
   passphraseFactor,
@@ -380,6 +385,45 @@ export class VaultService {
   /** Decrypts and authenticates a payload envelope. */
   openPayload(envelope: string, aad: string): Buffer {
     return openEnvelope(this.requireMasterKey(), envelope, aad)
+  }
+
+  /**
+   * Encrypts a payload and returns the **binary** envelope (`version || nonce || ciphertext||tag`).
+   *
+   * Same key hierarchy and AAD binding as {@link sealPayload}; it only skips the base64 encoding.
+   * Added for whole-database snapshots, whose payload is several MiB: base64 would add 33% on disk
+   * and a full extra pass over the bytes.
+   */
+  sealPayloadBytes(plaintext: string | Uint8Array, aad: string): Buffer {
+    return sealEnvelopeBytes(this.requireMasterKey(), plaintext, aad)
+  }
+
+  /** Decrypts and authenticates a binary envelope produced by {@link sealPayloadBytes}. */
+  openPayloadBytes(envelope: Uint8Array, aad: string): Buffer {
+    return openEnvelopeBytes(this.requireMasterKey(), envelope, aad)
+  }
+
+  /**
+   * Derives a purpose-specific 32-byte subkey from the master key while the vault is unlocked.
+   *
+   * The database snapshot layer uses this once per unlock to obtain its own key
+   * (`rytenbench/vault/v1/pglite-snapshot`), so locking can drop the master key while the open
+   * database keeps taking encrypted snapshots. The caller owns the returned buffer and must wipe it
+   * when it is no longer needed; it is never persisted or exposed through IPC.
+   */
+  deriveSubkey(info: string): Buffer {
+    if (typeof info !== 'string' || info.length === 0) {
+      throw new VaultError('invalid-argument', 'A non-empty HKDF info string is required')
+    }
+    const masterKey = this.requireMasterKey()
+    const derived = hkdfSync(
+      'sha256',
+      masterKey,
+      Buffer.alloc(0),
+      Buffer.from(info, 'utf8'),
+      MASTER_KEY_BYTES
+    )
+    return Buffer.from(derived)
   }
 
   /**
