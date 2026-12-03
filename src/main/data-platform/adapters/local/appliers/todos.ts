@@ -12,6 +12,10 @@ import { todo_items } from '../../../../database/schema/notes/todo.ts'
 import type { DatasetId } from '../../../../../shared/data-platform/datasets.ts'
 import type { RemoteChange } from '../../../ports/cloud.ts'
 import type { DatasetApplier, PgliteTransaction } from '../sync-store.ts'
+import {
+  cleanupTodoDependenciesForDeletedTodo,
+  replayDeferredTodoDependencies
+} from './todo-dependencies.ts'
 
 export interface TodoPayload {
   title: string
@@ -73,6 +77,8 @@ export class TodoApplier implements DatasetApplier {
     const localId = await this.findLocalId(tx, change.entityId)
     if (change.op === 'delete') {
       if (localId !== null) {
+        // Edges of the todo cascade from the row; clean their identity/deferred traces first.
+        await cleanupTodoDependenciesForDeletedTodo(tx, localId)
         await tx.delete(todo_items).where(sql`${todo_items.id} = ${localId}`)
         await tx
           .delete(data_entity_map)
@@ -99,6 +105,8 @@ export class TodoApplier implements DatasetApplier {
           completed_at: payload.completedAt
         })
         .where(sql`${todo_items.id} = ${localId}`)
+      // An edge that was deferred while one of its todos was missing may now materialise.
+      await replayDeferredTodoDependencies(tx, change.entityId)
       return
     }
     const inserted = await tx.execute(sql`
@@ -116,6 +124,8 @@ export class TodoApplier implements DatasetApplier {
       .insert(data_entity_map)
       .values({ dataset: DATASET, local_id: String(row.id), sync_id: change.entityId })
       .onConflictDoNothing()
+    // Edges deferred while this todo was missing materialise in the same transaction.
+    await replayDeferredTodoDependencies(tx, change.entityId)
   }
 
   async replace(
@@ -139,6 +149,11 @@ export class TodoApplier implements DatasetApplier {
       .where(sql`${data_entity_map.dataset} = ${DATASET}`)
     for (const row of mapped) {
       if (present.has(row.syncId)) continue
+      const localId = Number(row.localId)
+      if (Number.isSafeInteger(localId)) {
+        // Edges of the todo cascade from the row; clean their identity/deferred traces first.
+        await cleanupTodoDependenciesForDeletedTodo(tx, localId)
+      }
       await tx.delete(todo_items).where(sql`${todo_items.id} = ${Number(row.localId)}`)
       await tx
         .delete(data_entity_map)

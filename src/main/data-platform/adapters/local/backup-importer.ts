@@ -59,9 +59,20 @@ import { documentLinkSyncId, parseDocumentLinkPayload } from './appliers/documen
 import { parseImagePayload } from './appliers/images.ts'
 import { messageSyncId, parseMessagePayload } from './appliers/messages.ts'
 import {
+  parseSchedulePayload
+} from './appliers/schedules.ts'
+import {
+  parseScheduleRunPayload,
+  scheduleRunSyncId
+} from './appliers/schedule-runs.ts'
+import {
   parseSettingsAppPayload,
   SETTINGS_APP_ENTITY_ID
 } from './appliers/settings.ts'
+import {
+  parseTodoDependencyPayload,
+  todoDependencySyncId
+} from './appliers/todo-dependencies.ts'
 import { parseTodoPayload } from './appliers/todos.ts'
 import { parseTopicPayload, workspaceKeyForPath } from './appliers/topics.ts'
 import { parseWikiPayload, WIKI_DIRECTORY_LOCAL_ID_PREFIX } from './appliers/wiki.ts'
@@ -70,12 +81,17 @@ import {
   documentLinkPayload,
   documentPayloadFromRow,
   messagePayloadFromRow,
+  schedulePayloadFromRow,
+  scheduleRunPayloadFromRow,
   settingsAppPayloadFromSettings,
+  todoDependencyPayload,
   todoPayloadFromRow,
   topicPayloadFromRow,
   wikiDirectoryPayloads,
   wikiPayloadFromRow,
   type MessagePayloadRow,
+  type ScheduleRowPayloadSource,
+  type ScheduleRunRowPayloadSource,
   type TopicPayloadRow,
   type WikiDirectorySourceRow
 } from './payloads.ts'
@@ -165,6 +181,28 @@ interface MessageCurrentRow extends MessagePayloadRow {
   topic_sync_id: string
 }
 
+/** One mapped `task_dependencies` edge plus the portable ids of the two todos it references. */
+interface TodoDependencyCurrentRow {
+  sync_id: string
+  task_id: string
+  depends_on_task_id: string
+}
+
+/** Current `scheduled_tasks` row of one mapped schedule, plus the portable ids it references. */
+interface ScheduleCurrentRow extends ScheduleRowPayloadSource {
+  sync_id: string
+  id: string
+  topic_id: string | null
+  workspace_path: string | null
+  target_workspace_path: string | null
+}
+
+/** Current `scheduled_task_runs` row of one mapped run, plus its schedule's portable id. */
+interface ScheduleRunCurrentRow extends ScheduleRunRowPayloadSource {
+  sync_id: string
+  schedule_sync_id: string
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
@@ -188,9 +226,13 @@ function importPriority(dataset: DatasetId): number {
     case 'notes.wikis':
       return 1
     case 'assistant.messages':
+    case 'notes.todo-dependencies':
+    case 'assistant.schedules':
       return 2
     case 'notes.document-links':
       return 3
+    case 'assistant.schedule-runs':
+      return 4
     default:
       return 1
   }
@@ -301,6 +343,38 @@ export class PgliteBackupImporter {
             payload,
             canonical: canonicalJson(parseTodoPayload(payload))
           }
+        case 'notes.todo-dependencies': {
+          // The entity id is derived from the two referenced portable ids; a payload that does not
+          // hash to it would restore a set member under the wrong identity.
+          const parsed = parseTodoDependencyPayload(payload)
+          if (todoDependencySyncId(parsed.taskId, parsed.dependsOnTaskId) !== entity.entityId) {
+            throw new DatasetAdapterError(
+              'invalid-payload',
+              `${dataset} entity "${entity.entityId}" does not match its referenced pair`
+            )
+          }
+          return { entityId: entity.entityId, payload, canonical: canonicalJson(parsed) }
+        }
+        case 'assistant.schedules':
+          // The normalized parse is the canonical shape (nullable fields defaulted), so comparing it
+          // with the re-exported payload is byte-safe.
+          return {
+            entityId: entity.entityId,
+            payload,
+            canonical: canonicalJson(parseSchedulePayload(payload))
+          }
+        case 'assistant.schedule-runs': {
+          const parsed = parseScheduleRunPayload(payload)
+          // Content-addressed id: a payload that does not hash to it would restore the run under the
+          // wrong identity.
+          if (scheduleRunSyncId(parsed.scheduleId, parsed.startedAt) !== entity.entityId) {
+            throw new DatasetAdapterError(
+              'invalid-payload',
+              `${dataset} entity "${entity.entityId}" does not match its payload`
+            )
+          }
+          return { entityId: entity.entityId, payload, canonical: canonicalJson(parsed) }
+        }
         case 'notes.wikis':
           // The normalized parse is the canonical shape (missing optional fields are defaulted), so
           // comparing it with the re-exported payload is byte-safe.
@@ -445,6 +519,12 @@ export class PgliteBackupImporter {
         return this.readCurrentDocumentLinks(tx)
       case 'notes.todos':
         return this.readCurrentTodos(tx)
+      case 'notes.todo-dependencies':
+        return this.readCurrentTodoDependencies(tx)
+      case 'assistant.schedules':
+        return this.readCurrentSchedules(tx)
+      case 'assistant.schedule-runs':
+        return this.readCurrentScheduleRuns(tx)
       case 'notes.wikis':
         return this.readCurrentWikis(tx)
       case 'notes.images':
@@ -646,6 +726,108 @@ export class PgliteBackupImporter {
     const current = new Map<string, string>()
     for (const row of rows) {
       current.set(row.syncId, canonicalJson(todoPayloadFromRow(row.todo)))
+    }
+    return current
+  }
+
+  /**
+   * Current canonical payload of every mapped todo-dependency edge.
+   *
+   * The payload is derived from the portable ids of the two referenced todos, so the query joins the
+   * todo mappings instead of storing a copy. A mapped edge whose todo mapping is gone (or a
+   * still-deferred edge, whose `local_id` is a `pending:` marker) has no current payload: the
+   * importer treats it as a stale mapping and re-applies the backup entity.
+   */
+  private async readCurrentTodoDependencies(tx: PgliteTransaction): Promise<Map<string, string>> {
+    const result = await tx.execute(sql`
+      select m.sync_id as sync_id, tm.sync_id as task_id,
+             dm.sync_id as depends_on_task_id
+      from data_entity_map m
+      join task_dependencies d on d.id::text = m.local_id
+      join data_entity_map tm
+        on tm.dataset = 'notes.todos' and tm.local_id = d.task_id::text
+      join data_entity_map dm
+        on dm.dataset = 'notes.todos' and dm.local_id = d.depends_on_task_id::text
+      where m.dataset = 'notes.todo-dependencies'
+    `)
+    const current = new Map<string, string>()
+    for (const row of result.rows as unknown as TodoDependencyCurrentRow[]) {
+      current.set(row.sync_id, canonicalJson(todoDependencyPayload(row.task_id, row.depends_on_task_id)))
+    }
+    return current
+  }
+
+  /**
+   * Current canonical payload of every mapped schedule.
+   *
+   * The portable references (workspace keys, target session) are resolved through the workspace
+   * paths and the topic mapping, exactly like the exporter does. A still-deferred schedule (a
+   * `pending:` local id) has no current payload and is re-applied by the importer.
+   */
+  private async readCurrentSchedules(tx: PgliteTransaction): Promise<Map<string, string>> {
+    const result = await tx.execute(sql`
+      select m.sync_id as sync_id, s.id, s.title, s.prompt, s.enabled, s.when_kind, s.when_json,
+             s.next_run_at, s.last_run_at, s.last_status, s.created_at, s.updated_at,
+             s.target_mode, s.target_memory_scope, s.agent_config, s.model,
+             w.path as workspace_path, tw.path as target_workspace_path,
+             tm.sync_id as topic_id
+      from data_entity_map m
+      join scheduled_tasks s on s.id = m.local_id
+      left join workspace w on w.id = s.workspace_id
+      left join workspace tw on tw.id = s.target_workspace_id
+      left join data_entity_map tm
+        on tm.dataset = 'assistant.topics' and tm.local_id = s.topic_id::text
+      where m.dataset = 'assistant.schedules'
+    `)
+    const current = new Map<string, string>()
+    for (const row of result.rows as unknown as ScheduleCurrentRow[]) {
+      try {
+        current.set(
+          row.sync_id,
+          canonicalJson(
+            schedulePayloadFromRow(row, {
+              workspaceKey:
+                row.workspace_path === null ? null : workspaceKeyForPath(row.workspace_path),
+              targetWorkspaceKey:
+                row.target_workspace_path === null
+                  ? null
+                  : workspaceKeyForPath(row.target_workspace_path),
+              topicId: row.topic_id
+            })
+          )
+        )
+      } catch {
+        // A legacy row whose columns are invalid has no canonical current value; omitting it makes
+        // the importer treat the mapping as stale and re-apply the backup entity (or delete it in
+        // replace mode) instead of failing the whole restore.
+        continue
+      }
+    }
+    return current
+  }
+
+  /**
+   * Current canonical payload of every mapped schedule run.
+   *
+   * The payload references the schedule's portable id, so the query joins the schedule mapping. A
+   * still-deferred run (a `pending:` local id) has no current payload and is re-applied.
+   */
+  private async readCurrentScheduleRuns(tx: PgliteTransaction): Promise<Map<string, string>> {
+    const result = await tx.execute(sql`
+      select m.sync_id as sync_id, r.status, r.ran_at, r.detail,
+             sm.sync_id as schedule_sync_id
+      from data_entity_map m
+      join scheduled_task_runs r on r.id::text = m.local_id
+      join data_entity_map sm
+        on sm.dataset = 'assistant.schedules' and sm.local_id = r.task_id
+      where m.dataset = 'assistant.schedule-runs'
+    `)
+    const current = new Map<string, string>()
+    for (const row of result.rows as unknown as ScheduleRunCurrentRow[]) {
+      current.set(
+        row.sync_id,
+        canonicalJson(scheduleRunPayloadFromRow(row, row.schedule_sync_id))
+      )
     }
     return current
   }

@@ -1,7 +1,13 @@
-import { and, asc, eq, getTableColumns, or } from 'drizzle-orm'
+import { asc, eq, getTableColumns } from 'drizzle-orm'
 import logger from 'electron-log'
 import { withOrm } from '../../orm'
 import { task_dependencies, todo_items } from '../../schema'
+import { changeRecorder, recordingEnabled } from '../../../data-platform/live.ts'
+import {
+  addDependencyTx,
+  deleteAllDependenciesForTaskTx,
+  deleteDependencyTx
+} from './todo-dependencies-transaction.ts'
 import type { TodoItemRow } from './todo'
 
 /** Todo dependency row (fields inferred from schema) */
@@ -16,11 +22,9 @@ export interface TaskWithDependencies extends TodoItemRow {
 // --- Add a dependency ---
 async function addDependency(taskId: number, dependsOnTaskId: number): Promise<number> {
   return withOrm('addDependency', async (db) => {
-    const rows = await db
-      .insert(task_dependencies)
-      .values({ task_id: taskId, depends_on_task_id: dependsOnTaskId })
-      .returning({ id: task_dependencies.id })
-    const newId = rows[0].id
+    const newId = await addDependencyTx(db, changeRecorder, taskId, dependsOnTaskId, {
+      record: recordingEnabled
+    })
     logger.info(`Added dependency: task ${taskId} depends on ${dependsOnTaskId}, id=${newId}`)
     return newId
   })
@@ -29,33 +33,24 @@ async function addDependency(taskId: number, dependsOnTaskId: number): Promise<n
 // --- Delete a dependency ---
 async function deleteDependency(taskId: number, dependsOnTaskId: number): Promise<boolean> {
   return withOrm('deleteDependency', async (db) => {
-    const deleted = await db
-      .delete(task_dependencies)
-      .where(
-        and(
-          eq(task_dependencies.task_id, taskId),
-          eq(task_dependencies.depends_on_task_id, dependsOnTaskId)
-        )
-      )
-      .returning({ id: task_dependencies.id })
+    const deleted = await deleteDependencyTx(db, changeRecorder, taskId, dependsOnTaskId, {
+      record: recordingEnabled
+    })
     logger.info(
-      `Deleted dependency: task ${taskId} -> depends on ${dependsOnTaskId}, ${deleted.length} row(s) affected.`
+      `Deleted dependency: task ${taskId} -> depends on ${dependsOnTaskId}, ${deleted ? 1 : 0} row(s) affected.`
     )
-    return deleted.length > 0
+    return deleted
   })
 }
 
 // --- Delete all dependencies of a task (as either prerequisite or dependent) ---
 async function deleteAllDependenciesForTask(taskId: number): Promise<number> {
   return withOrm('deleteAllDependenciesForTask', async (db) => {
-    const deleted = await db
-      .delete(task_dependencies)
-      .where(
-        or(eq(task_dependencies.task_id, taskId), eq(task_dependencies.depends_on_task_id, taskId))
-      )
-      .returning({ id: task_dependencies.id })
-    logger.info(`Deleted ${deleted.length} dependency row(s) for task ${taskId}.`)
-    return deleted.length
+    const deleted = await deleteAllDependenciesForTaskTx(db, changeRecorder, taskId, {
+      record: recordingEnabled
+    })
+    logger.info(`Deleted ${deleted} dependency row(s) for task ${taskId}.`)
+    return deleted
   })
 }
 

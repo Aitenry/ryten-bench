@@ -22,6 +22,7 @@ import { todo_items } from '../../schema/notes/todo.ts'
 import type { Orm } from '../../orm'
 import type { ChangeRecorder } from '../../../data-platform/app/change-recorder.ts'
 import type { TodoPayload } from '../../../data-platform/adapters/local/appliers/todos.ts'
+import { cleanupTodoDependenciesForDeletedTodo } from '../../../data-platform/adapters/local/appliers/todo-dependencies.ts'
 import { notifyLocalChange } from '../../../data-platform/local-change.ts'
 
 const DATASET = 'notes.todos' as const
@@ -155,6 +156,10 @@ export async function deleteTodoItemTx(
 ): Promise<boolean> {
   let recorded = false
   const deleted = await db.transaction(async (tx) => {
+    // The dependency edges cascade from the todo row; clean their identity/deferred traces first.
+    // No edge tombstones are recorded: the todo tombstone propagates and cascades the same edges on
+    // every device.
+    await cleanupTodoDependenciesForDeletedTodo(tx, id)
     const rows = await tx
       .delete(todo_items)
       .where(eq(todo_items.id, id))

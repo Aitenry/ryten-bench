@@ -467,7 +467,9 @@ from the hub or from a local package, and both paths end in the same host instal
 - **What a pristine build excludes** — the Lattice sign-in route, the account dock and account
   provider, the platform-backed part of the plugin repository (the local installed list, local
   install and the workshop stay available in both editions), the Lattice account/cloud-sync
-  transport, the `window.api.lattice` preload surface and every `lattice:*` IPC channel. Plugin
+  transport (including account backup registration and vault key escrow, which answer `unsupported`
+  or report `registeredToAccount: null` in that build), the `window.api.lattice` preload surface and
+  every `lattice:*` IPC channel. Plugin
   calls to `ctx.lattice` fail with an *unavailable capability* error instead of contacting a
   server; the local features (notes, assistant, local plugin management, backups and the vault)
   work in both editions. `pnpm verify:editions` builds both editions and scans `out/` for the
@@ -478,11 +480,13 @@ from the hub or from a local package, and both paths end in the same host instal
   (`components/system/settings/SystemDataSettings.tsx`, registry `sections.tsx`) with a segmented
   control for **Overview** (vault state, exact backup-store usage, maintenance and sync status),
   **Backups** (encrypted, content-addressed snapshots that list their datasets, entity counts and
-  stored/uncompressed bytes, with create / restore / pin / delete and an inline detail view that
-  adds per-backup reclaimable bytes), **Sync** (per-dataset switches, a "remove one item from sync"
-  picker and the local outbox-maintenance status: last run, folded changes, pruned rows) and
-  **Vault** (passphrase, one-time recovery code, WebAuthn PRF fingerprint enrolment/unlock, and
-  profile-sealing status). Old `/data/**` deep links open Settings on that section.
+  stored/uncompressed bytes, with create / restore / pin / delete, an inline detail view that adds
+  per-backup reclaimable bytes, and — in a connected build — one tag per backup: `Registered to
+  account` / 已登记到账号 or `This device only` / 仅本机), **Sync** (per-dataset switches, a "remove
+  one item from sync" picker and the local outbox-maintenance status: last run, folded changes,
+  pruned rows) and **Vault** (passphrase, one-time recovery code, WebAuthn PRF fingerprint
+  enrolment/unlock, profile-sealing status, and — on a machine with no local vault — restore from
+  the account's key escrow). Old `/data/**` deep links open Settings on that section.
 - **Vault, backups and sync** — once a vault exists the PGlite profile is **always encrypted at
   rest**: the database runs in memory and its only on-disk form is one encrypted gzip snapshot, so
   locking no longer closes it — a lock flushes a bounded snapshot and, once running AI/scheduled
@@ -497,21 +501,72 @@ from the hub or from a local package, and both paths end in the same host instal
   (tombstone plus an account purge when the account is live). The local outbox is bounded by an
   hourly job that folds superseded pending changes and prunes acknowledged rows older than a week.
   The same area exists in both editions; a pristine build simply has no account controls.
+- **Second device: account key escrow** — a machine that has never had a local vault can restore the
+  account's data: at sign-in the vault master key is wrapped with a key derived from the account
+  password (scrypt, N = 2^15, a deliberately lighter cost than the local passphrase slot) and
+  uploaded as one opaque record per account (`PUT/GET /v1/data/key-record`). A fresh install offers
+  **Restore vault from account** in Settings → System data → Vault: it fetches the record, opens it
+  with the account password, adopts the master key into a new local vault protected by a new
+  passphrase, and shows the new recovery code once. The server never sees the master key or the
+  password. The record is **create-once**: an existing record is never overwritten, and a vault
+  created *after* signing in gets its record only on the next sign-in, because the account password
+  is not retained. There is no re-escrow/rotation action yet.
+- **Account backup catalog** — local backups stay local and encrypted; only their manifest metadata
+  (dataset ids, entity counts, stored/uncompressed bytes, created-at, device id, optional label) is
+  registered to the account (`PUT/DELETE/GET /v1/data/backups`). Registration is **best effort**:
+  an offline device or a failed call never fails the local backup, the catalog reports `unknown`
+  while the state cannot be read, and the next catalog refresh registers local backups the account
+  does not know about (so backups created offline converge). Deleting a backup unregisters it;
+  automatic retention deletes local backups without unregistering them, so the account-side catalog
+  can hold a stale row until it is deleted. The Lattice console reads this catalog.
+- **Sync correctness guarantees** — last-writer-wins is decided by HLC, not arrival order: a pulled
+  change older than a still-pending local edit is skipped (`supersededByLocal`) instead of
+  reverting the local row, and the pending edit is pushed with a rebased base cursor. The cursor
+  only advances with the applied, contiguous page (a hole is a protocol error, not a skip), and
+  push is idempotent by `op_id` with persisted per-batch outcomes, so a lost acknowledgement cannot
+  duplicate data. The sync loop rebinds to the database instance after a swap (vault creation,
+  account switch, unlock reopen) instead of failing every later cycle against a closed PGlite
+  instance; login/logout switch the account data space *before* publishing the signed-in state; and
+  atomic JSON writes retry the Windows rename lock instead of falling back to an app restart.
 - **Scope in this build** — the data platform (transactional outbox, HLC clock, dataset registry,
   `data-platform:*` IPC, encrypted sync payloads and encrypted backups) is compiled into both
-  editions. The registry declares 13 datasets; **8 are wired end to end** (change recording,
-  appliers, backup export/import, duplicate-free replay): `notes.documents`, `notes.document-links`,
-  `notes.images`, `notes.wikis`, `notes.todos`, `assistant.topics`, `assistant.messages` and
-  `settings.app`. The remaining five (`notes.todo-dependencies`, `assistant.usage`,
-  `assistant.schedules`, `assistant.schedule-runs`, `plugins.state`) are declared only. Connected
-  sync additionally requires the account server to advertise the `/v1/data` API — that API **now
-  exists in the Lattice server repository** (branch `refactor/cleanup`, commit `b0710cb`: push with
-  persisted batch outcomes and device-epoch restart inference, dense per-account pull, snapshot and
-  per-entity purge), but it has not been deployed or exercised against a live account from this app,
-  and the legacy `/v1/hub` plugin-state sync still runs alongside it. Two-device convergence, backup
-  restore and duplicate-free replay are covered by an offline end-to-end suite against an in-memory
-  fake account — not a live server. Assistant topics carry a path-derived workspace key, so a topic
-  whose workspace path differs on another machine stays deferred until that workspace exists locally.
+  editions. The registry declares 13 datasets. **8 are wired end to end at commit `db2eb1f`**
+  (change recording, appliers, backup export/import, duplicate-free replay) and **11 of 13 are wired
+  in the current working tree** — the three added after that commit are `notes.todo-dependencies`,
+  `assistant.schedules` and `assistant.schedule-runs` (uncommitted at the time of this doc pass).
+  The list is: `notes.documents`, `notes.document-links`, `notes.images`, `notes.wikis`,
+  `notes.todos`, `notes.todo-dependencies`, `assistant.topics`, `assistant.messages`,
+  `assistant.schedules`, `assistant.schedule-runs` and `settings.app`. The remaining two
+  (`assistant.usage`, `plugins.state`) are declared only. Connected
+  sync additionally requires the account server to advertise the `/v1/data` API. The
+  Lattice server repository implements it (branch `refactor/cleanup`, commit `246d69a`: capabilities,
+  push with persisted batch outcomes and device-epoch restart inference, dense per-account pull,
+  snapshot, per-entity purge, key escrow and the account backup catalog; migrations `0013`–`0015`),
+  and the dev deployment (`lattice-dev` compose stack) has been exercised end to end by the live
+  scripts below — but there is **no production deployment** and the packaged installer has not been
+  run. The legacy `/v1/hub` plugin-state sync still runs alongside the new engine, and
+  `plugins.state`/`assistant.usage` remain declared. Assistant topics carry a path-derived workspace
+  key, so a topic whose workspace path differs on another machine stays deferred until that
+  workspace exists locally.
+- **Lattice console is the data platform** — the Lattice repository's web console (`lattice/web/`)
+  is now organised around account data: a three-level **group → subgroup → page** navigation that
+  leads with **Data platform** (Data overview, Account data, Datasets, Devices & cursors, Forgotten
+  records, Backup directory), an account-level backup catalog with per-dataset breakdowns, and a
+  read-only operator API `/v1/admin/data/*` gated to `admin`/`ops`. Plugin data browsing was
+  removed (page, route, API wrapper and the plugin-detail data preview), so synced plugin JSON is
+  never shown; the plugin repository and review pages keep their metadata.
+- **Live end-to-end checks** — two local scripts exercise the real HTTP transport against a running
+  `lattice-dev` stack with throwaway accounts: `node scripts/lattice-data-e2e.mjs` runs the raw
+  `/v1/data` protocol (capabilities, push/replay, sequence gap, conflicts, dense pull, snapshot,
+  purge, key record, account isolation) and `node --no-warnings scripts/client-sync-e2e.mts` runs
+  the real desktop transport, vault and sync engine (device A pushes, the master key is escrowed,
+  device B restores from the account record and decrypts byte-identically, conflicting edits
+  converge, and a purge reaches B as an empty tombstone). Both accept a base URL argument or
+  `LATTICE_DEV_URL` (default `http://127.0.0.1:8088`), need the stack up
+  (`docker compose -f <lattice>/deploy/compose/dev.yaml up -d`) and the dev seed account. The GUI driver
+  `tests/live/gui-live-test.mjs` is gitignored and drives the app over CDP. The recorded live runs
+  are 26/26 and 16/16 for the two scripts and 37/37 for the GUI driver (a dev build; the four
+  defects that run surfaced were fixed in `ac86999`, which has unit coverage).
 - **Docs** — design: `docs/design/2026-12-data-platform-and-editions.md`; acceptance report:
   `docs/acceptance/2026-12-data-platform-acceptance.md`.
 
@@ -802,6 +857,18 @@ PGlite database with stubbed Electron broadcasts, tool-card projection, i18n/IPC
 renderer's pure diff helpers); `pnpm test:diff:full` adds typecheck, lint, build and the complete
 offline suite.
 
+Two live scripts talk to a running Lattice dev stack instead of a fake account (both create a
+throwaway account per run, so they need the stack up and the dev seed account):
+
+```bash
+docker compose -f <lattice>/deploy/compose/dev.yaml up -d
+node scripts/lattice-data-e2e.mjs               # raw /v1/data protocol; 26 checks
+node --no-warnings scripts/client-sync-e2e.mts  # encrypted two-device sync + key escrow; 16 checks
+```
+
+Both accept a base URL as `argv[2]` and also honour `LATTICE_DEV_URL` (default
+`http://127.0.0.1:8088`); the GUI driver is `tests/live/gui-live-test.mjs` (gitignored, CDP).
+
 A faster local lint that skips `dist/` and `node_modules/`:
 
 ```bash
@@ -1067,10 +1134,13 @@ flowchart LR
   into `plugin-source-backups/` before user-modified source is replaced, while plugin packages stay
   in `userData/plugins/<id>/`. The legacy hub path syncs install records and plugin data snapshots
   (plugin-provided JSON, or `userData/plugin-state/<id>.json` when a plugin contributes none;
-  ≤ 256 KiB). Separately, the data platform syncs the 8 datasets it has wired (documents, document
-  links, images, wikis, todos, assistant topics, assistant messages and portable settings at this
-  commit) in a connected build through the `data-platform:*` surface; workspace files are never
-  synchronised.
+  ≤ 256 KiB). Separately, the data platform syncs the datasets it has wired (documents, document
+  links, images, wikis, todos, todo dependencies, assistant topics/messages/schedules/schedule runs
+  and portable settings in the current working tree; 8 of these at commit `db2eb1f`) in a connected
+  build through the `data-platform:*` surface; workspace files are never synchronised. The vault
+  (`userData/vault/`) and the encrypted backup store (`userData/backups/`) are **machine-level**: the
+  account data-space switch swaps the database, plugin state, `lattice-sync.json` and file history,
+  not these two directories.
 - **Uninstall scope** — a plugin's tables live in the shared database, so removing plugin code and
   removing its data are always two separate decisions.
 - **Secrets** — API keys are stored encrypted with AES-256-GCM under a machine-specific key; the

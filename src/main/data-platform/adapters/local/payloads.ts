@@ -28,7 +28,19 @@
  *   updatedAt, pinnedAt, archivedAt, planMode, teamMode }` — the workspace is identified by the
  *   path-derived key, never by the local `workspace_id` (see `appliers/topics.ts`);
  * - assistant messages: `{ topicId, role, content, blocks, createdAt }` — the topic id is portable
- *   and the entity id is the deterministic UUIDv5 of this payload (see `appliers/messages.ts`).
+ *   and the entity id is the deterministic UUIDv5 of this payload (see `appliers/messages.ts`);
+ * - todo dependencies: `{ taskId, dependsOnTaskId }` — the two ids are the portable identities of
+ *   the referenced todos and the entity id is the deterministic UUIDv5 of the pair (see
+ *   `appliers/todo-dependencies.ts`);
+ * - assistant schedules: `{ workspaceKey, topicId, targetMode, targetWorkspaceKey,
+ *   targetMemoryScope, agentConfig, model, title, prompt, whenKind, whenJson, enabled, nextRunAt,
+ *   lastRunAt, lastStatus, createdAt, updatedAt }` — workspace identities are path-derived keys,
+ *   the session is the portable `assistant.topics` id, and the persisted `timestamptz` text is kept
+ *   verbatim (see `appliers/schedules.ts`);
+ * - assistant schedule runs: `{ scheduleId, startedAt, status, detail }` — the schedule id is
+ *   portable, `startedAt` is normalised to ISO-8601 UTC (the entity id is derived from it), and the
+ *   entity id is the deterministic UUIDv5 of the schedule id and start time (see
+ *   `appliers/schedule-runs.ts`).
  */
 import { tagsFromColumn } from '../../../database/mapper/notes/document-transaction.ts'
 import { todoPayloadFromRow } from '../../../database/mapper/notes/todo-transaction.ts'
@@ -36,6 +48,7 @@ import type { DocumentPayload } from './appliers/documents.ts'
 import type { DocumentLinkPayload } from './appliers/document-links.ts'
 import type { HarnessRole, MessagePayload } from './appliers/messages.ts'
 import { pickPortableSettings, portableSettingsPayload } from './appliers/settings.ts'
+import type { TodoDependencyPayload } from './appliers/todo-dependencies.ts'
 import type { TopicPayload } from './appliers/topics.ts'
 import type { WikiDirectoryPayload, WikiPayload } from './appliers/wiki.ts'
 
@@ -161,9 +174,7 @@ export function documentLinkPayload(
 /** The `images` columns that participate in the canonical payload. */
 export interface ImagePayloadRow {
   data: string
-}
-
-/** Builds the canonical `notes.images` payload: the data URL itself. */
+}/** Builds the canonical `notes.images` payload: the data URL itself. */
 export function imagePayloadFromRow(row: ImagePayloadRow): string {
   return row.data
 }
@@ -253,3 +264,33 @@ export function messagePayloadFromRow(
     createdAt: row.created_at
   }
 }
+
+/**
+ * Builds the canonical `notes.todo-dependencies` payload for one `task_dependencies` row.
+ *
+ * The ids are the portable identities of the two todos (`notes.todos` sync ids), never local serial
+ * keys, so the payload is device-independent and its entity id is the deterministic UUIDv5 of the
+ * pair (see `appliers/todo-dependencies.ts`). Both the write core (local outbox row) and the backup
+ * exporter use this builder, so the recorded bytes and the exported bytes are identical.
+ */
+export function todoDependencyPayload(
+  taskId: string,
+  dependsOnTaskId: string
+): TodoDependencyPayload {
+  return { taskId, dependsOnTaskId }
+}
+
+// The schedule builders live next to their appliers (the row shapes and the identity contract are
+// shared with the applier); re-exporting them here keeps the "canonical payload builders" module the
+// single import site for the exporter/importer and the write cores.
+export {
+  schedulePayloadFromRow,
+  type SchedulePayload,
+  type SchedulePayloadRefs,
+  type ScheduleRowPayloadSource
+} from './appliers/schedules.ts'
+export {
+  scheduleRunPayloadFromRow,
+  type ScheduleRunPayload,
+  type ScheduleRunRowPayloadSource
+} from './appliers/schedule-runs.ts'
