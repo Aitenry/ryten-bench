@@ -6,6 +6,7 @@
  * pristine build never traverses any of it.
  */
 import { installDataPlatformSync } from './data-platform-sync'
+import { installVaultEscrow } from './vault-escrow'
 import { registerLatticeIpc } from '../ipc/lattice'
 import { hasLatticeSession } from '../lattice/session'
 import { pluginLatticeCapability } from '../lattice/plugin-api'
@@ -34,6 +35,9 @@ export function installCloud(): void {
   // server advertises `/v1/data`. Idempotent, never throws at startup (a missing server endpoint
   // simply leaves local features working).
   installDataPlatformSync()
+  // Account-side vault key escrow: registers the lazy Lattice transport the data-platform service
+  // uses to read/write the one encrypted key record per account (a second machine restores with it).
+  installVaultEscrow()
 }
 
 export function isCloudSignedIn(): boolean {

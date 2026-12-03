@@ -69,7 +69,11 @@ export const zhCNData = {
     ioError: '文件读写失败，请检查磁盘空间或权限后重试。',
     internal: '数据平台内部错误，请稍后重试。',
     unsupportedDataset: '当前版本不支持该数据集，无法完成操作。',
-    entityNotFound: '找不到要移除的条目，它可能已被删除。'
+    entityNotFound: '找不到要移除的条目，它可能已被删除。',
+    notFound: '账户中没有可用的保险库密钥记录，无法恢复。',
+    unsupported: '当前版本没有可用的账户连接，无法使用账户恢复。',
+    unauthorized: '账户登录已失效，请重新登录后再试。',
+    network: '无法连接账户服务器，请检查网络后重试。'
   },
   overview: {
     vaultTitle: '保险库',
@@ -321,6 +325,18 @@ export const zhCNData = {
     sealOnLockSaveFailed: '保存设置失败，请重试。',
     profileErrorTitle: '最近一次本地数据加密/还原失败',
     profileRefresh: '刷新状态',
+    restoreTitle: '从账号恢复保险库',
+    restoreDescription:
+      '这台电脑还没有本地保险库。输入当前账号的密码，用账户中保存的加密密钥记录恢复保险库，再为本机设置一个新口令；恢复后即可解密该账号已同步的数据。',
+    restoreAccountPassword: '账号密码',
+    restoreAccountPasswordPlaceholder: '输入当前登录账号的密码',
+    restoreNewPassphrase: '本机新口令',
+    restoreNewPassphrasePlaceholder: '至少 {{count}} 个字符',
+    restoreNewPassphraseConfirm: '确认新口令',
+    restoreNewPassphraseConfirmPlaceholder: '再次输入本机新口令',
+    restoreAction: '从账号恢复保险库',
+    restoring: '正在恢复…',
+    restored: '已从账号恢复保险库',
     // Lock screen settings live with the vault: the screen is the vault gate.
     lockSettings: {
       sectionTitle: '锁屏设置',

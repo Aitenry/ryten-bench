@@ -53,6 +53,21 @@ export {
 } from './prf-key-provider.ts'
 export { RECOVERY_KDF_INFO, RecoveryCodeKeyProvider } from './recovery-code-key-provider.ts'
 export {
+  ESCROW_FORMAT,
+  ESCROW_FORMAT_VERSION,
+  ESCROW_RECORD_MAX_BYTES,
+  ESCROW_SCRYPT_N,
+  ESCROW_SCRYPT_P,
+  ESCROW_SCRYPT_R,
+  createEscrowRecord,
+  openEscrowRecord,
+  parseEscrowRecord,
+  type CreateEscrowRecordOptions,
+  type EscrowKdfParameters,
+  type EscrowWrap,
+  type VaultEscrowRecord
+} from './key-escrow.ts'
+export {
   PRF_SLOT_KIND,
   parseVaultFile,
   serializeVaultFile,

@@ -23,6 +23,7 @@ import {
   type DataPlatformResult,
   type EnrollPrfRequest,
   type ProfileVaultStatusDto,
+  type RestoreVaultFromAccountRequest,
   type SetSyncScopeRequest,
   type SyncOutboxMaintenanceDto,
   type VaultUnlockFactor
@@ -71,7 +72,8 @@ import {
   type SyncRuntimeStatus,
   type SyncRuntimeStatusProvider,
   type SyncScopeStore,
-  type SyncStatusCounters
+  type SyncStatusCounters,
+  type VaultEscrowTransportProvider
 } from '../data-platform/ipc/service.ts'
 import {
   getOutboxMaintenanceState,
@@ -227,6 +229,37 @@ function readEntityForgetTransport(): ReturnType<EntityForgetTransportProvider['
 }
 
 /**
+ * Connected transport for account-side vault key escrow, registered by the connected composition.
+ *
+ * Same lazy-provider pattern as the forget transport: the provider builds the Lattice transport on
+ * first use and returns `null` while signed out. A pristine build never registers one, so both
+ * escrow channels report `unsupported`.
+ */
+let vaultEscrowTransportProvider: VaultEscrowTransportProvider | null = null
+
+/**
+ * Registers (or with `null` clears) the connected transport used by the vault key escrow channels.
+ * Exported for the connected cloud composition only.
+ */
+export function setVaultEscrowTransportProvider(
+  provider: VaultEscrowTransportProvider | null
+): void {
+  vaultEscrowTransportProvider = provider
+}
+
+/**
+ * Delegating provider the service reads on every escrow call, so the transport can be registered
+ * before or after the service is created (sign-in happens after startup).
+ */
+const vaultEscrowTransportPort: VaultEscrowTransportProvider = {
+  async get() {
+    const provider = vaultEscrowTransportProvider
+    if (provider === null) return null
+    return await provider.get()
+  }
+}
+
+/**
  * Runtime port the service uses to expose the backup maintenance status and the manual "run now"
  * action. The maintenance job owns timers and a single instance per process
  * (`app/backup-maintenance-job.ts`), so this port only forwards to it.
@@ -366,6 +399,9 @@ export function createDataPlatformService(): DataPlatformService {
     // Local housekeeping state: both editions arm the job after the database opens.
     outboxMaintenanceStatus,
     entityForgetTransport: { read: readEntityForgetTransport },
+    // Account-side vault key escrow: the connected composition registers the transport; a pristine
+    // build leaves it null and both channels answer `unsupported`.
+    vaultEscrowTransport: vaultEscrowTransportPort,
     // The maintenance loop itself is started/stopped by the vault lifecycle below; the service only
     // reads its state and triggers a manual cycle.
     backupMaintenance: backupMaintenancePort
@@ -432,6 +468,18 @@ function parseEnrollPrfRequest(request: unknown): EnrollPrfRequest | null {
   // only rejects a request that is not shaped like an enrollment at all.
   if (typeof prfOutput !== 'string' || prfOutput.length === 0) return null
   return { credentialId, prfOutput }
+}
+
+/** Validates a vault key escrow restore request; the service validates the lengths again. */
+function parseRestoreVaultFromAccountRequest(
+  request: unknown
+): RestoreVaultFromAccountRequest | null {
+  if (!isPlainRecord(request)) return null
+  const accountPassword = request['accountPassword']
+  const newPassphrase = request['newPassphrase']
+  if (typeof accountPassword !== 'string' || accountPassword.length === 0) return null
+  if (typeof newPassphrase !== 'string' || newPassphrase.length === 0) return null
+  return { accountPassword, newPassphrase }
 }
 
 function parseBackupId(request: unknown): string | null {
@@ -568,6 +616,43 @@ function register<T>(channel: string, handler: DataPlatformHandler<T>): void {
   })
 }
 
+/**
+ * Post-creation setup shared by "create a new vault" and "restore the vault from the account": the
+ * vault is unlocked and holds the master key, so the database snapshot key can be derived and the
+ * running legacy database moved to encrypted-at-rest storage.
+ *
+ * A migration failure is logged instead of failing the vault operation — the vault exists, the
+ * legacy cluster is kept and the next unlock retries. Starting the maintenance loop is not awaited:
+ * the caller must not wait for the startup verify/retention/GC cycle.
+ */
+async function activateProfileAfterVaultCreation(): Promise<void> {
+  try {
+    installDatabaseEncryptionKey(getVaultService(app.getPath('userData')))
+    await activateEncryptedDatabaseAfterVaultCreation()
+  } catch (error) {
+    logger.error(
+      '[DataPlatform] The vault was created but the database could not be switched to encrypted storage yet; the legacy cluster is kept and the migration retries on the next unlock:',
+      error
+    )
+    // Keep the app usable for this session: the failed migration left the legacy cluster in place
+    // (or a verified encrypted store that could not be opened). Reopen whichever layout is still
+    // available; the next unlock/start retries the migration.
+    clearDatabaseEncryptionKey()
+    try {
+      setDatabaseInstance(await createDatabase())
+      logger.warn(
+        '[DataPlatform] Fell back to the previous database layout for this session after the failed migration'
+      )
+    } catch (fallbackError) {
+      logger.error(
+        '[DataPlatform] No database layout could be reopened after the failed migration:',
+        fallbackError
+      )
+    }
+  }
+  void startProfileBackupMaintenance()
+}
+
 /** Registers the data-platform channels (called from `registerCoreIpc()` in both editions). */
 export function registerDataPlatformIpc(): void {
   // The maintenance job needs the same store instance (and vault encryption) the backup channels
@@ -587,39 +672,23 @@ export function registerDataPlatformIpc(): void {
       return invalidArgument('A non-empty passphrase is required')
     }
     const result = await getDataPlatformService().initializeVault(passphrase)
-    if (result.ok) {
-      // The new vault is unlocked: derive the database snapshot key and move the running legacy
-      // database to encrypted-at-rest storage. A migration failure is logged instead of failing the
-      // vault creation — the vault exists, the legacy cluster is kept and the next unlock retries.
-      try {
-        installDatabaseEncryptionKey(getVaultService(app.getPath('userData')))
-        await activateEncryptedDatabaseAfterVaultCreation()
-      } catch (error) {
-        logger.error(
-          '[DataPlatform] The vault was created but the database could not be switched to encrypted storage yet; the legacy cluster is kept and the migration retries on the next unlock:',
-          error
-        )
-        // Keep the app usable for this session: the failed migration left the legacy cluster in
-        // place (or a verified encrypted store that could not be opened). Reopen whichever layout is
-        // still available; the next unlock/start retries the migration.
-        clearDatabaseEncryptionKey()
-        try {
-          setDatabaseInstance(await createDatabase())
-          logger.warn(
-            '[DataPlatform] Fell back to the previous database layout for this session after the failed migration'
-          )
-        } catch (fallbackError) {
-          logger.error(
-            '[DataPlatform] No database layout could be reopened after the failed migration:',
-            fallbackError
-          )
-        }
-      }
+    if (result.ok) await activateProfileAfterVaultCreation()
+    return result
+  })
+
+  register(DATA_PLATFORM_IPC.vaultEscrowStatus, () =>
+    getDataPlatformService().getVaultEscrowStatus()
+  )
+
+  register(DATA_PLATFORM_IPC.vaultRestoreFromAccount, async (request) => {
+    const parsed = parseRestoreVaultFromAccountRequest(request)
+    if (!parsed) {
+      return invalidArgument('An account password and a new local passphrase are required')
     }
-    // Initialization leaves the vault unlocked, so the profile's maintenance loop can start now.
-    // It is not awaited: the unlock must not wait for the startup verify/retention/GC cycle; the
-    // running state is part of the maintenance status response while that cycle is in flight.
-    if (result.ok) void startProfileBackupMaintenance()
+    const result = await getDataPlatformService().restoreVaultFromAccount(parsed)
+    // The adopted vault is unlocked and holds the account's master key: run the same encrypted
+    // database setup as a normal creation, so the restored machine encrypts at rest immediately.
+    if (result.ok) await activateProfileAfterVaultCreation()
     return result
   })
 

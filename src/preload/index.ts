@@ -30,11 +30,14 @@ import {
   type InitializeVaultResultDto,
   type ListSyncEntitiesRequest,
   type ProfileVaultStatusDto,
+  type RestoreVaultFromAccountRequest,
+  type RestoreVaultFromAccountResultDto,
   type SetSyncScopeRequest,
   type SyncEntitySummaryDto,
   type SyncScope,
   type SyncStatusDto,
   type UnlockVaultRequest,
+  type VaultEscrowStatusDto,
   type VaultStatusDto
 } from '../shared/data-platform/api'
 
@@ -282,6 +285,22 @@ const baseApi = {
     lockVault: () =>
       ipcRenderer.invoke(DATA_PLATFORM_IPC.vaultLock) as Promise<
         DataPlatformResult<VaultStatusDto>
+      >,
+    /**
+     * Account-side key escrow state: whether a connected transport is available and whether the
+     * account already holds an escrow record, so the panel can offer "restore from account".
+     */
+    getVaultEscrowStatus: () =>
+      ipcRenderer.invoke(DATA_PLATFORM_IPC.vaultEscrowStatus) as Promise<
+        DataPlatformResult<VaultEscrowStatusDto>
+      >,
+    /**
+     * Restore the local vault from the account's escrow record: the account password opens it and
+     * the new passphrase protects the adopted master key. Resolves with the one-time recovery code.
+     */
+    restoreVaultFromAccount: (request: RestoreVaultFromAccountRequest) =>
+      ipcRenderer.invoke(DATA_PLATFORM_IPC.vaultRestoreFromAccount, request) as Promise<
+        DataPlatformResult<RestoreVaultFromAccountResultDto>
       >,
     /** At-rest state of the local profile (plaintext / sealed / in progress / error). */
     getProfileVaultStatus: () =>

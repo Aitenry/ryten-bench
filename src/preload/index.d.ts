@@ -24,11 +24,14 @@ import type {
   InitializeVaultResultDto,
   ListSyncEntitiesRequest,
   ProfileVaultStatusDto,
+  RestoreVaultFromAccountRequest,
+  RestoreVaultFromAccountResultDto,
   SetSyncScopeRequest,
   SyncEntitySummaryDto,
   SyncScope,
   SyncStatusDto,
   UnlockVaultRequest,
+  VaultEscrowStatusDto,
   VaultStatusDto
 } from '../shared/data-platform/api'
 import type {
@@ -169,6 +172,18 @@ interface Api {
     unlockVault: (request: UnlockVaultRequest) => Promise<DataPlatformResult<VaultStatusDto>>
     /** Drop the in-memory master key. */
     lockVault: () => Promise<DataPlatformResult<VaultStatusDto>>
+    /**
+     * Account-side key escrow state: a connected transport plus whether the account already holds
+     * an escrow record (the panel offers "restore from account" only when it is restorable).
+     */
+    getVaultEscrowStatus: () => Promise<DataPlatformResult<VaultEscrowStatusDto>>
+    /**
+     * Restore the local vault from the account's escrow record: the account password opens it and
+     * the new passphrase protects the adopted master key. Resolves with the one-time recovery code.
+     */
+    restoreVaultFromAccount: (
+      request: RestoreVaultFromAccountRequest
+    ) => Promise<DataPlatformResult<RestoreVaultFromAccountResultDto>>
     /** At-rest state of the local profile (plaintext / sealed / in progress / error). */
     getProfileVaultStatus: () => Promise<DataPlatformResult<ProfileVaultStatusDto>>
     /**

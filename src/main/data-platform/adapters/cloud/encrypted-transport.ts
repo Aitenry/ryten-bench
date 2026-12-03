@@ -20,6 +20,10 @@
  * `sync-scheduler.ts`), not as a backoff-worthy failure. `capabilities()` is delegated untouched.
  * `forgetEntity()` carries only routing metadata (dataset + entity id) and no payload, so it is
  * passed straight through: there is nothing to seal and no ciphertext to authenticate.
+ * `putKeyRecord()` / `getKeyRecord()` are passed through for the same reason: the vault key escrow
+ * record is already authenticated ciphertext (it is wrapped under a key derived from the account
+ * password), so a second envelope would add no security and would make the record unreadable to a
+ * consumer that does not hold the sync vault key.
  *
  * The decorator never inspects or logs payload content, and the wrapped transport only ever sees
  * envelopes: no plaintext can appear in an outgoing request.
@@ -127,6 +131,34 @@ export class EncryptedCloudTransport implements CloudTransport {
       )
     }
     await forget.call(this.inner, request)
+  }
+
+  /**
+   * Passes the vault key escrow record through unchanged: it is already encrypted under a key
+   * derived from the account password (`vault/key-escrow.ts`), so there is no plaintext to seal.
+   * The wrapped transport is still the only one that talks to the account.
+   */
+  async putKeyRecord(record: string): Promise<void> {
+    const put = this.inner.putKeyRecord
+    if (typeof put !== 'function') {
+      throw new CloudTransportError(
+        'unsupported',
+        'The wrapped transport does not support the account key-record endpoint'
+      )
+    }
+    await put.call(this.inner, record)
+  }
+
+  /** Passes the opaque key-record read through; a missing record stays `null`. */
+  async getKeyRecord(): Promise<string | null> {
+    const get = this.inner.getKeyRecord
+    if (typeof get !== 'function') {
+      throw new CloudTransportError(
+        'unsupported',
+        'The wrapped transport does not support the account key-record endpoint'
+      )
+    }
+    return await get.call(this.inner)
   }
 
   // ── Internals ────────────────────────────────────────────────────────────────────────────────

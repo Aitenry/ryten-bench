@@ -48,6 +48,21 @@ export const DATA_PLATFORM_IPC = {
   /** invoke() → `DataPlatformResult<VaultStatusDto>` */
   vaultLock: 'data-platform:vault-lock',
   /**
+   * invoke() → `DataPlatformResult<VaultEscrowStatusDto>`
+   *
+   * Read-only account-side key escrow state: whether a connected account transport is available,
+   * whether the account already holds an escrow record, and whether the local vault can still be
+   * restored from it. A pristine build has no transport and answers `unsupported`.
+   */
+  vaultEscrowStatus: 'data-platform:vault-escrow-status',
+  /**
+   * invoke(request: RestoreVaultFromAccountRequest) → `DataPlatformResult<RestoreVaultFromAccountResultDto>`
+   *
+   * Fetches the account's escrow record, opens it with the account password and creates a local
+   * vault over the same master key. Returns the new vault's one-time recovery code, never the key.
+   */
+  vaultRestoreFromAccount: 'data-platform:vault-restore-from-account',
+  /**
    * invoke() → `DataPlatformResult<ProfileVaultStatusDto>`
    *
    * Read-only at-rest state of the local profile (plaintext / sealed / in progress / error). It is
@@ -190,6 +205,43 @@ export interface InitializeVaultResultDto {
   /** One-time recovery code the user must store offline; `null` only with custom key providers. */
   readonly recoveryCode: string | null
   /** The vault is unlocked after a successful initialization. */
+  readonly status: VaultStatusDto
+}
+
+/**
+ * Account-side key escrow state for the vault panel.
+ *
+ * "Escrow" is the one opaque record the account stores so a second computer can create a local
+ * vault over the same master key after signing in. It contains no key material in clear and is
+ * never returned through IPC; only these flags are.
+ */
+export interface VaultEscrowStatusDto {
+  /** True when this build has a connected account transport for the signed-in account. */
+  readonly available: boolean
+  /** True when the account already holds an escrow record for this vault. */
+  readonly recordExists: boolean
+  /** True when the local vault is uninitialized, so restoring from the record is meaningful. */
+  readonly restorable: boolean
+}
+
+/**
+ * `vault-restore-from-account` request: the account password that opens the escrow record plus the
+ * passphrase the new local vault should use.
+ *
+ * Both are secret-equivalent: they are used once in the main process, never persisted and never
+ * logged.
+ */
+export interface RestoreVaultFromAccountRequest {
+  /** Password of the signed-in Lattice account (opens the escrow record). */
+  readonly accountPassword: string
+  /** Passphrase chosen for the new local vault. */
+  readonly newPassphrase: string
+}
+
+export interface RestoreVaultFromAccountResultDto {
+  /** One-time recovery code of the newly adopted local vault; show it once. */
+  readonly recoveryCode: string | null
+  /** The adopted vault is unlocked after a successful restore. */
   readonly status: VaultStatusDto
 }
 
@@ -556,6 +608,14 @@ export type DataPlatformErrorCode =
   | 'unsupported-dataset'
   /** The entity id is not mapped to a local row (already removed or never synced). */
   | 'entity-not-found'
+  /** The account has no stored vault key escrow record (restore was requested before one exists). */
+  | 'not-found'
+  /** This build has no connected account transport for escrow (pristine edition or signed out). */
+  | 'unsupported'
+  /** The account session expired or was rejected by the account server. */
+  | 'unauthorized'
+  /** The account server could not be reached (offline, timeout, 5xx); the request may be retried. */
+  | 'network'
   /** A path/id could escape the store (defense in depth; the renderer never controls paths). */
   | 'unsafe-path'
   /** An operating-system file operation failed. */
