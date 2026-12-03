@@ -29,6 +29,7 @@ files:
   - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
   # Build-time edition configuration: consumed by electron-vite, never needed at runtime
   - '!rytenbench.config.json'
+  - '!rytenbench.pristine.config.json'
   - '!rytenbench.config.schema.json'
   # Local dev/debug artifacts in the repo must never enter the installer (measured on 2026-11-27: without these exclusions app.asar
   # grows from ~450MB to 3.3GB, all of it local directories such as test/.tmp/.dsh-*, which both slows the installer and leaks
