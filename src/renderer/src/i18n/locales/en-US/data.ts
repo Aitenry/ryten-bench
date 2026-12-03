@@ -71,7 +71,12 @@ export const enUSData: typeof zhCNData = {
     internal: 'An internal data platform error occurred. Try again later.',
     unsupportedDataset:
       'This build does not support that dataset, so the operation cannot complete.',
-    entityNotFound: 'The entity to remove could not be found; it may already have been deleted.'
+    entityNotFound: 'The entity to remove could not be found; it may already have been deleted.',
+    notFound: 'The account has no vault key escrow record, so there is nothing to restore.',
+    unsupported:
+      'This build has no account connection, so restoring from the account is unavailable.',
+    unauthorized: 'The account session expired; sign in again and retry.',
+    network: 'The account server could not be reached; check your connection and try again.'
   },
   overview: {
     vaultTitle: 'Vault',
@@ -345,6 +350,18 @@ export const enUSData: typeof zhCNData = {
     sealOnLockSaveFailed: 'Failed to save the setting. Please try again.',
     profileErrorTitle: 'The last local profile seal/restore failed',
     profileRefresh: 'Refresh state',
+    restoreTitle: 'Restore the vault from the account',
+    restoreDescription:
+      'This computer has no local vault yet. Enter the current account password to restore the vault from the encrypted key record stored on the account, then choose a new passphrase for this machine; the account’s synced data becomes readable after the restore.',
+    restoreAccountPassword: 'Account password',
+    restoreAccountPasswordPlaceholder: 'Enter the password of the signed-in account',
+    restoreNewPassphrase: 'New local passphrase',
+    restoreNewPassphrasePlaceholder: 'At least {{count}} characters',
+    restoreNewPassphraseConfirm: 'Confirm new passphrase',
+    restoreNewPassphraseConfirmPlaceholder: 'Enter the new local passphrase again',
+    restoreAction: 'Restore vault from account',
+    restoring: 'Restoring…',
+    restored: 'Vault restored from the account',
     // Lock screen settings live with the vault: the screen is the vault gate.
     lockSettings: {
       sectionTitle: 'Lock screen',

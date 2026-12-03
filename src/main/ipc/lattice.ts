@@ -11,6 +11,7 @@ import * as sync from '../lattice/sync'
 import { ANONYMOUS_PROFILE, deriveProfileKey } from '../profiles/manager'
 import { getActiveProfileKey, isAccountProfileReady } from '../profiles/runtime'
 import { switchAccountProfile } from '../profiles/live'
+import { escrowVaultKeyAfterLogin } from '../cloud/vault-escrow'
 import {
   broadcastLatticeStatus,
   getLatticeStatus,
@@ -232,6 +233,11 @@ export function registerLatticeIpc(): void {
       setLatticeLastError(null)
       broadcastLatticeStatus()
       logger.info(`[Lattice] IPC login succeeded: ${result.user.username}`)
+
+      // Account-side vault key escrow: while the plaintext password is still available, create the
+      // one-record-per-account encrypted key copy if the vault is unlocked. Fire-and-forget: a
+      // failure must never fail the sign-in, and the password is only forwarded to this one call.
+      void escrowVaultKeyAfterLogin(input.password)
 
       // Account switch (including logged out -> login, A -> B): the local data space must change
       // along with the new account. This can now happen **in place** (no app restart):

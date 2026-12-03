@@ -9,10 +9,15 @@
  * Lifecycle:
  * ```
  * initialize(passphrase) ──► unlocked (returns the one-time recovery code)
+ * adoptMasterKey(mk, newPassphrase) ──► unlocked (creates the vault from an escrowed MK)
  * addPrfSlot({ credentialId, prfOutput }) ──► enrolls a WebAuthn PRF factor (vault stays unlocked)
  * lock()                 ──► locked
  * unlock(passphrase | recovery-code | webauthn-prf) ──► unlocked
  * ```
+ *
+ * `adoptMasterKey` is the account-restore path: a second machine fetches the escrowed master key
+ * (`vault/key-escrow.ts`), opens it with the account password and creates a normal local vault over
+ * the very same MK, so payloads already encrypted on the account decrypt without re-encryption.
  *
  * Key providers are dependency-injected (`VaultServiceOptions.providers`). The defaults are the
  * passphrase, recovery-code and WebAuthn PRF providers. PRF is the one factor that cannot be
@@ -48,6 +53,7 @@ import { VaultError, describeError, isVaultError } from './errors.ts'
 import {
   passphraseFactor,
   type KeyProvider,
+  type PassphraseUnlockFactor,
   type PrfUnlockFactor,
   type UnlockFactor
 } from './key-provider.ts'
@@ -216,53 +222,119 @@ export class VaultService {
     const factor = passphraseFactor(passphrase)
     const masterKey = randomBytes(MASTER_KEY_BYTES)
     try {
-      const slots: VaultKeySlot[] = []
-      let recoveryCode: string | null = null
-      for (const provider of this.providers) {
-        // Providers such as WebAuthn PRF need an interactive factor from the renderer; their slot
-        // is enrolled later through `addPrfSlot` instead.
-        if (provider.enrollsAtInitialization === false) continue
-        const providerFactor = provider.supports(factor) ? factor : null
-        const created = await provider.createSlot(masterKey, providerFactor)
-        if (created.revealedSecret !== null) {
-          if (recoveryCode !== null) {
-            throw new VaultError(
-              'invalid-argument',
-              'Only one key provider may generate a one-time secret during initialization'
-            )
-          }
-          recoveryCode = created.revealedSecret
-        }
-        slots.push(created.slot)
-      }
-      const kinds = new Set(slots.map((slot) => slot.kind))
-      if (!kinds.has('passphrase') || !kinds.has('recovery-code')) {
-        throw new VaultError(
-          'invalid-argument',
-          'Vault initialization requires a passphrase provider and a recovery-code provider'
-        )
-      }
-      const vault: VaultFile = {
-        format: VAULT_FORMAT,
-        version: VAULT_FORMAT_VERSION,
-        createdAt: new Date(this.now()).toISOString(),
-        slots
-      }
-      const text = serializeVaultFile(vault)
-      // Round-trip through the reader before writing: a bug in a provider must not create a vault
-      // that the same build cannot unlock.
-      parseVaultFile(text)
-      await mkdir(this.vaultDir, { recursive: true, mode: 0o700 })
-      await writeFileAtomic(this.vaultFilePath, text)
+      const created = await this.buildVault(masterKey, factor)
       this.masterKey = masterKey
-      this.vault = vault
+      this.vault = created.vault
       this.initialized = true
-      return { recoveryCode }
+      return { recoveryCode: created.recoveryCode }
     } catch (error) {
       masterKey.fill(0)
       if (isVaultError(error)) throw error
       throw new VaultError('io-error', `Failed to initialize the vault: ${describeError(error)}`)
     }
+  }
+
+  /**
+   * Creates the local vault from a master key that already protects synced account data.
+   *
+   * This is the "restore on a second computer" path: the caller opens the account escrow record
+   * with the account password (`vault/key-escrow.ts`), passes the raw MK here and chooses a new
+   * local passphrase. The resulting `vault.json` is byte-compatible with a vault created by
+   * `initialize`: a fresh passphrase slot plus a fresh recovery-code slot wrap **the same MK**, so
+   * every payload already encrypted on the account decrypts immediately and no data is rewritten.
+   *
+   * The vault directory must not hold a vault yet (`already-initialized` otherwise): adopting over
+   * an existing local vault would silently change its encryption identity. The input buffer stays
+   * owned by the caller, which must zero it; this method only reads it. Returns the one-time
+   * recovery code of the new vault.
+   */
+  async adoptMasterKey(masterKey: Buffer, newPassphrase: string): Promise<InitializeResult> {
+    if (!Buffer.isBuffer(masterKey) || masterKey.length !== MASTER_KEY_BYTES) {
+      throw new VaultError('invalid-argument', `Master key must be ${MASTER_KEY_BYTES} bytes`)
+    }
+    if (typeof newPassphrase !== 'string' || newPassphrase.length === 0) {
+      throw new VaultError('invalid-argument', 'A non-empty passphrase is required')
+    }
+    if (this.initialized || existsSync(this.vaultFilePath)) {
+      throw new VaultError(
+        'already-initialized',
+        'A vault already exists in this profile directory'
+      )
+    }
+    const ownedKey = Buffer.from(masterKey)
+    try {
+      const created = await this.buildVault(ownedKey, passphraseFactor(newPassphrase))
+      this.masterKey = ownedKey
+      this.vault = created.vault
+      this.initialized = true
+      return { recoveryCode: created.recoveryCode }
+    } catch (error) {
+      ownedKey.fill(0)
+      if (isVaultError(error)) throw error
+      throw new VaultError('io-error', `Failed to adopt the vault key: ${describeError(error)}`)
+    }
+  }
+
+  /**
+   * Exports a copy of the raw 32-byte master key while the vault is unlocked.
+   *
+   * Only the account-escrow flow uses this: it wraps the MK under a key derived from the account
+   * password and uploads the resulting ciphertext (`vault/key-escrow.ts`). The copy is returned so
+   * the caller can zero it without touching the service's live key; it must never be logged,
+   * persisted in clear or sent to the renderer.
+   */
+  exportMasterKeyForEscrow(): Buffer {
+    return Buffer.from(this.requireMasterKey())
+  }
+
+  /**
+   * Builds the key slots for `masterKey`, serialises the vault, validates it and writes it
+   * atomically. Shared by `initialize` (random MK) and `adoptMasterKey` (escrowed MK) so both
+   * produce the exact same on-disk format; the caller decides what happens to the MK buffer.
+   */
+  private async buildVault(
+    masterKey: Buffer,
+    factor: PassphraseUnlockFactor
+  ): Promise<{ vault: VaultFile; recoveryCode: string | null }> {
+    const slots: VaultKeySlot[] = []
+    let recoveryCode: string | null = null
+    for (const provider of this.providers) {
+      // Providers such as WebAuthn PRF need an interactive factor from the renderer; their slot
+      // is enrolled later through `addPrfSlot` instead.
+      if (provider.enrollsAtInitialization === false) continue
+      const providerFactor = provider.supports(factor) ? factor : null
+      const created = await provider.createSlot(masterKey, providerFactor)
+      if (created.revealedSecret !== null) {
+        if (recoveryCode !== null) {
+          throw new VaultError(
+            'invalid-argument',
+            'Only one key provider may generate a one-time secret during initialization'
+          )
+        }
+        recoveryCode = created.revealedSecret
+      }
+      slots.push(created.slot)
+    }
+    const kinds = new Set(slots.map((slot) => slot.kind))
+    if (!kinds.has('passphrase') || !kinds.has('recovery-code')) {
+      throw new VaultError(
+        'invalid-argument',
+        'Vault initialization requires a passphrase provider and a recovery-code provider'
+      )
+    }
+    const vault: VaultFile = {
+      format: VAULT_FORMAT,
+      version: VAULT_FORMAT_VERSION,
+      createdAt: new Date(this.now()).toISOString(),
+      slots
+    }
+    const text = serializeVaultFile(vault)
+    // Round-trip through the reader before writing: a bug in a provider must not create a vault
+    // that the same build cannot unlock.
+    parseVaultFile(text)
+    await mkdir(this.vaultDir, { recursive: true, mode: 0o700 })
+    await writeFileAtomic(this.vaultFilePath, text)
+    return { vault, recoveryCode }
   }
 
   /**

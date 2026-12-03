@@ -21,7 +21,11 @@
  * - `GET  /v1/data/snapshot?datasets=` → latest state per dataset;
  * - `DELETE /v1/data/entities/{dataset}/{entityId}` → purge one entity from the account. A `404`
  *   means the entity is already gone (a retried forget must succeed); `401`, `5xx` and network
- *   failures keep the local tombstone queued as a pending push.
+ *   failures keep the local tombstone queued as a pending push;
+ * - `PUT  /v1/data/key-record` with `{ record }` → store the account's vault key escrow record
+ *   (one opaque, already-encrypted blob, at most {@link KEY_RECORD_MAX_BYTES}); `GET` returns
+ *   `{ record }`, or `404` when the account has none (mapped to `null`). The transport does not
+ *   encrypt or parse the record: it is authenticated ciphertext already.
  *
  * Payloads cross the wire as base64 of the port's payload string. The port payload is an opaque
  * string: `EncryptedCloudTransport` hands this adapter the vault AEAD envelope, while plain-Node
@@ -58,20 +62,24 @@ const ENDPOINTS = {
   push: `${DATA_API_PREFIX}/changes:push`,
   pull: `${DATA_API_PREFIX}/changes`,
   snapshot: `${DATA_API_PREFIX}/snapshot`,
-  entities: `${DATA_API_PREFIX}/entities`
+  entities: `${DATA_API_PREFIX}/entities`,
+  keyRecord: `${DATA_API_PREFIX}/key-record`
 } as const
+
+/** Server-side size cap of one account key record (bytes), shared with `vault/key-escrow.ts`. */
+export const KEY_RECORD_MAX_BYTES = 4096
 
 // ---------------------------------------------------------------------------------------------
 // HTTP port
 // ---------------------------------------------------------------------------------------------
 
-export type HttpMethod = 'GET' | 'POST' | 'DELETE'
+export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'DELETE'
 
 export interface HttpClientRequest {
   readonly method: HttpMethod
   /** Absolute path below the account base URL; may carry a query string. */
   readonly path: string
-  /** JSON request body for `POST`; omitted for `GET` and `DELETE`. */
+  /** JSON request body for `POST`/`PUT`; omitted for `GET` and `DELETE`. */
   readonly body?: unknown
 }
 
@@ -309,7 +317,7 @@ function readServerErrorCode(json: unknown): string | null {
 // Transport
 // ---------------------------------------------------------------------------------------------
 
-type TransportContext = 'capabilities' | 'push' | 'pull' | 'snapshot' | 'forget'
+type TransportContext = 'capabilities' | 'push' | 'pull' | 'snapshot' | 'forget' | 'key-record'
 
 export class LatticeDataTransport implements CloudTransport {
   private readonly http: HttpClient
@@ -407,6 +415,47 @@ export class LatticeDataTransport implements CloudTransport {
     const response = await this.send({ method: 'DELETE', path })
     if (response.status === 404) return
     this.throwForStatus(response, 'forget')
+  }
+
+  /**
+   * Stores the account's vault key escrow record (`PUT /v1/data/key-record`).
+   *
+   * The value is opaque authenticated ciphertext produced by `vault/key-escrow.ts`; it is stored
+   * verbatim and never parsed here. The endpoint replaces an existing record, so the caller (the
+   * data-platform service) checks `getKeyRecord()` first and never overwrites an escrow silently.
+   * Size is validated client-side too so an over-limit record fails before the request.
+   */
+  async putKeyRecord(record: string): Promise<void> {
+    if (typeof record !== 'string' || record.length === 0) {
+      throw malformed('key record must be a non-empty string')
+    }
+    if (Buffer.byteLength(record, 'utf8') > KEY_RECORD_MAX_BYTES) {
+      throw malformed(`key record exceeds ${KEY_RECORD_MAX_BYTES} bytes`)
+    }
+    const response = await this.send({
+      method: 'PUT',
+      path: ENDPOINTS.keyRecord,
+      body: { record }
+    })
+    this.throwForStatus(response, 'key-record')
+  }
+
+  /**
+   * Reads the account's vault key escrow record (`GET /v1/data/key-record`).
+   *
+   * `404` means the account has no record yet and is reported as `null` (a normal state, not an
+   * error), which is how the service decides whether to create the record after a sign-in.
+   */
+  async getKeyRecord(): Promise<string | null> {
+    const response = await this.send({ method: 'GET', path: ENDPOINTS.keyRecord })
+    if (response.status === 404) return null
+    this.throwForStatus(response, 'key-record')
+    const record = asRecord(response.json, 'key-record body')
+    const value = requiredString(record, 'key-record body', 'record')
+    if (Buffer.byteLength(value, 'utf8') > KEY_RECORD_MAX_BYTES) {
+      throw malformed(`key record body.record exceeds ${KEY_RECORD_MAX_BYTES} bytes`)
+    }
+    return value
   }
 
   // ── Internals ────────────────────────────────────────────────────────────────────────────────

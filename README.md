@@ -479,30 +479,39 @@ from the hub or from a local package, and both paths end in the same host instal
   control for **Overview** (vault state, exact backup-store usage, maintenance and sync status),
   **Backups** (encrypted, content-addressed snapshots that list their datasets, entity counts and
   stored/uncompressed bytes, with create / restore / pin / delete and an inline detail view that
-  adds per-backup reclaimable bytes), **Sync** (per-dataset switches plus a "remove one item from
-  sync" picker) and **Vault** (passphrase, one-time recovery code and WebAuthn PRF fingerprint
-  enrolment/unlock). Old `/data/**` deep links open Settings on that section.
-- **Vault, backups and sync** — the local profile is sealed by the lock screen and on quit
-  (`vault.sealOnLock`, default on), and when the previous run left a sealed profile a startup vault
-  gate requires the passphrase / recovery code or a fingerprint before the database is opened; the
-  same PRF unlock is offered in System data → Vault. (The Vault section's "lock vault" control only
-  drops the in-memory key; sealing is driven by the app lock screen and the quit lifecycle.) Sealing
-  covers the PGlite profile directory only, and creating a vault is opt-in, so a profile that never
-  initialises one stays plaintext. Backups are encrypted and content-addressed; after every unlock
-  and daily at 03:00 a maintenance cycle verifies the newest backups, applies retention (last 10
-  plus one per week for three months; pinned backups survive) and garbage-collects unreferenced
-  chunks. Sync payloads are encrypted client-side with the vault data key, and a synced item can be
-  forgotten locally (tombstone plus account purge when the account is live). The same area exists in
-  both editions; a pristine build simply has no account controls.
+  adds per-backup reclaimable bytes), **Sync** (per-dataset switches, a "remove one item from sync"
+  picker and the local outbox-maintenance status: last run, folded changes, pruned rows) and
+  **Vault** (passphrase, one-time recovery code, WebAuthn PRF fingerprint enrolment/unlock, and
+  profile-sealing status). Old `/data/**` deep links open Settings on that section.
+- **Vault, backups and sync** — once a vault exists the PGlite profile is **always encrypted at
+  rest**: the database runs in memory and its only on-disk form is one encrypted gzip snapshot, so
+  locking no longer closes it — a lock flushes a bounded snapshot and, once running AI/scheduled
+  work drains, drops the vault master key. A profile that never initialises a vault stays
+  plaintext (the vault is opt-in), and plugin-state, file-history, chat caches, settings and logs
+  are outside the encrypted store. A startup vault gate requires the passphrase / recovery code or
+  a fingerprint before the database is opened; the same PRF unlock is offered in System data →
+  Vault. Backups are encrypted and content-addressed; after every unlock and daily at 03:00 a
+  maintenance cycle verifies the newest backups, applies retention (last 10 plus one per week for
+  three months; pinned backups survive) and garbage-collects unreferenced chunks. Sync payloads are
+  encrypted client-side with the vault data key, and a synced item can be forgotten locally
+  (tombstone plus an account purge when the account is live). The local outbox is bounded by an
+  hourly job that folds superseded pending changes and prunes acknowledged rows older than a week.
+  The same area exists in both editions; a pristine build simply has no account controls.
 - **Scope in this build** — the data platform (transactional outbox, HLC clock, dataset registry,
   `data-platform:*` IPC, encrypted sync payloads and encrypted backups) is compiled into both
-  editions. The registry declares 13 datasets; `notes.documents`, `notes.images`, `notes.wikis`
-  and `notes.todos` are wired end to end (change recording, appliers, backup export/import), while
-  `notes.document-links` and `settings.app` are being wired in parallel and the remaining datasets
-  are declared only. Connected sync additionally requires the account server to advertise the
-  `/v1/data` API; until then the client reports "server too old" and the legacy `/v1/hub` plugin
-  sync still runs. Two-device convergence, backup restore and duplicate-free replay are covered by
-  an offline end-to-end suite against an in-memory fake account — not a live server.
+  editions. The registry declares 13 datasets; **8 are wired end to end** (change recording,
+  appliers, backup export/import, duplicate-free replay): `notes.documents`, `notes.document-links`,
+  `notes.images`, `notes.wikis`, `notes.todos`, `assistant.topics`, `assistant.messages` and
+  `settings.app`. The remaining five (`notes.todo-dependencies`, `assistant.usage`,
+  `assistant.schedules`, `assistant.schedule-runs`, `plugins.state`) are declared only. Connected
+  sync additionally requires the account server to advertise the `/v1/data` API — that API **now
+  exists in the Lattice server repository** (branch `refactor/cleanup`, commit `b0710cb`: push with
+  persisted batch outcomes and device-epoch restart inference, dense per-account pull, snapshot and
+  per-entity purge), but it has not been deployed or exercised against a live account from this app,
+  and the legacy `/v1/hub` plugin-state sync still runs alongside it. Two-device convergence, backup
+  restore and duplicate-free replay are covered by an offline end-to-end suite against an in-memory
+  fake account — not a live server. Assistant topics carry a path-derived workspace key, so a topic
+  whose workspace path differs on another machine stays deferred until that workspace exists locally.
 - **Docs** — design: `docs/design/2026-12-data-platform-and-editions.md`; acceptance report:
   `docs/acceptance/2026-12-data-platform-acceptance.md`.
 
@@ -1058,9 +1067,10 @@ flowchart LR
   into `plugin-source-backups/` before user-modified source is replaced, while plugin packages stay
   in `userData/plugins/<id>/`. The legacy hub path syncs install records and plugin data snapshots
   (plugin-provided JSON, or `userData/plugin-state/<id>.json` when a plugin contributes none;
-  ≤ 256 KiB). Separately, the data platform syncs the datasets it has wired (documents, images,
-  wikis and todos at this commit) in a connected build through the `data-platform:*` surface;
-  workspace files are never synchronised.
+  ≤ 256 KiB). Separately, the data platform syncs the 8 datasets it has wired (documents, document
+  links, images, wikis, todos, assistant topics, assistant messages and portable settings at this
+  commit) in a connected build through the `data-platform:*` surface; workspace files are never
+  synchronised.
 - **Uninstall scope** — a plugin's tables live in the shared database, so removing plugin code and
   removing its data are always two separate decisions.
 - **Secrets** — API keys are stored encrypted with AES-256-GCM under a machine-specific key; the

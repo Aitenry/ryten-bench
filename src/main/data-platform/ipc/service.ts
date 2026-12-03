@@ -47,12 +47,15 @@ import type {
   DataPlatformResult,
   EnrollPrfRequest,
   ForgetEntityResultDto,
+  RestoreVaultFromAccountRequest,
+  RestoreVaultFromAccountResultDto,
   SyncAvailabilityDto,
   SyncEntitySummaryDto,
   SyncOutboxMaintenanceDto,
   SyncSchedulerStatusDto,
   SyncScope,
   SyncStatusDto,
+  VaultEscrowStatusDto,
   VaultStatusDto
 } from '../../../shared/data-platform/api.ts'
 import {
@@ -68,6 +71,7 @@ import {
   type RestoredDataset
 } from '../backup/index.ts'
 import { isDatasetAdapterError } from '../adapters/local/errors.ts'
+import { CloudTransportError } from '../ports/cloud.ts'
 import type { ForgetEntityRequest as CloudForgetEntityRequest } from '../ports/cloud.ts'
 import {
   isSyncedEntityError,
@@ -77,9 +81,11 @@ import {
 import {
   PRF_OUTPUT_BYTES,
   VaultService,
+  createEscrowRecord,
   isVaultError,
   isValidPrfCredentialId,
   isValidPrfOutput,
+  openEscrowRecord,
   type UnlockFactor,
   type VaultErrorCode,
   type VaultStatus
@@ -281,6 +287,28 @@ export interface EntityForgetTransportProvider {
 }
 
 /**
+ * Connected account transport as seen by the vault key escrow path: the optional key-record
+ * read/write pair. A pristine build never supplies one; an older account server answers the
+ * endpoint with `404`/`501`, which the transport maps to `unsupported`.
+ */
+export interface VaultEscrowTransport {
+  putKeyRecord?(record: string): Promise<void>
+  getKeyRecord?(): Promise<string | null>
+}
+
+/**
+ * Resolves the connected account transport used for vault key escrow.
+ *
+ * Same delegation pattern as {@link EntityForgetTransportProvider}: the connected composition
+ * registers a provider that lazily builds the Lattice transport, and a pristine build registers
+ * none. The provider is asynchronous because building the transport may need the Lattice client
+ * module; it returns `null` when the user is signed out.
+ */
+export interface VaultEscrowTransportProvider {
+  get(): Promise<VaultEscrowTransport | null> | VaultEscrowTransport | null
+}
+
+/**
  * Runtime view of the per-profile backup maintenance job (see `app/backup-maintenance-job.ts`).
  *
  * The service stays Electron-free and does not own the lifecycle: the composition root starts the
@@ -386,6 +414,11 @@ export interface DataPlatformServiceOptions {
    * build, where forgetting still deletes locally and reports the purge as `pending`.
    */
   readonly entityForgetTransport?: EntityForgetTransportProvider
+  /**
+   * Connected transport for account-side vault key escrow (`PUT/GET /v1/data/key-record`).
+   * Omitted in a pristine build, where both escrow channels report `unsupported`.
+   */
+  readonly vaultEscrowTransport?: VaultEscrowTransportProvider
   /**
    * Runtime port of the background backup maintenance job. The composition root starts/stops the
    * job with the vault lifecycle and supplies this view; omitted in unit tests that do not exercise
@@ -496,6 +529,29 @@ function vaultFailure(error: unknown): DataPlatformResult<never> {
 function backupFailure(error: unknown): DataPlatformResult<never> {
   if (isBackupError(error)) return failure(backupErrorCode(error.code), error.message)
   return failure('internal', `The backup operation failed: ${errorMessage(error)}`)
+}
+
+/**
+ * Maps an account-transport failure of the escrow path onto the stable IPC union.
+ *
+ * The transport port is the only network-facing dependency of these methods, so its codes are
+ * translated here instead of leaking `CloudTransportError` through IPC: `unauthorized`, `network`
+ * and `unsupported` are actionable by the renderer (sign in again / retry / hide the action).
+ */
+function escrowTransportFailure(error: unknown): DataPlatformResult<never> {
+  if (error instanceof CloudTransportError) {
+    switch (error.code) {
+      case 'unauthorized':
+        return failure('unauthorized', error.message)
+      case 'unsupported':
+        return failure('unsupported', error.message)
+      case 'network':
+        return failure('network', error.message)
+      default:
+        return failure('internal', error.message)
+    }
+  }
+  return failure('internal', `The account key escrow operation failed: ${errorMessage(error)}`)
 }
 
 function toVaultStatusDto(status: VaultStatus): VaultStatusDto {
@@ -640,6 +696,7 @@ export class DataPlatformService {
   private readonly outboxMaintenanceStatus: OutboxMaintenanceStatusProvider | null
   private readonly syncedEntities: SyncedEntityStore | null
   private readonly entityForgetTransport: EntityForgetTransportProvider | null
+  private readonly vaultEscrowTransport: VaultEscrowTransportProvider | null
   private readonly backupMaintenance: BackupMaintenancePort | null
   private readonly now: (() => number) | undefined
   private readonly generateId: (() => string) | undefined
@@ -682,6 +739,7 @@ export class DataPlatformService {
     this.outboxMaintenanceStatus = options.outboxMaintenanceStatus ?? null
     this.syncedEntities = options.syncedEntities ?? null
     this.entityForgetTransport = options.entityForgetTransport ?? null
+    this.vaultEscrowTransport = options.vaultEscrowTransport ?? null
     this.backupMaintenance = options.backupMaintenance ?? null
     this.now = options.now
     this.generateId = options.generateId
@@ -773,6 +831,170 @@ export class DataPlatformService {
       return success(toVaultStatusDto(this.vault().status))
     } catch (error) {
       return vaultFailure(error)
+    }
+  }
+
+  // ── Account-side vault key escrow ────────────────────────────────────────────────────────────
+
+  /**
+   * Read-only account escrow state for the vault panel.
+   *
+   * The escrow record itself is never returned: it is ciphertext, but keeping it out of IPC keeps
+   * the surface small and prevents the renderer from ever handling key material. A pristine build
+   * (no connected transport) reports `unsupported`; an account without a record reports
+   * `recordExists: false`, which the panel uses to hide the restore action.
+   */
+  async getVaultEscrowStatus(): Promise<DataPlatformResult<VaultEscrowStatusDto>> {
+    let transport: VaultEscrowTransport | null
+    try {
+      transport = await this.resolveVaultEscrowTransport()
+    } catch (error) {
+      return escrowTransportFailure(error)
+    }
+    if (!transport) {
+      return failure('unsupported', 'No connected account transport is available in this build')
+    }
+    const read = transport.getKeyRecord
+    if (typeof read !== 'function') {
+      return failure('unsupported', 'The account transport does not support key records')
+    }
+    try {
+      const record = await read.call(transport)
+      const state = this.vault().status.state
+      return success({
+        available: true,
+        recordExists: record !== null,
+        restorable: record !== null && state === 'uninitialized'
+      })
+    } catch (error) {
+      return escrowTransportFailure(error)
+    }
+  }
+
+  /**
+   * Creates and uploads the account escrow record after a successful sign-in, when the vault is
+   * already unlocked and the account has no record yet.
+   *
+   * Deliberately **not** exposed through IPC: it consumes the account password (the login handler
+   * already has it) and the subtle create-once policy belongs in one place. An existing record is
+   * never overwritten — replacing an escrow needs an explicit re-escrow action, because a wrong
+   * replacement would make the account's encrypted data undecryptable on every other machine.
+   */
+  async publishVaultEscrow(
+    accountPassword: string
+  ): Promise<DataPlatformResult<{ created: boolean }>> {
+    if (typeof accountPassword !== 'string' || accountPassword.length === 0) {
+      return failure('invalid-argument', 'A non-empty account password is required')
+    }
+    const vault = this.vault()
+    if (vault.status.state !== 'unlocked') {
+      return failure('vault-locked', 'The vault must be unlocked before its key can be escrowed')
+    }
+    let transport: VaultEscrowTransport | null
+    try {
+      transport = await this.resolveVaultEscrowTransport()
+    } catch (error) {
+      return escrowTransportFailure(error)
+    }
+    if (!transport) {
+      return failure('unsupported', 'No connected account transport is available in this build')
+    }
+    const read = transport.getKeyRecord
+    const write = transport.putKeyRecord
+    if (typeof read !== 'function' || typeof write !== 'function') {
+      return failure('unsupported', 'The account transport does not support key records')
+    }
+    try {
+      if ((await read.call(transport)) !== null) {
+        // An existing escrow wins: never silently overwrite the only copy of a key.
+        return success({ created: false })
+      }
+      const masterKey = vault.exportMasterKeyForEscrow()
+      let record: string
+      try {
+        record = await createEscrowRecord(masterKey, accountPassword)
+      } finally {
+        // The raw key exists only for the duration of the wrap; the service's live copy is untouched.
+        masterKey.fill(0)
+      }
+      await write.call(transport, record)
+      return success({ created: true })
+    } catch (error) {
+      if (isVaultError(error)) return vaultFailure(error)
+      return escrowTransportFailure(error)
+    }
+  }
+
+  /**
+   * Restores the local vault on a second computer from the account's escrow record.
+   *
+   * The account password opens the record and yields the master key the account's synced payloads
+   * were encrypted with; the new local passphrase wraps that same key into a normal vault (passphrase
+   * + recovery-code slots), so nothing has to be re-encrypted. The recovery code is returned once;
+   * the master key never leaves the main process.
+   *
+   * Failures are typed: `unsupported` without a connected transport, `not-found` when the account
+   * has no record, `invalid-factor` for a wrong account password, `vault-already-initialized` when
+   * a local vault already exists.
+   */
+  async restoreVaultFromAccount(
+    request: RestoreVaultFromAccountRequest
+  ): Promise<DataPlatformResult<RestoreVaultFromAccountResultDto>> {
+    if (!isPlainRecord(request)) {
+      return failure('invalid-argument', 'A vault restore request is required')
+    }
+    const accountPassword = request['accountPassword']
+    const newPassphrase = request['newPassphrase']
+    if (typeof accountPassword !== 'string' || accountPassword.length === 0) {
+      return failure('invalid-argument', 'A non-empty account password is required')
+    }
+    if (typeof newPassphrase !== 'string' || newPassphrase.length === 0) {
+      return failure('invalid-argument', 'A non-empty new passphrase is required')
+    }
+    const vault = this.vault()
+    if (vault.status.initialized) {
+      return failure(
+        'vault-already-initialized',
+        'A vault already exists in this profile directory; restore is only possible before initialization'
+      )
+    }
+    let transport: VaultEscrowTransport | null
+    try {
+      transport = await this.resolveVaultEscrowTransport()
+    } catch (error) {
+      return escrowTransportFailure(error)
+    }
+    if (!transport) {
+      return failure('unsupported', 'No connected account transport is available in this build')
+    }
+    const read = transport.getKeyRecord
+    if (typeof read !== 'function') {
+      return failure('unsupported', 'The account transport does not support key records')
+    }
+    try {
+      const record = await read.call(transport)
+      if (record === null) {
+        return failure('not-found', 'The account has no stored vault key escrow record')
+      }
+      let masterKey: Buffer
+      try {
+        masterKey = await openEscrowRecord(record, accountPassword)
+      } catch (error) {
+        // Wrong password / tampered record: never leak which part failed.
+        return vaultFailure(error)
+      }
+      try {
+        const adopted = await vault.adoptMasterKey(masterKey, newPassphrase)
+        return success({
+          recoveryCode: adopted.recoveryCode,
+          status: toVaultStatusDto(vault.status)
+        })
+      } finally {
+        masterKey.fill(0)
+      }
+    } catch (error) {
+      if (isVaultError(error)) return vaultFailure(error)
+      return escrowTransportFailure(error)
     }
   }
 
@@ -1238,6 +1460,17 @@ export class DataPlatformService {
     // keeps `DataPlatformService` self-contained for unit tests that pass only `vaultDir`.
     this.vaultService ??= new VaultService({ vaultDir: this.vaultDir, now: this.now })
     return this.vaultService
+  }
+
+  /**
+   * Resolves the connected transport for key escrow, or `null` when this build has none / the user
+   * is signed out. A provider failure is surfaced to the caller (network/internal), never silently
+   * treated as "no record exists".
+   */
+  private async resolveVaultEscrowTransport(): Promise<VaultEscrowTransport | null> {
+    const provider = this.vaultEscrowTransport
+    if (!provider) return null
+    return await provider.get()
   }
 
   private backupStore(): BackupManager {

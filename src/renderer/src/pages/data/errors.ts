@@ -24,6 +24,10 @@ const KNOWN_ERROR_KEYS: Record<DataPlatformErrorCode, string> = {
   'backup-pinned': 'data.errors.backupPinned',
   'unsupported-dataset': 'data.errors.unsupportedDataset',
   'entity-not-found': 'data.errors.entityNotFound',
+  'not-found': 'data.errors.notFound',
+  unsupported: 'data.errors.unsupported',
+  unauthorized: 'data.errors.unauthorized',
+  network: 'data.errors.network',
   'unsafe-path': 'data.errors.unsafePath',
   'io-error': 'data.errors.ioError',
   internal: 'data.errors.internal'

@@ -40,6 +40,7 @@ import { useTranslation } from '@renderer/i18n'
 import { useTheme } from '@renderer/hooks/useTheme'
 import type {
   DataPlatformFailure,
+  VaultEscrowStatusDto,
   VaultUnlockFactor
 } from '@shared/data-platform/api'
 import {
@@ -228,6 +229,14 @@ const VaultView: React.FC<{
   const [initializing, setInitializing] = useState(false)
   const [recoveryCode, setRecoveryCode] = useState<string | null>(null)
 
+  // ── Restore from the account (second-machine path) ──────────────────────────────────────────
+  /** Account escrow availability; read only while the local vault is uninitialized. */
+  const [escrowStatus, setEscrowStatus] = useState<VaultEscrowStatusDto | null>(null)
+  const [accountPassword, setAccountPassword] = useState('')
+  const [restorePassphrase, setRestorePassphrase] = useState('')
+  const [restorePassphraseConfirm, setRestorePassphraseConfirm] = useState('')
+  const [restoring, setRestoring] = useState(false)
+
   const [actionFailure, setActionFailure] = useState<DataPlatformFailure | null>(null)
   const [locking, setLocking] = useState(false)
 
@@ -242,6 +251,41 @@ const VaultView: React.FC<{
   /** A vault exists (locked or unlocked): the lock screen can use it as the unlock factor. */
   const vaultInitialized = state === 'locked' || state === 'unlocked'
   const lockAvailable = lockState.enabled && vaultInitialized
+
+  /**
+   * Account escrow availability, read only while there is no local vault. A pristine build has no
+   * transport and answers `unsupported`, which leaves the restore section hidden; a connected build
+   * with a record offers the second-machine restore form below.
+   */
+  useEffect(() => {
+    if (state !== 'uninitialized') {
+      setEscrowStatus(null)
+      return
+    }
+    let cancelled = false
+    void window.api.dataPlatform
+      .getVaultEscrowStatus()
+      .then((result) => {
+        if (!cancelled) setEscrowStatus(result.ok ? result.data : null)
+      })
+      .catch(() => {
+        if (!cancelled) setEscrowStatus(null)
+      })
+    return (): void => {
+      cancelled = true
+    }
+  }, [state, vaultStatus])
+
+  const restorePassphraseTooShort =
+    restorePassphrase.length > 0 && restorePassphrase.length < MIN_PASSPHRASE_LENGTH
+  const restorePassphraseMismatch =
+    restorePassphraseConfirm.length > 0 && restorePassphrase !== restorePassphraseConfirm
+  const canRestore =
+    escrowStatus?.available === true &&
+    accountPassword.length > 0 &&
+    restorePassphrase.length >= MIN_PASSPHRASE_LENGTH &&
+    restorePassphrase === restorePassphraseConfirm &&
+    !restoring
 
   // The main process cannot probe the authenticator, so its `available` flag stays false; the
   // renderer's capability probe is combined with it here.
@@ -278,6 +322,46 @@ const VaultView: React.FC<{
       setInitializing(false)
     }
   }, [canInitialize, message, passphrase, profile, status, t])
+
+  /**
+   * Second-machine restore: the main process fetches the account's escrow record, opens it with the
+   * account password and creates a local vault over the same master key. The account password is
+   * forwarded once and is not stored anywhere in the renderer.
+   */
+  const handleRestoreFromAccount = useCallback(async (): Promise<void> => {
+    if (!canRestore) return
+    setRestoring(true)
+    setActionFailure(null)
+    try {
+      const result = await window.api.dataPlatform.restoreVaultFromAccount({
+        accountPassword,
+        newPassphrase: restorePassphrase
+      })
+      if (result.ok) {
+        setRecoveryCode(result.data.recoveryCode)
+        setAccountPassword('')
+        setRestorePassphrase('')
+        setRestorePassphraseConfirm('')
+        message.success(t('data.vault.restored'))
+        status.reload()
+        profile.reload()
+      } else {
+        setActionFailure(result)
+      }
+    } catch (error) {
+      setActionFailure(failureFromError(error))
+    } finally {
+      setRestoring(false)
+    }
+  }, [
+    accountPassword,
+    canRestore,
+    message,
+    profile,
+    restorePassphrase,
+    status,
+    t
+  ])
 
   const handleRegisterPrf = useCallback(async (): Promise<void> => {
     if (prfBusy) return
@@ -451,6 +535,71 @@ const VaultView: React.FC<{
             onClick={() => void handleInitialize()}
           >
             {initializing ? t('data.vault.initializing') : t('data.vault.initialize')}
+          </Button>
+        </div>
+      </div>
+    </SettingsSection>
+  )
+
+  /**
+   * Restore-from-account form (second computer). Shown only while the local vault is
+   * uninitialized **and** the connected build exposes an account escrow transport; a pristine build
+   * reports `unsupported` and the section stays hidden.
+   */
+  const restoreSection = (
+    <SettingsSection
+      title={t('data.vault.restoreTitle')}
+      description={t('data.vault.restoreDescription')}
+    >
+      <div className="vault-form">
+        <label htmlFor="data-vault-account-password" className="vault-form-label">
+          {t('data.vault.restoreAccountPassword')}
+        </label>
+        <Input.Password
+          id="data-vault-account-password"
+          value={accountPassword}
+          autoComplete="current-password"
+          placeholder={t('data.vault.restoreAccountPasswordPlaceholder')}
+          onChange={(event) => setAccountPassword(event.target.value)}
+        />
+        <label htmlFor="data-vault-restore-passphrase" className="vault-form-label">
+          {t('data.vault.restoreNewPassphrase')}
+        </label>
+        <Input.Password
+          id="data-vault-restore-passphrase"
+          value={restorePassphrase}
+          autoComplete="new-password"
+          placeholder={t('data.vault.restoreNewPassphrasePlaceholder', {
+            count: String(MIN_PASSPHRASE_LENGTH)
+          })}
+          onChange={(event) => setRestorePassphrase(event.target.value)}
+        />
+        {restorePassphraseTooShort && (
+          <span className="vault-form-error">
+            {t('data.vault.passphraseTooShort', { count: String(MIN_PASSPHRASE_LENGTH) })}
+          </span>
+        )}
+        <label htmlFor="data-vault-restore-passphrase-confirm" className="vault-form-label">
+          {t('data.vault.restoreNewPassphraseConfirm')}
+        </label>
+        <Input.Password
+          id="data-vault-restore-passphrase-confirm"
+          value={restorePassphraseConfirm}
+          autoComplete="new-password"
+          placeholder={t('data.vault.restoreNewPassphraseConfirmPlaceholder')}
+          onChange={(event) => setRestorePassphraseConfirm(event.target.value)}
+        />
+        {restorePassphraseMismatch && (
+          <span className="vault-form-error">{t('data.vault.passphraseMismatch')}</span>
+        )}
+        <div className="vault-form-actions">
+          <Button
+            type="primary"
+            loading={restoring}
+            disabled={!canRestore}
+            onClick={() => void handleRestoreFromAccount()}
+          >
+            {restoring ? t('data.vault.restoring') : t('data.vault.restoreAction')}
           </Button>
         </div>
       </div>
@@ -665,7 +814,12 @@ const VaultView: React.FC<{
         <>
           {hero}
           {stats}
-          {state === 'uninitialized' && initializeSection}
+          {state === 'uninitialized' && (
+            <>
+              {initializeSection}
+              {escrowStatus?.available && escrowStatus.restorable ? restoreSection : null}
+            </>
+          )}
           {state === 'locked' && (
             <>
               <VaultUnlockGate

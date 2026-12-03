@@ -8,7 +8,9 @@
  *   filters what it applies, so out-of-scope datasets cannot create holes in the cursor;
  * - `minCursor` reports the oldest retained change so a client can fall back to a snapshot;
  * - `forgetEntity` purges one entity and its history from the account so a removal is final on every
- *   device, not only on the one that deleted it.
+ *   device, not only on the one that deleted it;
+ * - `putKeyRecord` / `getKeyRecord` move one opaque, already-encrypted vault key escrow record per
+ *   account, which is what lets a second computer unlock data after signing in.
  */
 import type { DatasetId } from '../../../shared/data-platform/datasets'
 
@@ -111,6 +113,20 @@ export interface CloudTransport {
    * gone), because a retried forget must be idempotent.
    */
   forgetEntity?(request: ForgetEntityRequest): Promise<void>
+  /**
+   * Stores the account's vault key escrow record (one opaque, already-encrypted blob per account).
+   * Optional like `forgetEntity`: a transport (or an account server) that predates the endpoint
+   * reports `unsupported`, and the escrow feature stays off instead of retrying forever. The value
+   * is produced and validated by `vault/key-escrow.ts`; the transport never inspects it and never
+   * adds another encryption layer.
+   */
+  putKeyRecord?(record: string): Promise<void>
+  /**
+   * Reads the account's vault key escrow record, or `null` when the account has none (`404`).
+   * The record is authenticated ciphertext; callers must open it with the account password before
+   * trusting any key material.
+   */
+  getKeyRecord?(): Promise<string | null>
 }
 
 export type CloudErrorCode =
