@@ -486,6 +486,15 @@ export function createMainWindow(): void {
 
   win.on('closed', () => {
     if (getMainWindow() === win) setMainWindow(null)
+    // Closing the last *visible* window must end the process when "close to system tray" is off.
+    // `window-all-closed` is not enough: the custom tray menu is a hidden BrowserWindow that is
+    // reused for every popup, so it keeps the "all windows closed" event from ever firing and the
+    // app used to stay alive until the user picked "quit" from the tray.
+    if (!isCloseToTrayEnabled() && !isQuittingNow()) {
+      // Do NOT call markQuitting() here: it sets the same flag `before-quit` uses to refuse
+      // re-entrant quits, which would cancel this quit before the teardown even starts.
+      app.quit()
+    }
   })
 
   // Close interception: with "close to system tray" enabled, closing hides to the tray (a real
