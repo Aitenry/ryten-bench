@@ -424,7 +424,9 @@ export interface BackupMaintenanceResultDto {
  *
  * The loop verifies the newest backups, applies the retention policy and reclaims unreferenced
  * chunks once on start and then daily. It is started when the vault unlocks and stopped when the
- * vault locks (so a locked profile reports `started: false` and `nextRunAt: null`).
+ * vault locks (so a locked profile reports `started: false` and `nextRunAt: null`). A locked or
+ * uninitialized vault is a paused state, not a failure: `pausedReason` explains it and `lastError`
+ * stays `null`.
  */
 export interface BackupMaintenanceStateDto {
   /** True while the loop is scheduled for this profile; false after a vault lock / before unlock. */
@@ -439,6 +441,12 @@ export interface BackupMaintenanceStateDto {
   readonly lastResult: BackupMaintenanceResultDto | null
   /** English diagnostic of the last failed cycle, or `null` when it succeeded (or is running). */
   readonly lastError: string | null
+  /**
+   * Why the loop is paused instead of scheduled (`'vault-locked'` for a locked/uninitialized vault,
+   * `'database-not-ready'` while the profile is opening); `null` while running or explicitly stopped.
+   * A paused loop is not an error, so `lastError` stays `null`.
+   */
+  readonly pausedReason: string | null
 }
 
 // ---------------------------------------------------------------------------------------------

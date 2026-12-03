@@ -313,10 +313,14 @@ export interface VaultEscrowTransportProvider {
  *
  * The service stays Electron-free and does not own the lifecycle: the composition root starts the
  * job on unlock, stops it on lock and injects this port so the IPC surface can read its state and
- * trigger a manual cycle. `getState()` returns `null` while the job is not scheduled.
+ * trigger a manual cycle. `getState()` returns `null` while the job is not scheduled and
+ * `getPausedReason()` (optional) explains a locked/uninitialized profile without reporting it as a
+ * failure.
  */
 export interface BackupMaintenancePort {
   getState(): BackupMaintenanceState | null
+  /** Why the loop is paused (`'vault-locked'`), or `null` while running / explicitly stopped. */
+  getPausedReason?(): string | null
   runNow(): Promise<BackupMaintenanceState | null>
 }
 
@@ -614,7 +618,8 @@ const STOPPED_BACKUP_MAINTENANCE: BackupMaintenanceStateDto = Object.freeze({
   lastRunAt: null,
   nextRunAt: null,
   lastResult: null,
-  lastError: null
+  lastError: null,
+  pausedReason: null
 })
 
 function toBackupMaintenanceResultDto(
@@ -630,22 +635,30 @@ function toBackupMaintenanceResultDto(
 }
 
 /**
- * Reduces the job state to the wire DTO, adding the "is the loop scheduled" flag.
+ * Reduces the job state to the wire DTO, adding the "is the loop scheduled" flag and the pause reason.
  *
- * `state === null` means the job layer has no instance: the loop is stopped, which is what the UI
- * shows while the vault is locked. No key material or store path is part of the DTO.
+ * `state === null` means the job layer has no running instance: either the loop is stopped or it is
+ * paused because the profile is not usable (locked/uninitialized vault, database opening). The
+ * pause reason is reported instead of `lastError` — a paused profile is not a failure. No key
+ * material or store path is part of the DTO.
  */
 function toBackupMaintenanceStateDto(
-  state: BackupMaintenanceState | null
+  state: BackupMaintenanceState | null,
+  pausedReason: string | null = null
 ): BackupMaintenanceStateDto {
-  if (state === null) return { ...STOPPED_BACKUP_MAINTENANCE }
+  if (state === null) {
+    return pausedReason === null
+      ? { ...STOPPED_BACKUP_MAINTENANCE }
+      : { ...STOPPED_BACKUP_MAINTENANCE, pausedReason }
+  }
   return {
     started: true,
     running: state.running,
     lastRunAt: state.lastRunAt,
     nextRunAt: state.nextRunAt,
     lastResult: toBackupMaintenanceResultDto(state.lastResult),
-    lastError: state.lastError
+    lastError: state.lastError,
+    pausedReason: null
   }
 }
 
@@ -1240,12 +1253,24 @@ export class DataPlatformService {
    * Status of the background maintenance loop.
    *
    * Deliberately not vault-gated: the state is runtime metadata (timestamps and counters, no keys
-   * and no payload). While the vault is locked the loop is stopped, so the call reports a stopped
-   * state instead of turning the Overview into a `vault-locked` failure.
+   * and no payload). While the vault is locked the loop is paused, so the call reports a paused
+   * state (`pausedReason`, `lastError: null`) instead of turning the Overview into a `vault-locked`
+   * failure.
    */
   getBackupMaintenanceState(): DataPlatformResult<BackupMaintenanceStateDto> {
     try {
-      return success(toBackupMaintenanceStateDto(this.backupMaintenance?.getState() ?? null))
+      const port = this.backupMaintenance
+      const state = port?.getState() ?? null
+      let pausedReason: string | null = null
+      if (state === null && port?.getPausedReason) {
+        try {
+          pausedReason = port.getPausedReason()
+        } catch {
+          // A broken pause probe must not fail the status read: report "stopped" instead.
+          pausedReason = null
+        }
+      }
+      return success(toBackupMaintenanceStateDto(state, pausedReason))
     } catch (error) {
       return failure(
         'internal',

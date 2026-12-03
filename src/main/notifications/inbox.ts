@@ -3,6 +3,7 @@ import * as fs from 'fs'
 import * as path from 'path'
 import logger from 'electron-log'
 import { safeSend } from '../safe-send'
+import { renameSyncWithRetry } from '../shared/rename-with-retry.ts'
 import {
   PLUGIN_INBOX_FIELD_LIMITS,
   PLUGIN_INBOX_IPC,
@@ -80,7 +81,7 @@ function persist(messages: PluginInboxMessage[]): void {
     const file = inboxFile()
     const tmp = `${file}.tmp`
     fs.writeFileSync(tmp, JSON.stringify({ version: 1, messages } satisfies InboxFile), 'utf-8')
-    fs.renameSync(tmp, file)
+    renameSyncWithRetry(tmp, file)
   } catch (err) {
     logger.warn('[PluginInbox] Failed to persist the inbox:', err)
   }

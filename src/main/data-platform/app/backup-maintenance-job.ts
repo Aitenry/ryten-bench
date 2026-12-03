@@ -12,11 +12,17 @@
  *   `onBackupMaintenanceState()` to the Data Platform page's status section.
  *
  * Wiring is deliberately left to the composition root: this module does not import Electron IPC
- * itself. `src/main/ipc/data-platform.ts` registers the backup-store provider once and calls
- * `startProfileBackupMaintenance()` after a successful vault unlock; the vault lock handler and the
- * app lifecycle (`lifecycle.ts`, `profiles/live.ts`) call `stopProfileBackupMaintenance()` /
- * `restartProfileBackupMaintenance()`. `runBackupMaintenanceNow()` backs a "run maintenance now"
- * action. All entry points are idempotent, so overlapping lifecycle events cannot start two loops.
+ * itself. `src/main/ipc/data-platform.ts` registers the backup-store provider and the profile
+ * readiness predicate once and calls `startProfileBackupMaintenance()` after a successful vault
+ * unlock; the vault lock handler and the app lifecycle (`lifecycle.ts`, `profiles/live.ts`) call
+ * `stopProfileBackupMaintenance()` / `restartProfileBackupMaintenance()`. `runBackupMaintenanceNow()`
+ * backs a "run maintenance now" action. All entry points are idempotent, so overlapping lifecycle
+ * events cannot start two loops.
+ *
+ * A locked or uninitialized vault (or a profile that is still opening after an account switch) is a
+ * **paused** state, not a failure: the job refuses to start until the same "database ready + vault
+ * unlocked" predicate reports ready, and reports {@link BackupMaintenancePausedReason} instead of
+ * running a cycle whose first store read would throw `vault-locked`.
  */
 import logger from 'electron-log'
 import {
@@ -99,6 +105,74 @@ export function setBackupMaintenanceStoreProvider(provider: BackupStoreProvider 
   storeProvider = provider
 }
 
+/**
+ * Why the maintenance loop is intentionally not running.
+ *
+ * `vault-locked` covers a locked **and** an uninitialized vault (both mean "no backup key yet"); the
+ * `database-not-ready` case is the short window after an account switch when the profile database is
+ * still being reopened. Both are paused states the UI can explain — never a maintenance failure.
+ */
+export type BackupMaintenancePausedReason = 'vault-locked' | 'database-not-ready'
+
+/** Whether the profile currently satisfies the maintenance preconditions. */
+export type BackupMaintenanceReadiness =
+  | { readonly ready: true; readonly reason: null }
+  | { readonly ready: false; readonly reason: BackupMaintenancePausedReason }
+
+type BackupMaintenanceReadinessProvider = () => BackupMaintenanceReadiness
+
+let readinessProvider: BackupMaintenanceReadinessProvider | null = null
+/** Why the loop is paused instead of running; `null` while running or after an explicit stop. */
+let pausedReason: BackupMaintenancePausedReason | null = null
+
+/**
+ * Registers the profile-readiness predicate (composition root only).
+ *
+ * The running app registers the same "database ready + vault unlocked" condition the rest of the
+ * background jobs use. Without a provider (unit tests / alternate compositions that own no vault)
+ * the job starts unconditionally, so the store contract alone still decides.
+ */
+export function setBackupMaintenanceReadinessProvider(
+  provider: BackupMaintenanceReadinessProvider | null
+): void {
+  readinessProvider = provider
+}
+
+/** Reads the registered readiness predicate; an absent provider means "ready". */
+function readProfileReadiness(): BackupMaintenanceReadiness {
+  const provider = readinessProvider
+  if (provider === null) return { ready: true, reason: null }
+  try {
+    const readiness = provider()
+    if (!readiness.ready) {
+      // A reason the UI can show is mandatory for a paused profile; fall back to the vault gate.
+      return { ready: false, reason: readiness.reason ?? 'vault-locked' }
+    }
+    return { ready: true, reason: null }
+  } catch (error) {
+    // A failing readiness probe must not fail the job (or spam `[error]`): treat it as not ready.
+    logger.warn(
+      `${BACKUP_MAINTENANCE_LOG_TAG} Failed to read the profile readiness; the job stays paused:`,
+      error
+    )
+    return { ready: false, reason: 'database-not-ready' }
+  }
+}
+
+/**
+ * Records the paused state and logs it once per transition (information only, never `[error]`).
+ *
+ * A locked profile is a normal lifecycle state: the unlock path calls `startProfileBackupMaintenance()`
+ * again and clears the reason.
+ */
+function pauseUntilProfileReady(reason: BackupMaintenancePausedReason): void {
+  if (pausedReason === reason) return
+  pausedReason = reason
+  logger.info(
+    `${BACKUP_MAINTENANCE_LOG_TAG} Backup maintenance is paused (${reason}); it starts automatically when the profile is usable`
+  )
+}
+
 function notifyListeners(state: BackupMaintenanceState): void {
   for (const listener of [...listeners]) {
     try {
@@ -158,6 +232,9 @@ export async function startBackupMaintenance(
 export async function stopBackupMaintenance(): Promise<void> {
   const maintenance = current
   current = null
+  // An explicit stop (lock / profile switch / quit) is not a paused profile state: the next start
+  // re-evaluates readiness and reports a fresh pause reason if the profile is still not usable.
+  pausedReason = null
   if (maintenance === null) return
   await maintenance.stop()
   logger.info(`${BACKUP_MAINTENANCE_LOG_TAG} Stopped the background backup maintenance job`)
@@ -166,6 +243,16 @@ export async function stopBackupMaintenance(): Promise<void> {
 /** Current state for the status UI, or `null` while maintenance is not running. */
 export function getBackupMaintenanceState(): BackupMaintenanceState | null {
   return current === null ? null : current.getState()
+}
+
+/**
+ * Why the loop is paused instead of running, or `null` while it is running / explicitly stopped.
+ *
+ * The status DTO reports this instead of `lastError` for a locked/uninitialized profile: the loop was
+ * never started, so there is no failed cycle to report.
+ */
+export function getBackupMaintenancePausedReason(): BackupMaintenancePausedReason | null {
+  return current === null ? pausedReason : null
 }
 
 /** Runs the cycle on demand (UI "run now"); resolves `null` when maintenance is not started. */
@@ -179,11 +266,20 @@ export async function runBackupMaintenanceNow(): Promise<BackupMaintenanceState 
  *
  * This is the high-level entry point the app lifecycle uses; it is idempotent (a second call
  * returns the running job's state without starting another cycle), never rejects, and resolves
- * `null` when no store provider has been registered yet. Failures of the startup cycle are reported
- * in the returned state, not thrown.
+ * `null` when no store provider has been registered yet **or when the profile is not usable** (a
+ * locked/uninitialized vault, a database that is still opening). The latter is a paused state
+ * reported through {@link getBackupMaintenancePausedReason}, not a failed cycle: the unlock path
+ * calls this again and arms the loop once the profile is ready.
  */
 export async function startProfileBackupMaintenance(): Promise<BackupMaintenanceState | null> {
   if (current !== null) return current.getState()
+  const readiness = readProfileReadiness()
+  if (!readiness.ready) {
+    // Never start a cycle that would immediately throw `vault-locked`, and never log it as an
+    // error: a locked profile is a paused lifecycle state, not a maintenance failure.
+    pauseUntilProfileReady(readiness.reason)
+    return null
+  }
   const provider = storeProvider
   if (provider === null) {
     logger.warn(
@@ -205,6 +301,7 @@ export async function startProfileBackupMaintenance(): Promise<BackupMaintenance
     return null
   }
   try {
+    pausedReason = null
     return await startBackupMaintenance(store)
   } catch (error) {
     // A job that could not even be constructed is logged; the app lifecycle must keep working.

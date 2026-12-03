@@ -4,6 +4,7 @@ import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import logger from 'electron-log'
+import { renameSyncWithRetry } from '../shared/rename-with-retry.ts'
 
 /**
  * Plugin hub settings (`userData/lattice-settings.json`).
@@ -94,7 +95,7 @@ function writeSettings(next: LatticeSettingsFile): void {
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true })
     fs.writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, 'utf-8')
-    fs.renameSync(tmp, file)
+    renameSyncWithRetry(tmp, file)
   } catch (err) {
     logger.warn('[Lattice] Failed to write lattice-settings.json:', err)
     try {

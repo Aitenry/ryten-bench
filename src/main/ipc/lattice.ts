@@ -8,9 +8,14 @@ import * as hub from '../lattice/hub'
 import * as session from '../lattice/session'
 import * as settings from '../lattice/settings'
 import * as sync from '../lattice/sync'
-import { ANONYMOUS_PROFILE, deriveProfileKey } from '../profiles/manager'
+import { ANONYMOUS_PROFILE } from '../profiles/manager'
 import { getActiveProfileKey, isAccountProfileReady } from '../profiles/runtime'
 import { switchAccountProfile } from '../profiles/live'
+import {
+  completeLoginTransition,
+  completeLogoutTransition,
+  type AccountTransitionDeps
+} from '../lattice/account-transition'
 import { escrowVaultKeyAfterLogin } from '../cloud/vault-escrow'
 import {
   broadcastLatticeStatus,
@@ -202,6 +207,30 @@ function normalizeRepublishInput(raw: unknown): LatticeRepublishInput | null {
   }
 }
 
+/**
+ * Dependencies shared by the login / logout transitions.
+ *
+ * `switchProfile` is `switchAccountProfile()`, which resolves only after it restarted the system
+ * modules; `publishState` is the single renderer broadcast. Keeping them paired here makes the
+ * "switch first, publish second" ordering explicit and testable (`completeLoginTransition` /
+ * `completeLogoutTransition`).
+ */
+function accountTransitionDeps(): AccountTransitionDeps {
+  return {
+    activeProfileKey: getActiveProfileKey,
+    profileReady: isAccountProfileReady,
+    switchProfile: (reason, targetKey) => {
+      logger.info(
+        `[Lattice] Account data space switches in place: ${getActiveProfileKey() ?? 'null'} -> ${targetKey} (${reason})`
+      )
+      return switchAccountProfile({ reason, targetKey })
+    },
+    publishState: broadcastLatticeStatus,
+    discardSession: session.clearLatticeSession,
+    setLastError: setLatticeLastError
+  }
+}
+
 export function registerLatticeIpc(): void {
   ipcMain.handle(LATTICE_IPC.status, () => getLatticeStatus())
 
@@ -230,8 +259,6 @@ export function registerLatticeIpc(): void {
         }
       }
       const result = await client.loginLattice(input.username, input.password)
-      setLatticeLastError(null)
-      broadcastLatticeStatus()
       logger.info(`[Lattice] IPC login succeeded: ${result.user.username}`)
 
       // Account-side vault key escrow: while the plaintext password is still available, create the
@@ -239,35 +266,42 @@ export function registerLatticeIpc(): void {
       // failure must never fail the sign-in, and the password is only forwarded to this one call.
       void escrowVaultKeyAfterLogin(input.password)
 
-      // Account switch (including logged out -> login, A -> B): the local data space must change
-      // along with the new account. This can now happen **in place** (no app restart):
-      // suspend/swap/reconnect, then refresh the main window; when preconditions are not met
-      // (initialization not finished) or the switch fails, live.ts falls back to app.relaunch().
-      const nextKey = deriveProfileKey({
+      /**
+       * Account switch (including logged out -> login, A -> B): the local data space must change
+       * along with the new account. This can now happen **in place** (no app restart):
+       * suspend/swap/reconnect, then refresh the main window; when preconditions are not met
+       * (initialization not finished) or the switch fails, live.ts falls back to app.relaunch().
+       *
+       * Order matters: `completeLoginTransition()` runs the switch first and only then broadcasts
+       * the logged-in state. Publishing the state before the switch made the mounted login page
+       * navigate to `/harness` while `stopSystemModules()` had the `harness:*` handlers unregistered
+       * ("No handler registered for ..." console errors).
+       */
+      const transition = await completeLoginTransition(accountTransitionDeps(), {
         loggedIn: true,
         userId: result.user.id,
         username: result.user.username,
         baseUrl: settings.getLatticeBaseUrl()
       })
-      if (isAccountProfileReady() && nextKey !== getActiveProfileKey()) {
-        logger.info(
-          `[Lattice] Account data space switches in place: ${getActiveProfileKey() ?? 'null'} -> ${nextKey}`
-        )
-        const switched = await switchAccountProfile({
-          reason: `login ${result.user.username}`,
-          targetKey: nextKey
-        })
-        // Rare cases such as a switch already in progress (concurrent login): report the error
-        // honestly instead of letting the UI believe the account was switched
-        if (!switched.ok && !switched.restarted) {
-          return { ok: false, error: switched.error ?? '账号数据空间切换失败' }
-        }
+      if (transition.status === 'restarting') {
         return {
           ok: true,
           user: result.user,
           ...(result.role ? { role: result.role } : {}),
-          restarting: switched.restarted === true,
-          switching: switched.ok
+          restarting: true
+        }
+      }
+      if (transition.status === 'failed') {
+        // Rare cases such as a switch already in progress (concurrent login): report the error
+        // honestly instead of letting the UI believe the account was switched
+        return { ok: false, error: transition.error }
+      }
+      if (transition.switched) {
+        return {
+          ok: true,
+          user: result.user,
+          ...(result.role ? { role: result.role } : {}),
+          switching: true
         }
       }
 
@@ -295,31 +329,31 @@ export function registerLatticeIpc(): void {
     }
     // After logout there must not be another failed "logged out" push that overwrites the state
     sync.cancelPendingLatticePush()
-    setLatticeLastError(null)
-    broadcastLatticeStatus()
-    // Logout = return to the logged-out local space (anonymous): swap in place and refresh the UI
-    // without restarting the app. If the switch fails or preconditions are unmet, live.ts falls
-    // back to restarting the app, as before.
-    const active = getActiveProfileKey()
-    if (isAccountProfileReady() && active !== null && active !== ANONYMOUS_PROFILE) {
-      const switched = await switchAccountProfile({
-        reason: 'logout -> anonymous',
-        targetKey: ANONYMOUS_PROFILE
-      })
-      /**
-       * A failed switch (not "restart required") must not be reported as success: the local session
-       * is already cleared but the data space still belongs to the old account, so the UI must tell
-       * the user the logout did not finish; otherwise they keep writing into the old account
-       * container while logged out. The restart path (restarted) counts as success: the app comes
-       * right back and lands in anonymous at startup because there is no session.
-       */
-      if (!switched.ok && !switched.restarted) {
-        return {
-          ok: false as const,
-          error: switched.error ?? '退出登录失败：账号数据空间切换未完成，请重试'
-        }
-      }
-      return { ok: true as const, restarting: switched.restarted === true, switching: switched.ok }
+    /**
+     * Logout = return to the logged-out local space (anonymous): swap in place and refresh the UI
+     * without restarting the app. If the switch fails or preconditions are unmet, live.ts falls
+     * back to restarting the app, as before.
+     *
+     * `completeLogoutTransition()` switches first and publishes the logged-out state afterwards,
+     * for the same reason as login: publishing before `stopSystemModules()` lets the still-mounted
+     * renderer invoke `harness:*` channels while they are unregistered.
+     */
+    const transition = await completeLogoutTransition(accountTransitionDeps())
+    if (transition.status === 'restarting') {
+      return { ok: true as const, restarting: true, switching: false }
+    }
+    /**
+     * A failed switch (not "restart required") must not be reported as success: the local session
+     * is already cleared but the data space still belongs to the old account, so the UI must tell
+     * the user the logout did not finish; otherwise they keep writing into the old account
+     * container while logged out. The restart path (restarting) counts as success: the app comes
+     * right back and lands in anonymous at startup because there is no session.
+     */
+    if (transition.status === 'failed') {
+      return { ok: false as const, error: transition.error }
+    }
+    if (transition.switched) {
+      return { ok: true as const, restarting: false, switching: true }
     }
     return { ok: true as const }
   })

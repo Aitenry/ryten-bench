@@ -14,6 +14,7 @@ import { profileSyncGuard } from '../profiles/runtime'
 import { getLatticeAutoInstallMissing } from './settings'
 import { getLatticeDeviceId } from './session'
 import { decideMergeAction, snapshotsEqual, type MergeBaseSnapshot } from './merge-base'
+import { renameSyncWithRetry } from '../shared/rename-with-retry.ts'
 
 import type {
   LatticeInstallPutBody,
@@ -255,7 +256,7 @@ function writeMergeBase(pluginId: string, rev: number, data: unknown): void {
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true })
     fs.writeFileSync(tmp, JSON.stringify({ rev, at: Date.now(), data }), 'utf-8')
-    fs.renameSync(tmp, file)
+    renameSyncWithRetry(tmp, file)
   } catch (err) {
     logger.warn(
       `[Lattice] Failed to persist merge base for ${pluginId}; the next merge will ask for a sync first:`,
@@ -426,7 +427,7 @@ function saveSyncCache(): void {
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true })
     fs.writeFileSync(tmp, `${JSON.stringify(cache ?? { revs: {} }, null, 2)}\n`, 'utf-8')
-    fs.renameSync(tmp, file)
+    renameSyncWithRetry(tmp, file)
   } catch (err) {
     logger.warn('[Lattice] Failed to write lattice-sync.json:', err)
     try {
@@ -671,7 +672,7 @@ function writePluginStateFile(pluginId: string, data: unknown): boolean {
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true })
     fs.writeFileSync(tmp, text, 'utf-8')
-    fs.renameSync(tmp, file)
+    renameSyncWithRetry(tmp, file)
     logger.info(`[Lattice] Wrote back cloud data: plugin-state/${pluginId}.json`)
     return true
   } catch (err) {

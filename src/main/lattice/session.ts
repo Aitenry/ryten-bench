@@ -4,6 +4,7 @@ import * as path from 'path'
 import logger from 'electron-log'
 import { getLatticeBaseUrl } from './settings'
 import { normalizeLatticeAvatar, type LatticeUser } from './types'
+import { renameSyncWithRetry } from '../shared/rename-with-retry.ts'
 
 /**
  * Lattice session (`userData/lattice-session.json`).
@@ -380,7 +381,7 @@ export function persistLatticeSession(): void {
       // chmod may fail on Windows / read-only media: functionality is unaffected; tightening is
       // defense in depth
     }
-    fs.renameSync(tmp, file)
+    renameSyncWithRetry(tmp, file)
   } catch (err) {
     logger.warn('[Lattice] Failed to write lattice-session.json:', err)
     try {

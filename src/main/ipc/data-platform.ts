@@ -82,12 +82,15 @@ import {
   type OutboxMaintenanceLogger
 } from '../data-platform/app/outbox-maintenance-job.ts'
 import {
+  getBackupMaintenancePausedReason,
   getBackupMaintenanceState,
   isBackupMaintenanceRunning,
   runBackupMaintenanceNow,
+  setBackupMaintenanceReadinessProvider,
   setBackupMaintenanceStoreProvider,
   startProfileBackupMaintenance,
-  stopProfileBackupMaintenance
+  stopProfileBackupMaintenance,
+  type BackupMaintenanceReadiness
 } from '../data-platform/app/backup-maintenance-job.ts'
 import { getVaultService } from '../data-platform/vault/runtime.ts'
 import {
@@ -260,12 +263,34 @@ const vaultEscrowTransportPort: VaultEscrowTransportProvider = {
 }
 
 /**
+ * Readiness predicate for the backup maintenance loop.
+ *
+ * The loop reads and writes the vault-encrypted backup store, so it must only run on a usable
+ * profile: the database is open and the vault is unlocked (an uninitialized vault counts as locked,
+ * exactly like the backup IPC surface). A profile that does not satisfy this is a **paused** state,
+ * not a failure — the startup/profile-switch path may call `startProfileBackupMaintenance()`
+ * unconditionally, and the job answers with a pause reason instead of logging a failed cycle. The
+ * vault unlock / vault creation paths call the same start function again once this is true.
+ */
+function readBackupMaintenanceReadiness(): BackupMaintenanceReadiness {
+  const vault = getDataPlatformService().status()
+  if (!vault.ok || vault.data.state !== 'unlocked') {
+    return { ready: false, reason: 'vault-locked' }
+  }
+  if (!isDatabaseReady()) {
+    return { ready: false, reason: 'database-not-ready' }
+  }
+  return { ready: true, reason: null }
+}
+
+/**
  * Runtime port the service uses to expose the backup maintenance status and the manual "run now"
  * action. The maintenance job owns timers and a single instance per process
  * (`app/backup-maintenance-job.ts`), so this port only forwards to it.
  */
 const backupMaintenancePort: BackupMaintenancePort = {
   getState: getBackupMaintenanceState,
+  getPausedReason: getBackupMaintenancePausedReason,
   async runNow() {
     // A manual run is only reachable with an unlocked vault. Start the loop first when it is not
     // scheduled (for example right after a profile switch) so "run now" is never a silent no-op.
@@ -658,6 +683,9 @@ export function registerDataPlatformIpc(): void {
   // The maintenance job needs the same store instance (and vault encryption) the backup channels
   // use. Registering the factory here keeps the job module free of Electron/DI imports.
   setBackupMaintenanceStoreProvider(() => getDataPlatformService().getBackupStore())
+  // And the "profile usable" gate: a locked/uninitialized vault pauses the loop (with a reason the
+  // UI can show) instead of running a startup cycle that would fail on the first store read.
+  setBackupMaintenanceReadinessProvider(readBackupMaintenanceReadiness)
 
   // The outbox is plaintext local data and is not vault-gated: arm its housekeeping loop once the
   // database is open (both editions; a pristine build finds an empty outbox).
