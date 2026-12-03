@@ -3,6 +3,7 @@ import type { PGlite } from '@electric-sql/pglite'
 import { settingsStore } from '../context'
 import type { HarnessSettings } from '../types/settings'
 import { migrateWorkspaceData } from './workspace-migration'
+import { withDeferredSealCriticalSection } from '../lock/critical-section'
 
 /**
  * Reconcile the "workspace" runtime config layer with a given account database.
@@ -16,35 +17,39 @@ import { migrateWorkspaceData } from './workspace-migration'
  * Idempotent: repeated calls only reset the settings to values consistent with the current database.
  */
 export async function applyWorkspaceSettings(db: PGlite): Promise<void> {
-  const result = await migrateWorkspaceData(
-    db,
-    () => {
-      const harness = settingsStore.get('harness') as HarnessSettings | undefined
-      return harness?.activeWorkspaceId
-    },
-    // Plugin storage path: used to classify historical plugin workspaces (kind='plugin'); skip that step when unset
-    (settingsStore.get('harness') as HarnessSettings | undefined)?.pluginsPath
-  )
+  // Workspace migration writes run during startup and after a vault unlock: keep the deferred lock
+  // seal from dropping the vault key while they are in flight.
+  await withDeferredSealCriticalSection('workspace-migration', async () => {
+    const result = await migrateWorkspaceData(
+      db,
+      () => {
+        const harness = settingsStore.get('harness') as HarnessSettings | undefined
+        return harness?.activeWorkspaceId
+      },
+      // Plugin storage path: used to classify historical plugin workspaces (kind='plugin'); skip that step when unset
+      (settingsStore.get('harness') as HarnessSettings | undefined)?.pluginsPath
+    )
 
-  // Write the active workspace determined by migration back to settings (sync the id and path together)
-  const harness = settingsStore.get('harness') as HarnessSettings | undefined
-  const next: HarnessSettings = { ...(harness ?? ({} as HarnessSettings)) }
-  if (result.activeWorkspaceId == null) {
-    // No workspace at all: clear leftover config and return to "not configured", letting the chat page guide the user to pick a directory
-    if (next.activeWorkspaceId != null || next.workspacePath) {
-      delete next.activeWorkspaceId
-      next.workspacePath = ''
+    // Write the active workspace determined by migration back to settings (sync the id and path together)
+    const harness = settingsStore.get('harness') as HarnessSettings | undefined
+    const next: HarnessSettings = { ...(harness ?? ({} as HarnessSettings)) }
+    if (result.activeWorkspaceId == null) {
+      // No workspace at all: clear leftover config and return to "not configured", letting the chat page guide the user to pick a directory
+      if (next.activeWorkspaceId != null || next.workspacePath) {
+        delete next.activeWorkspaceId
+        next.workspacePath = ''
+        settingsStore.set('harness', next)
+      }
+    } else if (
+      next.activeWorkspaceId !== result.activeWorkspaceId ||
+      next.workspacePath !== result.activeWorkspacePath
+    ) {
+      next.activeWorkspaceId = result.activeWorkspaceId
+      next.workspacePath = result.activeWorkspacePath ?? ''
       settingsStore.set('harness', next)
     }
-  } else if (
-    next.activeWorkspaceId !== result.activeWorkspaceId ||
-    next.workspacePath !== result.activeWorkspacePath
-  ) {
-    next.activeWorkspaceId = result.activeWorkspaceId
-    next.workspacePath = result.activeWorkspacePath ?? ''
-    settingsStore.set('harness', next)
-  }
-  logger.info(
-    `[Workspace] Settings reconciled, active workspace=${result.activeWorkspaceId ?? 'none'}`
-  )
+    logger.info(
+      `[Workspace] Settings reconciled, active workspace=${result.activeWorkspaceId ?? 'none'}`
+    )
+  })
 }

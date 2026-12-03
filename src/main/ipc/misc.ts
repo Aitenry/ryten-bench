@@ -1,7 +1,7 @@
 import { ipcMain } from 'electron'
 import logger from 'electron-log'
 import { sql } from 'drizzle-orm'
-import { getOrm } from '../database/orm'
+import { getOrmIfReady } from '../database/orm'
 import { listContributions } from '../plugins/contributions'
 import { appEventListenerCount } from '../plugins/app-events'
 import {
@@ -56,7 +56,15 @@ export function registerMiscIpc(): void {
    */
   ipcMain.handle('app-table-counts', async (_event, tables: unknown) => {
     if (!Array.isArray(tables)) throw new Error('app-table-counts 需要表名数组')
-    const orm = await getOrm()
+    // Diagnostic call from the acceptance harness: answer "nothing available" while the profile is
+    // locked/starting instead of logging "Database has not been initialized yet." on every poll.
+    const orm = await getOrmIfReady()
+    if (!orm) {
+      logger.debug(
+        '[IPC] app-table-counts skipped: the local profile is unavailable (locked/starting)'
+      )
+      return {}
+    }
     const out: Record<string, number> = {}
     for (const table of tables) {
       if (typeof table !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(table)) {

@@ -1,9 +1,15 @@
 import { Database } from './loading'
+import { DATABASE_NOT_INITIALIZED_MESSAGE } from './readiness'
 
 // Database singleton (kept as a module-level variable)
 let database: Database | null = null
 // Used to track the initialization process
 let initializationPromise: Promise<void> | null = null
+// True once the initialization promise settled (successfully or not): callers can then tell
+// "startup is still running / gated" apart from "startup finished and the database is unavailable".
+let initializationSettled = false
+// Resolvers waiting for a database instance to be installed (see waitForDatabaseAvailability).
+let databaseAvailableWaiters: Array<() => void> = []
 
 /**
  * Signal that initialization has **started**.
@@ -42,13 +48,33 @@ const INIT_START_WAIT_MS = 20_000
 /** Inject the database instance (called by the initialization flow) */
 export function setDatabaseInstance(db: Database | null): void {
   database = db
-  if (db) noteInitStarted()
+  if (db) {
+    noteInitStarted()
+    // An instance is available again (startup finished, unlock reopened a sealed profile):
+    // release callers that parked themselves instead of failing with "not initialized".
+    const waiters = databaseAvailableWaiters
+    databaseAvailableWaiters = []
+    for (const resolve of waiters) resolve()
+  }
 }
 
 /** Inject the initialization Promise (called by the loading-window creation flow) */
 export function setInitializationPromise(promise: Promise<void> | null): void {
   initializationPromise = promise
-  if (promise) noteInitStarted()
+  initializationSettled = false
+  if (promise) {
+    noteInitStarted()
+    // Only the settlement flag is needed here; both branches consume the promise so a rejecting
+    // initialization promise is not reported as an unhandled rejection because of this tracker.
+    void promise.then(
+      () => {
+        initializationSettled = true
+      },
+      () => {
+        initializationSettled = true
+      }
+    )
+  }
 }
 
 /** Get the in-progress initialization Promise (may be null) */
@@ -121,7 +147,64 @@ export async function getDatabaseInstance(): Promise<Database> {
   }
 
   // Timed out / initialization already finished without an instance (initialization failed): report the error truthfully
-  throw new Error('Database has not been initialized yet.')
+  throw new Error(DATABASE_NOT_INITIALIZED_MESSAGE)
+}
+
+/**
+ * Readiness guard for optional work (plugin `ensureSchema` bootstrap, diagnostic IPC handlers).
+ *
+ * - the database is ready → return it;
+ * - startup has not started / is still running (including being parked at the vault gate) → wait
+ *   for initialization, then return the instance (or `null` when initialization finished without
+ *   one — a locked or failed profile);
+ * - startup already finished without an instance (locked profile) → `null` immediately.
+ *
+ * It never throws and never logs: callers decide whether to answer neutrally or wait themselves.
+ */
+export async function waitForDatabaseDuringInitialization(): Promise<Database | null> {
+  if (database) return database
+  await waitForInitStart()
+  if (initializationPromise && !initializationSettled) {
+    await initializationPromise
+  }
+  return database
+}
+
+/**
+ * Resolves once a database instance is installed (immediately when one already is).
+ *
+ * Used by background callers that must not fail while the profile is deliberately locked: they wait
+ * for the next successful open instead of producing a rejection on every tick.
+ */
+export function waitForDatabaseAvailability(): Promise<void> {
+  if (database !== null) return Promise.resolve()
+  return new Promise<void>((resolve) => {
+    databaseAvailableWaiters.push(resolve)
+  })
+}
+
+/**
+ * Database instance for work that should run as soon as the database is available.
+ *
+ * Unlike {@link getDatabaseInstance} this waits across a lock/unlock cycle: the legacy layout closes
+ * the database while the lock screen is up (and the encrypted layout can be parked at the startup
+ * gate), so throwing there only turned background/plugin work into error spam. The wait has no
+ * timeout because the promise is not held by the process (app quit does not depend on it); callers
+ * that need an immediate answer use {@link waitForDatabaseDuringInitialization} or
+ * `runDatabaseReadinessGuarded` instead.
+ */
+export async function getDatabaseInstanceWhenAvailable(): Promise<Database> {
+  if (database) return database
+  await waitForInitStart()
+  if (initializationPromise && !initializationSettled) {
+    await initializationPromise
+  }
+  // The waiter is only released after `setDatabaseInstance()` installed an instance; the loop keeps
+  // the type honest and is robust against a spurious wake-up.
+  for (;;) {
+    if (database) return database
+    await waitForDatabaseAvailability()
+  }
 }
 
 /**

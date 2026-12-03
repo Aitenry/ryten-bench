@@ -312,6 +312,10 @@ not in the migration chain either.
 // main/db/ddl.ts — create tables: idempotent + touch only your own tables (table names must carry the plugin prefix)
 const DDL = [`CREATE TABLE IF NOT EXISTS ${vars.itemsToolName} ( id SERIAL PRIMARY KEY, … )`]
 export const schemaReady = (async () => {
+  // Readiness guard: waits while initialization is running / parked at the vault gate and resolves
+  // quietly when the profile is locked (never rejects — this promise is started with `void`).
+  const database = await waitForDatabaseDuringInitialization()
+  if (!database) return
   await withOrm('${vars.id}.ensureSchema', async (db) => {
     for (const s of DDL) await db.execute(sql.raw(s))
   })
