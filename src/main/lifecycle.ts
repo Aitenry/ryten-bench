@@ -6,6 +6,7 @@ import { stopProfileBackupMaintenance } from './data-platform/app/backup-mainten
 import { sealProfileForQuit } from './data-platform/vault/profile-vault-runtime'
 import { listContributions } from './plugins/contributions'
 import { APP_BEFORE_QUIT, type AppHook } from './plugins/app-hooks'
+import { cancelDeferredSealForQuit } from './lock/service'
 import { closeHarnessResources, stopHarness } from './system/harness'
 import { stopNotes } from './system/notes'
 
@@ -63,6 +64,9 @@ export function registerLifecycleHooks(): void {
     event.preventDefault()
 
     void (async () => {
+      // Quit performs its own final seal below; forget any deferred lock seal so the two transitions
+      // cannot race each other.
+      cancelDeferredSealForQuit()
       try {
         // With active streams, abort them first and wait for them to be persisted (5s max)
         if (activeHarnessStreams.size > 0) {

@@ -87,6 +87,11 @@ const LockScreen: React.FC = () => {
         }
         const released = await unlockScreenWithVault()
         if (!released.ok) {
+          // While the deferred seal is still closing the profile the release is refused; the panel
+          // stays up and a retry after the transition becomes a real vault unlock.
+          if (released.reason === 'busy') {
+            return { message: t('shell.unlock.vaultSealBusy') }
+          }
           return { message: t('shell.unlock.vaultScreenUnavailable') }
         }
         return null

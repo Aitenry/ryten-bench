@@ -23,13 +23,14 @@ export interface LockScreenSnapshot {
   locked: boolean
 }
 
-export type LockUnlockFailure = 'unavailable'
+export type LockUnlockFailure = 'unavailable' | 'busy'
 
 /**
  * Result of the merged-gate release channel (`lock-screen-unlock-vault`).
  *
  * `unavailable` means the renderer asked to release the screen but the vault is not unlocked (no
- * factor was verified), so the main process keeps the screen locked.
+ * factor was verified), so the main process keeps the screen locked. `busy` means the deferred
+ * at-rest transition is running right now and the caller should simply retry.
  */
 export interface LockUnlockResult {
   ok: boolean

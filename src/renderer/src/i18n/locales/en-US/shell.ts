@@ -52,6 +52,7 @@ export const enUSShell: typeof zhCNShell = {
     forgotPassphrase: 'Forgot the passphrase? Use a recovery code',
     usePassphraseInstead: 'Use the passphrase instead',
     vaultInvalidFactor: 'Incorrect vault passphrase or recovery code. Try again.',
+    vaultSealBusy: 'The vault is finishing its lock transition. Try again in a moment.',
     vaultScreenUnavailable:
       'The vault unlocked, but the screen could not be released. Restart the app and try again.'
   },
