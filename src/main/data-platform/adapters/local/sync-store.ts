@@ -10,18 +10,20 @@
  * upsert — including a snapshot entry — for a forgotten `(dataset, sync_id)` is skipped, so a stale
  * change stream can never resurrect an entity the user purged.
  */
-import { eq, inArray, sql } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 import type { PgliteDatabase } from 'drizzle-orm/pglite'
 import type * as schema from '../../../database/schema'
 import { data_change, data_sync_state } from '../../../database/schema/data-platform.ts'
 import type { DatasetId } from '../../../../shared/data-platform/datasets.ts'
 import type { RemoteChange, SnapshotResult } from '../../ports/cloud.ts'
-import type {
-  BatchOutcome,
-  OpenBatch,
-  PendingChange,
-  SyncState,
-  SyncStore
+import {
+  pendingEntityKey,
+  type BatchOutcome,
+  type OpenBatch,
+  type PendingChange,
+  type PendingEntityRef,
+  type SyncState,
+  type SyncStore
 } from '../../ports/sync-store.ts'
 import {
   beginBatch,
@@ -117,6 +119,38 @@ export class PgliteSyncStore implements SyncStore {
 
   countStalled(datasets: readonly DatasetId[], maxAttempts: number): Promise<number> {
     return countStalledChanges(this.db, { datasets, maxAttempts })
+  }
+
+  async pendingHlcs(pairs: readonly PendingEntityRef[]): Promise<Map<string, string>> {
+    const result = new Map<string, string>()
+    if (pairs.length === 0) return result
+    // One query for the whole pull page: only unacknowledged rows matter, and the outbox is
+    // bounded by the number of entities rather than by the number of edits (the compactor folds
+    // superseded rows), so this stays small.
+    const datasets = [...new Set(pairs.map((pair) => pair.dataset))]
+    const wanted = new Set(pairs.map((pair) => pendingEntityKey(pair)))
+    const rows = await this.db
+      .select({
+        dataset: data_change.dataset,
+        entityId: data_change.entity_id,
+        hlc: data_change.hlc,
+        seq: data_change.seq
+      })
+      .from(data_change)
+      .where(
+        and(
+          inArray(data_change.dataset, datasets),
+          inArray(data_change.state, ['pending', 'inflight'])
+        )
+      )
+      .orderBy(data_change.seq)
+    for (const row of rows) {
+      const key = pendingEntityKey({ dataset: row.dataset as DatasetId, entityId: row.entityId })
+      if (!wanted.has(key)) continue
+      // Rows are ordered by seq, so the last write for an entity is its newest pending change.
+      result.set(key, row.hlc)
+    }
+    return result
   }
 
   beginBatch(batch: OpenBatch): Promise<void> {

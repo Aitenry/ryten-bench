@@ -34,6 +34,17 @@ export interface OpenBatch {
   changes: PushChange[]
 }
 
+/** One entity a pull is about to write, used to look up newer local pending edits. */
+export interface PendingEntityRef {
+  dataset: DatasetId
+  entityId: string
+}
+
+/** Key for `pendingHlcs` maps: the pair is unique across datasets and entities. */
+export function pendingEntityKey(ref: PendingEntityRef): string {
+  return `${ref.dataset}\u0000${ref.entityId}`
+}
+
 export interface BatchOutcome {
   deviceSeq: number
   /** Changes that must not be sent again (stored by the server or resolved from it). */
@@ -55,6 +66,16 @@ export interface SyncStore {
   ): Promise<PendingChange[]>
   /** Number of pending rows that reached the attempt cap (reported, never retried silently). */
   countStalled(datasets: readonly DatasetId[], maxAttempts: number): Promise<number>
+  /**
+   * Newest HLC of a local change that has not been acknowledged by the account yet, per entity,
+   * keyed by {@link pendingEntityKey}.
+   *
+   * A pull may hand a device back a change for the same entity that is older than the device's own
+   * unpushed edit (its own earlier change, or another device's stale one). Last-writer-wins is
+   * decided by HLC, not by arrival order, so those remote changes must not overwrite the local row:
+   * the pending edit is the newer writer and will be pushed with a rebased base cursor.
+   */
+  pendingHlcs(pairs: readonly PendingEntityRef[]): Promise<Map<string, string>>
   /** Atomically persists the batch and marks its rows in flight. */
   beginBatch(batch: OpenBatch): Promise<void>
   /** The batch a previous process prepared but did not complete. */
