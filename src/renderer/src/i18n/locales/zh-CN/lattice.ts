@@ -65,7 +65,6 @@ export const zhCNLattice = {
       server: '服务器',
       /* Two sync lines in the account info dialog: the value takes its own right-hand column, so the labels must not contain {{time}} / {{n}} placeholders */
       lastSync: '最近同步',
-      conflicts: '数据冲突',
       roleAdmin: '管理员',
       roleMaintainer: '运营',
       roleMember: '用户',
@@ -240,28 +239,15 @@ export const zhCNLattice = {
     lastSync: '最近同步 {{time}}',
     never: '尚未同步',
     now: '立即同步',
-    merge: {
-      button: '合并云端数据',
-      /** Same shape as "sync.success": plugin count / synced row count, without listing each plugin */
-      success: '合并完成：{{merged}} 个插件 / {{rows}} 条数据',
-      /** Some plugins failed: successful ones are reported as usual, failed ones are only counted (reasons go to the log / sync details) */
-      partial: '合并完成：{{merged}} 个插件 / {{rows}} 条数据，{{failed}} 个失败',
-      failed: '合并失败：{{failed}} 个插件的数据没并进来',
-      /** Changed on both sides: no automatic union; the user is explicitly sent to the conflict dialog */
-      conflicts:
-        '已对齐 {{merged}} 个插件 / {{rows}} 条数据；{{conflicts}} 个插件两边都有改动，请到「解决冲突」选择（没有覆盖任何一边）',
-      /** Missing merge base (first time after an upgrade): prompts to sync once first instead of a vague "merge failed" */
-      blocked:
-        '还有 {{blocked}} 个插件缺少合并基线，请先「立即同步」一次再合并（本次没有改动任何数据）',
-      empty: '没有可合并的数据（没有安装快照插件，或云端还没有它们的快照）',
-      hint: '对着「上次同步的基线」比：只有本机改过（删除/修改）就把本机更新推上去；只有云端更新就拉下来；两边都改过会记为冲突让你选择——不会自动并集，也不会覆盖任何一边。'
-    },
     syncing: '正在同步…',
-    success:
-      '同步完成：推送 {{pushed}} 个插件 / {{pushedRows}} 条数据，拉取 {{pulled}} 个插件 / {{pulledRows}} 条数据',
-    rowsSummary: '↑{{pushed}} 条 · ↓{{pulled}} 条',
-    conflicts: '{{n}} 个数据冲突',
-    conflictsShort: '{{n}} 个冲突',
+    success: '同步完成：推送 {{pushed}} 条安装记录，拉取 {{pulled}} 条',
+    /**
+     * Shown in the sync bar and in the sync details dialog. The hub is no longer a plugin-data
+     * channel: plugin data is a data-platform dataset (`plugins.state`), so this card only reports
+     * install-record sync (version / enabled state / auto-restore).
+     */
+    dataPlatformNote:
+      '插件数据已改由数据平台同步（数据集 plugins.state）；这里只同步插件安装记录。',
     error: '同步失败：{{reason}}',
     justNow: '刚刚',
     /**
@@ -285,7 +271,7 @@ export const zhCNLattice = {
     },
     details: {
       title: '同步详情',
-      description: '本次同步的明细：自动补齐、平台已删除的安装记录与插件数据冲突。',
+      description: '本次安装记录同步的明细：自动补齐的插件，以及平台已删除插件的安装记录。',
       autoInstallTitle: '自动补齐',
       autoInstallEmpty: '本次同步没有需要自动补齐的插件',
       installedTitle: '已补齐（{{n}}）',
@@ -295,26 +281,9 @@ export const zhCNLattice = {
       orphanedHint:
         '这些安装记录指向的插件已在平台删除。本机的插件目录与数据会保留，不会自动删除（标记为 orphaned）。',
       orphanedEmpty: '没有平台已删除的安装记录',
-      conflictsTitle: '数据冲突（{{n}}）',
-      conflictsHint: '本机与云端都改过同一插件的数据，请用「解决冲突」逐个选择保留哪边。',
       retry: '重新同步',
       unsupported: '当前主进程版本不支持同步详情（请重启更新后的应用）',
       close: '关闭'
-    },
-    resolve: {
-      button: '解决冲突（{{n}}）',
-      title: '解决插件数据冲突',
-      description:
-        '云端与本机都改过同一个插件的数据。请逐个选择保留哪一边；支持合并的插件还可以「合并两边」（保留本机数据、把云端独有的行按自然键去重后加进来）。',
-      localRev: '本机 rev {{n}}',
-      serverRev: '云端 rev {{n}}',
-      useLocal: '用本机覆盖云端',
-      useCloud: '用云端覆盖本机',
-      merge: '合并两边',
-      done: '冲突已解决',
-      empty: '没有待解决的冲突'
-    },
-    pushed: '推送 {{n}}',
-    pulled: '拉取 {{n}}'
+    }
   }
 }

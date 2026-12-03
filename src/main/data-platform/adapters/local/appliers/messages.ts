@@ -33,7 +33,9 @@
  *
  * A tombstone for a still-deferred message removes the payload and the marker. A topic tombstone
  * removes all messages of that topic (the domain rows cascade, the applier also drops their
- * identity mappings and any deferred payloads).
+ * identity mappings and any deferred payloads). Deleting a message also cleans the identity/deferred
+ * traces of its `assistant.usage` row (the row itself cascades from the dialogue), and materialising
+ * a message replays any usage row that was deferred waiting for this reply.
  */
 import { sql } from 'drizzle-orm'
 import { canonicalJson, isUuid } from '../../../domain/change.ts'
@@ -49,6 +51,7 @@ import {
   isDeferredLocalId,
   listDeferredEntities
 } from './deferred.ts'
+import { cleanupUsageTracesForDialogue, replayDeferredAssistantUsage } from './usage.ts'
 import { uuidV5 } from './uuid.ts'
 
 const DATASET = 'assistant.messages' as const
@@ -159,6 +162,14 @@ async function messageRowExists(tx: PgliteTransaction, dialogueId: number): Prom
   return rows.rows.length > 0
 }
 
+/** Cheap probe before the deferred-usage replay, which scans the whole deferred table. */
+async function hasDeferredUsage(tx: PgliteTransaction): Promise<boolean> {
+  const rows = await tx.execute(sql`
+    select 1 from data_deferred_entity where dataset = 'assistant.usage' limit 1
+  `)
+  return rows.rows.length > 0
+}
+
 /** Inserts the `harness_dialogue` row and rewrites the mapping from the marker to the real row. */
 async function insertMessage(
   tx: PgliteTransaction,
@@ -176,6 +187,9 @@ async function insertMessage(
   if (!row) throw new Error('assistant.messages insert did not return an id')
   await ensureEntityMapping(tx, DATASET, String(row.id), syncId)
   await clearDeferredPayload(tx, DATASET, syncId)
+  // A usage row may have been deferred because this assistant reply did not exist yet. The cheap
+  // existence probe keeps a large message replay from scanning the deferred table per message.
+  if (await hasDeferredUsage(tx)) await replayDeferredAssistantUsage(tx, syncId)
 }
 
 /**
@@ -208,7 +222,12 @@ async function materializeDeferredMessage(
 async function deleteMessage(tx: PgliteTransaction, syncId: string): Promise<void> {
   const mapping = await findEntityMapping(tx, DATASET, syncId)
   if (mapping !== null && /^\d+$/.test(mapping)) {
+    // The reply's usage row cascades from the dialogue row; its identity/deferred traces do not.
+    await cleanupUsageTracesForDialogue(tx, Number(mapping), syncId)
     await tx.execute(sql`delete from harness_dialogue where id = ${Number(mapping)}`)
+  } else {
+    // The reply itself was still deferred: drop any usage payload waiting for it as well.
+    await cleanupUsageTracesForDialogue(tx, null, syncId)
   }
   await deleteEntityMapping(tx, DATASET, syncId)
   await clearDeferredPayload(tx, DATASET, syncId)

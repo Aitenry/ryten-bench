@@ -9,10 +9,16 @@
  * so its exporter/importer halves go through the whitelist projection in `appliers/settings.ts`
  * rather than a domain row. `assistant.topics` / `assistant.messages` are the assistant conversation
  * domain tables (`harness_topic` / `harness_dialogue`); messages are restored after topics because
- * of the topic foreign key (`importPriority` in `backup-importer.ts`). `notes.todo-dependencies`
- * (`task_dependencies`) is restored after todos, `assistant.schedules` (`scheduled_tasks`) after the
- * topics/workspaces they reference, and `assistant.schedule-runs` (`scheduled_task_runs`) last,
- * after its schedules.
+ * of the topic foreign key (`importPriority` in `backup-importer.ts`). `assistant.usage`
+ * (`harness_dialogue_usage`) is restored after messages because a usage row references the assistant
+ * reply it accounts for. `notes.todo-dependencies` (`task_dependencies`) is restored after todos,
+ * `assistant.schedules` (`scheduled_tasks`) after the topics/workspaces they reference, and
+ * `assistant.schedule-runs` (`scheduled_task_runs`) last, after its schedules.
+ *
+ * `plugins.state` is the one dataset whose store of record is a small table of opaque plugin
+ * snapshots (`plugin_state_sync`): the applier and its effect runner live in
+ * `appliers/plugins-state.ts` and `app/plugins-state-sync.ts`, and a backup stores exactly that
+ * table's rows.
  */
 import type { DatasetId } from '../../../../shared/data-platform/datasets.ts'
 
@@ -21,12 +27,14 @@ export const SUPPORTED_BACKUP_DATASETS: readonly DatasetId[] = Object.freeze([
   'assistant.schedules',
   'assistant.schedule-runs',
   'assistant.topics',
+  'assistant.usage',
   'notes.documents',
   'notes.document-links',
   'notes.images',
   'notes.wikis',
   'notes.todos',
   'notes.todo-dependencies',
+  'plugins.state',
   'settings.app'
 ])
 

@@ -7,7 +7,7 @@ import * as client from '../lattice/client'
 import * as hub from '../lattice/hub'
 import * as session from '../lattice/session'
 import * as settings from '../lattice/settings'
-import * as sync from '../lattice/sync'
+import * as installs from '../lattice/installs'
 import { ANONYMOUS_PROFILE } from '../profiles/manager'
 import { getActiveProfileKey, isAccountProfileReady } from '../profiles/runtime'
 import { switchAccountProfile } from '../profiles/live'
@@ -31,7 +31,6 @@ import {
   type LatticeListQuery,
   type LatticeLoginInput,
   type LatticeLoginResult,
-  type LatticeMergeDataResult,
   type LatticeRepublishInput,
   type LatticeRepublishResult,
   type LatticeSetPluginRootResult,
@@ -39,8 +38,6 @@ import {
   type LatticeSyncDetails,
   type LatticeSyncOptions,
   type LatticeSyncResult,
-  type LatticeSyncConflict,
-  type LatticeResolveConflictResult,
   type LatticeUploadResult
 } from '../lattice/types'
 
@@ -168,8 +165,8 @@ function applyLoginBaseUrl(baseUrl: string): string | null {
     const hadSession = session.hasLatticeSession()
     session.clearLatticeSession()
     // lattice-sync.json is not cleared: account-level data spaces are partitioned by "base URL +
-    // user", so the old account's rev cache stays in the old container and switching servers does
-    // not pollute the new account; the space switch happens on restart.
+    // user", so the old account's install-sync cache stays in the old container and switching servers
+    // does not pollute the new account; the space switch happens on restart.
     logger.info(
       `[Lattice] Base URL switched before login: ${previous} -> ${normalized}${hadSession ? ' (old session cleared)' : ''}`
     )
@@ -306,7 +303,7 @@ export function registerLatticeIpc(): void {
       }
 
       // Pull once after login (in the background; the result is broadcast via lattice:sync-state)
-      void sync.syncLattice('pull')
+      void installs.syncLatticeInstalls('pull')
       return {
         ok: true,
         user: result.user,
@@ -328,7 +325,7 @@ export function registerLatticeIpc(): void {
       logger.warn('[Lattice] Logout error (local session already cleared):', err)
     }
     // After logout there must not be another failed "logged out" push that overwrites the state
-    sync.cancelPendingLatticePush()
+    installs.cancelPendingLatticePush()
     /**
      * Logout = return to the logged-out local space (anonymous): swap in place and refresh the UI
      * without restarting the app. If the switch fails or preconditions are unmet, live.ts falls
@@ -525,7 +522,7 @@ export function registerLatticeIpc(): void {
     }
   )
 
-  ipcMain.handle(LATTICE_IPC.hubInstalls, () => ({ items: sync.listLatticeLocalInstalls() }))
+  ipcMain.handle(LATTICE_IPC.hubInstalls, () => ({ items: installs.listLatticeLocalInstalls() }))
 
   /**
    * Republish a new version (package + source uploaded together; a 409 becomes a readable error).
@@ -587,7 +584,7 @@ export function registerLatticeIpc(): void {
 
   ipcMain.handle(LATTICE_IPC.sync, async (_event, raw: unknown): Promise<LatticeSyncResult> => {
     const options = normalizeSyncInput(raw)
-    return await sync.syncLattice(options)
+    return await installs.syncLatticeInstalls(options)
   })
 
   /**
@@ -596,7 +593,7 @@ export function registerLatticeIpc(): void {
    * the sync bar shows automatic installs or orphan records.
    */
   ipcMain.handle(LATTICE_IPC.syncDetails, async (): Promise<LatticeSyncDetails> => {
-    return sync.getLatticeSyncDetails()
+    return installs.getLatticeSyncDetails()
   })
 
   /**
@@ -626,46 +623,8 @@ export function registerLatticeIpc(): void {
     }
   )
 
-  /**
-   * Unresolved plugin data conflicts for the "resolve conflicts" dialog.
-   *
-   * Metadata only (plugin id / revisions / merge support): the local and cloud snapshots are opaque
-   * plugin data and never cross IPC; choosing a side is applied by the main process from the live
-   * local state.
-   */
-  ipcMain.handle(LATTICE_IPC.syncConflicts, (): LatticeSyncConflict[] => {
-    return sync.listLatticeSyncConflicts()
-  })
-
-  /**
-   * Resolve one conflict explicitly: local = local overwrites cloud (force), cloud = cloud
-   * overwrites local.
-   */
-  ipcMain.handle(
-    LATTICE_IPC.resolveConflict,
-    async (
-      _event,
-      pluginIdRaw: unknown,
-      strategyRaw: unknown
-    ): Promise<LatticeResolveConflictResult> => {
-      const pluginId = typeof pluginIdRaw === 'string' ? pluginIdRaw.trim() : ''
-      const strategy =
-        strategyRaw === 'local' || strategyRaw === 'cloud' || strategyRaw === 'merge'
-          ? strategyRaw
-          : null
-      if (!pluginId || !strategy) return { ok: false, error: '参数不合法' }
-      return await sync.resolveLatticeSyncConflict(pluginId, strategy)
-    }
-  )
-
-  /**
-   * Merge the cloud snapshot of every installed, merge-capable plugin into the local side
-   * (non-destructive), then push it back to the cloud.
-   */
-  ipcMain.handle(
-    LATTICE_IPC.mergeData,
-    async (): Promise<LatticeMergeDataResult> => await sync.mergeAllLatticePluginData()
-  )
+  // Plugin data conflicts no longer exist on this surface: plugin data syncs through the data
+  // platform (plugins.state), which owns convergence, so there is no conflict/merge channel here.
 
   // Initialize only after the channels are registered, so startup restore/background pull never
   // lands on unregistered IPC

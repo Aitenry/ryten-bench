@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react'
-import { App, Badge, Dropdown, Modal, theme } from 'antd'
+import { App, Dropdown, Modal, theme } from 'antd'
 import type { MenuProps } from 'antd'
 import { useNavigate } from 'react-router-dom'
 import {
@@ -50,7 +50,6 @@ export const CloudAccountDock: React.FC = () => {
    * Eddie / local workspace is removed)
    */
   const displayName = user?.display_name?.trim() || user?.username?.trim() || ''
-  const conflicts = status.sync?.conflicts ?? 0
   const syncError = status.sync?.error
   const lastSyncLabel = formatSyncTime(status.sync?.at) ?? t('sync.never')
   const connecting = available && !ready
@@ -85,9 +84,7 @@ export const CloudAccountDock: React.FC = () => {
     }
     const base = t('sync.success', {
       pushed: result.pushed ?? 0,
-      pulled: result.pulled ?? 0,
-      pushedRows: result.pushedRows ?? 0,
-      pulledRows: result.pulledRows ?? 0
+      pulled: result.pulled ?? 0
     })
     message.success(
       autoInstalled > 0 ? `${base} · ${t('sync.autoInstall.done', { n: autoInstalled })}` : base
@@ -165,7 +162,6 @@ export const CloudAccountDock: React.FC = () => {
     [t('lattice.account.userId'), user?.id || '—'],
     [t('lattice.account.server'), status.baseUrl || '—'],
     [t('lattice.account.lastSync'), lastSyncLabel],
-    [t('lattice.account.conflicts'), String(conflicts)]
   ]
 
   const guestName = !available
@@ -183,25 +179,11 @@ export const CloudAccountDock: React.FC = () => {
           placement="topLeft"
         >
           <button className="shell-user-trigger" type="button" title={displayName}>
-            <Badge
-              count={conflicts}
-              size="small"
-              offset={[-3, 3]}
-              style={{
-                boxShadow: `0 0 0 2px ${token.colorBgLayout}`,
-                fontSize: 8,
-                height: 14,
-                minWidth: 14,
-                lineHeight: '14px',
-                padding: '0 3px'
-              }}
-            >
-              <LatticeUserAvatar
-                avatar={avatar}
-                name={user?.display_name || user?.username}
-                size={26}
-              />
-            </Badge>
+            <LatticeUserAvatar
+              avatar={avatar}
+              name={user?.display_name || user?.username}
+              size={26}
+            />
             <span className="shell-user-copy">
               <span className="shell-user-name" title={displayName}>
                 {displayName}
@@ -209,11 +191,7 @@ export const CloudAccountDock: React.FC = () => {
               <span
                 className="shell-user-sub"
                 style={{
-                  color: syncing
-                    ? token.colorPrimary
-                    : conflicts > 0
-                      ? token.colorWarning
-                      : token.colorTextTertiary
+                  color: syncing ? token.colorPrimary : token.colorTextTertiary
                 }}
               >
                 {syncing ? (
@@ -224,10 +202,7 @@ export const CloudAccountDock: React.FC = () => {
                     {t('sync.syncing')}
                   </>
                 ) : (
-                  <>
-                    {roleLabel}
-                    {conflicts > 0 ? ` · ${t('sync.conflictsShort', { n: conflicts })}` : ''}
-                  </>
+                  <>{roleLabel}</>
                 )}
               </span>
             </span>

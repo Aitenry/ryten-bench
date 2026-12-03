@@ -31,6 +31,14 @@ export interface RecordUpsertInput {
   value: unknown
   /** Server cursor the edit was made against; defaults to 0 (new/offline entity). */
   baseCursor?: number
+  /**
+   * Explicit HLC instead of a fresh local tick.
+   *
+   * Used only by the legacy-data migration: imported data must sort **before** any real change, so a
+   * concurrent remote edit wins the LWW conflict and the stale import is dropped instead of
+   * overwriting the account with a historical revision.
+   */
+  hlc?: string
 }
 
 export interface RecordUpsertPayloadInput {
@@ -100,7 +108,7 @@ export class ChangeRecorder {
       entityId: syncId,
       op: 'upsert',
       baseCursor: input.baseCursor,
-      hlc: this.stamp(),
+      hlc: input.hlc ?? this.stamp(),
       value: input.value
     })
     await this.append(tx, change)

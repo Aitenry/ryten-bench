@@ -338,6 +338,11 @@ export function isEnabledPlugin(id: string): boolean {
   return getEnabledOverride(id) ?? false
 }
 
+/** True while the plugin's main-process module is loaded right now (enabled and loaded from disk). */
+export function isExternalMainLoaded(id: string): boolean {
+  return externalMains.has(id)
+}
+
 // ---------- Read-only diagnostics (tooling/panel verification of "where plugins actually come from") ----------
 
 /** Load source of a plugin main module */

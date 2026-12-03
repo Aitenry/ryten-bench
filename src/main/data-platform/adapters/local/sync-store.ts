@@ -59,6 +59,14 @@ export interface PgliteSyncStoreOptions {
   stateId: string
   deviceId: string
   applier?: DatasetApplier
+  /**
+   * Optional hook run after an apply transaction committed (`applyRemote` / `applySnapshot`).
+   *
+   * Some datasets cannot finish their work inside the transaction: `plugins.state` stores opaque
+   * plugin snapshots and delivers them to the plugin afterwards (`app/plugins-state-sync.ts`). The
+   * hook is deliberately called **outside** the transaction and its failure never fails the sync.
+   */
+  onApplied?: () => void | Promise<void>
 }
 
 export class PgliteSyncStore implements SyncStore {
@@ -66,12 +74,14 @@ export class PgliteSyncStore implements SyncStore {
   private readonly stateId: string
   private readonly deviceId: string
   private readonly applier: DatasetApplier | undefined
+  private readonly onApplied: (() => void | Promise<void>) | undefined
 
   constructor(db: PgliteDatabase<typeof schema>, options: PgliteSyncStoreOptions) {
     this.db = db
     this.stateId = options.stateId
     this.deviceId = options.deviceId
     this.applier = options.applier
+    this.onApplied = options.onApplied
   }
 
   /** Creates the state row and recovers rows left in flight by a previous process. */
@@ -173,8 +183,8 @@ export class PgliteSyncStore implements SyncStore {
       .where(inArray(data_change.op_id, [...opIds]))
   }
 
-  applyRemote(changes: readonly RemoteChange[], cursor: number): Promise<void> {
-    return this.db.transaction(async (tx) => {
+  async applyRemote(changes: readonly RemoteChange[], cursor: number): Promise<void> {
+    await this.db.transaction(async (tx) => {
       for (const change of changes) {
         // A forgotten entity must never be resurrected by a pull. Deletes still flow through: they
         // only remove local traces (a later tombstone of an old change stream is harmless).
@@ -191,10 +201,11 @@ export class PgliteSyncStore implements SyncStore {
         .set({ cursor, updated_at: sql`now()` })
         .where(eq(data_sync_state.id, this.stateId))
     })
+    await this.notifyApplied()
   }
 
-  applySnapshot(snapshot: SnapshotResult, datasets: readonly DatasetId[]): Promise<void> {
-    return this.db.transaction(async (tx) => {
+  async applySnapshot(snapshot: SnapshotResult, datasets: readonly DatasetId[]): Promise<void> {
+    await this.db.transaction(async (tx) => {
       for (const dataset of datasets) {
         // Snapshot entries are upserts; drop the forgotten ones before the applier can recreate
         // them (a snapshot is the fallback path after a retention gap, so it must obey the same
@@ -210,6 +221,7 @@ export class PgliteSyncStore implements SyncStore {
         .set({ cursor: snapshot.cursor, updated_at: sql`now()` })
         .where(eq(data_sync_state.id, this.stateId))
     })
+    await this.notifyApplied()
   }
 
   resetSync(): Promise<void> {
@@ -221,6 +233,20 @@ export class PgliteSyncStore implements SyncStore {
       throw new Error('No dataset applier is registered; remote changes cannot be applied')
     }
     return this.applier
+  }
+
+  /**
+   * Runs the post-apply hook after a commit. Effect delivery is not part of the sync transaction: a
+   * failure is swallowed because the next pull/plugin event retries it and the transaction already
+   * committed the store of record.
+   */
+  private async notifyApplied(): Promise<void> {
+    if (this.onApplied === undefined) return
+    try {
+      await this.onApplied()
+    } catch {
+      // The pending row stays pending; the next trigger retries the delivery.
+    }
   }
 
   private writeViaApplier(tx: PgliteTransaction, change: RemoteChange): Promise<void> {

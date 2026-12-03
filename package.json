@@ -14,7 +14,6 @@
     "test:env": "node --no-warnings tests/environment.test.mts",
     "test:lock": "node --no-warnings tests/lock-vault-merge.test.mts",
     "test:settings": "node --no-warnings tests/settings-recovery.test.mts",
-    "test:merge": "node --no-warnings tests/lattice-merge-base.test.mts",
     "test:edition": "node --no-warnings tests/edition-config.test.mts",
     "test:data-platform": "node --no-warnings tests/data-platform-core.test.mts",
     "test:outbox": "node --no-warnings tests/data-platform-changelog.test.mts",

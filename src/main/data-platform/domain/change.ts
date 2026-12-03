@@ -89,6 +89,17 @@ export function hashPayload(payload: string): string {
 }
 
 /**
+ * Synthetic HLC stamped on the changes a **backup restore** replays.
+ *
+ * A restore is explicitly requested by the user and must return the dataset to the backed-up state,
+ * so an applier treats a change with this marker as authoritative instead of applying its normal
+ * last-writer-wins check (a restored backup may legitimately carry an older revision). It is never
+ * written to the outbox, so it can never reach the account: a restore is local recovery, not sync
+ * work.
+ */
+export const BACKUP_RESTORE_HLC = '0:0:backup-restore'
+
+/**
  * Builds and validates a change record. Invalid input throws instead of producing a row the sync
  * engine would later push and the server would reject.
  */

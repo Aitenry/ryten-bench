@@ -30,6 +30,7 @@ import type {
 import { notifyLocalChange } from '../../../data-platform/local-change.ts'
 import { deleteDeferredMessagesForTopic } from '../../../data-platform/adapters/local/appliers/messages.ts'
 import { cleanupSchedulesForDeletedTopic } from '../../../data-platform/adapters/local/appliers/schedules.ts'
+import { cleanupUsageTracesForTopic } from '../../../data-platform/adapters/local/appliers/usage.ts'
 import {
   findTopicSyncIdForLocalId,
   readMessageRecordRow,
@@ -300,6 +301,8 @@ export async function deleteTopicTx(
     }
     // Still-deferred messages can never materialise once the topic is gone.
     if (topicSyncId !== null) await deleteDeferredMessagesForTopic(tx, topicSyncId)
+    // Usage rows cascade with the topic's dialogues; their identity/deferred traces do not.
+    await cleanupUsageTracesForTopic(tx, id, topicSyncId)
     // Schedules that target this session cascade from the topic row; clean their identity/deferred
     // traces first (the topic tombstone propagates, so no schedule tombstones are needed here).
     await cleanupSchedulesForDeletedTopic(tx, id)

@@ -30,7 +30,7 @@ import { closeAllMcp } from '../runtime/harness/mcp'
 import { closeAllMnemon } from '../services/harness/mnemon-singleton'
 import { startSystemModules, stopSystemModules } from '../system'
 import { resetHarnessAccountState } from '../system/harness'
-import * as sync from '../lattice/sync'
+import * as sync from '../lattice/installs'
 import { resumeLatticeAfterProfileSwitch } from '../lattice/index'
 import { getMainWindow, isInitComplete } from '../windows/window-manager'
 
@@ -225,10 +225,11 @@ function restoreRuntimeAfterSwitch(): void {
   // id: it does not participate in restoring the new space
   clearAccountScopedContentSelections()
   /**
-   * The sync cache must be swapped to the new space **before the plugin reload**: a plugin's
-   * `install()` may immediately call `ctx.requestSync()` -> `markLatticePluginDirty()`; if the
-   * in-memory cache is still the previous account's at that point, it writes the old account's
-   * revs/conflicts wholesale into the new space's `lattice-sync.json`.
+   * The install-sync cache must be swapped to the new space **before the plugin reload**: a plugin's
+   * `install()` may immediately call `ctx.requestSync()`, which records its data into the freshly
+   * reconnected database; the install-record cache (last result / orphaned markers / source
+   * locations) is read after every plugin lifecycle broadcast, so leaving the previous account's
+   * in-memory copy would write it into the new space's `lattice-sync.json`.
    */
   sync.reloadLatticeSyncCache()
   // Same order as startup: system features (AI assistant's tool table) -> third-party plugins.

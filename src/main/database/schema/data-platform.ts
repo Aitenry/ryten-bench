@@ -124,3 +124,46 @@ export const data_deferred_entity = pgTable(
   },
   (table) => [primaryKey({ columns: [table.dataset, table.sync_id] })]
 )
+
+/**
+ * Local store of record for the `plugins.state` dataset: one row per plugin.
+ *
+ * Plugin data is opaque (a JSON snapshot the plugin itself exports, or the `plugin-state/<id>.json`
+ * settings file), so the data platform cannot map it onto a domain table the way it does for notes
+ * or conversations. This table is that domain table: the applier writes it inside the sync
+ * transaction and **never** runs plugin code there, and a post-apply effect runner delivers a row to
+ * the plugin afterwards (`app/plugins-state-sync.ts`).
+ *
+ * - `plugin_id` is the plugin's manifest id and the primary key (one entity per plugin).
+ * - `rev` is the monotonic data revision of the entity; `hlc` is the last writer's HLC and breaks
+ *   the tie when two devices produce the same revision. Older revisions are rejected (LWW).
+ * - `data` is the canonical JSON of the plugin snapshot; `updated_at` is the snapshot's ISO time.
+ * - `mode` records how the payload reaches the plugin (`snapshot` = `PLUGIN_SYNC_SNAPSHOT`,
+ *   `file` = `plugin-state/<id>.json`). It is local knowledge, not part of the wire payload.
+ * - `applied_rev` is the revision the effect runner last delivered; the row is pending while
+ *   `rev > applied_rev` (a remote change always lands pending, a local record was already applied).
+ * - `origin` is diagnostic only (`local` / `remote` / `backup` / `migration`).
+ */
+export const plugin_state_sync = pgTable('plugin_state_sync', {
+  plugin_id: text().primaryKey().notNull(),
+  rev: bigint({ mode: 'number' }).notNull().default(0),
+  data: text().notNull(),
+  updated_at: text().notNull(),
+  hlc: text().notNull().default(''),
+  mode: text(),
+  applied_rev: bigint({ mode: 'number' }).notNull().default(0),
+  origin: text().notNull().default('local')
+})
+
+/**
+ * Small key/value store for data-platform bookkeeping that must live in the account database.
+ *
+ * The first user is the one-shot `plugins.state` legacy migration marker. It intentionally lives in
+ * the account's PGlite database (which is swapped together with the account data space) instead of
+ * `settings.json` (machine level), so "this account was migrated" cannot leak into another account.
+ */
+export const data_platform_meta = pgTable('data_platform_meta', {
+  key: text().primaryKey().notNull(),
+  value: text().notNull(),
+  updated_at: timestamp({ mode: 'string' }).defaultNow().notNull()
+})

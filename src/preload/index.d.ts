@@ -53,9 +53,6 @@ import type {
   LatticeSyncDetails,
   LatticeSyncInput,
   LatticeSyncResult,
-  LatticeSyncConflict,
-  LatticeResolveConflictResult,
-  LatticeMergeDataResult,
   LatticeUploadProgress,
   LatticeUploadResult
 } from '../main/lattice/types'
@@ -406,15 +403,6 @@ interface Api {
     syncDetails: () => Promise<LatticeSyncDetails>
     /** "Auto-install missing plugins" toggle (persisted setting; on by default) */
     setAutoInstallMissing: (enabled: boolean) => Promise<LatticeAutoInstallSettingResult>
-    /** Unresolved plugin data conflicts (metadata only: plugin id / revisions / merge support; payloads stay in the main process) */
-    syncConflicts: () => Promise<LatticeSyncConflict[]>
-    /** Resolve a conflict explicitly: local=overwrite cloud with this machine; cloud=overwrite this machine with cloud; merge=merge both sides (when the plugin supports it) */
-    resolveConflict: (
-      pluginId: string,
-      strategy: 'local' | 'cloud' | 'merge'
-    ) => Promise<LatticeResolveConflictResult>
-    /** Merge cloud data: merge the cloud snapshots of installed plugins (those supporting merge) into this machine and push back to the cloud */
-    mergeData: () => Promise<LatticeMergeDataResult>
     /** State change push (returns an unsubscribe function) */
     onStateChanged: (callback: (status: LatticeStatus) => void) => () => void
     /** Upload progress push (zip / meta / upload) */

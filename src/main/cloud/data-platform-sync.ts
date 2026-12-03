@@ -61,6 +61,7 @@ import { DocumentLinksApplier } from '../data-platform/adapters/local/appliers/d
 import { DocumentsApplier } from '../data-platform/adapters/local/appliers/documents.ts'
 import { ImagesApplier } from '../data-platform/adapters/local/appliers/images.ts'
 import { MessagesApplier } from '../data-platform/adapters/local/appliers/messages.ts'
+import { PluginsStateApplier } from '../data-platform/adapters/local/appliers/plugins-state.ts'
 import { DatasetApplierRegistry } from '../data-platform/adapters/local/appliers/registry.ts'
 import { ScheduleRunsApplier } from '../data-platform/adapters/local/appliers/schedule-runs.ts'
 import { SchedulesApplier } from '../data-platform/adapters/local/appliers/schedules.ts'
@@ -68,6 +69,7 @@ import { SettingsApplier } from '../data-platform/adapters/local/appliers/settin
 import { TodoApplier } from '../data-platform/adapters/local/appliers/todos.ts'
 import { TodoDependenciesApplier } from '../data-platform/adapters/local/appliers/todo-dependencies.ts'
 import { TopicsApplier } from '../data-platform/adapters/local/appliers/topics.ts'
+import { UsageApplier } from '../data-platform/adapters/local/appliers/usage.ts'
 import { WikisApplier } from '../data-platform/adapters/local/appliers/wiki.ts'
 import { PgliteSyncStore } from '../data-platform/adapters/local/sync-store.ts'
 import { SyncEngine } from '../data-platform/app/sync-engine.ts'
@@ -99,6 +101,7 @@ import {
   setEntityForgetTransportProvider,
   setSyncRuntimeStatusProvider
 } from '../ipc/data-platform.ts'
+import { flushPluginStateEffects } from '../ipc/plugin-state.ts'
 import { getLatticeSessionSnapshot } from '../lattice/session.ts'
 import { registerDeferredSealWorkProbe } from '../lock/deferred-seal.ts'
 import { isLatticeLoggedIn } from '../lattice/client.ts'
@@ -131,12 +134,14 @@ const SYNCABLE_DATASETS: readonly DatasetId[] = [
   'assistant.schedules',
   'assistant.schedule-runs',
   'assistant.topics',
+  'assistant.usage',
   'notes.documents',
   'notes.document-links',
   'notes.images',
   'notes.wikis',
   'notes.todos',
   'notes.todo-dependencies',
+  'plugins.state',
   'settings.app'
 ]
 
@@ -231,10 +236,16 @@ function createApplierRegistry(): DatasetApplierRegistry {
       // with content-addressed ids (a message arriving before its topic is deferred until it exists).
       .register('assistant.topics', new TopicsApplier())
       .register('assistant.messages', new MessagesApplier())
+      // Token accounting: one append-only row per assistant reply, deferred until the topic/reply
+      // exist locally (a reply's usage is summed, so the union of devices never double counts).
+      .register('assistant.usage', new UsageApplier())
       // Scheduled tasks reference a session/workspace by portable identity; runs are append-only
       // history rows keyed to a schedule and defer until the schedule exists locally.
       .register('assistant.schedules', new SchedulesApplier())
       .register('assistant.schedule-runs', new ScheduleRunsApplier())
+      // Plugin data: one entity per plugin, applied to a local store of record only. The rows are
+      // delivered to the plugin by the effect runner after the transaction (`onApplied` below).
+      .register('plugins.state', new PluginsStateApplier())
       // Settings live in `settings.json` (electron-store), not PGlite: the applier writes the
       // whitelisted portable keys through this port when a remote change arrives. The local-write
       // half is wired in `ipc/settings.ts` through the shared `settings-sync` module.
@@ -469,7 +480,10 @@ async function startLoop(userId: string): Promise<SyncLoopHandle | null> {
     store = new PgliteSyncStore(db, {
       stateId: DATA_PLATFORM_SYNC_STATE_ID,
       deviceId: getDataPlatformDeviceId(),
-      applier: createApplierRegistry()
+      applier: createApplierRegistry(),
+      // The `plugins.state` applier is DB-only; its rows are delivered to the plugins after the pull
+      // transaction commits, through the core effect runner (no plugin code inside the transaction).
+      onApplied: flushPluginStateEffects
     })
     await store.initialize()
   } catch (error) {

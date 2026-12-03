@@ -51,6 +51,7 @@ import {
 } from './deferred.ts'
 import { deleteDeferredMessagesForTopic, replayDeferredAssistantMessages } from './messages.ts'
 import { cleanupSchedulesForDeletedTopic, replayDeferredSchedules } from './schedules.ts'
+import { cleanupUsageTracesForTopic, replayDeferredAssistantUsage } from './usage.ts'
 import { normalizeWorkspacePath, workspaceKeyForPath } from './workspace-identity.ts'
 
 const DATASET = 'assistant.topics' as const
@@ -217,6 +218,8 @@ async function materializeTopic(
       await updateTopicRow(tx, localId, payload, workspaceId)
       await clearDeferredPayloadIfAny(tx, syncId)
       await replayDeferredAssistantMessages(tx, syncId)
+      // A usage row may have been deferred because its topic/reply did not exist yet.
+      await replayDeferredAssistantUsage(tx)
       // A schedule may have been deferred because its target session did not exist yet.
       await replayDeferredSchedules(tx)
       return true
@@ -231,6 +234,8 @@ async function materializeTopic(
   await insertTopic(tx, syncId, payload, workspaceId)
   await clearDeferredPayloadIfAny(tx, syncId)
   await replayDeferredAssistantMessages(tx, syncId)
+  // The topic a deferred usage row references now exists (its messages were just replayed too).
+  await replayDeferredAssistantUsage(tx)
   // The topic a deferred schedule targets now exists: materialise those schedules (and their
   // deferred runs) in the same transaction that made the topic visible.
   await replayDeferredSchedules(tx)
@@ -240,33 +245,37 @@ async function materializeTopic(
 /** Deletes a topic, its dialogues and all identity/deferred traces (tombstone and snapshot path). */
 async function deleteTopic(tx: PgliteTransaction, syncId: string): Promise<void> {
   const mapping = await findEntityMapping(tx, DATASET, syncId)
-  if (mapping !== null && !isDeferredLocalId(mapping) && /^\d+$/.test(mapping)) {
-    const topicId = Number(mapping)
-    if (await topicRowExists(tx, topicId)) {
-      // `harness_goals` and `topic_compactions` have no foreign-key cascade (see the schema).
-      await tx.execute(sql`delete from harness_goals where topic_id = ${topicId}`)
-      await tx.execute(sql`delete from topic_compactions where topic_id = ${topicId}`)
-      const dialogues = await tx.execute(
-        sql`select id from harness_dialogue where topic_id = ${topicId}`
+  const liveTopicId =
+    mapping !== null && !isDeferredLocalId(mapping) && /^\d+$/.test(mapping)
+      ? Number(mapping)
+      : null
+  if (liveTopicId !== null && (await topicRowExists(tx, liveTopicId))) {
+    const topicId = liveTopicId
+    // `harness_goals` and `topic_compactions` have no foreign-key cascade (see the schema).
+    await tx.execute(sql`delete from harness_goals where topic_id = ${topicId}`)
+    await tx.execute(sql`delete from topic_compactions where topic_id = ${topicId}`)
+    const dialogues = await tx.execute(
+      sql`select id from harness_dialogue where topic_id = ${topicId}`
+    )
+    const dialogueIds = (dialogues.rows as Array<{ id: number }>).map((row) => row.id)
+    if (dialogueIds.length > 0) {
+      const localIds = sql.join(
+        dialogueIds.map((dialogueId) => sql`${String(dialogueId)}`),
+        sql`, `
       )
-      const dialogueIds = (dialogues.rows as Array<{ id: number }>).map((row) => row.id)
-      if (dialogueIds.length > 0) {
-        const localIds = sql.join(
-          dialogueIds.map((dialogueId) => sql`${String(dialogueId)}`),
-          sql`, `
-        )
-        await tx.execute(sql`
-          delete from data_entity_map
-          where dataset = 'assistant.messages' and local_id in (${localIds})
-        `)
-      }
-      // The dialogue rows and their usage rows cascade from the topic row. Schedules that target
-      // this session also cascade, so their identity/deferred traces are cleaned before the delete.
-      await cleanupSchedulesForDeletedTopic(tx, topicId)
-      await tx.execute(sql`delete from harness_topic where id = ${topicId}`)
+      await tx.execute(sql`
+        delete from data_entity_map
+        where dataset = 'assistant.messages' and local_id in (${localIds})
+      `)
     }
+    // The dialogue rows and their usage rows cascade from the topic row. Schedules that target
+    // this session also cascade, so their identity/deferred traces are cleaned before the delete.
+    await cleanupSchedulesForDeletedTopic(tx, topicId)
+    await tx.execute(sql`delete from harness_topic where id = ${topicId}`)
   }
+  // A still-deferred topic may still have deferred messages/usage rows of its own: drop both.
   await deleteDeferredMessagesForTopic(tx, syncId)
+  await cleanupUsageTracesForTopic(tx, liveTopicId, syncId)
   await deleteEntityMapping(tx, DATASET, syncId)
   await tx.execute(sql`
     delete from data_deferred_entity where dataset = ${DATASET} and sync_id = ${syncId}
