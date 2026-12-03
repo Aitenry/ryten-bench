@@ -13,9 +13,10 @@
  * 2. On sign-in it asks the server for `/v1/data/capabilities`. A server that does not advertise
  *    the data API (version 0, normally a 404) is reported once and the loop is simply not built —
  *    local features keep working, nothing throws and nothing retries every minute.
- * 3. When supported it builds the PGlite sync store (documents + todos appliers), the engine
- *    (scope from `settings.json` → `dataPlatform.sync.scope`, shared HLC clock, same state id as
- *    the IPC status reader) and the scheduler, then starts it.
+ * 3. When supported it builds the PGlite sync store (documents, links, images, wikis, todos,
+ *    assistant topics/messages and settings appliers), the engine (scope from `settings.json` →
+ *    `dataPlatform.sync.scope`, shared HLC clock, same state id as the IPC status reader) and the
+ *    scheduler, then starts it.
  * 4. Logout / an account switch stops the scheduler and drops the store, because the account data
  *    space (and therefore the PGlite database, its cursor and its outbox) is swapped out; the next
  *    sign-in rebuilds everything against the new database.
@@ -52,9 +53,11 @@ import { DATASET_IDS, type DatasetId } from '../../shared/data-platform/datasets
 import { DocumentLinksApplier } from '../data-platform/adapters/local/appliers/document-links.ts'
 import { DocumentsApplier } from '../data-platform/adapters/local/appliers/documents.ts'
 import { ImagesApplier } from '../data-platform/adapters/local/appliers/images.ts'
+import { MessagesApplier } from '../data-platform/adapters/local/appliers/messages.ts'
 import { DatasetApplierRegistry } from '../data-platform/adapters/local/appliers/registry.ts'
 import { SettingsApplier } from '../data-platform/adapters/local/appliers/settings.ts'
 import { TodoApplier } from '../data-platform/adapters/local/appliers/todos.ts'
+import { TopicsApplier } from '../data-platform/adapters/local/appliers/topics.ts'
 import { WikisApplier } from '../data-platform/adapters/local/appliers/wiki.ts'
 import { PgliteSyncStore } from '../data-platform/adapters/local/sync-store.ts'
 import { SyncEngine } from '../data-platform/app/sync-engine.ts'
@@ -107,6 +110,8 @@ const SCOPE_KEY = 'scope'
  * added here as their appliers land (`notes.todo-dependencies`, harness datasets …).
  */
 const SYNCABLE_DATASETS: readonly DatasetId[] = [
+  'assistant.messages',
+  'assistant.topics',
   'notes.documents',
   'notes.document-links',
   'notes.images',
@@ -155,6 +160,8 @@ let deferredSealProbeOff: (() => void) | null = null
  */
 let forgetTransport: CloudTransport | null = null
 let starting: Promise<void> | null = null
+/** Last unsupported data-API version that was logged, so repeated start attempts stay quiet. */
+let lastUnsupportedVersion: number | null = null
 let sessionUnsubscribe: (() => void) | null = null
 let settingsUnsubscribe: (() => void) | null = null
 let activeUserId: string | null = null
@@ -182,6 +189,10 @@ function createApplierRegistry(): DatasetApplierRegistry {
       .register('notes.images', new ImagesApplier())
       .register('notes.wikis', new WikisApplier())
       .register('notes.todos', new TodoApplier())
+      // Assistant conversations: topics are LWW metadata rows; messages are append-only entities
+      // with content-addressed ids (a message arriving before its topic is deferred until it exists).
+      .register('assistant.topics', new TopicsApplier())
+      .register('assistant.messages', new MessagesApplier())
       // Settings live in `settings.json` (electron-store), not PGlite: the applier writes the
       // whitelisted portable keys through this port when a remote change arrives. The local-write
       // half is wired in `ipc/settings.ts` through the shared `settings-sync` module.
@@ -341,13 +352,19 @@ async function startLoop(userId: string): Promise<void> {
   }
   if (dataApiVersion < DATA_API_VERSION) {
     const message = 'The account server does not support the data API'
-    logger.info(
-      `[DataPlatformSync] Lattice advertises data API version ${dataApiVersion} (need ${DATA_API_VERSION}); ` +
-        'local data keeps working without cloud sync'
-    )
+    // Log once per observed version, not on every session broadcast: several broadcasts (login
+    // restore, plugin session, focus) can re-enter this start path while the loop stays off.
+    if (lastUnsupportedVersion !== dataApiVersion) {
+      lastUnsupportedVersion = dataApiVersion
+      logger.info(
+        `[DataPlatformSync] Lattice advertises data API version ${dataApiVersion} (need ${DATA_API_VERSION}); ` +
+          'local data keeps working without cloud sync'
+      )
+    }
     setAvailability(false, dataApiVersion, message)
     return
   }
+  lastUnsupportedVersion = null
   if (!isCurrentSession(userId)) return
 
   // 2. Store + engine against the current account database. `getOrm()` waits for the database

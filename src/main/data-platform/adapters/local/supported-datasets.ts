@@ -7,11 +7,15 @@
  *
  * `settings.app` is a single-entity dataset backed by `settings.json` instead of a database table,
  * so its exporter/importer halves go through the whitelist projection in `appliers/settings.ts`
- * rather than a domain row.
+ * rather than a domain row. `assistant.topics` / `assistant.messages` are the assistant conversation
+ * domain tables (`harness_topic` / `harness_dialogue`); messages are restored after topics because
+ * of the topic foreign key (`importPriority` in `backup-importer.ts`).
  */
 import type { DatasetId } from '../../../../shared/data-platform/datasets.ts'
 
 export const SUPPORTED_BACKUP_DATASETS: readonly DatasetId[] = Object.freeze([
+  'assistant.messages',
+  'assistant.topics',
   'notes.documents',
   'notes.document-links',
   'notes.images',

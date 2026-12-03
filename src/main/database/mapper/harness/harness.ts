@@ -1,7 +1,8 @@
 import { and, asc, count, desc, eq, ilike, inArray, isNull, ne, or, sql } from 'drizzle-orm'
-import type { PgUpdateSetSource } from 'drizzle-orm/pg-core'
 import logger from 'electron-log'
 import { withOrm } from '../../orm'
+import { changeRecorder, recordingEnabled } from '../../../data-platform/live.ts'
+import { replayDeferredAssistantTopics } from '../../../data-platform/adapters/local/appliers/topics.ts'
 import {
   harness_dialogue,
   harness_dialogue_usage,
@@ -11,6 +12,23 @@ import {
   workspace
 } from '../../schema'
 import type { WorkspaceKind } from '../../schema/workspace'
+import {
+  createTopicTx,
+  deleteTopicTx,
+  forkTopicTx,
+  reparentPluginTopicsTx,
+  setTopicArchivedTx,
+  setTopicPinnedTx,
+  setTopicPlanModeTx,
+  setTopicTeamModeTx,
+  updateTopicTx
+} from './topic-transaction.ts'
+import {
+  addDialogueTx,
+  deleteDialogueByIdTx,
+  deleteDialoguesByTopicIdTx,
+  updateDialogueContentTx
+} from './dialogue-transaction.ts'
 
 // --- Type definitions ---
 
@@ -49,15 +67,21 @@ async function createWorkspace(
   kind: WorkspaceKind = 'user'
 ): Promise<number> {
   return withOrm('createWorkspace', async (db) => {
-    const rows = await db
-      .insert(workspace)
-      .values({ name, path, kind })
-      .returning({ id: workspace.id })
-    const newId = rows[0].id
-    logger.info(`Created workspace ID=${newId}, name="${name}", path="${path}", kind=${kind}`)
-    // Documents/knowledge bases/todos are global data (not owned by any workspace), so no
-    // existing data needs migrating
-    return newId
+    return db.transaction(async (tx) => {
+      const rows = await tx
+        .insert(workspace)
+        .values({ name, path, kind })
+        .returning({ id: workspace.id })
+      const newId = rows[0].id
+      // Topics whose workspace did not exist on this device yet were deferred by the
+      // `assistant.topics` applier (the workspace path is their portable identity). Now that the
+      // workspace exists, materialise them in the same transaction that created it.
+      await replayDeferredAssistantTopics(tx)
+      logger.info(`Created workspace ID=${newId}, name="${name}", path="${path}", kind=${kind}`)
+      // Documents/knowledge bases/todos are global data (not owned by any workspace), so no
+      // existing data needs migrating
+      return newId
+    })
   })
 }
 
@@ -285,22 +309,15 @@ async function getTopicById(id: number): Promise<HarnessTopicRow[]> {
  */
 async function reparentPluginTopics(workspaceId: number, memoryScope: string): Promise<number> {
   return withOrm('reparentPluginTopics', async (db) => {
-    const updated = await db
-      .update(harness_topic)
-      .set({ workspace_id: workspaceId })
-      .where(
-        and(
-          eq(harness_topic.memory_scope, memoryScope),
-          ne(harness_topic.workspace_id, workspaceId)
-        )
-      )
-      .returning({ id: harness_topic.id })
-    if (updated.length > 0) {
+    const updated = await reparentPluginTopicsTx(db, changeRecorder, workspaceId, memoryScope, {
+      record: recordingEnabled
+    })
+    if (updated > 0) {
       logger.info(
-        `Reparented ${updated.length} plugin topic(s) to workspace=${workspaceId} (${memoryScope})`
+        `Reparented ${updated} plugin topic(s) to workspace=${workspaceId} (${memoryScope})`
       )
     }
-    return updated.length
+    return updated
   })
 }
 
@@ -320,18 +337,17 @@ async function createTopic(
   teamMode?: boolean
 ): Promise<number> {
   return withOrm('createTopic', async (db) => {
-    const rows = await db
-      .insert(harness_topic)
-      .values({
-        workspace_id: workspaceId,
-        title,
-        model: model || null,
-        selected_tools: selectedTools || null,
-        memory_scope: memoryScope || null,
-        team_mode: teamMode === true
-      })
-      .returning({ id: harness_topic.id })
-    const newId = rows[0].id
+    const newId = await createTopicTx(
+      db,
+      changeRecorder,
+      workspaceId,
+      title,
+      model,
+      selectedTools,
+      memoryScope,
+      teamMode,
+      { record: recordingEnabled }
+    )
     logger.info(
       `Created harness topic ID=${newId} in workspace=${workspaceId}, title: ${title}${memoryScope ? `, memory=${memoryScope}` : ''}`
     )
@@ -344,36 +360,27 @@ async function updateTopic(
   updates: Partial<Pick<HarnessTopicRow, 'title' | 'model' | 'selected_tools'>>
 ): Promise<boolean> {
   return withOrm('updateTopic', async (db) => {
-    const patch: PgUpdateSetSource<typeof harness_topic> = {}
-    if (updates.title !== undefined) patch.title = updates.title
-    if (updates.model !== undefined) patch.model = updates.model
-    if (updates.selected_tools !== undefined) patch.selected_tools = updates.selected_tools
-
-    if (Object.keys(patch).length === 0) {
+    const outcome = await updateTopicTx(db, changeRecorder, id, updates, {
+      record: recordingEnabled
+    })
+    if (outcome === 'no-fields') {
       logger.warn('No fields to update for harness topic:', id)
       return false
     }
-
-    patch.updated_at = sql`now()`
-    const updated = await db
-      .update(harness_topic)
-      .set(patch)
-      .where(eq(harness_topic.id, id))
-      .returning({ id: harness_topic.id })
-
-    logger.info(`Updated harness topic ID=${id}, ${updated.length} row(s) affected.`)
-    return updated.length > 0
+    if (outcome === 'missing') {
+      logger.info(`Updated harness topic ID=${id}, 0 row(s) affected.`)
+      return false
+    }
+    logger.info(`Updated harness topic ID=${id}, 1 row(s) affected.`)
+    return true
   })
 }
 
 async function deleteTopic(id: number): Promise<boolean> {
   return withOrm('deleteTopic', async (db) => {
-    const deleted = await db
-      .delete(harness_topic)
-      .where(eq(harness_topic.id, id))
-      .returning({ id: harness_topic.id })
-    logger.info(`Deleted harness topic ID=${id}, ${deleted.length} row(s) affected.`)
-    return deleted.length > 0
+    const deleted = await deleteTopicTx(db, changeRecorder, id, { record: recordingEnabled })
+    logger.info(`Deleted harness topic ID=${id}, ${deleted ? 1 : 0} row(s) affected.`)
+    return deleted
   })
 }
 
@@ -386,28 +393,26 @@ async function deleteTopic(id: number): Promise<boolean> {
  */
 async function setTopicPinned(id: number, pinned: boolean): Promise<boolean> {
   return withOrm('setTopicPinned', async (db) => {
-    const updated = await db
-      .update(harness_topic)
-      .set({ pinned_at: pinned ? sql`now()` : null })
-      .where(eq(harness_topic.id, id))
-      .returning({ id: harness_topic.id })
-    logger.info(`Set harness topic ID=${id} pinned=${pinned}, ${updated.length} row(s) affected.`)
-    return updated.length > 0
+    const updated = await setTopicPinnedTx(db, changeRecorder, id, pinned, {
+      record: recordingEnabled
+    })
+    logger.info(
+      `Set harness topic ID=${id} pinned=${pinned}, ${updated ? 1 : 0} row(s) affected.`
+    )
+    return updated
   })
 }
 
 /** Archive / unarchive (same reason: does not touch `updated_at`, so unarchiving returns to the original position) */
 async function setTopicArchived(id: number, archived: boolean): Promise<boolean> {
   return withOrm('setTopicArchived', async (db) => {
-    const updated = await db
-      .update(harness_topic)
-      .set({ archived_at: archived ? sql`now()` : null })
-      .where(eq(harness_topic.id, id))
-      .returning({ id: harness_topic.id })
+    const updated = await setTopicArchivedTx(db, changeRecorder, id, archived, {
+      record: recordingEnabled
+    })
     logger.info(
-      `Set harness topic ID=${id} archived=${archived}, ${updated.length} row(s) affected.`
+      `Set harness topic ID=${id} archived=${archived}, ${updated ? 1 : 0} row(s) affected.`
     )
-    return updated.length > 0
+    return updated
   })
 }
 
@@ -437,15 +442,13 @@ async function getTopicPlanMode(id: number): Promise<boolean> {
  */
 async function setTopicPlanMode(id: number, active: boolean): Promise<boolean> {
   return withOrm('setTopicPlanMode', async (db) => {
-    const updated = await db
-      .update(harness_topic)
-      .set({ plan_mode: active })
-      .where(eq(harness_topic.id, id))
-      .returning({ id: harness_topic.id })
+    const updated = await setTopicPlanModeTx(db, changeRecorder, id, active, {
+      record: recordingEnabled
+    })
     logger.info(
-      `Set harness topic ID=${id} plan_mode=${active}, ${updated.length} row(s) affected.`
+      `Set harness topic ID=${id} plan_mode=${active}, ${updated ? 1 : 0} row(s) affected.`
     )
-    return updated.length > 0
+    return updated
   })
 }
 
@@ -469,13 +472,13 @@ async function getTopicTeamMode(id: number): Promise<boolean> {
 
 async function setTopicTeamMode(id: number, enabled: boolean): Promise<boolean> {
   return withOrm('setTopicTeamMode', async (db) => {
-    const updated = await db
-      .update(harness_topic)
-      .set({ team_mode: enabled })
-      .where(eq(harness_topic.id, id))
-      .returning({ id: harness_topic.id })
-    logger.info(`Set harness topic ID=${id} team_mode=${enabled}, ${updated.length} row(s) affected.`)
-    return updated.length > 0
+    const updated = await setTopicTeamModeTx(db, changeRecorder, id, enabled, {
+      record: recordingEnabled
+    })
+    logger.info(
+      `Set harness topic ID=${id} team_mode=${enabled}, ${updated ? 1 : 0} row(s) affected.`
+    )
+    return updated
   })
 }
 
@@ -495,54 +498,14 @@ async function setTopicTeamMode(id: number, enabled: boolean): Promise<boolean> 
  */
 async function forkTopic(sourceId: number, title: string): Promise<HarnessTopicRow | null> {
   return withOrm('forkTopic', async (db) => {
-    const [source] = await db
-      .select()
-      .from(harness_topic)
-      .where(eq(harness_topic.id, sourceId))
-      .limit(1)
-    if (!source) return null
-
-    let forkedId = 0
-    await db.transaction(async (tx) => {
-      const inserted = await tx
-        .insert(harness_topic)
-        .values({
-          workspace_id: source.workspace_id,
-          title,
-          model: source.model,
-          selected_tools: source.selected_tools,
-          memory_scope: source.memory_scope
-        })
-        .returning({ id: harness_topic.id })
-      forkedId = inserted[0].id
-
-      const dialogues = await tx
-        .select()
-        .from(harness_dialogue)
-        .where(eq(harness_dialogue.topic_id, sourceId))
-        .orderBy(asc(harness_dialogue.created_at), asc(harness_dialogue.id))
-      if (dialogues.length > 0) {
-        await tx.insert(harness_dialogue).values(
-          dialogues.map((row) => ({
-            topic_id: forkedId,
-            role: row.role,
-            content: row.content,
-            blocks: row.blocks,
-            created_at: row.created_at
-          }))
-        )
-      }
+    const forked = await forkTopicTx(db, changeRecorder, sourceId, title, {
+      record: recordingEnabled
     })
-
-    const [forked] = await db
-      .select()
-      .from(harness_topic)
-      .where(eq(harness_topic.id, forkedId))
-      .limit(1)
+    if (!forked) return null
     logger.info(
-      `Forked harness topic ${sourceId} -> ${forkedId} (${title})${forked ? `, workspace=${forked.workspace_id}` : ''}`
+      `Forked harness topic ${sourceId} -> ${forked.id} (${title}), workspace=${forked.workspace_id}`
     )
-    return forked ?? null
+    return forked
   })
 }
 
@@ -598,22 +561,10 @@ async function addDialogue(
   dialogue: Omit<HarnessDialogueRow, 'id' | 'created_at'>
 ): Promise<number> {
   return withOrm('addDialogue', async (db) => {
-    const { topic_id, role, content, blocks } = dialogue
-    let newId = 0
-    await db.transaction(async (tx) => {
-      const rows = await tx
-        .insert(harness_dialogue)
-        .values({ topic_id, role, content, blocks: blocks || null })
-        .returning({ id: harness_dialogue.id })
-      newId = rows[0].id
-      // Fix: new messages must refresh the topic's activity time — previously updated_at was only
-      // written when editing the title, so "activity order" was really "created/edited order"
-      await tx
-        .update(harness_topic)
-        .set({ updated_at: sql`now()` })
-        .where(eq(harness_topic.id, topic_id))
+    const newId = await addDialogueTx(db, changeRecorder, dialogue, {
+      record: recordingEnabled
     })
-    logger.info(`Added dialogue ID=${newId} to topic=${topic_id}`)
+    logger.info(`Added dialogue ID=${newId} to topic=${dialogue.topic_id}`)
     return newId
   })
 }
@@ -630,20 +581,8 @@ async function addDialogue(
  */
 async function updateDialogueContent(id: number, content: string): Promise<boolean> {
   return withOrm('updateDialogueContent', async (db) => {
-    let updated = false
-    await db.transaction(async (tx) => {
-      const rows = await tx
-        .update(harness_dialogue)
-        .set({ content })
-        .where(eq(harness_dialogue.id, id))
-        .returning({ id: harness_dialogue.id, topicId: harness_dialogue.topic_id })
-      updated = rows.length > 0
-      if (rows[0]) {
-        await tx
-          .update(harness_topic)
-          .set({ updated_at: sql`now()` })
-          .where(eq(harness_topic.id, rows[0].topicId))
-      }
+    const updated = await updateDialogueContentTx(db, changeRecorder, id, content, {
+      record: recordingEnabled
     })
     logger.info(`Updated dialogue ID=${id} content (${content.length} chars)`)
     return updated
@@ -652,23 +591,21 @@ async function updateDialogueContent(id: number, content: string): Promise<boole
 
 async function deleteDialoguesByTopicId(topicId: number): Promise<boolean> {
   return withOrm('deleteDialoguesByTopicId', async (db) => {
-    const deleted = await db
-      .delete(harness_dialogue)
-      .where(eq(harness_dialogue.topic_id, topicId))
-      .returning({ id: harness_dialogue.id })
-    logger.info(`Deleted ${deleted.length} dialogues for topic=${topicId}`)
-    return deleted.length > 0
+    const deleted = await deleteDialoguesByTopicIdTx(db, changeRecorder, topicId, {
+      record: recordingEnabled
+    })
+    logger.info(`Deleted dialogues for topic=${topicId}`)
+    return deleted
   })
 }
 
 async function deleteDialogueById(id: number): Promise<boolean> {
   return withOrm('deleteDialogueById', async (db) => {
-    const deleted = await db
-      .delete(harness_dialogue)
-      .where(eq(harness_dialogue.id, id))
-      .returning({ id: harness_dialogue.id })
-    logger.info(`Deleted dialogue ID=${id}, ${deleted.length} row(s) affected.`)
-    return deleted.length > 0
+    const deleted = await deleteDialogueByIdTx(db, changeRecorder, id, {
+      record: recordingEnabled
+    })
+    logger.info(`Deleted dialogue ID=${id}, ${deleted ? 1 : 0} row(s) affected.`)
+    return deleted
   })
 }
 

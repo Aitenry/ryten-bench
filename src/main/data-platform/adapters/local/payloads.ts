@@ -23,13 +23,20 @@
  *   `appliers/images.ts`);
  * - settings: canonical JSON of the whitelisted portable values only, built from the electron-store
  *   snapshot (see `appliers/settings.ts`); the entity id is the deterministic UUIDv5 of the dataset
- *   name, so the exporter and the sync recorder agree on it.
+ *   name, so the exporter and the sync recorder agree on it;
+ * - assistant topics: `{ workspaceKey, title, model, selectedTools, memoryScope, createdAt,
+ *   updatedAt, pinnedAt, archivedAt, planMode, teamMode }` — the workspace is identified by the
+ *   path-derived key, never by the local `workspace_id` (see `appliers/topics.ts`);
+ * - assistant messages: `{ topicId, role, content, blocks, createdAt }` — the topic id is portable
+ *   and the entity id is the deterministic UUIDv5 of this payload (see `appliers/messages.ts`).
  */
 import { tagsFromColumn } from '../../../database/mapper/notes/document-transaction.ts'
 import { todoPayloadFromRow } from '../../../database/mapper/notes/todo-transaction.ts'
 import type { DocumentPayload } from './appliers/documents.ts'
 import type { DocumentLinkPayload } from './appliers/document-links.ts'
+import type { HarnessRole, MessagePayload } from './appliers/messages.ts'
 import { pickPortableSettings, portableSettingsPayload } from './appliers/settings.ts'
+import type { TopicPayload } from './appliers/topics.ts'
 import type { WikiDirectoryPayload, WikiPayload } from './appliers/wiki.ts'
 
 /** Canonical `notes.documents` value; `properties` is omitted because the table has no column. */
@@ -176,3 +183,73 @@ export function settingsAppPayloadFromSettings(
 
 /** Re-exported so the exporter/importer can share the single whitelist projection. */
 export { pickPortableSettings }
+
+/** The `harness_topic` columns that participate in the canonical `assistant.topics` payload. */
+export interface TopicPayloadRow {
+  title: string
+  model: string | null
+  selected_tools: string | null
+  memory_scope: string | null
+  created_at: string | null
+  updated_at: string | null
+  pinned_at: string | null
+  archived_at: string | null
+  plan_mode: boolean | null
+  team_mode: boolean | null
+}
+
+/**
+ * Builds the canonical `assistant.topics` payload from the persisted row.
+ *
+ * `workspaceKey` is derived from the owning workspace's path (see `appliers/topics.ts`): the local
+ * `workspace_id` serial key is never part of the wire payload. The persisted timestamp text is
+ * passed through verbatim, so a re-export after a restore produces the same bytes.
+ */
+export function topicPayloadFromRow(row: TopicPayloadRow, workspaceKey: string): TopicPayload {
+  return {
+    workspaceKey,
+    title: row.title,
+    model: row.model,
+    selectedTools: row.selected_tools,
+    memoryScope: row.memory_scope,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    pinnedAt: row.pinned_at,
+    archivedAt: row.archived_at,
+    // The schema defaults the two toggles to false; a legacy NULL row means "off".
+    planMode: row.plan_mode ?? false,
+    teamMode: row.team_mode ?? false
+  }
+}
+
+/** The `harness_dialogue` columns that participate in the canonical `assistant.messages` payload. */
+export interface MessagePayloadRow {
+  role: HarnessRole
+  content: string
+  blocks: string | null
+  created_at: string | null
+}
+
+/**
+ * Builds the canonical `assistant.messages` payload from the persisted message row.
+ *
+ * `topicSyncId` is the portable `assistant.topics` id of the owning topic (never the local serial
+ * key), so the message entity id derived from this payload is device-independent. `createdAt` is
+ * required by the applier contract (it keys the deterministic id and the message order), so a row
+ * without one is reported instead of producing an unusable payload.
+ */
+export function messagePayloadFromRow(
+  row: MessagePayloadRow,
+  topicSyncId: string
+): MessagePayload {
+  if (typeof row.created_at !== 'string' || row.created_at === '') {
+    throw new Error('assistant.messages: a message row has no created_at timestamp')
+  }
+  return {
+    topicId: topicSyncId,
+    role: row.role,
+    content: row.content,
+    blocks: row.blocks,
+    createdAt: row.created_at
+  }
+}

@@ -204,6 +204,8 @@ export const zhCNData = {
     schedulerLastRun: '上次同步',
     schedulerNextRun: '下次同步',
     schedulerNever: '尚未运行',
+    outboxMaintenance: '发件箱维护',
+    outboxMaintenanceSummary: '{{time}} · 合并 {{compacted}} · 清理 {{pruned}}',
     pausedVaultLocked: '同步已暂停：解锁保险库后恢复。',
     lastSyncError: '上次同步错误',
     pending: '待发送',

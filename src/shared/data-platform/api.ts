@@ -422,6 +422,32 @@ export interface SyncStatusDto {
    * `null` when no sync runtime is registered (a pristine build).
    */
   readonly availability: SyncAvailabilityDto | null
+  /**
+   * Local outbox housekeeping (folding superseded pending changes and pruning acknowledged rows).
+   * Present when the build wires the maintenance job; `null` while it is not scheduled. Purely local:
+   * both editions report it, independent of the account connection.
+   */
+  readonly outboxMaintenance?: SyncOutboxMaintenanceDto | null
+}
+
+/**
+ * Status of the local outbox maintenance job for the Data Platform page.
+ *
+ * The job bounds the append-only `data_change` outbox: it folds superseded `pending` changes (only the
+ * newest per entity needs to be sent) and deletes `acked` rows older than the retention window.
+ * Timestamps are epoch milliseconds; all counters describe the last finished cycle.
+ */
+export interface SyncOutboxMaintenanceDto {
+  /** When the last finished cycle ended; `null` before the first run. */
+  readonly lastRunAt: number | null
+  /** When the next scheduled cycle is due; `null` while the job is stopped. */
+  readonly nextRunAt: number | null
+  /** Superseded pending rows folded by the last finished cycle. */
+  readonly lastCompacted: number
+  /** Acknowledged rows deleted by the last finished cycle. */
+  readonly lastPruned: number
+  /** English diagnostic of the last failed pass, or `null` when it succeeded. */
+  readonly lastError: string | null
 }
 
 /**
