@@ -51,7 +51,7 @@ import type { RestoredDataset, RestoredEntity } from '../../backup/index.ts'
 import type { Orm } from '../../../database/orm.ts'
 import { data_entity_map } from '../../../database/schema/data-platform.ts'
 import { todo_items } from '../../../database/schema/notes/todo.ts'
-import { canonicalJson, hashPayload } from '../../domain/change.ts'
+import { canonicalJson, hashPayload, BACKUP_RESTORE_HLC } from '../../domain/change.ts'
 import { getSettingsAppStore } from '../../app/settings-sync.ts'
 import type { RemoteChange } from '../../ports/cloud.ts'
 import { parseDocumentPayload } from './appliers/documents.ts'
@@ -75,6 +75,7 @@ import {
 } from './appliers/todo-dependencies.ts'
 import { parseTodoPayload } from './appliers/todos.ts'
 import { parseTopicPayload, workspaceKeyForPath } from './appliers/topics.ts'
+import { parseUsagePayload, usageSyncId } from './appliers/usage.ts'
 import { parseWikiPayload, WIKI_DIRECTORY_LOCAL_ID_PREFIX } from './appliers/wiki.ts'
 import { DatasetAdapterError } from './errors.ts'
 import {
@@ -87,14 +88,24 @@ import {
   todoDependencyPayload,
   todoPayloadFromRow,
   topicPayloadFromRow,
+  usagePayloadFromRow,
   wikiDirectoryPayloads,
   wikiPayloadFromRow,
   type MessagePayloadRow,
   type ScheduleRowPayloadSource,
   type ScheduleRunRowPayloadSource,
   type TopicPayloadRow,
+  type UsageRowPayloadSource,
   type WikiDirectorySourceRow
 } from './payloads.ts'
+import {
+  buildPluginsStatePayload,
+  listPluginsStateRows,
+  parsePluginsStatePayload,
+  PLUGINS_STATE_DATASET,
+  pluginsStatePayloadText,
+  pluginsStateSyncId
+} from './appliers/plugins-state.ts'
 import { isSupportedBackupDataset } from './supported-datasets.ts'
 import type { DatasetApplier, PgliteTransaction } from './sync-store.ts'
 
@@ -124,6 +135,12 @@ export interface PgliteBackupImporterOptions {
   readonly getDb: () => Promise<Orm>
   /** Applier registry that maps a dataset id onto its domain tables. */
   readonly appliers: DatasetApplier
+  /**
+   * Optional post-restore effect hook, run once after every dataset was applied and its transaction
+   * committed. `plugins.state` uses it to deliver restored plugin snapshots to the plugins (the
+   * restore itself is DB-only, exactly like a remote apply).
+   */
+  readonly afterImport?: () => void | Promise<void>
 }
 
 /** Entity after validation; `canonical` is what the current row is compared to. */
@@ -203,6 +220,13 @@ interface ScheduleRunCurrentRow extends ScheduleRunRowPayloadSource {
   schedule_sync_id: string
 }
 
+/** Current `harness_dialogue_usage` row plus the portable ids of the two parents it references. */
+interface UsageCurrentRow extends UsageRowPayloadSource {
+  sync_id: string
+  topic_sync_id: string
+  dialogue_sync_id: string
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
@@ -213,9 +237,10 @@ function errorMessage(error: unknown): string {
  * Images and topics go first (`documents_content.image_id` / `wiki.image_id` foreign keys, and a
  * message's `harness_dialogue.topic_id` foreign key), then the documents and wikis, then messages
  * (which need their topic) and only then the document links (which need both the document and the
- * wiki directory). Datasets written through their appliers tolerate a missing reference by deferring
- * it, but ordering makes the restore materialise the referencing rows in its own transaction
- * instead of relying on a replay hook.
+ * wiki directory) and the assistant usage rows (which need the assistant reply they account for).
+ * Datasets written through their appliers tolerate a missing reference by deferring it, but ordering
+ * makes the restore materialise the referencing rows in its own transaction instead of relying on a
+ * replay hook.
  */
 function importPriority(dataset: DatasetId): number {
   switch (dataset) {
@@ -230,9 +255,14 @@ function importPriority(dataset: DatasetId): number {
     case 'assistant.schedules':
       return 2
     case 'notes.document-links':
+    case 'assistant.usage':
       return 3
     case 'assistant.schedule-runs':
       return 4
+    // `plugins.state` is self-contained (its payload references no other dataset) and its effect
+    // runner runs after all datasets are applied, so its position inside the restore is irrelevant.
+    case 'plugins.state':
+      return 1
     default:
       return 1
   }
@@ -241,6 +271,7 @@ function importPriority(dataset: DatasetId): number {
 export class PgliteBackupImporter {
   private readonly getDb: () => Promise<Orm>
   private readonly appliers: DatasetApplier
+  private readonly afterImport: (() => void | Promise<void>) | undefined
 
   constructor(options: PgliteBackupImporterOptions) {
     if (!options || typeof options !== 'object') {
@@ -254,6 +285,7 @@ export class PgliteBackupImporter {
     }
     this.getDb = options.getDb
     this.appliers = options.appliers
+    this.afterImport = options.afterImport
   }
 
   async importDatasets(
@@ -287,6 +319,16 @@ export class PgliteBackupImporter {
     for (const result of results) {
       totalEntities += result.entities
       totalDeleted += result.deleted
+    }
+    // Post-restore effects run after every dataset transaction committed: a plugin snapshot is
+    // delivered to its plugin here (`plugins.state`), never inside the restore transaction.
+    if (this.afterImport !== undefined) {
+      try {
+        await this.afterImport()
+      } catch {
+        // A failed delivery must not fail the restore: the store of record already holds the data and
+        // the effect runner retries on the next trigger.
+      }
     }
     return { datasets: results, totalEntities, totalDeleted }
   }
@@ -407,11 +449,39 @@ export class PgliteBackupImporter {
           }
           return { entityId: entity.entityId, payload, canonical: canonicalJson(parsed) }
         }
+        case 'assistant.usage': {
+          const parsed = parseUsagePayload(payload)
+          // The entity id is derived from the two portable parent ids; a payload that does not hash
+          // to it would restore the usage row under the wrong identity (and could duplicate tokens).
+          if (usageSyncId(parsed.topicId, parsed.dialogueId) !== entity.entityId) {
+            throw new DatasetAdapterError(
+              'invalid-payload',
+              `${dataset} entity "${entity.entityId}" does not match its payload`
+            )
+          }
+          return { entityId: entity.entityId, payload, canonical: canonicalJson(parsed) }
+        }
         case 'settings.app': {
           // The allow-list parser drops non-whitelisted keys; its normalized projection is the
           // canonical form the exporter wrote, so the "already current" comparison is byte-safe.
           const parsed = parseSettingsAppPayload(payload)
           return { entityId: entity.entityId, payload, canonical: canonicalJson(parsed) }
+        }
+        case 'plugins.state': {
+          const parsed = parsePluginsStatePayload(payload)
+          // The entity id is the deterministic UUIDv5 of the plugin id; a payload that does not
+          // match would restore a plugin's state under another plugin's identity.
+          if (pluginsStateSyncId(parsed.pluginId) !== entity.entityId) {
+            throw new DatasetAdapterError(
+              'invalid-payload',
+              `${dataset} entity "${entity.entityId}" does not match its plugin id`
+            )
+          }
+          return {
+            entityId: entity.entityId,
+            payload,
+            canonical: pluginsStatePayloadText(parsed)
+          }
         }
         default:
           throw new DatasetAdapterError(
@@ -441,8 +511,9 @@ export class PgliteBackupImporter {
         for (const [syncId, localId] of mapped) {
           if (present.has(syncId)) continue
           // Settings are never deleted by a restore: a snapshot without the settings entity means
-          // "that backup had no portable settings", not "erase the user's preferences".
-          if (dataset.id === 'settings.app') continue
+          // "that backup had no portable settings", not "erase the user's preferences". Plugin state
+          // is the same: a backup without a plugin's entity does not mean its local data should go.
+          if (dataset.id === 'settings.app' || dataset.id === PLUGINS_STATE_DATASET) continue
           // Route the delete through the applier so the dataset owns what a removed entity means
           // (documents also delete their body row, wikis their directories, images only when no
           // foreign key still references them, ...).
@@ -533,8 +604,12 @@ export class PgliteBackupImporter {
         return this.readCurrentTopics(tx)
       case 'assistant.messages':
         return this.readCurrentMessages(tx)
+      case 'assistant.usage':
+        return this.readCurrentUsage(tx)
       case 'settings.app':
         return this.readCurrentSettings()
+      case 'plugins.state':
+        return this.readCurrentPluginsState(tx)
       default:
         throw new DatasetAdapterError(
           'unsupported-dataset',
@@ -559,6 +634,32 @@ export class PgliteBackupImporter {
     if (store === null) return Promise.resolve(new Map())
     const payload = settingsAppPayloadFromSettings(() => store.readAll())
     return Promise.resolve(new Map([[SETTINGS_APP_ENTITY_ID, payload]]))
+  }
+
+  /**
+   * Current canonical payload of every plugin's stored state, keyed by its portable entity id.
+   *
+   * The store of record is the dataset table itself, so the current value is rebuilt from the row
+   * exactly like the exporter does; a second restore of the same backup therefore finds an identical
+   * canonical payload and writes nothing.
+   */
+  private async readCurrentPluginsState(tx: PgliteTransaction): Promise<Map<string, string>> {
+    const rows = await listPluginsStateRows(tx)
+    const current = new Map<string, string>()
+    for (const row of rows) {
+      current.set(
+        pluginsStateSyncId(row.pluginId),
+        pluginsStatePayloadText(
+          buildPluginsStatePayload(
+            row.pluginId,
+            row.rev,
+            JSON.parse(row.data) as unknown,
+            row.updatedAt
+          )
+        )
+      )
+    }
+    return current
   }
 
   /**
@@ -607,6 +708,41 @@ export class PgliteBackupImporter {
     const current = new Map<string, string>()
     for (const row of result.rows as unknown as MessageCurrentRow[]) {
       current.set(row.sync_id, canonicalJson(messagePayloadFromRow(row, row.topic_sync_id)))
+    }
+    return current
+  }
+
+  /**
+   * Current canonical payload of every mapped usage row.
+   *
+   * The payload references the topic's and the assistant reply's portable ids, so the query joins
+   * both mappings instead of storing a copy. A still-deferred usage row (a `pending:` local id) has
+   * no current payload and is re-applied by the importer.
+   */
+  private async readCurrentUsage(tx: PgliteTransaction): Promise<Map<string, string>> {
+    const result = await tx.execute(sql`
+      select m.sync_id as sync_id, u.provider, u.model, u.input_tokens, u.output_tokens,
+             u.total_tokens, u.calls, u.usage_metadata, u.created_at,
+             tm.sync_id as topic_sync_id, dm.sync_id as dialogue_sync_id
+      from data_entity_map m
+      join harness_dialogue_usage u on u.id::text = m.local_id
+      join data_entity_map tm
+        on tm.dataset = 'assistant.topics' and tm.local_id = u.topic_id::text
+      join data_entity_map dm
+        on dm.dataset = 'assistant.messages' and dm.local_id = u.dialogue_id::text
+      where m.dataset = 'assistant.usage' and m.local_id ~ '^[0-9]+$'
+    `)
+    const current = new Map<string, string>()
+    for (const row of result.rows as unknown as UsageCurrentRow[]) {
+      current.set(
+        row.sync_id,
+        canonicalJson(
+          usagePayloadFromRow(row, {
+            topicId: row.topic_sync_id,
+            dialogueId: row.dialogue_sync_id
+          })
+        )
+      )
     }
     return current
   }
@@ -850,7 +986,7 @@ export class PgliteBackupImporter {
       dataset,
       entityId,
       op,
-      hlc: '0:0:backup-restore',
+      hlc: BACKUP_RESTORE_HLC,
       payload,
       payloadHash: hashPayload(payload)
     }

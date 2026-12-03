@@ -17,9 +17,9 @@
  * ## Supported datasets
  *
  * `notes.documents`, `notes.todos`, `notes.todo-dependencies`, `notes.wikis`, `notes.images`,
- * `notes.document-links`, `assistant.topics`, `assistant.messages`, `assistant.schedules` and
- * `assistant.schedule-runs` have an exporter (the datasets whose appliers and canonical payloads
- * exist). `settings.app` is supported only when a settings store reader is wired: it is a single
+ * `notes.document-links`, `assistant.topics`, `assistant.messages`, `assistant.usage`,
+ * `assistant.schedules` and `assistant.schedule-runs` have an exporter (the datasets whose appliers
+ * and canonical payloads exist). `settings.app` is supported only when a settings store reader is wired: it is a single
  * entity read from `settings.json`, not a database table, so the exporter cannot produce it without
  * the store port. Requesting any other dataset throws `unsupported-dataset` instead of silently
  * writing an empty dataset into a backup. The IPC service narrows the *default* backup selection
@@ -45,6 +45,12 @@
  * `appliers/messages.ts`), so the exporter derives the identity the sync recorder writes and repairs
  * the mapping for a message written before the platform was enabled.
  *
+ * `assistant.usage` exports one entity per `harness_dialogue_usage` row. The payload references the
+ * topic's and the assistant reply's portable ids (never the local `workspace_id` / `provider_id`
+ * serials) and the entity id is the deterministic UUIDv5 of that pair (see `appliers/usage.ts`), so
+ * the exporter derives exactly the identity the recorder writes and repairs the mapping for a usage
+ * row written before the platform was enabled.
+ *
  * ## Cursor
  *
  * `data_sync_state.cursor` for `stateId` (production: `DATA_PLATFORM_SYNC_STATE_ID`) is recorded in
@@ -69,6 +75,7 @@ import type {
 import { canonicalJson } from '../../domain/change.ts'
 import { createHlcClock } from '../../domain/hlc.ts'
 import { getSettingsAppStore } from '../../app/settings-sync.ts'
+import { resolveMessagePortableIdentity } from '../../../database/mapper/harness/assistant-record.ts'
 import { DatasetAdapterError } from './errors.ts'
 import { isSupportedBackupDataset } from './supported-datasets.ts'
 import {
@@ -87,6 +94,7 @@ import {
   type ScheduleRowPayloadSource,
   type ScheduleRunRowPayloadSource,
   type TopicPayloadRow,
+  type UsageRowPayloadSource,
   type WikiDirectorySourceRow
 } from './payloads.ts'
 import { documentLinkSyncId, ensureDocumentLinkMapping } from './appliers/document-links.ts'
@@ -95,8 +103,16 @@ import { imageIdFromDataUrl, imageSyncIdFromImageId, parseImagePayload } from '.
 import { messageSyncId } from './appliers/messages.ts'
 import { scheduleRunSyncId } from './appliers/schedule-runs.ts'
 import { SETTINGS_APP_ENTITY_ID, SETTINGS_APP_LOCAL_ID } from './appliers/settings.ts'
+import {
+  buildPluginsStatePayload,
+  listPluginsStateRows,
+  PLUGINS_STATE_DATASET,
+  pluginsStatePayloadText,
+  pluginsStateSyncId
+} from './appliers/plugins-state.ts'
 import { todoDependencySyncId } from './appliers/todo-dependencies.ts'
 import { workspaceKeyForPath } from './appliers/topics.ts'
+import { usagePayloadFromRow, usageSyncId } from './appliers/usage.ts'
 import { wikiDirectoryLocalId } from './appliers/wiki.ts'
 import type { PgliteTransaction } from './sync-store.ts'
 
@@ -200,6 +216,11 @@ interface ScheduleRunExportRow extends ScheduleRunRowPayloadSource {
   task_id: string
 }
 
+/** `harness_dialogue_usage` row; the portable parents are resolved from its local reply id. */
+interface UsageExportRow extends UsageRowPayloadSource {
+  id: number
+}
+
 export class PgliteDatasetExporter implements DatasetExporter {
   private readonly getDb: () => Promise<Orm>
   private readonly recorder: ChangeRecorder
@@ -294,8 +315,12 @@ export class PgliteDatasetExporter implements DatasetExporter {
         return this.exportTopics(tx)
       case 'assistant.messages':
         return this.exportMessages(tx)
+      case 'assistant.usage':
+        return this.exportUsage(tx)
       case 'settings.app':
         return this.exportSettingsApp(tx)
+      case 'plugins.state':
+        return this.exportPluginsState(tx)
       default:
         throw new DatasetAdapterError(
           'unsupported-dataset',
@@ -631,6 +656,41 @@ export class PgliteDatasetExporter implements DatasetExporter {
   }
 
   /**
+   * Exports every dialogue usage row.
+   *
+   * The entity id is the deterministic UUIDv5 of the topic's portable id and the assistant reply's
+   * portable id, so the exporter derives the same identity the sync recorder writes; the mapping is
+   * repaired here so a restore and a later local write reuse it. The reply identity is resolved
+   * through the shared assistant recorder helper, which also repairs a missing `assistant.messages`
+   * mapping for a reply written before the data platform was enabled.
+   */
+  private async exportUsage(tx: PgliteTransaction): Promise<BackupEntityPayload[]> {
+    const result = await tx.execute(sql`
+      select id, dialogue_id, provider, model, input_tokens, output_tokens, total_tokens, calls,
+             usage_metadata, created_at
+      from harness_dialogue_usage
+      order by id
+    `)
+    const entities: BackupEntityPayload[] = []
+    for (const row of result.rows as unknown as UsageExportRow[]) {
+      const identity = await resolveMessagePortableIdentity(tx, this.recorder, row.dialogue_id)
+      if (identity === null) {
+        // The reply row a usage row references is gone (a foreign key normally prevents this):
+        // export nothing rather than an entity that cannot be applied.
+        continue
+      }
+      const payload = usagePayloadFromRow(row, {
+        topicId: identity.topicSyncId,
+        dialogueId: identity.messageSyncId
+      })
+      const entityId = usageSyncId(identity.topicSyncId, identity.messageSyncId)
+      await ensureEntityMapping(tx, 'assistant.usage', String(row.id), entityId)
+      entities.push({ entityId, payload: canonicalJson(payload) })
+    }
+    return entities
+  }
+
+  /**
    * The settings snapshot reader: an explicitly injected one (tests) or the store port wired by
    * `ipc/settings.ts`. `null` when neither exists, which makes `supports('settings.app')` false.
    */
@@ -663,6 +723,38 @@ export class PgliteDatasetExporter implements DatasetExporter {
       on conflict (dataset, local_id) do update set sync_id = excluded.sync_id
     `)
     return [{ entityId: SETTINGS_APP_ENTITY_ID, payload }]
+  }
+  /**
+   * Exports one entity per plugin from the local store of record.
+   *
+   * The payload is rebuilt from the stored row (canonical wrapper including `pluginId`/`rev`/`data`/
+   * `updatedAt`), so a backup stores exactly the bytes the sync recorder appended and a restore can be
+   * compared byte-for-byte. The entity id is the deterministic UUIDv5 of the plugin id; the identity
+   * mapping is repaired here so a later local write and a restore reuse the same portable id.
+   */
+  private async exportPluginsState(tx: PgliteTransaction): Promise<BackupEntityPayload[]> {
+    const rows = await listPluginsStateRows(tx)
+    const entities: BackupEntityPayload[] = []
+    for (const row of rows) {
+      const entityId = pluginsStateSyncId(row.pluginId)
+      await tx.execute(sql`
+        insert into data_entity_map (dataset, local_id, sync_id)
+        values (${PLUGINS_STATE_DATASET}, ${row.pluginId}, ${entityId})
+        on conflict (dataset, local_id) do update set sync_id = excluded.sync_id
+      `)
+      entities.push({
+        entityId,
+        payload: pluginsStatePayloadText(
+          buildPluginsStatePayload(
+            row.pluginId,
+            row.rev,
+            JSON.parse(row.data) as unknown,
+            row.updatedAt
+          )
+        )
+      })
+    }
+    return entities
   }
 }
 

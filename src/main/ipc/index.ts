@@ -12,7 +12,7 @@ import { installCloud } from '@cloud'
 /**
  * core (shell) IPC: window misc / system settings / lock screen / model providers / dialogs /
  * plugin management / system updates / data platform. The connected edition additionally registers
- * the Lattice plugin center (login, catalog, upload, download-install, data sync) through
+ * the Lattice plugin center (login, catalog, upload, download-install, install-record sync) through
  * `installCloud()`, which is provided by the `@cloud` seam (`src/main/cloud/connected.ts`).
  *
  * Ownership boundary:

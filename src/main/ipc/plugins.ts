@@ -30,6 +30,7 @@ import {
 } from '../../shared/plugin/protocol'
 import type { PluginListEntry, PluginManifest } from '../../shared/plugin/types'
 import { setHostUiExports } from '../plugins/host-ui-bridge'
+import { installPluginStateSync } from './plugin-state'
 import { installPluginFromLocalPath, pickLocalPluginSource } from '../plugins/local-install'
 
 /**
@@ -211,11 +212,10 @@ async function uninstallPluginInner(id: string, purgeData: boolean): Promise<Plu
         await purge.run()
         logger.info(`[Plugins] ${id} data purged (${purge.label})`)
         /**
-         * Local data (table rows / managed files) is cleared, but the cloud data snapshot is
-         * kept. Notify the plugin center to drop its local `data_rev` cache: otherwise after a
-         * reinstall, pull compares the stale rev against the cloud, wrongly concludes "already up
-         * to date", and cloud data never comes back (user, 2026-11-23: "what about data sync from
-         * now on").
+         * Local data (table rows / managed files) is cleared, but the account's `plugins.state` row
+         * is kept. The data-platform effect runner uses this event to mark the row delivered without
+         * re-importing it, so the purge is not undone by the next sync while the revision (and
+         * therefore convergence) is preserved.
          */
         emitAppEvent(APP_EVENT_PLUGIN_DATA_PURGED, { pluginId: id })
       } catch (err) {
@@ -317,6 +317,10 @@ async function installLocalAndEnable(source: string): Promise<{
 }
 
 export function registerPluginsIpc(): void {
+  // `plugins.state` data-platform dataset: install the recorder/effect-runner ports and the plugin
+  // lifecycle wiring before any plugin main module can load (registration happens before
+  // `initExternalMains()`); `ctx.requestSync()` records from then on.
+  installPluginStateSync({ subscribeStateChanged: onPluginStateChanged })
   ipcMain.handle(IPC_PLUGINS_LIST, () => listEntries())
 
   // Fetch the enabled list synchronously: the renderer's first frame relies on it to decide "only

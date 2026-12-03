@@ -7,6 +7,7 @@
  */
 import { installDataPlatformSync } from './data-platform-sync'
 import { installBackupRegistration } from './backup-registration'
+import { installPluginStateMigration } from './plugin-state-migration'
 import { installVaultEscrow } from './vault-escrow'
 import { registerLatticeIpc } from '../ipc/lattice'
 import { hasLatticeSession } from '../lattice/session'
@@ -36,6 +37,9 @@ export function installCloud(): void {
   // server advertises `/v1/data`. Idempotent, never throws at startup (a missing server endpoint
   // simply leaves local features working).
   installDataPlatformSync()
+  // One-shot import of the retired hub plugin-data sync into the `plugins.state` dataset (connected
+  // only: it reads the legacy `lattice-sync.json`). Best effort and idempotent; see the module.
+  installPluginStateMigration()
   // Account-side vault key escrow: registers the lazy Lattice transport the data-platform service
   // uses to read/write the one encrypted key record per account (a second machine restores with it).
   installVaultEscrow()

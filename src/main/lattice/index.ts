@@ -4,8 +4,7 @@ import * as client from './client'
 import * as hub from './hub'
 import { getLatticeBaseUrl, getLatticeAutoInstallMissing } from './settings'
 import * as session from './session'
-import * as sync from './sync'
-import { setPluginSyncRequester } from '../plugins/context'
+import * as installs from './installs'
 import { emitLatticePluginSessionChanged } from './plugin-api'
 import { ANONYMOUS_PROFILE } from '../profiles/manager'
 import {
@@ -27,7 +26,7 @@ import {
  * - Aggregates status (base URL + session + last sync) and broadcasts `lattice:state-changed`;
  * - Restores the login state on startup (cold start with only a refresh token -> refresh ->
  *   fill in identity/role via `/v1/me` -> one pull);
- * - Wires hub/sync hooks to window broadcasts (modules are injected via `configure*` to avoid
+ * - Wires hub/install-sync hooks to window broadcasts (modules are injected via `configure*` to avoid
  *   circular imports).
  *
  * IPC is not registered here: channels are registered in `src/main/ipc/lattice.ts`, called by
@@ -52,7 +51,7 @@ function broadcast(channel: string, payload?: unknown): void {
 export function getLatticeStatus(): LatticeStatus {
   const baseUrl = getLatticeBaseUrl()
   const snapshot = session.getLatticeSessionSnapshot()
-  const lastSync = sync.getLastLatticeSyncResult()
+  const lastSync = installs.getLastLatticeSyncResult()
   const status: LatticeStatus = {
     configured: baseUrl !== '',
     baseUrl,
@@ -69,9 +68,6 @@ export function getLatticeStatus(): LatticeStatus {
       at: lastSync.at,
       pushed: lastSync.pushed,
       pulled: lastSync.pulled,
-      pushedRows: lastSync.pushedRows ?? 0,
-      pulledRows: lastSync.pulledRows ?? 0,
-      conflicts: lastSync.conflicts,
       autoInstalled: lastSync.autoInstall?.installed.length ?? 0,
       autoInstallFailed: lastSync.autoInstall?.failed.length ?? 0,
       orphaned: lastSync.orphaned?.length ?? 0,
@@ -141,7 +137,7 @@ async function resumeLatticeSession(stage: 'startup' | 'profile-switch'): Promis
     // must follow the restarted identity.
     if (stage === 'startup' && !ensureProfileMatchesSession('session identity after /v1/me')) return
     // Pull once after startup/switch; push is debounced and triggered by plugin-state-changed
-    await sync.syncLattice('pull')
+    await installs.syncLatticeInstalls('pull')
   } catch (err) {
     const message = client.latticeErrorMessage(err)
     // When credentials expire, authLostHandler already broadcast a login-expired notice; add a
@@ -282,20 +278,16 @@ export function initLattice(): void {
     onStateChanged: () => broadcastLatticeStatus()
   })
 
-  sync.configureLatticeSync({
+  installs.configureLatticeInstalls({
     onSyncState: (result) => broadcastLatticeSyncState(result),
     onStateChanged: () => broadcastLatticeStatus(),
     // Auto-restore on a new machine: plugins missing locally are detected during pull -> reuse the
     // hub install pipeline (package + source)
     installPlugin: (pluginId, version) => hub.installLatticePlugin(pluginId, version)
   })
-  sync.initLatticeSync()
-  // `ctx.requestSync()`: after plugin data is persisted, mark "unsynced local changes" and request
-  // a debounced push (pull relies on this dirty mark to avoid overwriting unsynced local edits).
-  setPluginSyncRequester((pluginId) => {
-    sync.markLatticePluginDirty(pluginId)
-    sync.scheduleLatticePush()
-  })
+  installs.initLatticeInstalls()
+  // `ctx.requestSync()` is wired by core (`ipc/plugins.ts` -> `ipc/plugin-state.ts`) to the
+  // `plugins.state` data-platform dataset: plugin data is no longer pushed through the hub.
 
   initAutoPull()
   void resumeLatticeSession('startup')
@@ -313,7 +305,7 @@ let focusPullTimer: NodeJS.Timeout | null = null
 function pullIfLoggedIn(): void {
   if (!session.hasLatticeSession()) return
   // Background auto pull: silent when nothing changed, to avoid nagging every 60s
-  void sync.syncLattice({ direction: 'pull', silent: true })
+  void installs.syncLatticeInstalls({ direction: 'pull', silent: true })
 }
 
 function initAutoPull(): void {

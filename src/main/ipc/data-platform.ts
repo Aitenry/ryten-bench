@@ -49,12 +49,14 @@ import { DocumentLinksApplier } from '../data-platform/adapters/local/appliers/d
 import { DocumentsApplier } from '../data-platform/adapters/local/appliers/documents.ts'
 import { ImagesApplier } from '../data-platform/adapters/local/appliers/images.ts'
 import { MessagesApplier } from '../data-platform/adapters/local/appliers/messages.ts'
+import { PluginsStateApplier } from '../data-platform/adapters/local/appliers/plugins-state.ts'
 import { ScheduleRunsApplier } from '../data-platform/adapters/local/appliers/schedule-runs.ts'
 import { SchedulesApplier } from '../data-platform/adapters/local/appliers/schedules.ts'
 import { SettingsApplier } from '../data-platform/adapters/local/appliers/settings.ts'
 import { TodoApplier } from '../data-platform/adapters/local/appliers/todos.ts'
 import { TodoDependenciesApplier } from '../data-platform/adapters/local/appliers/todo-dependencies.ts'
 import { TopicsApplier } from '../data-platform/adapters/local/appliers/topics.ts'
+import { UsageApplier } from '../data-platform/adapters/local/appliers/usage.ts'
 import { WikisApplier } from '../data-platform/adapters/local/appliers/wiki.ts'
 import { createPgliteBackupImporter } from '../data-platform/adapters/local/backup-importer.ts'
 import { createPgliteDatasetExporter } from '../data-platform/adapters/local/dataset-exporter.ts'
@@ -62,6 +64,7 @@ import { createPgliteSyncedEntityStore } from '../data-platform/adapters/local/s
 import type { ChangeLogDb } from '../data-platform/adapters/local/change-log.ts'
 import { getSyncStatus } from '../data-platform/adapters/local/sync-status.ts'
 import { changeRecorder, getDataPlatformDeviceId } from '../data-platform/live.ts'
+import { flushPluginStateEffects } from './plugin-state.ts'
 import {
   DATA_PLATFORM_MAX_CONFLICT_ATTEMPTS,
   DATA_PLATFORM_SYNC_STATE_ID,
@@ -451,10 +454,15 @@ export function createDataPlatformService(): DataPlatformService {
     .register('notes.todo-dependencies', new TodoDependenciesApplier())
     .register('assistant.topics', new TopicsApplier())
     .register('assistant.messages', new MessagesApplier())
+    // Usage rows are append-only per assistant reply: they defer until the topic and reply exist.
+    .register('assistant.usage', new UsageApplier())
     // Scheduled tasks reference a session/workspace by portable identity; runs are append-only
     // history rows keyed to a schedule and defer until the schedule exists locally.
     .register('assistant.schedules', new SchedulesApplier())
     .register('assistant.schedule-runs', new ScheduleRunsApplier())
+    // Plugin data is opaque: the applier writes the local store of record only, and the effect runner
+    // (`ipc/plugin-state.ts`) delivers rows to the plugin outside the transaction.
+    .register('plugins.state', new PluginsStateApplier())
     .register('settings.app', new SettingsApplier(createSettingsAppStorePort(settingsStore)))
   return new DataPlatformService({
     vaultDir: join(userDataDir, 'vault'),
@@ -465,7 +473,13 @@ export function createDataPlatformService(): DataPlatformService {
       recorder: changeRecorder,
       stateId: DATA_PLATFORM_SYNC_STATE_ID
     }),
-    importer: createPgliteBackupImporter({ getDb: getOrm, appliers }),
+    importer: createPgliteBackupImporter({
+      getDb: getOrm,
+      appliers,
+      // Restored plugin snapshots are delivered to their plugins after the restore transactions
+      // committed (the same effect boundary the live sync uses).
+      afterImport: flushPluginStateEffects
+    }),
     // "Remove one synced item": the same applier registry and recorder the sync engine uses, so the
     // local removal is exactly the mapper delete path plus the forgotten tombstone.
     syncedEntities: createPgliteSyncedEntityStore({

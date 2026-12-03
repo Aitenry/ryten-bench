@@ -22,15 +22,12 @@ import type {
   LatticeSetBaseUrlResult,
   LatticeSetPluginRootResult,
   LatticeStatus,
-  LatticeSyncConflict,
   LatticeSyncDetails,
   LatticeSyncInput,
   LatticeSyncResult,
   LatticeUploadProgress,
   LatticeUploadResult,
   LatticeAutoInstallSettingResult,
-  LatticeResolveConflictResult,
-  LatticeMergeDataResult
 } from '../../main/lattice/types'
 import type { CloudPreloadContribution, LatticePreloadApi } from './contract'
 
@@ -112,18 +109,8 @@ const lattice: LatticePreloadApi = {
       LATTICE_IPC.setAutoInstallMissing,
       enabled
     ) as Promise<LatticeAutoInstallSettingResult>,
-  /** Unresolved plugin data conflicts (including the cloud data snapshot pulled for them) */
-  syncConflicts: () =>
-    ipcRenderer.invoke(LATTICE_IPC.syncConflicts) as Promise<LatticeSyncConflict[]>,
-  /** Resolve a conflict explicitly: local=overwrite cloud with this machine; cloud=overwrite this machine with cloud; merge=merge both sides (when the plugin supports it) */
-  resolveConflict: (pluginId: string, strategy: 'local' | 'cloud' | 'merge') =>
-    ipcRenderer.invoke(
-      LATTICE_IPC.resolveConflict,
-      pluginId,
-      strategy
-    ) as Promise<LatticeResolveConflictResult>,
-  /** Merge cloud data: merge the cloud snapshots of installed plugins (those supporting merge) into this machine and push back to the cloud */
-  mergeData: () => ipcRenderer.invoke(LATTICE_IPC.mergeData) as Promise<LatticeMergeDataResult>,
+  // Plugin data conflicts/merges are no longer part of this bridge: plugin data syncs through the
+  // data platform (plugins.state), which owns convergence.
   /** Push when login state / base URL / sync summary changes */
   onStateChanged: (callback: (status: LatticeStatus) => void) => {
     const handler = (_event: Electron.IpcRendererEvent, status: LatticeStatus): void =>

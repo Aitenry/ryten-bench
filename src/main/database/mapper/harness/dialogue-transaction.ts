@@ -31,7 +31,9 @@ import type {
   RecorderTransaction
 } from '../../../data-platform/app/change-recorder.ts'
 import { notifyLocalChange } from '../../../data-platform/local-change.ts'
+import { cleanupUsageTracesForDialogue } from '../../../data-platform/adapters/local/appliers/usage.ts'
 import {
+  findMessageSyncIdForLocalId,
   readMessageRecordRow,
   recordMessageDeleteInTransaction,
   recordMessageReplacementInTransaction,
@@ -142,6 +144,13 @@ export async function deleteDialogueByIdTx(
   const deleted = await db.transaction(async (tx) => {
     const previous = await readMessageRecordRow(tx, id)
     if (!previous) return false
+    // The reply's usage row cascades from the dialogue row; clean its mapping/deferred payload first
+    // (no separate usage tombstone: the message tombstone cascades it on every device).
+    await cleanupUsageTracesForDialogue(
+      tx,
+      id,
+      await findMessageSyncIdForLocalId(tx, id)
+    )
     await tx.execute(sql`delete from harness_dialogue where id = ${id}`)
     if (options.record !== false) {
       await recordMessageDeleteInTransaction(tx, recorder, previous)
@@ -178,6 +187,14 @@ export async function deleteDialoguesByTopicIdTx(
       created_at: string | null
     }>
     if (dialogues.length === 0) return false
+    // Usage rows and their mappings cascade with their dialogue; clean the traces before the delete.
+    for (const dialogue of dialogues) {
+      await cleanupUsageTracesForDialogue(
+        tx,
+        dialogue.id,
+        await findMessageSyncIdForLocalId(tx, dialogue.id)
+      )
+    }
     await tx.execute(sql`delete from harness_dialogue where topic_id = ${topicId}`)
     if (options.record !== false) {
       for (const dialogue of dialogues) {

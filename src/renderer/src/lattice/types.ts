@@ -62,8 +62,6 @@ export type {
   LatticeSyncOrphanReason,
   LatticeSyncOptions,
   LatticeSyncResult,
-  LatticeSyncConflict,
-  LatticeResolveConflictResult,
   LatticeSyncSummary,
   LatticeUploadProgress,
   LatticeUploadResult,
@@ -138,5 +136,5 @@ export const EMPTY_HUB_LIST: HubListResultV2 = {
 
 /** Fallback result for a failed/unavailable sync (all fields present; the UI checks error before showing counts) */
 export function emptySyncResult(error?: string): LatticeSyncResult {
-  return { at: 0, pushed: 0, pulled: 0, conflicts: 0, error }
+  return { at: 0, pushed: 0, pulled: 0, error }
 }

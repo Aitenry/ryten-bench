@@ -56,10 +56,10 @@ export const APP_EVENT_WORKSPACE_CHANGED = 'app.workspace-changed'
 /**
  * The user checked "clear local data" on uninstall and the plugin's `plugin.purge` has run.
  *
- * **This only means local data was cleared**: the cloud install record/data snapshot are kept.
- * The plugin hub (`lattice/sync`) uses this to drop the local `data_rev` cache so the next pull
- * writes the cloud data back to this machine (otherwise the local rev would stay at the old value
- * and wrongly assume "already up to date").
+ * **This only means local data was cleared**: the account's `plugins.state` row (and its backup) are
+ * kept. The `plugins.state` effect runner (`ipc/plugin-state.ts`) marks the row delivered without
+ * re-importing it, so the just-purged data is not written back by the next sync; the revision is kept
+ * so a later local edit still sorts after the account's version.
  */
 export const APP_EVENT_PLUGIN_DATA_PURGED = 'app.plugin-data-purged'
 

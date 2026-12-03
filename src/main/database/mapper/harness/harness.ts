@@ -30,6 +30,7 @@ import {
   deleteDialoguesByTopicIdTx,
   updateDialogueContentTx
 } from './dialogue-transaction.ts'
+import { addDialogueUsageTx } from './usage-transaction.ts'
 
 // --- Type definitions ---
 
@@ -614,17 +615,22 @@ async function deleteDialogueById(id: number): Promise<boolean> {
 
 // --- harness_dialogue_usage (actual dialogue usage) ---
 
-/** Write a dialogue usage row; repeated writes for the same dialogue are ignored (dialogue_id is unique) */
+/**
+ * Write a dialogue usage row; repeated writes for the same dialogue are ignored (dialogue_id is
+ * unique).
+ *
+ * Delegates to the transactional write core, which inserts the row and (in a connected build)
+ * appends the canonical `assistant.usage` outbox row in the same transaction. The domain write and
+ * its sync change therefore survive or roll back together, and a repeated write for a reply records
+ * nothing (so replaying a turn accounting cannot double count tokens).
+ */
 async function addDialogueUsage(
   usage: Omit<HarnessDialogueUsageRow, 'id' | 'created_at'>
 ): Promise<number | null> {
   return withOrm('addDialogueUsage', async (db) => {
-    const rows = await db
-      .insert(harness_dialogue_usage)
-      .values(usage)
-      .onConflictDoNothing({ target: harness_dialogue_usage.dialogue_id })
-      .returning({ id: harness_dialogue_usage.id })
-    const newId = rows[0]?.id ?? null
+    const newId = await addDialogueUsageTx(db, changeRecorder, usage, {
+      record: recordingEnabled
+    })
     logger.info(
       `Usage row for dialogue=${usage.dialogue_id} (topic=${usage.topic_id}): ${newId ?? 'skipped'}`
     )

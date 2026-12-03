@@ -33,7 +33,7 @@ import {
   resolvePluginSource,
   type ResolvedPluginSource
 } from './sources'
-import { recordLatticeSourceCache, syncLattice } from './sync'
+import { recordLatticeSourceCache, syncLatticeInstalls } from './installs'
 import { buildDraft } from '../workshop/build'
 import { hasBuild, isBuildStale } from '../workshop/host'
 import { distDir, draftDir } from '../workshop/paths'
@@ -294,9 +294,7 @@ export async function getLatticeHubDetail(pluginId: string): Promise<HubDetail> 
     my_install: myInstall
       ? {
           version: readString(myInstall.version),
-          enabled: myInstall.enabled === true,
-          data_rev: readNumber(myInstall.data_rev, 0),
-          data_updated_at: readOptionalString(myInstall.data_updated_at)
+          enabled: myInstall.enabled === true
         }
       : null
   }
@@ -1167,16 +1165,15 @@ async function installLatticePluginInner(
 
     notifyStateChanged()
     /**
-     * Pull the cloud install record once after install/update (other plugins are not auto-completed):
-     * a freshly installed machine may only have default data while the cloud still holds a data snapshot for
-     * this plugin — especially when reinstalling after "clear local data on uninstall" cleared the `data_rev`
-     * cache; this pull writes the cloud data back to `plugin-state/<id>.json` (user 2026-11-23: "otherwise
-     * what about future data sync?"). Not awaited: the install result does not depend on network sync, so let
-     * it finish in the background.
+     * Pull the install records once after install/update (other plugins are not auto-completed): a
+     * freshly installed machine may be missing plugins that the account has install records for, and
+     * the enabled state of this plugin may have changed elsewhere. Plugin **data** is not part of this
+     * pull: it syncs through the data platform's `plugins.state` dataset. Not awaited: the install
+     * result does not depend on network sync, so let it finish in the background.
      */
     // The user may have logged out during the install: skip another background pull without a session
     // (otherwise an "unauthenticated" sync result would be written into the new account space's status bar)
-    if (hasLatticeSession()) void syncLattice({ direction: 'pull', installMissing: false })
+    if (hasLatticeSession()) void syncLatticeInstalls({ direction: 'pull', installMissing: false })
     logger.info(
       `[Lattice] Install complete: ${info.id}@${info.version}${info.upgraded ? ' (upgrade)' : ''}`
     )

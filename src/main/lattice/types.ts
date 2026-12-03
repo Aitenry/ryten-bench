@@ -44,15 +44,12 @@ export function normalizeLatticeAvatar(raw: unknown): string | null | undefined 
   return undefined
 }
 
-/** Summary of the most recent sync (shown in the settings card / status bar) */
+/** Summary of the most recent install-record sync (shown in the settings card / status bar) */
 export interface LatticeSyncSummary {
   at?: number
+  /** Plugins whose install record was pushed / pulled (not rows: plugin data is not synced here) */
   pushed?: number
   pulled?: number
-  /** Number of business data rows pushed/pulled (shown in the sync status bar) */
-  pushedRows?: number
-  pulledRows?: number
-  conflicts?: number
   /** Number of plugins successfully auto-restored by the most recent sync (reinstalling missing plugins after a machine change/reinstall) */
   autoInstalled?: number
   /** Number of plugins the most recent sync failed to auto-restore (reasons live in sync details, never silent) */
@@ -130,8 +127,6 @@ export interface HubDetail extends HubEntry {
   my_install?: {
     version: string
     enabled: boolean
-    data_rev: number
-    data_updated_at?: string
   } | null
 }
 
@@ -157,7 +152,6 @@ export interface LatticeInstallSummary {
   plugin_id: string
   version?: string
   enabled: boolean
-  data_rev?: number
   updated_at?: string
 }
 
@@ -231,16 +225,12 @@ export interface LatticeSyncOrphanedItem {
   error?: string
 }
 
-/** Result of one sync (return of `lattice:sync`, payload of `lattice:sync-state`) */
+/** Result of one install-record sync (return of `lattice:sync`, payload of `lattice:sync-state`) */
 export interface LatticeSyncResult {
   at: number
-  /** Number of **plugins** pushed/pulled */
+  /** Number of **plugins** whose install record was pushed/pulled (plugin data is not part of this sync) */
   pushed: number
   pulled: number
-  /** Number of **business data rows** pushed/pulled (counted by plugins via count(); plugins without count count as 0) */
-  pushedRows?: number
-  pulledRows?: number
-  conflicts: number
   /** Background automatic pull (not user-triggered): no toast is shown when nothing changed */
   silent?: boolean
   error?: string
@@ -253,16 +243,13 @@ export interface LatticeSyncResult {
 }
 
 /**
- * Return of `lattice:sync-details`: data for the sync details dialog (auto-restore failures /
- * conflicts / orphaned records).
- *
- * The conflict entries carry **metadata only** (plugin id, revisions, merge support): plugin data
- * is opaque to the shell, so no local/cloud snapshot is ever sent to the renderer.
+ * Return of `lattice:sync-details`: the most recent install-record sync plus the "deleted from the
+ * platform" install records. Plugin **data** convergence is owned by the data platform
+ * (`plugins.state`), so this DTO deliberately carries no conflict/merge metadata.
  */
 export interface LatticeSyncDetails {
   /** Most recent sync (including autoInstall / orphaned details; restored from cache on cold start) */
   last: LatticeSyncResult | null
-  conflicts: LatticeSyncConflict[]
   orphaned: LatticeSyncOrphanedItem[]
 }
 
@@ -275,79 +262,10 @@ export interface LatticeAutoInstallSettingResult {
 }
 
 /**
- * Unresolved plugin data conflict (mismatched `data_rev`; the "resolve conflict" dialog lets the
- * user explicitly pick a side).
- *
- * Deliberately **metadata only**: the plugin's local/cloud snapshots are opaque data and are never
- * rendered in the UI or sent across IPC. Resolution reads the live state inside the main process.
+ * Unresolved plugin data conflicts are **not a hub concept anymore**: plugin data syncs through the
+ * data platform's `plugins.state` dataset, whose LWW applier owns convergence, so the installer IPC
+ * surface no longer exposes conflict or merge channels.
  */
-export interface LatticeSyncConflict {
-  plugin_id: string
-  local_rev: number
-  server_rev: number
-  /**
-   * Whether this plugin supports **merge-base three-way merging**.
-   *
-   * True only when the plugin explicitly declares `mergeBase: true`; the `merge()` of older plugins
-   * is an unconditional union and would bring back rows deleted/edited locally, so the UI should not
-   * show "merge both" for them.
-   */
-  merge_supported?: boolean
-  /**
-   * Conflict source:
-   * - `diverged`: local has unsynced changes and the cloud rev advanced too (a real fork);
-   * - `rev`: a rev conflict from the old push/pull semantics;
-   * - `no-base`: the merge base is missing (first time after an upgrade), a sync is needed first.
-   */
-  reason?: 'diverged' | 'no-base' | 'rev'
-  at: number
-}
-
-export type LatticeResolveConflictStrategy = 'local' | 'cloud' | 'merge'
-
-export type LatticeResolveConflictResult =
-  | {
-      ok: true
-      /** Result summary of the merge strategy (only set when "merge both" is used) */
-      summary?: string
-      /** Number of data rows newly added by the merge strategy */
-      rows?: number
-    }
-  | { ok: false; error: string }
-
-/**
- * "Merge cloud data": per-plugin git-style fast-forward / conflict based on the **merge base**
- * (no more unconditional unions).
- *
- * The UI builds one sentence from `merged / rows / failed / conflicts` (same shape as "sync
- * complete"); the per-plugin summaries in `summaries` are **no longer** concatenated into the toast.
- */
-export interface LatticeMergeDataResult {
-  ok: boolean
-  /** Number of plugins actually aligned (push + pull) */
-  merged?: number
-  /** Number of those where "local updates were pushed" (deletions/edits go this way and are not restored by the cloud) */
-  pushed?: number
-  /** Number of those where "cloud updates were pulled" (only happens when local has no unsynced changes) */
-  pulled?: number
-  /** Number of business data rows actually synced this time (counted by the plugin's count(), push + pull) */
-  rows?: number
-  /** Number of failed plugins; failures are isolated per plugin and do not affect others */
-  failed?: number
-  /** Number of plugins where both sides changed and a conflict was recorded (needs an explicit user choice, no auto-overwrite) */
-  conflicts?: number
-  /** Number of plugins skipped due to a missing merge base / unreadable local snapshot (a sync first fixes it) */
-  blocked?: number
-  /**
-   * No plugin moved and no failure/conflict: no snapshot plugins installed, or the cloud has no
-   * snapshots for them. Not an error; the UI says "no data to merge".
-   */
-  empty?: boolean
-  /** Per-plugin processing summary (for per-plugin details, no longer sent straight to the toast) */
-  summaries?: string[]
-  /** "id: reason" of failing plugins, joined one by one; for logs / details, not shown directly */
-  error?: string
-}
 
 /** Upload phase progress (`lattice:upload-progress` payload) */
 export interface LatticeUploadProgress {
@@ -494,14 +412,11 @@ export interface LatticeMeResult {
 
 // ---------- Platform API record types (main-internal, not used directly by preload) ----------
 
-/** One item in `GET /v1/hub/installs?include_data=1` */
+/** One item in `GET /v1/hub/installs` (install records only; plugin data is not part of the hub) */
 export interface LatticeRemoteInstall {
   plugin_id: string
   version?: string
   enabled?: boolean
-  data_rev?: number
-  data_updated_at?: string
-  last_device?: string | null
   updated_at?: string
   plugin?: {
     name?: string
@@ -517,18 +432,13 @@ export interface LatticeRemoteInstall {
    * mislabeling.
    */
   plugin_deleted?: boolean
-  data?: unknown
 }
 
-/** Request body of `PUT /v1/hub/installs/{plugin_id}` */
+/** Request body of `PUT /v1/hub/installs/{plugin_id}` (install metadata only; no data, no data_rev) */
 export interface LatticeInstallPutBody {
   version?: string
   enabled?: boolean
-  data?: unknown
-  /** Required when sending data: the data version the client last saw (use 0 for a new record) */
-  data_rev?: number
   device_id?: string
-  force?: boolean
 }
 
 /** IPC channel names (one shared constant used by main registration / preload calls, avoiding string drift) */
@@ -554,13 +464,10 @@ export const LATTICE_IPC = {
   /** Show a directory picker and batch-publish local plugin source directories to the platform */
   importLocalDir: 'lattice:import-local-dir',
   setPluginRoot: 'lattice:set-plugin-root',
+  /** Install-record sync (version/enabled/auto-restore); plugin data syncs through the data platform */
   sync: 'lattice:sync',
-  syncConflicts: 'lattice:sync-conflicts',
   /** Sync details: auto-restore/orphaned record details of the most recent sync (failures can be inspected) */
   syncDetails: 'lattice:sync-details',
-  resolveConflict: 'lattice:resolve-conflict',
-  /** Per installed plugin, merge the cloud snapshot into local data (non-destructive union) and push it back to the cloud */
-  mergeData: 'lattice:merge-data',
   /** Auto-restore missing plugins switch (persisted setting; on by default) */
   setAutoInstallMissing: 'lattice:set-auto-install-missing',
   stateChanged: 'lattice:state-changed',

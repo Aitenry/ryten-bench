@@ -149,9 +149,6 @@ export const LatticeProvider: React.FC<{ children: React.ReactNode }> = ({ child
             at: snapshot.at,
             pushed: snapshot.pushed,
             pulled: snapshot.pulled,
-            pushedRows: snapshot.pushedRows ?? 0,
-            pulledRows: snapshot.pulledRows ?? 0,
-            conflicts: snapshot.conflicts,
             autoInstalled: snapshot.autoInstall?.installed.length ?? prev.sync?.autoInstalled ?? 0,
             autoInstallFailed:
               snapshot.autoInstall?.failed.length ?? prev.sync?.autoInstallFailed ?? 0,
@@ -241,12 +238,12 @@ export const LatticeProvider: React.FC<{ children: React.ReactNode }> = ({ child
   /** Sync details: per-item auto-install failures and orphaned records (failures are never silent) */
   const fetchSyncDetails = useCallback(async (): Promise<LatticeSyncDetails> => {
     const bridge = getLatticeBridge()
-    if (!bridge) return { last: null, conflicts: [], orphaned: [] }
+    if (!bridge) return { last: null, orphaned: [] }
     try {
-      return (await bridge.syncDetails()) ?? { last: null, conflicts: [], orphaned: [] }
+      return (await bridge.syncDetails()) ?? { last: null, orphaned: [] }
     } catch (error) {
       console.warn('[lattice] Failed to read sync details:', latticeErrorMessage(error))
-      return { last: null, conflicts: [], orphaned: [] }
+      return { last: null, orphaned: [] }
     }
   }, [])
 

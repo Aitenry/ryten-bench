@@ -40,7 +40,12 @@
  * - assistant schedule runs: `{ scheduleId, startedAt, status, detail }` — the schedule id is
  *   portable, `startedAt` is normalised to ISO-8601 UTC (the entity id is derived from it), and the
  *   entity id is the deterministic UUIDv5 of the schedule id and start time (see
- *   `appliers/schedule-runs.ts`).
+ *   `appliers/schedule-runs.ts`);
+ * - assistant usage: `{ topicId, dialogueId, provider, model, inputTokens, outputTokens,
+ *   totalTokens, calls, usageMetadata, createdAt }` — the two ids are the portable topic id and the
+ *   content-addressed id of the assistant reply, the local `workspace_id`/`provider_id` serial keys
+ *   are never on the wire, and the entity id is the deterministic UUIDv5 of the topic/reply pair
+ *   (see `appliers/usage.ts`).
  */
 import { tagsFromColumn } from '../../../database/mapper/notes/document-transaction.ts'
 import { todoPayloadFromRow } from '../../../database/mapper/notes/todo-transaction.ts'
@@ -294,3 +299,10 @@ export {
   type ScheduleRunPayload,
   type ScheduleRunRowPayloadSource
 } from './appliers/schedule-runs.ts'
+export {
+  usagePayloadFromRow,
+  usageSyncId,
+  type UsagePayload,
+  type UsagePayloadRefs,
+  type UsageRowPayloadSource
+} from './appliers/usage.ts'

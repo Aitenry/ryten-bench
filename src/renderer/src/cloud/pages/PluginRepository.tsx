@@ -20,7 +20,6 @@ import {
   RiErrorWarningLine,
   RiFileZipLine,
   RiFolderOpenLine,
-  RiGitMergeLine,
   RiHammerLine,
   RiInboxLine,
   RiLoginBoxLine,
@@ -49,7 +48,6 @@ import { isVersionNewer } from '@shared/plugin/version'
 import type {
   HubEntryV2,
   HubListResultV2,
-  LatticeSyncConflict,
   LatticeSyncDetails
 } from '@renderer/lattice/types'
 import type { PluginListEntry } from '@shared/plugin/types'
@@ -154,12 +152,6 @@ const PluginRepository: React.FC = () => {
   const [hubError, setHubError] = useState<string | null>(null)
   const [hubCategory, setHubCategory] = useState('all')
   const [uploadOpen, setUploadOpen] = useState(false)
-  /** Unresolved plugin data conflicts (the sync modal asks the user to choose "use local / use cloud" one by one) */
-  const [conflictOpen, setConflictOpen] = useState(false)
-  const [conflicts, setConflicts] = useState<LatticeSyncConflict[]>([])
-  const [conflictLoading, setConflictLoading] = useState(false)
-  const [conflictBusy, setConflictBusy] = useState<string | null>(null)
-  const [mergeBusy, setMergeBusy] = useState(false)
   /** "Update all" bulk upgrade in progress (installs one by one; a failure does not abort) */
   const [bulkUpdating, setBulkUpdating] = useState(false)
 
@@ -225,55 +217,6 @@ const PluginRepository: React.FC = () => {
     const unsub = window.api.plugin.onStateChanged(() => void refresh())
     return unsub
   }, [refresh])
-
-  /** Conflict list: fetched once more when the sync summary reports conflicts (includes cloud data snapshots) */
-  const loadConflicts = useCallback(async (): Promise<void> => {
-    if (!latticeReady || !loggedIn) {
-      setConflicts([])
-      return
-    }
-    setConflictLoading(true)
-    try {
-      setConflicts(await window.api.lattice.syncConflicts())
-    } catch (err) {
-      console.warn('[lattice] Failed to read conflict list:', err)
-      setConflicts([])
-    } finally {
-      setConflictLoading(false)
-    }
-  }, [loggedIn, latticeReady])
-
-  useEffect(() => {
-    if ((latticeStatus.sync?.conflicts ?? 0) > 0) void loadConflicts()
-  }, [latticeStatus.sync?.conflicts, loadConflicts])
-
-  /** Resolve one conflict explicitly: local = local overrides cloud; cloud = cloud overrides local */
-  const resolveConflict = useCallback(
-    async (pluginId: string, strategy: 'local' | 'cloud' | 'merge'): Promise<void> => {
-      const key = `${pluginId}:${strategy}`
-      setConflictBusy(key)
-      try {
-        const result = await window.api.lattice.resolveConflict(pluginId, strategy)
-        if (!result.ok) {
-          message.error(result.error || t('sync.error', { reason: '' }))
-          return
-        }
-        if (strategy === 'merge' && result.summary) {
-          message.success(result.summary)
-        } else {
-          message.success(t('sync.resolve.done'))
-        }
-        await loadConflicts()
-        await loadHub()
-        await refresh()
-      } catch (err) {
-        message.error(latticeErrorMessage(err))
-      } finally {
-        setConflictBusy(null)
-      }
-    },
-    [loadConflicts, loadHub, message, refresh, t]
-  )
 
   /**
    * Clicking a plugin row in the sidebar (Harness route) → request "navigate to /plugins, open the plugin workshop and expand this plugin".
@@ -753,64 +696,18 @@ const PluginRepository: React.FC = () => {
       await openSyncDetails()
     } else if (autoInstalled > 0) {
       message.success(
-        `${t('sync.success', { pushed: result.pushed ?? 0, pulled: result.pulled ?? 0, pushedRows: result.pushedRows ?? 0, pulledRows: result.pulledRows ?? 0 })} · ${t('sync.autoInstall.done', { n: autoInstalled })}`
+        `${t('sync.success', { pushed: result.pushed ?? 0, pulled: result.pulled ?? 0 })} · ${t('sync.autoInstall.done', { n: autoInstalled })}`
       )
     } else {
       message.success(
         t('sync.success', {
           pushed: result.pushed ?? 0,
-          pulled: result.pulled ?? 0,
-          pushedRows: result.pushedRows ?? 0,
-          pulledRows: result.pulledRows ?? 0
+          pulled: result.pulled ?? 0
         })
       )
     }
     await loadHub()
   }, [loadHub, message, openSyncDetails, syncLattice, t])
-
-  /**
-   * Merge cloud data: per plugin do a git-style fast-forward / conflict based on the merge base.
-   *
-   * The notice has the same shape as "sync complete" (user 2026-11-25: "keep it as simple as the sync notice"):
-   * - changed locally, untouched in the cloud → push it up (deletes/modifications are not backfilled);
-   * - updated in the cloud, untouched locally → pull it down;
-   * - changed on both sides → record a conflict and prompt the user to choose explicitly in "Resolve conflicts" (no automatic union anymore).
-   */
-  const handleMergeCloud = useCallback(async (): Promise<void> => {
-    setMergeBusy(true)
-    try {
-      const result = await window.api.lattice.mergeData()
-      const merged = result.merged ?? 0
-      const rows = result.rows ?? 0
-      const failed = result.failed ?? 0
-      const conflicts = result.conflicts ?? 0
-      const blocked = result.blocked ?? 0
-      if (!result.ok && failed === 0 && conflicts === 0) {
-        // Precondition failure (not logged in / account data not ready): give the user the reason directly instead of the three-state path
-        message.error(result.error || t('sync.error', { reason: '' }))
-        return
-      }
-      if (conflicts > 0) {
-        message.warning(t('sync.merge.conflicts', { merged, rows, conflicts }))
-      } else if (blocked > 0 && blocked === failed) {
-        // All "no merge base established yet": suggest syncing once first, which is more actionable than a generic "merge failed"
-        message.warning(t('sync.merge.blocked', { blocked }))
-      } else if (failed > 0 && merged > 0) {
-        message.warning(t('sync.merge.partial', { merged, rows, failed }))
-      } else if (failed > 0) {
-        message.error(t('sync.merge.failed', { failed }))
-      } else if (result.empty) {
-        message.warning(t('sync.merge.empty'))
-      } else {
-        message.success(t('sync.merge.success', { merged, rows }))
-      }
-      await loadHub()
-    } catch (err) {
-      message.error(latticeErrorMessage(err))
-    } finally {
-      setMergeBusy(false)
-    }
-  }, [loadHub, message, t])
 
   /**
    * Top bar "Publish" dropdown menu (user 2026-11-23: "too many buttons, many with similar functions").
@@ -1431,16 +1328,13 @@ const PluginRepository: React.FC = () => {
     )
   }
 
-  /** Sync status bar: last sync / auto-repair result / conflict count / auto-repair toggle / manual sync (shown when logged in) */
+  /** Sync status bar: install-record sync (last sync / auto-restore result / orphaned records / toggle / manual sync) */
   const renderSyncBar = (): React.ReactNode => {
     const syncSnapshot = latticeStatus.sync
-    const conflictCount = syncSnapshot?.conflicts ?? 0
     const lastSyncTime = formatSyncTime(syncSnapshot?.at)
     const autoInstalled = syncSnapshot?.autoInstalled ?? 0
     const autoFailed = syncSnapshot?.autoInstallFailed ?? 0
     const orphanedCount = syncSnapshot?.orphaned ?? 0
-    const pushedRows = syncSnapshot?.pushedRows ?? 0
-    const pulledRows = syncSnapshot?.pulledRows ?? 0
     // When the main process is missing/old, display the default "on" (consistent with the main process getLatticeAutoInstallMissing default)
     const autoInstallEnabled = latticeStatus.autoInstallMissing !== false
     return (
@@ -1449,25 +1343,10 @@ const PluginRepository: React.FC = () => {
         <span style={{ color: token.colorTextSecondary }}>
           {lastSyncTime ? t('sync.lastSync', { time: lastSyncTime }) : t('sync.never')}
         </span>
-        {(pushedRows > 0 || pulledRows > 0) && (
-          <span style={{ color: token.colorTextTertiary, fontSize: 11 }}>
-            {t('sync.rowsSummary', { pushed: pushedRows, pulled: pulledRows })}
-          </span>
-        )}
-        {conflictCount > 0 && (
-          <Button
-            size="small"
-            type="text"
-            icon={<RiErrorWarningLine size={12} />}
-            style={{ color: token.colorWarning, fontSize: 11 }}
-            onClick={() => {
-              setConflictOpen(true)
-              void loadConflicts()
-            }}
-          >
-            {t('sync.resolve.button', { n: conflictCount })}
-          </Button>
-        )}
+        {/* Plugin data is no longer synced by the hub: say where it syncs now instead of showing hub counters. */}
+        <span style={{ color: token.colorTextTertiary, fontSize: 11 }}>
+          {t('sync.dataPlatformNote')}
+        </span>
         {/* PL-18: auto-repair result after switching machines (failures are not silent; open sync details to see reasons) */}
         {autoFailed > 0 ? (
           <Button
@@ -1542,20 +1421,7 @@ const PluginRepository: React.FC = () => {
           style={{ fontSize: 11 }}
         >
           {t('sync.now')}
-        </Button>
-        <Tooltip title={t('sync.merge.hint')}>
-          <Button
-            size="small"
-            type="text"
-            icon={<RiGitMergeLine size={13} />}
-            loading={mergeBusy}
-            onClick={() => void handleMergeCloud()}
-            style={{ fontSize: 11 }}
-          >
-            {t('sync.merge.button')}
-          </Button>
-        </Tooltip>
-      </div>
+        </Button>      </div>
     )
   }
 
@@ -1688,11 +1554,13 @@ const PluginRepository: React.FC = () => {
             <p style={{ marginTop: 0, fontSize: 12, color: token.colorTextSecondary }}>
               {t('sync.details.description')}
             </p>
+            <p style={{ marginTop: 0, fontSize: 12, color: token.colorTextTertiary }}>
+              {t('sync.dataPlatformNote')}
+            </p>
             {(() => {
               const last = syncDetailsData?.last ?? null
               const installed = last?.autoInstall?.installed ?? []
               const failed = last?.autoInstall?.failed ?? []
-              const conflictItems = syncDetailsData?.conflicts ?? []
               const orphanItems = syncDetailsData?.orphaned ?? []
               const sectionStyle: React.CSSProperties = {
                 border: `1px solid ${token.colorBorderSecondary}`,
@@ -1796,126 +1664,11 @@ const PluginRepository: React.FC = () => {
                     )}
                   </div>
 
-                  {/* Data conflicts: the same modal as "Resolve conflicts" in the sync bar */}
-                  <div style={sectionStyle}>
-                    <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>
-                      {t('sync.details.conflictsTitle', { n: conflictItems.length })}
-                    </div>
-                    {conflictItems.length === 0 ? (
-                      <div style={emptyStyle}>{t('sync.resolve.empty')}</div>
-                    ) : (
-                      <>
-                        {conflictItems.map((conflict) => (
-                          <div
-                            key={`conflict-${conflict.plugin_id}`}
-                            style={{ marginBottom: 4, fontSize: 11.5 }}
-                          >
-                            {conflict.plugin_id} ·{' '}
-                            {t('sync.resolve.localRev', { n: conflict.local_rev })} ·{' '}
-                            {t('sync.resolve.serverRev', { n: conflict.server_rev })}
-                          </div>
-                        ))}
-                        <div style={{ marginTop: 6 }}>
-                          <Button
-                            size="small"
-                            onClick={() => {
-                              setSyncDetailsOpen(false)
-                              setConflictOpen(true)
-                              void loadConflicts()
-                            }}
-                          >
-                            {t('sync.resolve.button', { n: conflictItems.length })}
-                          </Button>
-                        </div>
-                        <div style={{ ...emptyStyle, marginTop: 4 }}>
-                          {t('sync.details.conflictsHint')}
-                        </div>
-                      </>
-                    )}
-                  </div>
+                  {/* Plugin data convergence is owned by the data platform, not this dialog. */}
                 </>
               )
             })()}
           </div>
-        )}
-      </Modal>
-
-      {/* Plugin data conflicts: ask the user to choose "use local / use cloud" explicitly for each (no automatic overwrite) */}
-      <Modal
-        open={conflictOpen}
-        onCancel={() => setConflictOpen(false)}
-        footer={
-          <Button size="small" onClick={() => setConflictOpen(false)}>
-            {t('common.action.close')}
-          </Button>
-        }
-        title={t('sync.resolve.title')}
-        width={760}
-        destroyOnHidden
-      >
-        <p style={{ marginTop: 0, fontSize: 12, color: token.colorTextSecondary }}>
-          {t('sync.resolve.description')}
-        </p>
-        {conflictLoading ? (
-          <div style={{ padding: 16, textAlign: 'center', color: token.colorTextTertiary }}>
-            {t('common.state.loading')}
-          </div>
-        ) : conflicts.length === 0 ? (
-          <div style={{ padding: 16, textAlign: 'center', color: token.colorTextTertiary }}>
-            {t('sync.resolve.empty')}
-          </div>
-        ) : (
-          conflicts.map((conflict) => {
-            const localKey = `${conflict.plugin_id}:local`
-            const cloudKey = `${conflict.plugin_id}:cloud`
-            const mergeKey = `${conflict.plugin_id}:merge`
-            return (
-              <div
-                key={conflict.plugin_id}
-                style={{
-                  border: `1px solid ${token.colorBorderSecondary}`,
-                  borderRadius: 8,
-                  padding: 12,
-                  marginBottom: 10
-                }}
-              >
-                <div style={{ fontSize: 13, fontWeight: 600 }}>{conflict.plugin_id}</div>
-                <div style={{ marginTop: 3, fontSize: 11, color: token.colorTextTertiary }}>
-                  {t('sync.resolve.localRev', { n: conflict.local_rev })} ·{' '}
-                  {t('sync.resolve.serverRev', { n: conflict.server_rev })}
-                </div>
-                <div style={{ marginTop: 8, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <Button
-                    size="small"
-                    loading={conflictBusy === localKey}
-                    disabled={conflictBusy !== null}
-                    onClick={() => void resolveConflict(conflict.plugin_id, 'local')}
-                  >
-                    {t('sync.resolve.useLocal')}
-                  </Button>
-                  <Button
-                    size="small"
-                    loading={conflictBusy === cloudKey}
-                    disabled={conflictBusy !== null}
-                    onClick={() => void resolveConflict(conflict.plugin_id, 'cloud')}
-                  >
-                    {t('sync.resolve.useCloud')}
-                  </Button>
-                  {conflict.merge_supported === true && (
-                    <Button
-                      size="small"
-                      type="primary"
-                      loading={conflictBusy === mergeKey}
-                      disabled={conflictBusy !== null}
-                      onClick={() => void resolveConflict(conflict.plugin_id, 'merge')}
-                    >
-                      {t('sync.resolve.merge')}
-                    </Button>
-                  )}
-                </div>
-              </div>
-            )
-          })
         )}
       </Modal>
 

@@ -22,12 +22,9 @@ import type {
   LatticeMeResult,
   LatticeRepublishInput,
   LatticeRepublishResult,
-  LatticeResolveConflictResult,
-  LatticeMergeDataResult,
   LatticeSetBaseUrlResult,
   LatticeSetPluginRootResult,
   LatticeStatus,
-  LatticeSyncConflict,
   LatticeSyncDetails,
   LatticeSyncInput,
   LatticeSyncResult,
@@ -57,12 +54,7 @@ export interface LatticePreloadApi {
   sync(input?: LatticeSyncInput): Promise<LatticeSyncResult>
   syncDetails(): Promise<LatticeSyncDetails>
   setAutoInstallMissing(enabled: boolean): Promise<LatticeAutoInstallSettingResult>
-  syncConflicts(): Promise<LatticeSyncConflict[]>
-  resolveConflict(
-    pluginId: string,
-    strategy: 'local' | 'cloud' | 'merge'
-  ): Promise<LatticeResolveConflictResult>
-  mergeData(): Promise<LatticeMergeDataResult>
+  // No conflict/merge surface: plugin data convergence belongs to the data platform dataset.
   onStateChanged(callback: (status: LatticeStatus) => void): () => void
   onUploadProgress(callback: (progress: LatticeUploadProgress) => void): () => void
   onSyncState(callback: (result: LatticeSyncResult) => void): () => void

@@ -108,25 +108,29 @@ export function pluginPurge(id: string): PluginPurgeContribution | null {
 }
 
 /**
- * Contribution point key: **cloud sync snapshot** (`plugin.sync.snapshot`).
+ * Contribution point key: **plugin data snapshot** (`plugin.sync.snapshot`).
  *
- * Background: `lattice/sync` used to sync only `userData/plugin-state/<id>.json`, while per the host
- * convention (app data in tables, settings in JSON) business data lives in the plugin's own tables —
- * so the cloud only got settings. This contribution point lets each plugin decide **what to sync**:
+ * Background: plugin business data lives in the plugin's own tables, while `plugin-state/<id>.json`
+ * only holds settings — so the host could not sync a plugin's data without asking the plugin what its
+ * syncable state is. This contribution is that contract: the `plugins.state` data-platform dataset
+ * stores the opaque object `export()` returns and hands it back through `import()`.
  *
- * Contract:
+ * Contract (unchanged shape, reduced usage):
  * - the plugin does `ctx.contribute(PLUGIN_SYNC_SNAPSHOT, { export, import })` in `install(ctx)`;
- * - `export()` returns a **JSON-serializable** object (the platform limit is 256KiB; the host skips
- *   the whole snapshot when over the limit instead of truncating it), with content defined by the
- *   plugin: settings, a combined snapshot of settings + business tables, anything;
+ * - `export()` returns a **JSON-serializable** object with content defined by the plugin: settings,
+ *   a combined snapshot of settings + business tables, anything;
  * - `import(data)` must be **replace semantics and idempotent**: applying the same snapshot twice
- *   must not produce duplicate rows (the host may call it several times on pull / when "use cloud" is
- *   chosen for a conflict); throwing counts as failure and the host does not advance `data_rev`;
+ *   must not produce duplicate rows (the data-platform effect runner may deliver a row again after a
+ *   crash or a plugin reload before it is marked applied);
  * - while the contribution exists the host **no longer** reads/writes `plugin-state/<id>.json` as the
- *   sync payload (that file is settings only; using it as a snapshot would overwrite cloud data with
- *   settings); when the plugin is not loaded (disabled) cloud data is kept but not written to disk,
- *   and is applied once the plugin is enabled again (`requestSync` triggers a sync);
+ *   sync payload (that file is settings only); a plugin that is not loaded keeps its pending payload
+ *   in the database and receives it through `import()` once it is enabled again;
  * - `label` is only for logs/troubleshooting.
+ *
+ * The former hub-sync-only fields (`merge`, `mergeBase`, `hasData`, `count`) are retained for
+ * backward compatibility with already-published plugins but are **no longer called**: the data
+ * platform's `plugins.state` dataset uses last-writer-wins by data revision, so there is no host-side
+ * merge/conflict flow any more.
  */
 export const PLUGIN_SYNC_SNAPSHOT = 'plugin.sync.snapshot'
 
@@ -137,54 +141,25 @@ export interface PluginSyncSnapshotContribution {
   /** Applies a cloud snapshot (**replace + idempotent**; when not implemented the host refuses to write the snapshot into plugin-state) */
   import?: (data: unknown) => void | Promise<void>
   /**
-   * Merge: merges the cloud snapshot into local data (without overwriting local-only data, deduping
-   * by the plugin's natural keys).
-   *
-   * Returns a summary text for UI hints; after a successful merge the host pushes "the merged local
-   * snapshot" back to the cloud (with `data_rev`, without force), so the plugin only has to make
-   * local data the union of both sides and need not call the network itself.
-   *
-   * **New contract (since 2026-11-25)**: the host calls it only when the plugin also declares
-   * `mergeBase: true`, passing `opts.base` (the cloud snapshot from the last successful sync). The
-   * plugin must implement a three-way merge: rows deleted locally relative to the base must not be
-   * pulled back from the cloud, and rows edited locally must not be appended twice; the old
-   * unconditional union brought back data the user had deleted/edited (user report: "I deleted/
-   * edited it and it still got pushed back to me").
+   * @deprecated Retained so already-published plugins keep loading. The host no longer calls it: the
+   * data platform owns `plugins.state` convergence with last-writer-wins by data revision, so there
+   * is no host-side merge/conflict flow.
    */
   merge?: (
     data: unknown,
     opts?: { base?: unknown }
   ) => void | Promise<{ summary?: string; rows?: number }>
   /**
-   * Declares that `merge()` is upgraded to **merge-base three-way merging**.
-   *
-   * Without the declaration (older plugins) the host only does fast-forward (push / pull) and
-   * explicit conflict selection, never calls `merge()`, and never shows "merge both" — better to lose
-   * one feature than to silently merge deleted data back.
-   *
-   * Implementation checklist (distilled from the 2026-11-25 data incident):
-   * - use `opts.base` to work out the rows **deleted/changed away** locally since the last sync, and
-   *   do not add stale remote rows back;
-   * - when ids match, decide edits by id: unchanged locally → accept the cloud; changed on both
-   *   sides → local wins (do not append a second copy);
-   * - collections in settings (members/rules/templates) must also be filtered by the base, otherwise
-   *   deletions come back through the union;
-   * - before importing/merging, null out dangling accountId/categoryId/merchantId/refundOfId rather
-   *   than rejecting the whole snapshot;
-   * - a pure function merge(local, remote, base), idempotent, ignoring volatile fields like
-   *   exportedAt.
+   * @deprecated Retained so already-published plugins keep loading; the host no longer calls it.
    */
   mergeBase?: boolean
   /**
-   * Whether local business data already exists (optional; the host uses it to decide that when "the
-   * snapshot has never been pushed and local has data" it must not overwrite with the cloud directly,
-   * but record a conflict for the user to choose/merge first).
+   * @deprecated Retained so already-published plugins keep loading; the host no longer calls it.
    */
   hasData?: () => boolean | Promise<boolean>
   /**
-   * Counts business data rows in a snapshot (optional; used in sync results/UI to show "how many rows
-   * pulled/pushed"). Returns a number; the plugin decides how to count (e.g. the sum of row counts of
-   * ten tables).
+   * @deprecated Retained so already-published plugins keep loading; the host no longer calls it (the
+   * sync card no longer reports row counts).
    */
   count?: (data: unknown) => number | Promise<number>
   /** Description text, for logs/troubleshooting only */

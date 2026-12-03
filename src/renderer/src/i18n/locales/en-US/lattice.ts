@@ -56,7 +56,6 @@ export const enUSLattice: typeof zhCNLattice = {
       role: 'Role',
       server: 'Server',
       lastSync: 'Last sync',
-      conflicts: 'Data conflicts',
       roleAdmin: 'Administrator',
       roleMaintainer: 'Operations',
       roleMember: 'User',
@@ -233,26 +232,22 @@ export const enUSLattice: typeof zhCNLattice = {
     lastSync: 'Last sync {{time}}',
     never: 'Never synced',
     now: 'Sync now',
-    merge: {
-      button: 'Merge cloud data',
-      success: 'Merge complete: {{merged}} plugin(s) / {{rows}} record(s)',
-      partial: 'Merge complete: {{merged}} plugin(s) / {{rows}} record(s), {{failed}} failed',
-      failed: 'Merge failed: {{failed}} plugin(s) were not merged',
-      conflicts:
-        'Aligned {{merged}} plugin(s) / {{rows}} record(s); {{conflicts}} plugin(s) changed on both sides — open "Resolve conflicts" to choose (nothing was overwritten)',
-      blocked:
-        '{{blocked}} plugin(s) have no merge baseline yet — run "Sync now" once, then merge again (nothing was changed this time)',
-      empty: 'Nothing to merge (no snapshot plugins installed, or no cloud snapshot yet)',
-      hint: 'Compare against the last synced baseline: local-only changes (deletes/edits) are pushed up; cloud-only updates are pulled down; if both sides changed, it becomes a conflict for you to resolve — never an automatic union or overwrite.'
-    },
     syncing: 'Syncing…',
-    success:
-      'Sync complete: pushed {{pushed}} plugin(s) / {{pushedRows}} record(s), pulled {{pulled}} plugin(s) / {{pulledRows}} record(s)',
-    rowsSummary: '↑{{pushed}} · ↓{{pulled}} records',
-    conflicts: '{{n}} data conflicts',
-    conflictsShort: '{{n}} conflicts',
+    success: 'Sync complete: pushed {{pushed}} install record(s), pulled {{pulled}}',
+    /**
+     * Shown in the sync bar and in the sync details dialog. The hub is no longer a plugin-data
+     * channel: plugin data is a data-platform dataset (`plugins.state`), so this card only reports
+     * install-record sync (version / enabled state / auto-restore).
+     */
+    dataPlatformNote:
+      'Plugin data now syncs through the Data Platform (dataset "plugins.state"); this card only syncs plugin installation records.',
     error: 'Sync failed: {{reason}}',
     justNow: 'just now',
+    /**
+     * Automatic reinstall when switching machines: on pull, records where the platform has an
+     * install record but the local machine has no plugin package are reinstalled automatically.
+     * Enabled by default; failures are visible one by one (not silent), with details in "Sync details".
+     */
     autoInstall: {
       toggle: 'Auto-restore plugins',
       toggleHint:
@@ -270,7 +265,7 @@ export const enUSLattice: typeof zhCNLattice = {
     details: {
       title: 'Sync details',
       description:
-        'Details of this sync: auto-restored plugins, install records for removed plugins, and data conflicts.',
+        'Details of this install-record sync: auto-restored plugins and install records whose plugin was removed from the hub.',
       autoInstallTitle: 'Auto-restore',
       autoInstallEmpty: 'Nothing needed restoring in this sync',
       installedTitle: 'Restored ({{n}})',
@@ -281,28 +276,10 @@ export const enUSLattice: typeof zhCNLattice = {
       orphanedHint:
         'These install records point to plugins removed from the hub. Local plugin folders and data are kept and never deleted automatically (marked as orphaned).',
       orphanedEmpty: 'No install records for removed plugins',
-      conflictsTitle: 'Data conflicts ({{n}})',
-      conflictsHint:
-        'The same plugin data was changed both locally and in the cloud. Use "Resolve conflicts" to pick a side for each one.',
       retry: 'Sync again',
       unsupported:
         'This main process build does not support sync details (restart the updated app)',
       close: 'Close'
-    },
-    resolve: {
-      button: 'Resolve conflicts ({{n}})',
-      title: 'Resolve plugin data conflicts',
-      description:
-        'The same plugin was changed on both this device and the cloud. Pick a side for each conflict, or merge both sides (plugins that support merging: local data is kept and cloud-only rows are added, deduplicated by natural keys).',
-      localRev: 'Local rev {{n}}',
-      serverRev: 'Cloud rev {{n}}',
-      useLocal: 'Keep local (overwrite cloud)',
-      useCloud: 'Keep cloud (overwrite local)',
-      merge: 'Merge both sides',
-      done: 'Conflict resolved',
-      empty: 'No unresolved conflicts'
-    },
-    pushed: 'Pushed {{n}}',
-    pulled: 'Pulled {{n}}'
+    }
   }
 }
