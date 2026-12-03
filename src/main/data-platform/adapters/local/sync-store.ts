@@ -19,6 +19,7 @@ import type { RemoteChange, SnapshotResult } from '../../ports/cloud.ts'
 import {
   pendingEntityKey,
   type BatchOutcome,
+  type ChangeStallReason,
   type OpenBatch,
   type PendingChange,
   type PendingEntityRef,
@@ -29,11 +30,14 @@ import {
   beginBatch,
   completeBatch,
   countStalledChanges,
+  countStalledTooLargeChanges,
+  discardOpenBatch,
   ensureSyncState,
   listPendingForPush,
   readOpenBatch,
   readSyncState,
-  resetSyncState
+  resetSyncState,
+  stallChanges
 } from './change-log.ts'
 import { forgottenEntityIds, isEntityForgotten } from './forgotten.ts'
 
@@ -129,6 +133,26 @@ export class PgliteSyncStore implements SyncStore {
 
   countStalled(datasets: readonly DatasetId[], maxAttempts: number): Promise<number> {
     return countStalledChanges(this.db, { datasets, maxAttempts })
+  }
+
+  countStalledTooLarge(datasets: readonly DatasetId[], maxAttempts: number): Promise<number> {
+    return countStalledTooLargeChanges(this.db, { datasets, maxAttempts })
+  }
+
+  stallChanges(
+    opIds: readonly string[],
+    reason: ChangeStallReason,
+    maxAttempts: number
+  ): Promise<void> {
+    return stallChanges(this.db, opIds, reason, maxAttempts)
+  }
+
+  discardOpenBatch(
+    stalledOpIds: readonly string[],
+    reason: ChangeStallReason,
+    maxAttempts: number
+  ): Promise<void> {
+    return discardOpenBatch(this.db, this.stateId, stalledOpIds, reason, maxAttempts)
   }
 
   async pendingHlcs(pairs: readonly PendingEntityRef[]): Promise<Map<string, string>> {

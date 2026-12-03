@@ -38,6 +38,14 @@ export const data_change = pgTable(
     payload_hash: text().notNull(),
     state: text().notNull().default('pending'),
     attempts: integer().notNull().default(0),
+    /**
+     * Why the sync engine stopped sending this row automatically (`attempts` reached the cap).
+     *
+     * `null` means a generic poison change (a conflict the dataset's merge policy cannot resolve);
+     * `'payload-too-large'` means the row can never fit the account server's per-payload cap even
+     * after wire compression, so it is reported as "too large to sync" instead of retried forever.
+     */
+    stall_reason: text(),
     created_at: timestamp({ mode: 'string' }).defaultNow().notNull(),
     updated_at: timestamp({ mode: 'string' }).defaultNow().notNull()
   },

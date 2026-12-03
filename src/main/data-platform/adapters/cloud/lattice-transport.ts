@@ -37,6 +37,11 @@
  * tests hand it canonical JSON. The transport encodes/decodes the bytes at the boundary and never
  * changes `payload_hash`, which both ends compute over the decoded payload. That keeps the
  * engine's integrity check independent of the transport encoding.
+ *
+ * The transport also reports the wire-size budget of the contract (`payloadBudget`): the server
+ * validates the base64 length of every payload against {@link MAX_WIRE_PAYLOAD_BYTES} and caps the
+ * whole push body at 64 MiB. The sync engine uses the reported sizes to stall a payload that can
+ * never be sent and to keep one batch below {@link MAX_WIRE_PUSH_BYTES}.
  */
 import type { DatasetId } from '../../../../shared/data-platform/datasets.ts'
 import { isDatasetId } from '../../../../shared/data-platform/datasets.ts'
@@ -46,6 +51,7 @@ import type {
   CloudCapabilities,
   CloudTransport,
   ForgetEntityRequest,
+  PayloadWireBudget,
   PullRequest,
   PullResult,
   PushChange,
@@ -75,6 +81,32 @@ const ENDPOINTS = {
 
 /** Server-side size cap of one account key record (bytes), shared with `vault/key-escrow.ts`. */
 export const KEY_RECORD_MAX_BYTES = 4096
+
+/**
+ * Largest opaque payload the account server accepts for one change (wire bytes).
+ *
+ * Mirrors `MAX_PAYLOAD_BYTES` in the server's `/v1/data` contract (`crates/lattice-node/src/data.rs`):
+ * the server validates the UTF-8 byte length of the payload string it receives, which for this
+ * transport is the base64 of the port payload. Part of the wire contract, so both sides must agree.
+ */
+export const MAX_WIRE_PAYLOAD_BYTES = 1024 * 1024
+
+/**
+ * Largest total wire payload bytes this client puts into one push request.
+ *
+ * The server caps the whole push body at 64 MiB (`MAX_PUSH_BODY_BYTES`); staying well below it means
+ * a burst of near-cap payloads cannot be rejected after the client sealed and encoded it. The sync
+ * engine defers the remainder to the next batch instead.
+ */
+export const MAX_WIRE_PUSH_BYTES = 8 * 1024 * 1024
+
+/**
+ * Unpadded base64 length of `bytes` bytes: the exact wire size of {@link encodePayload}'s encoding.
+ * Base64 output is ASCII, so its character count equals its UTF-8 byte count.
+ */
+function base64Length(bytes: number): number {
+  return Math.ceil(bytes / 3) * 4
+}
 
 // ---------------------------------------------------------------------------------------------
 // HTTP port
@@ -351,6 +383,23 @@ export class LatticeDataTransport implements CloudTransport {
       throw malformed('capabilities body must contain a non-negative integer data_api_version')
     }
     return { dataApiVersion: version }
+  }
+
+  /**
+   * Wire budget of the `/v1/data` contract.
+   *
+   * Payloads cross the wire base64-encoded (`encodePayload`), so the server's per-payload cap applies
+   * to the base64 length of the port payload. Reporting it lets the sync engine stall a change that
+   * can never fit instead of preparing a batch the server rejects with a non-retryable `413`.
+   */
+  payloadBudget(): PayloadWireBudget {
+    const wireBytesForLength = (payloadBytes: number): number => base64Length(payloadBytes)
+    return {
+      maxPayloadBytes: MAX_WIRE_PAYLOAD_BYTES,
+      maxBatchBytes: MAX_WIRE_PUSH_BYTES,
+      wirePayloadBytes: (payload) => wireBytesForLength(Buffer.byteLength(payload, 'utf8')),
+      wireBytesForLength
+    }
   }
 
   async push(request: PushRequest): Promise<PushResult> {

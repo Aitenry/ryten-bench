@@ -21,6 +21,7 @@ import { pendingEntityKey } from '../ports/sync-store.ts'
 import {
   CloudTransportError,
   type CloudTransport,
+  type PayloadWireBudget,
   type PullResult,
   type PushChange,
   type RemoteChange,
@@ -39,6 +40,7 @@ export class SyncEngineError extends Error {
 }
 
 export interface PushReport {
+  /** Device sequence of the batch that was sent; `0` when every pending change was too large. */
   batch: number
   accepted: number
   duplicates: number
@@ -51,6 +53,12 @@ export interface PushReport {
   unresolved: number
   /** Pending changes that hit the attempt cap and are no longer sent automatically. */
   stalled: number
+  /**
+   * Subset of {@link stalled}: changes whose payload can never fit the account server's per-change
+   * wire cap, even after wire compression. Reported so the UI can explain them instead of showing a
+   * generic "stuck" count.
+   */
+  stalledTooLarge: number
 }
 
 export interface PullReport {
@@ -307,15 +315,56 @@ export class SyncEngine {
   private async pushInternal(): Promise<PushReport | null> {
     const datasets = [...(await this.scope())]
     if (datasets.length === 0) return null
+    const maxAttempts = this.maxConflictAttempts
+    let stalledThisCycle = false
 
     let open = await this.store.readOpenBatch()
+    if (open) {
+      // A batch persisted by an older build (or before a payload became unsendable) is replayed
+      // verbatim, so it must be preflighted too: a change that can never fit the server cap would
+      // otherwise wedge the outbox forever with a non-retryable `413`.
+      const oversized = this.oversizedChanges(open.changes)
+      if (oversized.length > 0) {
+        await this.store.discardOpenBatch(
+          oversized.map((change) => change.opId),
+          'payload-too-large',
+          maxAttempts
+        )
+        stalledThisCycle = true
+        open = null
+      }
+    }
+
     if (!open) {
-      const pending = await this.store.listPending(
+      let pending: PendingChange[] = await this.store.listPending(
         this.pushBatchSize,
         datasets,
-        this.maxConflictAttempts
+        maxAttempts
       )
-      if (pending.length === 0) return null
+      if (pending.length === 0) {
+        return stalledThisCycle ? this.stalledReport(datasets) : null
+      }
+      const budget = this.transport.payloadBudget?.()
+      if (budget) {
+        const oversized = pending.filter(
+          (change) => budget.wirePayloadBytes(change.payload) > budget.maxPayloadBytes
+        )
+        if (oversized.length > 0) {
+          // The payload can never be sent: pin it as stalled (reusing the attempts cap) with the
+          // reason recorded, so it is reported instead of failing the whole batch forever.
+          await this.store.stallChanges(
+            oversized.map((change) => change.opId),
+            'payload-too-large',
+            maxAttempts
+          )
+          stalledThisCycle = true
+          const stalled = new Set(oversized.map((change) => change.opId))
+          pending = pending.filter((change) => !stalled.has(change.opId))
+        }
+        // Keep one request below the transport's batch budget; the remainder goes out next cycle.
+        pending = this.fitBatch(pending, budget)
+      }
+      if (pending.length === 0) return this.stalledReport(datasets)
       const state = await this.store.readState()
       open = {
         deviceSeq: state.deviceSeq + 1,
@@ -386,7 +435,55 @@ export class SyncEngine {
       resolvedRemote,
       deferredLocal,
       unresolved,
-      stalled: await this.store.countStalled(datasets, this.maxConflictAttempts)
+      stalled: await this.store.countStalled(datasets, maxAttempts),
+      stalledTooLarge: await this.store.countStalledTooLarge(datasets, maxAttempts)
+    }
+  }
+
+  /**
+   * Changes of one batch whose sealed wire payload exceeds the transport's per-change cap.
+   *
+   * Empty when the transport reports no budget (a plain in-memory account cannot tell), which keeps
+   * the engine's behaviour unchanged for transports that do not implement the contract.
+   */
+  private oversizedChanges(changes: readonly PushChange[]): PushChange[] {
+    const budget = this.transport.payloadBudget?.()
+    if (!budget) return []
+    return changes.filter(
+      (change) => budget.wirePayloadBytes(change.payload) > budget.maxPayloadBytes
+    )
+  }
+
+  /**
+   * Oldest pending changes that fit one request.
+   *
+   * The first change is always kept (its per-payload fitness was already checked), so a single
+   * oversized batch budget cannot starve the outbox; later changes wait for the next cycle.
+   */
+  private fitBatch(changes: readonly PendingChange[], budget: PayloadWireBudget): PendingChange[] {
+    const kept: PendingChange[] = []
+    let bytes = 0
+    for (const change of changes) {
+      const size = budget.wirePayloadBytes(change.payload)
+      if (kept.length > 0 && bytes + size > budget.maxBatchBytes) break
+      kept.push(change)
+      bytes += size
+    }
+    return kept
+  }
+
+  /** Report for a push that only pinned stalled changes: nothing could be sent (`batch: 0`). */
+  private async stalledReport(datasets: readonly DatasetId[]): Promise<PushReport> {
+    return {
+      batch: 0,
+      accepted: 0,
+      duplicates: 0,
+      conflicts: 0,
+      resolvedRemote: 0,
+      deferredLocal: 0,
+      unresolved: 0,
+      stalled: await this.store.countStalled(datasets, this.maxConflictAttempts),
+      stalledTooLarge: await this.store.countStalledTooLarge(datasets, this.maxConflictAttempts)
     }
   }
 }

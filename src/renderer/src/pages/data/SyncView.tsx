@@ -451,6 +451,13 @@ const SyncView: React.FC<{
                   title={t('data.sync.stalledHint', {
                     count: String(syncStatus?.stalled ?? 0)
                   })}
+                  description={
+                    (syncStatus?.stalledTooLarge ?? 0) > 0
+                      ? t('data.sync.tooLargeHint', {
+                          count: String(syncStatus?.stalledTooLarge ?? 0)
+                        })
+                      : undefined
+                  }
                 />
               </div>
             )}

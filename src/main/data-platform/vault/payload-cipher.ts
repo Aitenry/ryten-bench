@@ -19,6 +19,7 @@
 import { CloudTransportError } from '../ports/cloud.ts'
 import type { PayloadCipher } from '../ports/payload-cipher.ts'
 import { describeError, isVaultError } from './errors.ts'
+import { sealedEnvelopeLength } from './envelope.ts'
 import type { VaultService } from './service.ts'
 
 function lockedError(): CloudTransportError {
@@ -66,6 +67,17 @@ export class VaultPayloadCipher implements PayloadCipher {
         `Failed to decrypt a sync payload: ${describeError(error)}`
       )
     }
+  }
+
+  /**
+   * Exact envelope length for a plaintext of this size, computed without sealing.
+   *
+   * The AEAD envelope is a header plus base64url of (nonce, ciphertext, tag); the length depends only
+   * on the plaintext size, so the transport can budget a change before deciding to send it.
+   */
+  sealedBytes(plaintext: string): number {
+    this.requireUnlocked()
+    return sealedEnvelopeLength(Buffer.byteLength(plaintext, 'utf8'))
   }
 
   /** Fails before touching the envelope so a locked vault always maps to the pause code. */

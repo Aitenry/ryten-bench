@@ -92,6 +92,42 @@ export interface CloudCapabilities {
 }
 
 /**
+ * Wire-size budget of one transport, used to keep a push inside the account server's limits.
+ *
+ * The server caps one opaque payload at 1 MiB (`MAX_PAYLOAD_BYTES` in the `/v1/data` contract) and
+ * the whole push body at 64 MiB. A payload that does not fit the per-change cap can never be sent:
+ * retrying it fails with a non-retryable `413`, so the sync engine must recognise it **before**
+ * preparing a batch instead of letting it wedge the outbox forever.
+ *
+ * `wirePayloadBytes` takes the *port-level* payload string (the canonical dataset payload for a
+ * plain transport, the vault envelope for `EncryptedCloudTransport`) and returns the UTF-8 byte
+ * length of that payload after the transport's own wire encoding (base64, for `/v1/data`). The
+ * encrypted decorator composes its own sealed-envelope size with the inner transport's encoding, so
+ * the number it reports is exactly the byte count the server validates.
+ */
+export interface PayloadWireBudget {
+  /** Largest payload (wire bytes) the account server accepts for one change. */
+  readonly maxPayloadBytes: number
+  /**
+   * Largest total payload bytes the client should put in one push request.
+   *
+   * Kept below the server's whole-request cap so a burst of near-cap changes cannot be rejected with
+   * a `413` after all the work of sealing it; the engine defers the remainder to the next batch.
+   */
+  readonly maxBatchBytes: number
+  /** Wire byte length of one change payload after this transport's own encoding. */
+  wirePayloadBytes(payload: string): number
+  /**
+   * Wire byte length for a payload whose UTF-8 size is `payloadBytes`, without changing its bytes.
+   *
+   * Lets a wrapping transport (the encrypted decorator) compose its sealed-envelope size with this
+   * transport's encoding. Omit it when the encoding is not length-deterministic; the decorator then
+   * reports no budget and the engine sends the batch unchanged.
+   */
+  wireBytesForLength?(payloadBytes: number): number
+}
+
+/**
  * Request to purge one entity from the account ("forget"): the entity and its change history are
  * removed so it can never be resurrected on this or any other device. The call carries no payload,
  * so it needs no encryption; the server endpoint is addressed by dataset and entity id.
@@ -139,6 +175,13 @@ export interface BackupRegistration {
 
 export interface CloudTransport {
   capabilities(): Promise<CloudCapabilities>
+  /**
+   * Optional wire-size budget, so the engine can detect a payload that can never be sent before it
+   * prepares a batch (see {@link PayloadWireBudget}). Omitted by transports that do not know their
+   * server's cap (or by a decorator whose inner transport cannot report one); the engine then pushes
+   * the batch as before.
+   */
+  payloadBudget?(): PayloadWireBudget | undefined
   push(request: PushRequest): Promise<PushResult>
   pull(request: PullRequest): Promise<PullResult>
   snapshot(request: SnapshotRequest): Promise<SnapshotResult>

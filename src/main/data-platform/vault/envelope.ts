@@ -42,6 +42,31 @@ const TAG_BYTES = 16
 const ENVELOPE_KEY_INFO = 'rytenbench/vault/v1/envelope'
 const HKDF_EMPTY_SALT = Buffer.alloc(0)
 
+/** Length of the unpadded base64url encoding of `bytes` bytes (the envelope's part encoding). */
+function base64UrlLength(bytes: number): number {
+  return Math.ceil(bytes / 3) * 4
+}
+
+/**
+ * Exact byte length of the string envelope `sealPayload` produces for a plaintext of this size.
+ *
+ * The AEAD ciphertext is the plaintext plus the GCM tag, and the envelope is
+ * `v1.<base64url nonce>.<base64url ciphertext||tag>`; no key material is needed to compute the
+ * length, which is what lets the sync transport budget a payload **before** sealing it.
+ */
+export function sealedEnvelopeLength(plaintextBytes: number): number {
+  if (!Number.isSafeInteger(plaintextBytes) || plaintextBytes < 0) {
+    throw new RangeError('A plaintext length must be a non-negative safe integer')
+  }
+  return (
+    ENVELOPE_PREFIX.length +
+    1 +
+    base64UrlLength(NONCE_BYTES) +
+    1 +
+    base64UrlLength(plaintextBytes + TAG_BYTES)
+  )
+}
+
 /** Derives a purpose-specific 32-byte AEAD key from the vault master key. */
 function deriveEnvelopeKey(masterKey: Buffer): Buffer {
   if (!Buffer.isBuffer(masterKey) || masterKey.length !== MASTER_KEY_BYTES) {

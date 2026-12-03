@@ -220,6 +220,7 @@ export const zhCNData = {
     acked: '已确认',
     stalled: '已停滞',
     stalledHint: '{{count}} 条变更达到重试上限，已停止自动重试。',
+    tooLargeHint: '{{count}} 条变更过大，无法同步：即使经过传输压缩，其负载仍超出账户服务器限制。',
     syncHint: '同步引擎尚未接通时，这些计数会保持为 0。',
     datasetStatusTitle: '按数据集统计',
     datasetStatusEmpty: '还没有待发送或已确认的变更。',
