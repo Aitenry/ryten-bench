@@ -9,7 +9,7 @@
  * manifest totals (shared chunks would be counted once per backup).
  */
 import React, { useCallback, useEffect } from 'react'
-import { Alert, Button, Skeleton, Tag, theme } from 'antd'
+import { Alert, Button, Skeleton, Tag, Tooltip, theme } from 'antd'
 import {
   RiArchiveStackLine,
   RiLoopRightLine,
@@ -159,14 +159,19 @@ const OverviewView: React.FC<{
       : undefined
   const locked = vaultStatus !== null && vaultStatus.state !== 'unlocked'
 
+  /**
+   * Icon-only refresh: the toolbar already carries page actions, and a labelled button on every
+   * section made the row crowded. The tooltip keeps it discoverable.
+   */
   const refreshButton = (
-    <Button
-      icon={<RiRefreshLine size={14} />}
-      onClick={reloadAll}
-      loading={vault.loading || sync.loading || backups.loading || maintenance.loading}
-    >
-      {t('data.common.refresh')}
-    </Button>
+    <Tooltip title={t('data.common.refresh')}>
+      <Button
+        icon={<RiRefreshLine size={14} />}
+        aria-label={t('data.common.refresh')}
+        onClick={reloadAll}
+        loading={vault.loading || sync.loading || backups.loading || maintenance.loading}
+      />
+    </Tooltip>
   )
 
   return (
