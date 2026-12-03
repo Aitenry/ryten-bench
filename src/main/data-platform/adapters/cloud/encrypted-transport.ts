@@ -23,7 +23,9 @@
  * `putKeyRecord()` / `getKeyRecord()` are passed through for the same reason: the vault key escrow
  * record is already authenticated ciphertext (it is wrapped under a key derived from the account
  * password), so a second envelope would add no security and would make the record unreadable to a
- * consumer that does not hold the sync vault key.
+ * consumer that does not hold the sync vault key. `putBackup()` / `deleteBackup()` / `listBackups()`
+ * are passed through too: they carry only metadata (dataset ids, entity counts, byte sizes) that the
+ * platform console is meant to show — there is no payload and no ciphertext to seal or authenticate.
  *
  * The decorator never inspects or logs payload content, and the wrapped transport only ever sees
  * envelopes: no plaintext can appear in an outgoing request.
@@ -31,6 +33,7 @@
 import { hashPayload } from '../../domain/change.ts'
 import {
   CloudTransportError,
+  type BackupRegistration,
   type CloudCapabilities,
   type CloudTransport,
   type ForgetEntityRequest,
@@ -159,6 +162,46 @@ export class EncryptedCloudTransport implements CloudTransport {
       )
     }
     return await get.call(this.inner)
+  }
+
+  /**
+   * Passes a backup registration through unchanged: it is metadata only (counts, sizes, dataset
+   * ids), so there is no payload to seal and nothing the server authenticates. The wrapped
+   * transport is still the only one that talks to the account.
+   */
+  async putBackup(record: BackupRegistration): Promise<void> {
+    const put = this.inner.putBackup
+    if (typeof put !== 'function') {
+      throw new CloudTransportError(
+        'unsupported',
+        'The wrapped transport does not support account backup registration'
+      )
+    }
+    await put.call(this.inner, record)
+  }
+
+  /** Passes the registration removal through; a missing registration is already a success. */
+  async deleteBackup(backupId: string): Promise<void> {
+    const remove = this.inner.deleteBackup
+    if (typeof remove !== 'function') {
+      throw new CloudTransportError(
+        'unsupported',
+        'The wrapped transport does not support account backup registration'
+      )
+    }
+    await remove.call(this.inner, backupId)
+  }
+
+  /** Passes the account's registered backup ids through unchanged (metadata, not payload). */
+  async listBackups(): Promise<readonly string[]> {
+    const list = this.inner.listBackups
+    if (typeof list !== 'function') {
+      throw new CloudTransportError(
+        'unsupported',
+        'The wrapped transport does not support account backup registration'
+      )
+    }
+    return await list.call(this.inner)
   }
 
   // ── Internals ────────────────────────────────────────────────────────────────────────────────

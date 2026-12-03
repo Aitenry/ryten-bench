@@ -101,6 +101,42 @@ export interface ForgetEntityRequest {
   readonly entityId: string
 }
 
+/** One dataset entry of a backup registration record: entity count and stored bytes. */
+export interface BackupRegistrationDataset {
+  /** Dataset id from the backup manifest; kept as a string so a backup can outlive a registry entry. */
+  readonly dataset: string
+  /** Number of entity payloads stored for this dataset. */
+  readonly entities: number
+  /** On-disk bytes of the unique chunk files this dataset references. */
+  readonly bytes: number
+}
+
+/**
+ * Metadata of one local backup as registered with the account, so the platform console can show it.
+ *
+ * Deliberately metadata-only: sizes, counts and the dataset list, never entity ids, chunk hashes or
+ * payload bytes. The values are projected from the encrypted manifest (`backup/format.ts`), so a
+ * registration never re-reads chunk files. The record is addressed by `backupId`, which makes the
+ * `PUT` idempotent (a retry writes the same row).
+ */
+export interface BackupRegistration {
+  /** Backup id (the manifest id); the server keys the registration by it. */
+  readonly backupId: string
+  /** Device that created the backup. */
+  readonly deviceId: string
+  /** Canonical ISO-8601 UTC creation timestamp from the manifest. */
+  readonly createdAt: string
+  /** Backup manifest format version. */
+  readonly formatVersion: number
+  /** Optional human-readable label; this build does not set one. */
+  readonly label?: string
+  /** Total entity payloads across every dataset. */
+  readonly entityCount: number
+  /** On-disk bytes of the union of chunk files referenced by the backup (manifest excluded). */
+  readonly totalBytes: number
+  readonly datasets: readonly BackupRegistrationDataset[]
+}
+
 export interface CloudTransport {
   capabilities(): Promise<CloudCapabilities>
   push(request: PushRequest): Promise<PushResult>
@@ -127,6 +163,24 @@ export interface CloudTransport {
    * trusting any key material.
    */
   getKeyRecord?(): Promise<string | null>
+  /**
+   * Registers (or replaces) one backup's metadata on the account, so the platform console can list
+   * it. Optional like `forgetEntity`: a transport (or an account server) that predates the endpoint
+   * reports `unsupported`, and the backup simply stays local-only. The call carries no payload
+   * bytes or hashes — only sizes, counts and dataset ids — and is idempotent per `backupId`.
+   */
+  putBackup?(record: BackupRegistration): Promise<void>
+  /**
+   * Removes one backup's account registration. Optional like `putBackup`; a `404` is success (the
+   * registration is already gone), because a retried delete must be idempotent.
+   */
+  deleteBackup?(backupId: string): Promise<void>
+  /**
+   * Ids of the backups registered to the account (`GET /v1/data/backups`, newest first). Only the
+   * ids are needed to mark the local catalog; a server without the endpoint answers `404`, which
+   * maps to an empty list instead of an error.
+   */
+  listBackups?(): Promise<readonly string[]>
 }
 
 export type CloudErrorCode =
