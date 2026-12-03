@@ -366,7 +366,11 @@ from the hub or from a local package, and both paths end in the same host instal
   data (with a lifecycle reconcile for file-backed plugins), and a post-apply effect runner delivers
   an incoming snapshot only after the database transaction commits, through the plugin's replace-
   semantics importer or an atomic state-file write; a replayed or older revision is dropped, so
-  sync never duplicates or rolls data back. There is **no merge/conflict UI** for plugin data any
+  sync never duplicates or rolls data back. A payload of at least 16 KiB is gzip-compressed into a
+  deterministic `gz1:` marker before encryption, so a large repetitive plugin snapshot stays inside
+  the account's 1 MiB wire cap (an incompressible over-cap payload is held as
+  **too large to sync** and reported in the Sync panel instead of blocking later changes). There is
+  **no merge/conflict UI** for plugin data any
   more: convergence is last-writer-wins inside the data platform. Workspace files never leave the
   machine. The data platform's dataset registry is the only place that decides which user data may
   be synchronised, and only in a connected build (see
@@ -480,12 +484,20 @@ from the hub or from a local package, and both paths end in the same host instal
   the connected bundle must contain them and the pristine bundle must not.
 - **Installers follow the same switch** — `pnpm package:pristine` and `pnpm package:connected`
   (`scripts/package-edition.mjs`) build the chosen edition and pack it into
-  `dist/<edition>/RytenBench-<version>-<edition>-setup.exe`; `--dir` stops after the unpacked app
-  for a quick smoke check. Both installers can be published for one version because the artifact
-  names carry the edition. A packaged pristine build starts and migrates its local database with
-  no Lattice process at all (verified on a real package: the app log contains no `[Lattice]` or
-  `[DataPlatformSync]` line, and the packed `app.asar` keeps only the workshop-documentation
-  mentions of the Markers while the connected package contains all of them).
+  `dist/<edition>/RytenBench-<version>-<edition>-setup.exe` (+ `latest.yml`); `--dir` stops after
+  the unpacked app for a quick smoke check. The edition chooses the config file
+  (`rytenbench.config.json` / `rytenbench.pristine.config.json`), the builder config is generated
+  per edition (never overwriting the tracked `electron-builder.yml`), and the `nsis.artifactName`
+  carries the edition suffix so both installers can be published for one version. The Electron
+  distribution is staged once under `dist/.electron-dist` without `default_app.asar` to avoid a
+  Windows unlink race. `dist/` and `scripts/` are gitignored, so the installers are local release
+  artifacts. Packaged-edition proof recorded on `0.2.6` artifacts: the extracted pristine
+  `app.asar` contains exactly **7** occurrences of the five bundle markers — all 7 inside the
+  workshop-template `?raw` documentation regions, **0 executable** — while the connected
+  `app.asar` contains **120** (7 documentation + 113 executable); a packaged pristine app starts,
+  applies its local database migrations and logs **no** `[Lattice]` / `[DataPlatformSync]` line,
+  and a packaged connected app starts with `window.api.lattice` present and its account entry
+  showing **未登录** (not signed in).
 - **System data lives in Settings** — there is no sidebar entry and no top-level `/data` route:
   the data platform is a section of the Settings modal under **General → System data**
   (`components/system/settings/SystemDataSettings.tsx`, registry `sections.tsx`) with a segmented
@@ -542,6 +554,18 @@ from the hub or from a local package, and both paths end in the same host instal
   account switch, unlock reopen) instead of failing every later cycle against a closed PGlite
   instance; login/logout switch the account data space *before* publishing the signed-in state; and
   atomic JSON writes retry the Windows rename lock instead of falling back to an app restart.
+- **Large payloads: wire compression and the stalled-too-large path** — a canonical payload of at
+  least 16 KiB is gzip-compressed into a versioned `gz1:<base64>` marker *before* the vault seals it
+  (fixed level, no filename/timestamp, so the encoding is deterministic); smaller payloads cross the
+  wire byte-identically and the local dataset payload, its hash, the outbox and backups stay
+  uncompressed. Decoding is strict (an unknown marker version or an invalid gzip body is a
+  non-retryable server-data error) and inflating is bounded at 64 MiB so a hostile account cannot
+  turn a small stored payload into a decompression bomb. The transport reports its wire budget, and
+  the engine preflights every pending change (and any persisted open batch) against the server's
+  1 MiB per-change cap: a payload that still cannot fit is pinned as **stalled** with
+  `stall_reason = 'payload-too-large'`, surfaces as `stalledTooLarge` in the Sync panel with a
+  "too large to sync" explanation, and no longer fails or wedges the ordered batch behind it.
+  Compression is not chunking: an incompressible payload above the cap still cannot sync.
 - **Plugin data is a dataset, not a hub channel** — plugin state travels as `plugins.state`, one
   opaque entity per plugin. The entity id is the deterministic UUIDv5 of the plugin id (a wire
   constant), the payload is `{ pluginId, rev, data, updatedAt }` where `data` is the plugin's own
@@ -553,8 +577,14 @@ from the hub or from a local package, and both paths end in the same host instal
   plugins), which bumps the revision, appends the outbox row and writes the row already applied.
   A snapshot never deletes local rows for plugins it omits, and a replayed or older revision is
   ignored. There is no plugin-data conflict/merge UI: convergence is last-writer-wins only. The
-  legacy hub 256 KiB snapshot cap no longer applies, but a single change is still capped at the
-  server's 1 MiB wire payload, so a very large plugin snapshot cannot sync yet (see
+  legacy hub 256 KiB snapshot cap no longer applies. A single change is still one server payload,
+  so a plugin snapshot is bounded by the account's 1 MiB wire cap — about **576 KiB of
+  uncompressed plaintext** after the vault envelope and the transport's base64 layer. Repetitive
+  JSON snapshots fit comfortably because of the wire gzip: a ~1.3 MiB snapshot compresses to a
+  ~128 KB wire payload (local measurement: 1,331,351 B plaintext → 72,120 B `gz1:` marker →
+  128,272 B on the wire), and the live client script pushes 800 KiB successfully. An
+  **incompressible** snapshot above the cap still cannot sync; it is pinned as stalled
+  (`payload-too-large`) and explained in the Sync panel instead of wedging the outbox (see
   `docs/acceptance/2026-12-data-platform-acceptance.md` §6).
 - **Plugin-state migration for existing users** — the first connected startup after the upgrade
   imports the retired hub sync's local data once per account database: the per-plugin revisions
@@ -574,27 +604,36 @@ from the hub or from a local package, and both paths end in the same host instal
   not in the default backup selection (schedule runs are treated the same way).
 - **Scope in this build** — the data platform (transactional outbox, HLC clock, dataset registry,
   `data-platform:*` IPC, encrypted sync payloads and encrypted backups) is compiled into both
-  editions. The registry declares 13 datasets and **all 13 are wired end to end at commit
-  `e1639a8`** (change recording, appliers, backup export/import, duplicate-free replay):
+  editions. The registry declares 13 datasets and **all 13 are wired end to end** (change
+  recording, appliers, backup export/import, duplicate-free replay; the wiring landed at
+  `e1639a8`, and the current tree is `676f131`):
   `notes.documents`, `notes.document-links`, `notes.images`, `notes.wikis`, `notes.todos`,
   `notes.todo-dependencies`, `assistant.topics`, `assistant.messages`, `assistant.usage`,
   `assistant.schedules`, `assistant.schedule-runs`, `settings.app` and `plugins.state`. The
   `SYNCABLE_DATASETS`, `SUPPORTED_BACKUP_DATASETS` and applier-registry lists each name the same 13
   ids, and the Lattice server's dataset allow-list is the same 13. Connected sync additionally
   requires the account server to advertise the `/v1/data` API. The Lattice server repository
-  implements it (branch `refactor/cleanup`, commit `3c8537f`; the `/v1/data` implementation and
-  migrations `0013`–`0015` landed at `246d69a`: capabilities, push with persisted batch outcomes and
-  device-epoch restart inference, dense per-account pull, snapshot, per-entity purge, key escrow and
-  the account backup catalog), and the dev deployment (`lattice-dev` compose stack) has been
-  exercised end to end by the live scripts below — but there is **no production deployment** and the
-  packaged installer has not been run. The legacy `/v1/hub` plugin-**data** channel is retired on the
-  desktop side (its `sync.ts`/`merge-base.ts` modules, `data_rev` conflict/merge IPC and UI are
-  gone); the hub now only syncs install records and serves the catalog/publish/review surfaces.
-  Assistant topics carry a path-derived workspace key, so a topic whose workspace path differs on
-  another machine stays deferred until that workspace exists locally. Plugin-data convergence is
-  LWW only (no merge resolution), and a plugin snapshot larger than the server's per-change payload
-  limit cannot sync; both are known gaps (a large snapshot stalls the push batch behind it, and
-  concurrent edits to one plugin can lose one side).
+  implements it (branch `refactor/cleanup`, HEAD `4f06ae0`; the `/v1/data` implementation landed at
+  `246d69a` and retention/heads at `4f06ae0`): capabilities, push with persisted batch outcomes and
+  device-epoch restart inference, dense per-account pull with `min_cursor`, snapshot, per-entity
+  purge, key escrow and the account backup catalog, plus **per-account change-history retention**
+  and `GET /v1/data/heads`. Retention (`[data] retention_days`, default 30, `0` = keep forever;
+  migration `0016_data_retention.sql`) is a daily `data-prune` job (the first loop iteration is the
+  startup catch-up) that deletes one contiguous **prefix** of each account's dense change stream,
+  advances that account's `min_cursor` floor and drops expired stored `data_batches` outcomes;
+  entity heads are never pruned, so a client below the floor rebuilds from `/v1/data/snapshot`
+  without losing current state. `GET /v1/data/heads` returns every head including `op: delete`
+  tombstones (the server half of the reconciliation guarantee; the desktop client does not consume
+  it yet). The dev deployment (`lattice-dev` compose stack) has been exercised end to end by the
+  live scripts below — but there is **no production deployment**; packaged installers do exist and
+  were smoke-run (see the installer bullet). The legacy `/v1/hub` plugin-**data** channel is
+  retired on the desktop side (its `sync.ts`/`merge-base.ts` modules, `data_rev` conflict/merge IPC
+  and UI are gone); the hub now only syncs install records and serves the catalog/publish/review
+  surfaces. Assistant topics carry a path-derived workspace key, so a topic whose workspace path
+  differs on another machine stays deferred until that workspace exists locally. Plugin-data
+  convergence is LWW only (no merge resolution); a compressible large snapshot now syncs through
+  wire compression, while an **incompressible** one above the 1 MiB wire cap is pinned as stalled
+  (`payload-too-large`) and shown in the Sync panel — both are recorded as residual gaps.
 - **Lattice console is the data platform** — the Lattice repository's web console (`lattice/web/`)
   is now organised around account data: a three-level **group → subgroup → page** navigation that
   leads with **Data platform** (Data overview, Account data, Datasets, Devices & cursors, Forgotten
@@ -607,17 +646,20 @@ from the hub or from a local package, and both paths end in the same host instal
 - **Live end-to-end checks** — two local scripts exercise the real HTTP transport against a running
   `lattice-dev` stack with throwaway accounts: `node scripts/lattice-data-e2e.mjs` runs the raw
   `/v1/data` protocol (capabilities, push/replay, sequence gap, conflicts, dense pull, snapshot,
-  purge, key record, account isolation) and `node --no-warnings scripts/client-sync-e2e.mts` runs
-  the real desktop transport, vault and sync engine (device A pushes, the master key is escrowed,
-  device B restores from the account record and decrypts byte-identically, conflicting edits
-  converge, and a purge reaches B as an empty tombstone). Both accept a base URL argument or
-  `LATTICE_DEV_URL` (default `http://127.0.0.1:8088`), need the stack up
-  (`docker compose -f <lattice>/deploy/compose/dev.yaml up -d`) and the dev seed account. The GUI driver
-  `tests/live/gui-live-test.mjs` is gitignored and drives the app over CDP. The two live scripts
-  still pass on the current tree (26/26 protocol checks, 16/16 encrypted-client checks; agent-reported
-  for the `e1639a8` pass). The last recorded GUI run is 37/37 on a dev build at `db2eb1f`; the four
-  defects it surfaced were fixed in `ac86999` (with unit coverage) and a fresh GUI run for `e1639a8`
-  is being re-run separately and is not recorded here. There is no packaged-installer run.
+  purge, key record, account isolation; **26/26 checks**) and
+  `node --no-warnings scripts/client-sync-e2e.mts` runs the real desktop transport, vault and sync
+  engine (device A pushes, the master key is escrowed, device B restores from the account record
+  and decrypts byte-identically, conflicting edits converge, an 800 KiB plugin snapshot crosses the
+  compressed wire and is pulled back byte-identically, and a purge reaches B as an empty tombstone;
+  **20/20 checks**). Both accept a base URL argument or `LATTICE_DEV_URL` (default
+  `http://127.0.0.1:8088`), need the stack up
+  (`docker compose -f <lattice>/deploy/compose/dev.yaml up -d`) and the dev seed account. The GUI
+  driver `tests/live/gui-live-test.mjs` is gitignored and drives the app over CDP: the last
+  recorded result is **37/37** on a dev build (the `e1639a8`-era run; the four defects it surfaced
+  were fixed in `ac86999`), and a newer run is in progress under the lead and is not claimed here.
+  The console CDP smoke is 47/47. Packaged installers for both editions exist and were smoke-run
+  (installer bullet above); the full §7 manual checklist has not been executed on packaged
+  artifacts.
 - **Docs** — design: `docs/design/2026-12-data-platform-and-editions.md`; acceptance report:
   `docs/acceptance/2026-12-data-platform-acceptance.md`.
 
@@ -895,6 +937,9 @@ an `https://` node outside local development.
 | `pnpm build:mac`     | Sandbox assets + app bundles + macOS DMG and ZIP (not notarized)       |
 | `pnpm build:linux`   | Sandbox assets + app bundles + Linux AppImage and DEB                  |
 | `pnpm build:unpack`  | Unpacked directory build, useful for quick smoke tests                 |
+| `pnpm package:pristine` | Build the pristine edition and pack it into `dist/pristine/RytenBench-<version>-pristine-setup.exe` (+ `latest.yml`) |
+| `pnpm package:connected` | Build the connected edition and pack it into `dist/connected/RytenBench-<version>-connected-setup.exe` (+ `latest.yml`) |
+| `pnpm verify:editions` | Build both editions and scan the bundles for Lattice markers        |
 
 Unit tests are zero-dependency Node scripts (`node:assert`, no test framework) and run
 offline. Each `tests/*.test.mts` is executed in its own process by
@@ -914,7 +959,7 @@ throwaway account per run, so they need the stack up and the dev seed account):
 ```bash
 docker compose -f <lattice>/deploy/compose/dev.yaml up -d
 node scripts/lattice-data-e2e.mjs               # raw /v1/data protocol; 26 checks
-node --no-warnings scripts/client-sync-e2e.mts  # encrypted two-device sync + key escrow; 16 checks
+node --no-warnings scripts/client-sync-e2e.mts  # encrypted two-device sync + key escrow + 800 KiB compressed payload; 20 checks
 ```
 
 Both accept a base URL as `argv[2]` and also honour `LATTICE_DEV_URL` (default
