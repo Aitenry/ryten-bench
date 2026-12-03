@@ -478,6 +478,14 @@ from the hub or from a local package, and both paths end in the same host instal
   work in both editions. `pnpm verify:editions` builds both editions and scans `out/` for the
   Lattice markers (`lattice:`, `/v1/hub`, `LatticeProvider`, `lattice-session`, `lattice-sync`):
   the connected bundle must contain them and the pristine bundle must not.
+- **Installers follow the same switch** — `pnpm package:pristine` and `pnpm package:connected`
+  (`scripts/package-edition.mjs`) build the chosen edition and pack it into
+  `dist/<edition>/RytenBench-<version>-<edition>-setup.exe`; `--dir` stops after the unpacked app
+  for a quick smoke check. Both installers can be published for one version because the artifact
+  names carry the edition. A packaged pristine build starts and migrates its local database with
+  no Lattice process at all (verified on a real package: the app log contains no `[Lattice]` or
+  `[DataPlatformSync]` line, and the packed `app.asar` keeps only the workshop-documentation
+  mentions of the Markers while the connected package contains all of them).
 - **System data lives in Settings** — there is no sidebar entry and no top-level `/data` route:
   the data platform is a section of the Settings modal under **General → System data**
   (`components/system/settings/SystemDataSettings.tsx`, registry `sections.tsx`) with a segmented
