@@ -331,9 +331,9 @@ from the hub or from a local package, and both paths end in the same host instal
   drops the old session. Startup restores and refreshes the session; a rejected refresh signs the
   user out, while a network failure keeps the session so an offline start does not sign anyone out.
   Sign-in registers a per-install device fingerprint and device name with the platform.
-- **Account area** — the sidebar footer shows the avatar, display name, role and live sync state,
-  plus a badge with the number of unresolved conflicts. Its menu opens account details (user id,
-  server, last sync, conflict count), jumps to the plugin hub, runs a sync on demand and signs out.
+- **Account area** — the sidebar footer shows the avatar, display name, role and live sync state.
+  Its menu opens account details (user id, server, last sync), jumps to the plugin hub, runs a sync
+  on demand and signs out.
 - **Hub catalog** — plugins published on the platform with version, author, tags, download count,
   install state and a source marker; search matches name, id, description, category, author and
   tags, and the category filter narrows the list. A card installs or updates one plugin, and
@@ -352,21 +352,25 @@ from the hub or from a local package, and both paths end in the same host instal
   writes a `source.json` marker and backs up user-modified source before replacing it. "Edit in
   chat" opens that folder as a plugin workspace and conversation so the model can modify the
   plugin; when a chat cannot be created it opens the folder and reports that instead.
-- **Cross-device sync** — install records (version, enabled state) and each plugin's data snapshot
-  sync with the platform. A plugin that contributes a sync snapshot decides what goes in it (the
-  personal ledger exports its settings plus its ten business tables); the app falls back to
-  `userData/plugin-state/<id>.json` (≤ 256 KiB) when a plugin has no snapshot of its own. Plugins
-  apply incoming snapshots with replace semantics, so syncing repeatedly never duplicates rows.
-  Plugins can also contribute a non-destructive `merge()`: when two machines edited the same
-  plugin independently, "Merge both sides" keeps local data and adds cloud-only rows
-  (deduplicated by the plugin's natural keys), then pushes the union back; "Merge cloud data"
-  in the sync bar does the same for every installed plugin on demand.
-  Workspace files never leave the machine. The data platform's dataset registry is the only place
-  that decides which user data may be synchronised, and only in a connected build (see
-  [Editions and data platform](#editions-and-data-platform)); the app pulls at startup, after
-  sign-in, every 60 seconds while signed in, and when the window regains focus; it pushes five
-  seconds after a plugin changes, and offers a manual "Sync now". Sync results report both plugin
-  counts and record counts (e.g. pushed 4 plugins / 37 records).
+- **Cross-device sync** — it has two halves. **Install records** (version, enabled state, device id)
+  sync through the hub: a pull applies the account's enabled flags, auto-restores missing plugins
+  (default-on switch) and marks install records whose plugin was removed from the hub as orphaned
+  (local package and data are kept); a push five seconds after a plugin lifecycle change writes the
+  current records. The install sync pulls at startup, after sign-in, every 60 seconds while signed
+  in and when the window regains focus, and "Sync now" runs it on demand. **Plugin data** no longer
+  travels through the hub: it is the data platform's `plugins.state` dataset — one opaque entity per
+  plugin, identified by the deterministic UUIDv5 of the plugin id, last-writer-wins by the plugin's
+  own data revision (HLC breaks ties). A plugin that contributes a `PLUGIN_SYNC_SNAPSHOT` decides
+  what its snapshot contains; the app falls back to `userData/plugin-state/<id>.json` for plugins
+  without one. The dataset is recorded when a plugin calls `ctx.requestSync()` after persisting its
+  data (with a lifecycle reconcile for file-backed plugins), and a post-apply effect runner delivers
+  an incoming snapshot only after the database transaction commits, through the plugin's replace-
+  semantics importer or an atomic state-file write; a replayed or older revision is dropped, so
+  sync never duplicates or rolls data back. There is **no merge/conflict UI** for plugin data any
+  more: convergence is last-writer-wins inside the data platform. Workspace files never leave the
+  machine. The data platform's dataset registry is the only place that decides which user data may
+  be synchronised, and only in a connected build (see
+  [Editions and data platform](#editions-and-data-platform)).
 - **Account-scoped local data** — plugin data and the plugin database live in a per-account
   container (`userData/profiles/<key>/`, where key = base URL + user id); the signed-in account's
   container is swapped into the root at startup. Signing in, signing out or changing the base URL
@@ -380,11 +384,10 @@ from the hub or from a local package, and both paths end in the same host instal
   the account has install records for but this machine is missing (a new machine, a reinstall, a
   deleted folder). Per-plugin failures are itemised instead of aborting the rest, and switching it
   off makes a pull only list what is missing.
-- **Conflicts & orphaned records** — plugin-data conflicts (`data_rev` changed on both sides) are
-  recorded, never force-overwritten: a dialog shows the local and cloud revisions and lets the user
-  keep either side. Install records whose plugin was removed from the hub are marked orphaned and
-  their local plugin and data are left untouched. A sync-details dialog lists restored plugins,
-  failures, orphaned records and conflicts.
+- **Orphaned install records** — an install record whose plugin was removed from the hub is marked
+  orphaned and its local plugin and data are left untouched. The sync-details dialog lists restored
+  plugins, restore failures and orphaned records; plugin data itself has no conflict counter or
+  resolution dialog left, because convergence moved into the data platform (last-writer-wins).
 
 ### Model providers
 
@@ -412,7 +415,7 @@ from the hub or from a local package, and both paths end in the same host instal
   the assistant's conversation sidebar with its mode switcher, workspace tree and memory, and a user
   dock with the account block, notification popover, Settings and a light / dark toggle) next to the
   content area. The account block is the plugin hub's face in the shell: a guest button that leads
-  to sign-in, or the signed-in avatar, display name, role, live sync state and conflict badge above
+  to sign-in, or the signed-in avatar, display name, role and live sync state above
   its account menu. The old frameless shell — bottom bar, right bar, plugin-registered navigation —
   is gone; plugin routes still render in the content area but no longer own the chrome.
 - **System pages** — the assistant (`/harness`, the default route), Library (`/notes`), Plugin
@@ -491,8 +494,11 @@ from the hub or from a local package, and both paths end in the same host instal
   rest**: the database runs in memory and its only on-disk form is one encrypted gzip snapshot, so
   locking no longer closes it — a lock flushes a bounded snapshot and, once running AI/scheduled
   work drains, drops the vault master key. A profile that never initialises a vault stays
-  plaintext (the vault is opt-in), and plugin-state, file-history, chat caches, settings and logs
-  are outside the encrypted store. A startup vault gate requires the passphrase / recovery code or
+  plaintext (the vault is opt-in), and the `plugin-state/*.json` settings files (the fallback for
+  plugins without a snapshot contribution), file-history, chat caches, settings and logs are
+  outside the encrypted store. Synced plugin state, by contrast, lives in the account database
+  (`plugin_state_sync`) and is inside the encrypted store once a vault exists. A startup vault gate
+  requires the passphrase / recovery code or
   a fingerprint before the database is opened; the same PRF unlock is offered in System data →
   Vault. Backups are encrypted and content-addressed; after every unlock and daily at 03:00 a
   maintenance cycle verifies the newest backups, applies retention (last 10 plus one per week for
@@ -528,33 +534,68 @@ from the hub or from a local package, and both paths end in the same host instal
   account switch, unlock reopen) instead of failing every later cycle against a closed PGlite
   instance; login/logout switch the account data space *before* publishing the signed-in state; and
   atomic JSON writes retry the Windows rename lock instead of falling back to an app restart.
+- **Plugin data is a dataset, not a hub channel** — plugin state travels as `plugins.state`, one
+  opaque entity per plugin. The entity id is the deterministic UUIDv5 of the plugin id (a wire
+  constant), the payload is `{ pluginId, rev, data, updatedAt }` where `data` is the plugin's own
+  JSON and `rev` its monotonic data revision; LWW is by `(rev, HLC)`. A DB-only applier writes the
+  store-of-record row inside the sync transaction and never runs plugin code there; a post-apply
+  effect runner delivers rows whose `rev > applied_rev` afterwards, through the plugin's
+  `PLUGIN_SYNC_SNAPSHOT.import` (replace + idempotent) or an atomic `plugin-state/<id>.json` write.
+  Local data is recorded by `ctx.requestSync()` (plus a lifecycle reconcile for file-backed
+  plugins), which bumps the revision, appends the outbox row and writes the row already applied.
+  A snapshot never deletes local rows for plugins it omits, and a replayed or older revision is
+  ignored. There is no plugin-data conflict/merge UI: convergence is last-writer-wins only. The
+  legacy hub 256 KiB snapshot cap no longer applies, but a single change is still capped at the
+  server's 1 MiB wire payload, so a very large plugin snapshot cannot sync yet (see
+  `docs/acceptance/2026-12-data-platform-acceptance.md` §6).
+- **Plugin-state migration for existing users** — the first connected startup after the upgrade
+  imports the retired hub sync's local data once per account database: the per-plugin revisions
+  from `lattice-sync.json`, the `plugin-state/<id>.json` files, and the `.lattice-sync-base/<id>.json`
+  merge bases (a snapshot plugin's last hub-synced payload is used when its main module is not
+  loaded). Imported rows are queued in the outbox so they reach the account, and an imported row
+  never overwrites a newer local/account revision. A snapshot plugin that cannot be read yet is
+  retried (bounded); if it stays unreadable the marker is left unset and the next startup retries.
+  The migration reads **local** files only — the retired hub data channel is not read — and the
+  legacy files are left in place (no cleanup step yet).
+- **Token usage sync** — `assistant.usage` (`harness_dialogue_usage`) is an append-only dataset:
+  one row per assistant reply, identified by the deterministic UUIDv5 of the owning topic's portable
+  id and the assistant reply's portable message id, so a replayed change, a snapshot or a backup
+  restore collapses onto the same entity. The usage summary is a `SUM` over rows, so two devices'
+  token counts merge as a union and never double count; a row whose topic/reply has not arrived is
+  deferred until the parent exists. Usage rows are included in the backup export/import path but
+  not in the default backup selection (schedule runs are treated the same way).
 - **Scope in this build** — the data platform (transactional outbox, HLC clock, dataset registry,
   `data-platform:*` IPC, encrypted sync payloads and encrypted backups) is compiled into both
-  editions. The registry declares 13 datasets. **8 are wired end to end at commit `db2eb1f`**
-  (change recording, appliers, backup export/import, duplicate-free replay) and **11 of 13 are wired
-  in the current working tree** — the three added after that commit are `notes.todo-dependencies`,
-  `assistant.schedules` and `assistant.schedule-runs` (uncommitted at the time of this doc pass).
-  The list is: `notes.documents`, `notes.document-links`, `notes.images`, `notes.wikis`,
-  `notes.todos`, `notes.todo-dependencies`, `assistant.topics`, `assistant.messages`,
-  `assistant.schedules`, `assistant.schedule-runs` and `settings.app`. The remaining two
-  (`assistant.usage`, `plugins.state`) are declared only. Connected
-  sync additionally requires the account server to advertise the `/v1/data` API. The
-  Lattice server repository implements it (branch `refactor/cleanup`, commit `246d69a`: capabilities,
-  push with persisted batch outcomes and device-epoch restart inference, dense per-account pull,
-  snapshot, per-entity purge, key escrow and the account backup catalog; migrations `0013`–`0015`),
-  and the dev deployment (`lattice-dev` compose stack) has been exercised end to end by the live
-  scripts below — but there is **no production deployment** and the packaged installer has not been
-  run. The legacy `/v1/hub` plugin-state sync still runs alongside the new engine, and
-  `plugins.state`/`assistant.usage` remain declared. Assistant topics carry a path-derived workspace
-  key, so a topic whose workspace path differs on another machine stays deferred until that
-  workspace exists locally.
+  editions. The registry declares 13 datasets and **all 13 are wired end to end at commit
+  `e1639a8`** (change recording, appliers, backup export/import, duplicate-free replay):
+  `notes.documents`, `notes.document-links`, `notes.images`, `notes.wikis`, `notes.todos`,
+  `notes.todo-dependencies`, `assistant.topics`, `assistant.messages`, `assistant.usage`,
+  `assistant.schedules`, `assistant.schedule-runs`, `settings.app` and `plugins.state`. The
+  `SYNCABLE_DATASETS`, `SUPPORTED_BACKUP_DATASETS` and applier-registry lists each name the same 13
+  ids, and the Lattice server's dataset allow-list is the same 13. Connected sync additionally
+  requires the account server to advertise the `/v1/data` API. The Lattice server repository
+  implements it (branch `refactor/cleanup`, commit `3c8537f`; the `/v1/data` implementation and
+  migrations `0013`–`0015` landed at `246d69a`: capabilities, push with persisted batch outcomes and
+  device-epoch restart inference, dense per-account pull, snapshot, per-entity purge, key escrow and
+  the account backup catalog), and the dev deployment (`lattice-dev` compose stack) has been
+  exercised end to end by the live scripts below — but there is **no production deployment** and the
+  packaged installer has not been run. The legacy `/v1/hub` plugin-**data** channel is retired on the
+  desktop side (its `sync.ts`/`merge-base.ts` modules, `data_rev` conflict/merge IPC and UI are
+  gone); the hub now only syncs install records and serves the catalog/publish/review surfaces.
+  Assistant topics carry a path-derived workspace key, so a topic whose workspace path differs on
+  another machine stays deferred until that workspace exists locally. Plugin-data convergence is
+  LWW only (no merge resolution), and a plugin snapshot larger than the server's per-change payload
+  limit cannot sync; both are known gaps (a large snapshot stalls the push batch behind it, and
+  concurrent edits to one plugin can lose one side).
 - **Lattice console is the data platform** — the Lattice repository's web console (`lattice/web/`)
   is now organised around account data: a three-level **group → subgroup → page** navigation that
   leads with **Data platform** (Data overview, Account data, Datasets, Devices & cursors, Forgotten
   records, Backup directory), an account-level backup catalog with per-dataset breakdowns, and a
   read-only operator API `/v1/admin/data/*` gated to `admin`/`ops`. Plugin data browsing was
   removed (page, route, API wrapper and the plugin-detail data preview), so synced plugin JSON is
-  never shown; the plugin repository and review pages keep their metadata.
+  never shown; the plugin repository and review pages keep their install/version/review metadata
+  only, and plugin data arrives at the account through `/v1/data` (`plugins.state`), never through
+  the hub endpoints.
 - **Live end-to-end checks** — two local scripts exercise the real HTTP transport against a running
   `lattice-dev` stack with throwaway accounts: `node scripts/lattice-data-e2e.mjs` runs the raw
   `/v1/data` protocol (capabilities, push/replay, sequence gap, conflicts, dense pull, snapshot,
@@ -564,9 +605,11 @@ from the hub or from a local package, and both paths end in the same host instal
   converge, and a purge reaches B as an empty tombstone). Both accept a base URL argument or
   `LATTICE_DEV_URL` (default `http://127.0.0.1:8088`), need the stack up
   (`docker compose -f <lattice>/deploy/compose/dev.yaml up -d`) and the dev seed account. The GUI driver
-  `tests/live/gui-live-test.mjs` is gitignored and drives the app over CDP. The recorded live runs
-  are 26/26 and 16/16 for the two scripts and 37/37 for the GUI driver (a dev build; the four
-  defects that run surfaced were fixed in `ac86999`, which has unit coverage).
+  `tests/live/gui-live-test.mjs` is gitignored and drives the app over CDP. The two live scripts
+  still pass on the current tree (26/26 protocol checks, 16/16 encrypted-client checks; agent-reported
+  for the `e1639a8` pass). The last recorded GUI run is 37/37 on a dev build at `db2eb1f`; the four
+  defects it surfaced were fixed in `ac86999` (with unit coverage) and a fresh GUI run for `e1639a8`
+  is being re-run separately and is not recorded here. There is no packaged-installer run.
 - **Docs** — design: `docs/design/2026-12-data-platform-and-editions.md`; acceptance report:
   `docs/acceptance/2026-12-data-platform-acceptance.md`.
 
@@ -965,7 +1008,7 @@ RytenBench/
 │   │   ├── graph/                    # Knowledge-graph extraction pipeline
 │   │   ├── provider/                 # Multi-protocol chat model factory, cache, model tags
 │   │   ├── plugins/                  # Plugin host: contexts, loader, installer, protocol
-│   │   ├── lattice/                  # Lattice account + hub: client, session, hub, sync, sources
+│   │   ├── lattice/                  # Lattice account + hub: client, session, hub, installs, sources
 │   │   └── shared/  types/
 │   ├── preload/                      # contextBridge: core APIs + system / plugin / lattice bridges
 │   ├── renderer/
@@ -1057,27 +1100,30 @@ flowchart LR
     UI["Renderer · sign-in, hub, account area"] -->|window.api.lattice| IPC["Main · ipc/lattice.ts"]
     IPC --> Sess["lattice/session.ts<br/>tokens + identity"]
     IPC --> Hub["lattice/hub.ts<br/>catalog, publish, install"]
-    IPC --> Sync["lattice/sync.ts<br/>install records + plugin data"]
+    IPC --> Inst["lattice/installs.ts<br/>install records only"]
     Sess --> Platform[("Lattice platform · /v1")]
     Hub -->|"package + source bytes"| Platform
-    Sync -->|"GET / PUT /v1/hub/installs"| Platform
+    Inst -->|"GET / PUT /v1/hub/installs<br/>version · enabled · device"| Platform
     Hub --> Pkg["Plugin host installer<br/>userData/plugins/{id}/"]
     Hub --> Src["Source archive<br/>pluginsPath/{id}/ or userData/plugin-sources/"]
+    Data["Data platform · plugins.state"] -->|"POST /v1/data/changes:push<br/>encrypted plugin data"| Platform
 ```
 
 The renderer never speaks HTTP to the platform: the main process holds the session and exposes only
 typed `lattice:*` calls, so tokens stay out of the renderer. Installs reuse the same package kernel
 as a local install (`src/main/plugins/package-install.ts`), which keeps checksum, path-traversal and
 manifest validation identical for both paths, and source archives go through the same safe unzip.
-`session`, `hub` and `sync` are wired through `configure*` hooks from `lattice/index.ts` for the
+`session`, `hub` and `installs` are wired through `configure*` hooks from `lattice/index.ts` for the
 callbacks that would otherwise create import cycles, which keeps the module graph acyclic.
 
-A sync round pulls before it pushes: pull applies cloud enabled flags, writes back newer plugin data
-and can auto-install missing plugins; push writes every locally installed plugin's record and — when
-the plugin has a state file — its data with the last-seen `data_rev`. A `409` on that revision is
-recorded as a conflict for the user to resolve, never retried with `force`; `404` / `410` marks the
-record orphaned and leaves local files untouched. Pushes are debounced five seconds after a plugin
-state change and never run concurrently.
+Install sync pulls before it pushes: pull applies cloud enabled flags and can auto-install missing
+plugins; push writes every locally installed plugin's record — **version, enabled state and device
+id only, no data snapshot and no `data_rev`**. A `404` / `410` marks the record orphaned and leaves
+local files untouched; there is no conflict path left on this surface, because plugin data
+convergence moved into the data platform. Pushes are debounced five seconds after a plugin state
+change and never run concurrently. Plugin **data** is written by the data platform's sync loop
+(`plugins.state`, §[Editions and data platform](#editions-and-data-platform)) and never by this
+module.
 
 ### Data flow
 
@@ -1128,19 +1174,22 @@ flowchart LR
   list are shared by every workspace and unaffected by switching or deleting one.
 - **Plugin hub** — `userData` holds `lattice-settings.json` (base URL, device fingerprint,
   auto-restore switch), `lattice-session.json` (refresh token, identity, issuing node),
-  `lattice-sync.json` (last result, `data_rev` cache, conflicts, orphaned records, source cache) and
+  `lattice-sync.json` (last install-sync result, orphaned install-record markers and the local
+  source cache — no `data_rev` cache or conflicts any more) and
   `lattice-sources.json` (source index). Downloaded source lives under the plugin workshop's
   storage path or `userData/plugin-sources/<id>/<version>/`, marked by a `source.json` and backed up
   into `plugin-source-backups/` before user-modified source is replaced, while plugin packages stay
-  in `userData/plugins/<id>/`. The legacy hub path syncs install records and plugin data snapshots
-  (plugin-provided JSON, or `userData/plugin-state/<id>.json` when a plugin contributes none;
-  ≤ 256 KiB). Separately, the data platform syncs the datasets it has wired (documents, document
-  links, images, wikis, todos, todo dependencies, assistant topics/messages/schedules/schedule runs
-  and portable settings in the current working tree; 8 of these at commit `db2eb1f`) in a connected
+  in `userData/plugins/<id>/`. Plugin **data** is no longer synced by the hub: the data platform
+  syncs it as `plugins.state` (one row per plugin in the account database `plugin_state_sync`,
+  inside the encrypted profile once a vault exists), and `userData/plugin-state/<id>.json` remains
+  only the settings/data file of a plugin without a snapshot contribution (and a one-time migration
+  source for the retired hub sync). The same data platform syncs all 13 registry datasets
+  (documents, document links, images, wikis, todos, todo dependencies, assistant
+  topics/messages/usage/schedules/schedule runs, portable settings and plugin state) in a connected
   build through the `data-platform:*` surface; workspace files are never synchronised. The vault
   (`userData/vault/`) and the encrypted backup store (`userData/backups/`) are **machine-level**: the
-  account data-space switch swaps the database, plugin state, `lattice-sync.json` and file history,
-  not these two directories.
+  account data-space switch swaps the database (including synced plugin state), `lattice-sync.json`
+  and file history, not these two directories.
 - **Uninstall scope** — a plugin's tables live in the shared database, so removing plugin code and
   removing its data are always two separate decisions.
 - **Secrets** — API keys are stored encrypted with AES-256-GCM under a machine-specific key; the
