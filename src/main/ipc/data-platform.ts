@@ -24,14 +24,20 @@ import {
   type EnrollPrfRequest,
   type ProfileVaultStatusDto,
   type SetSyncScopeRequest,
+  type SyncOutboxMaintenanceDto,
   type VaultUnlockFactor
 } from '../../shared/data-platform/api.ts'
 import { DATASET_IDS, isDatasetId, type DatasetId } from '../../shared/data-platform/datasets.ts'
 import { settingsStore } from '../context.ts'
 import { createSettingsAppStorePort } from '../data-platform/app/settings-sync.ts'
-import { getOrm, runMigrations } from '../database/orm.ts'
+import { getOrm, getOrmIfReady, runMigrations } from '../database/orm.ts'
 import { createDatabase } from '../database/loading.ts'
-import { getDatabaseRef, isDatabaseReady, setDatabaseInstance } from '../database/instance.ts'
+import {
+  getDatabaseInstanceWhenAvailable,
+  getDatabaseRef,
+  isDatabaseReady,
+  setDatabaseInstance
+} from '../database/instance.ts'
 import {
   clearDatabaseEncryptionKey,
   installDatabaseEncryptionKey
@@ -41,12 +47,15 @@ import { DatasetApplierRegistry } from '../data-platform/adapters/local/appliers
 import { DocumentLinksApplier } from '../data-platform/adapters/local/appliers/document-links.ts'
 import { DocumentsApplier } from '../data-platform/adapters/local/appliers/documents.ts'
 import { ImagesApplier } from '../data-platform/adapters/local/appliers/images.ts'
+import { MessagesApplier } from '../data-platform/adapters/local/appliers/messages.ts'
 import { SettingsApplier } from '../data-platform/adapters/local/appliers/settings.ts'
 import { TodoApplier } from '../data-platform/adapters/local/appliers/todos.ts'
+import { TopicsApplier } from '../data-platform/adapters/local/appliers/topics.ts'
 import { WikisApplier } from '../data-platform/adapters/local/appliers/wiki.ts'
 import { createPgliteBackupImporter } from '../data-platform/adapters/local/backup-importer.ts'
 import { createPgliteDatasetExporter } from '../data-platform/adapters/local/dataset-exporter.ts'
 import { createPgliteSyncedEntityStore } from '../data-platform/adapters/local/synced-entities.ts'
+import type { ChangeLogDb } from '../data-platform/adapters/local/change-log.ts'
 import { getSyncStatus } from '../data-platform/adapters/local/sync-status.ts'
 import { changeRecorder } from '../data-platform/live.ts'
 import {
@@ -58,11 +67,18 @@ import {
   normalizeSyncScope,
   type BackupMaintenancePort,
   type EntityForgetTransportProvider,
+  type OutboxMaintenanceStatusProvider,
   type SyncRuntimeStatus,
   type SyncRuntimeStatusProvider,
   type SyncScopeStore,
   type SyncStatusCounters
 } from '../data-platform/ipc/service.ts'
+import {
+  getOutboxMaintenanceState,
+  isOutboxMaintenanceRunning,
+  startOutboxMaintenance,
+  type OutboxMaintenanceLogger
+} from '../data-platform/app/outbox-maintenance-job.ts'
 import {
   getBackupMaintenanceState,
   isBackupMaintenanceRunning,
@@ -225,6 +241,82 @@ const backupMaintenancePort: BackupMaintenancePort = {
   }
 }
 
+/** `electron-log` adapter for the edition-neutral outbox maintenance job. */
+const outboxMaintenanceLogger: OutboxMaintenanceLogger = {
+  info(message: string): void {
+    logger.info(message)
+  },
+  warn(message: string, error?: unknown): void {
+    // Pass the error object through as an argument (never interpolate it) so electron-log keeps the
+    // stack and the message stays English-only.
+    if (error === undefined) logger.warn(message)
+    else logger.warn(message, error)
+  },
+  error(message: string, error?: unknown): void {
+    if (error === undefined) logger.error(message)
+    else logger.error(message, error)
+  }
+}
+
+/**
+ * Resolves the database the outbox maintenance job should work on, or `null` while it is unavailable.
+ *
+ * The job must never run against a closed/absent database (startup gate, profile switch), so an
+ * unavailable profile is a quiet skip inside the job instead of an error; the next tick retries.
+ */
+async function resolveOutboxMaintenanceDb(): Promise<ChangeLogDb | null> {
+  if (!isDatabaseReady()) return null
+  try {
+    return await getOrmIfReady()
+  } catch (error) {
+    logger.warn('[DataPlatform] Outbox maintenance could not open the local database:', error)
+    return null
+  }
+}
+
+/**
+ * Runtime port the service uses to expose the local outbox maintenance status. The job owns the
+ * timers and the singleton (`app/outbox-maintenance-job.ts`), so this port only maps its snapshot to
+ * the wire DTO (the job state has exactly the DTO's fields; the mapping keeps the two decoupled).
+ */
+const outboxMaintenanceStatus: OutboxMaintenanceStatusProvider = {
+  read(): SyncOutboxMaintenanceDto | null {
+    const state = getOutboxMaintenanceState()
+    if (state === null) return null
+    return {
+      lastRunAt: state.lastRunAt,
+      nextRunAt: state.nextRunAt,
+      lastCompacted: state.lastCompacted,
+      lastPruned: state.lastPruned,
+      lastError: state.lastError
+    }
+  }
+}
+
+/**
+ * Arms the outbox maintenance loop once the local database is open.
+ *
+ * The outbox is plaintext local data that exists in both editions, so this is deliberately **not**
+ * tied to the vault lifecycle (unlike the encrypted backup loop) and not tied to the account
+ * connection: a pristine build simply finds an empty outbox and every pass is a harmless no-op.
+ * Waiting for `getDatabaseInstanceWhenAvailable()` is what makes this "after database init" without
+ * owning any startup ordering here; a sealed profile arms it once its unlock opens the database.
+ */
+function armOutboxMaintenanceWhenDatabaseReady(): void {
+  if (isOutboxMaintenanceRunning()) return
+  void getDatabaseInstanceWhenAvailable()
+    .then(() => {
+      startOutboxMaintenance({
+        resolveDb: resolveOutboxMaintenanceDb,
+        logger: outboxMaintenanceLogger
+      })
+    })
+    .catch((error: unknown) => {
+      // A maintenance loop that cannot be constructed must never break app startup.
+      logger.warn('[DataPlatform] Failed to start the outbox maintenance job:', error)
+    })
+}
+
 let dataPlatformService: DataPlatformService | null = null
 
 /**
@@ -247,6 +339,8 @@ export function createDataPlatformService(): DataPlatformService {
     .register('notes.images', new ImagesApplier())
     .register('notes.wikis', new WikisApplier())
     .register('notes.todos', new TodoApplier())
+    .register('assistant.topics', new TopicsApplier())
+    .register('assistant.messages', new MessagesApplier())
     .register('settings.app', new SettingsApplier(createSettingsAppStorePort(settingsStore)))
   return new DataPlatformService({
     vaultDir: join(userDataDir, 'vault'),
@@ -269,6 +363,8 @@ export function createDataPlatformService(): DataPlatformService {
     // Delegating provider: the connected composition may register its live status before or after
     // this service is created (sign-in happens later), and a pristine build leaves it null.
     syncRuntimeStatus: { read: readSyncRuntimeStatus },
+    // Local housekeeping state: both editions arm the job after the database opens.
+    outboxMaintenanceStatus,
     entityForgetTransport: { read: readEntityForgetTransport },
     // The maintenance loop itself is started/stopped by the vault lifecycle below; the service only
     // reads its state and triggers a manual cycle.
@@ -477,6 +573,10 @@ export function registerDataPlatformIpc(): void {
   // The maintenance job needs the same store instance (and vault encryption) the backup channels
   // use. Registering the factory here keeps the job module free of Electron/DI imports.
   setBackupMaintenanceStoreProvider(() => getDataPlatformService().getBackupStore())
+
+  // The outbox is plaintext local data and is not vault-gated: arm its housekeeping loop once the
+  // database is open (both editions; a pristine build finds an empty outbox).
+  armOutboxMaintenanceWhenDatabaseReady()
 
   register(DATA_PLATFORM_IPC.vaultStatus, () => getDataPlatformService().status())
 

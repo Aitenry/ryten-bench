@@ -15,7 +15,7 @@ import type { OpenBatch } from '../../ports/sync-store'
 /** Drizzle instance or transaction: both expose the same query builders the adapter uses. */
 export type ChangeLogDb = Pick<
   PgliteDatabase<typeof schema>,
-  'insert' | 'select' | 'update' | 'delete'
+  'insert' | 'select' | 'update' | 'delete' | 'execute'
 >
 
 export interface StoredChange extends ChangeRecord {
@@ -347,4 +347,147 @@ export async function resetSyncState(
       .set({ cursor: 0, device_seq: 0, open_batch: null, updated_at: sql`now()` })
       .where(eq(data_sync_state.id, stateId))
   })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Outbox compaction and acknowledged-row pruning
+//
+// The outbox is append-only for correctness, but it does not have to grow forever:
+//
+// - A `pending` change is superseded by a newer `pending` change of the same `(dataset, entity_id)`:
+//   the newer payload is the complete current entity state (an upsert carries the full envelope, a
+//   delete is its tombstone), so folding the older rows away loses no user data and keeps the next
+//   push correct. Rows in every other state are never candidates: `inflight` means a prepared push
+//   batch references the row, and `acked` means the server already accepted it.
+// - An `acked` row only serves as local history after the server confirmed its `op_id`, so it can be
+//   deleted once it is older than the reconciliation window. Pruning it can never lose a change: an
+//   unsent change is `pending`/`inflight`, never `acked`.
+//
+// Both operations are one SQL statement each, so a crash cannot leave a half-folded entity, and both
+// are bounded per call to keep the write transaction short. The periodic maintenance job in
+// `app/outbox-maintenance-job.ts` picks up the remainder on its next tick.
+// ---------------------------------------------------------------------------------------------
+
+/** Rows one compaction statement may delete; the next maintenance run folds the remainder. */
+export const DEFAULT_COMPACT_BATCH_SIZE = 10_000
+
+/** Rows one pruning statement may delete, so a long-overdue clean-up stays transactional. */
+export const DEFAULT_PRUNE_BATCH_SIZE = 5_000
+
+/**
+ * Slack (milliseconds) added to the compaction horizon.
+ *
+ * The horizon is compared against `created_at`, which the database stamps from its own clock, while
+ * the run timestamp comes from the injected clock (a separate reading of the same wall clock). A row
+ * must never escape compaction forever because it looks a few milliseconds "newer than now", so a
+ * generous slack absorbs that skew; only a row stamped far in the future is deferred to a later run.
+ */
+const COMPACTION_HORIZON_SLACK_MS = 60_000
+
+export interface CompactPendingOptions {
+  /**
+   * Run timestamp (epoch milliseconds). Only changes created at or before it are folded; a row
+   * stamped far in the future (a skewed clock) waits for a later run instead of confusing the order.
+   */
+  now: number
+  /** Maximum rows deleted by this call; defaults to {@link DEFAULT_COMPACT_BATCH_SIZE}. */
+  limit?: number
+}
+
+export interface PruneAckedOptions {
+  /** Delete acknowledged rows last updated at or before this epoch-millisecond timestamp. */
+  cutoff: number
+  /** Maximum rows deleted by this call; defaults to {@link DEFAULT_PRUNE_BATCH_SIZE}. */
+  limit?: number
+}
+
+function requireSafeInteger(value: unknown, name: string): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value)) {
+    throw new RangeError(`${name} must be a safe integer`)
+  }
+  return value
+}
+
+function boundedLimit(value: number | undefined, fallback: number, name: string): number {
+  const limit = requireSafeInteger(value ?? fallback, name)
+  if (limit < 1) throw new RangeError(`${name} must be at least 1`)
+  return limit
+}
+
+/**
+ * Deletes every `pending` change superseded by a newer `pending` change of the same
+ * `(dataset, entity_id)`, keeping the newest row verbatim (its `op_id`, HLC and base cursor).
+ *
+ * The fold is deliberately limited to the `pending` state:
+ * - a delete followed by an upsert keeps the upsert: the entity exists again, so the older delete no
+ *   longer describes its final state;
+ * - an upsert followed by a delete keeps the delete: the tombstone is the final state;
+ * - `inflight` rows are never candidates, because a prepared push batch holds their `op_id`s;
+ * - `acked` rows are never candidates, because the server already accepted them (local history).
+ *
+ * The `ranked` window ignores the safety horizon for winner selection: a future-dated row still wins
+ * over older rows, it is just not itself deleted here.
+ *
+ * Returns the number of deleted rows (bounded by `options.limit`).
+ */
+export async function compactPendingChanges(
+  db: ChangeLogDb,
+  options: CompactPendingOptions
+): Promise<number> {
+  const now = requireSafeInteger(options.now, 'now')
+  const limit = boundedLimit(options.limit, DEFAULT_COMPACT_BATCH_SIZE, 'limit')
+  const horizon = now + COMPACTION_HORIZON_SLACK_MS
+  const deleted = await db.execute(sql`
+    with ranked as (
+      select
+        seq,
+        created_at,
+        row_number() over (partition by dataset, entity_id order by seq desc) as rn
+      from data_change
+      where state = 'pending'
+    )
+    delete from data_change
+    where seq in (
+      select seq
+      from ranked
+      where rn > 1
+        and created_at <= to_timestamp(${horizon}::numeric / 1000)
+      order by seq
+      limit ${limit}
+    )
+      and state = 'pending'
+    returning seq
+  `)
+  return deleted.rows.length
+}
+
+/**
+ * Deletes acknowledged changes whose acknowledgement is older than the cutoff.
+ *
+ * Age is measured from `updated_at`, which `ackChanges` stamps when the server confirms the change;
+ * a row appended long ago but acked recently is therefore kept for the full window. `pending` and
+ * `inflight` rows are never touched: deleting one could lose a change that never reached the server.
+ *
+ * Returns the number of deleted rows (bounded by `options.limit`).
+ */
+export async function pruneAckedChanges(
+  db: ChangeLogDb,
+  options: PruneAckedOptions
+): Promise<number> {
+  const cutoff = requireSafeInteger(options.cutoff, 'cutoff')
+  const limit = boundedLimit(options.limit, DEFAULT_PRUNE_BATCH_SIZE, 'limit')
+  const deleted = await db.execute(sql`
+    delete from data_change
+    where seq in (
+      select seq
+      from data_change
+      where state = 'acked'
+        and updated_at <= to_timestamp(${cutoff}::numeric / 1000)
+      order by seq
+      limit ${limit}
+    )
+      and state = 'acked'
+    returning seq
+  `)
+  return deleted.rows.length
 }

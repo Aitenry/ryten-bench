@@ -411,6 +411,22 @@ const SyncView: React.FC<{
                 />
               </>
             )}
+            {syncStatus?.outboxMaintenance && (
+              <SettingRow
+                title={t('data.sync.outboxMaintenance')}
+                control={
+                  <span style={{ fontSize: 12.5, color: token.colorTextSecondary }}>
+                    {syncStatus.outboxMaintenance.lastRunAt === null
+                      ? t('data.sync.schedulerNever')
+                      : t('data.sync.outboxMaintenanceSummary', {
+                          time: formatEpochTime(syncStatus.outboxMaintenance.lastRunAt),
+                          compacted: String(syncStatus.outboxMaintenance.lastCompacted),
+                          pruned: String(syncStatus.outboxMaintenance.lastPruned)
+                        })}
+                  </span>
+                }
+              />
+            )}
             <CountGrid status={syncStatus} />
             {syncStatus?.scheduler?.pausedReason === 'vault-locked' && (
               <div style={{ padding: '0 18px 14px' }}>

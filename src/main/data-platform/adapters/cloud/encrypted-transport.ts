@@ -153,6 +153,13 @@ export class EncryptedCloudTransport implements CloudTransport {
    * the plaintext payload with a plaintext hash for the engine.
    */
   private openChange(change: RemoteChange): RemoteChange {
+    // A server-side tombstone has no ciphertext: the account cannot encrypt anything (it holds no
+    // key), so the "forget this entity" purge stores a delete with an empty payload. There is
+    // nothing to authenticate and the applier only needs the op, so the empty payload is passed on
+    // with the hash the engine expects for it.
+    if (change.op === 'delete' && change.payload === '') {
+      return { ...change, payload: '', payloadHash: hashPayload('') }
+    }
     if (hashPayload(change.payload) !== change.payloadHash) {
       throw new CloudTransportError(
         'server',

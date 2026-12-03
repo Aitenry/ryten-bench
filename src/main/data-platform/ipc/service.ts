@@ -49,6 +49,7 @@ import type {
   ForgetEntityResultDto,
   SyncAvailabilityDto,
   SyncEntitySummaryDto,
+  SyncOutboxMaintenanceDto,
   SyncSchedulerStatusDto,
   SyncScope,
   SyncStatusDto,
@@ -219,12 +220,28 @@ export interface SyncScopeStore {
  * Kept separate from the live runtime halves (`scheduler`, `availability`) so the reader stays a
  * plain database query and the edition-specific state can come from an injected provider.
  */
-export type SyncStatusCounters = Omit<SyncStatusDto, 'scheduler' | 'availability'>
+export type SyncStatusCounters = Omit<
+  SyncStatusDto,
+  'scheduler' | 'availability' | 'outboxMaintenance'
+>
 
 /** Live sync-runtime state that the connected composition provides and a pristine build does not. */
 export interface SyncRuntimeStatus {
   readonly scheduler: SyncSchedulerStatusDto | null
   readonly availability: SyncAvailabilityDto | null
+}
+
+/**
+ * Port for the local outbox maintenance state (compaction + acknowledged-row pruning).
+ *
+ * Unlike {@link SyncRuntimeStatusProvider} this is **not** edition-specific: the outbox is plaintext
+ * local data in both builds, so the composition root always supplies it. It is still an injected port
+ * so `DataPlatformService` stays Electron-free, and it is read lazily because the job is armed only
+ * once the database is open. `read()` returns `null` while the job is not scheduled; without the port
+ * the DTO omits the field entirely (unit tests, alternate compositions).
+ */
+export interface OutboxMaintenanceStatusProvider {
+  read(): SyncOutboxMaintenanceDto | null
 }
 
 /**
@@ -354,6 +371,11 @@ export interface DataPlatformServiceOptions {
    * connected sync wiring; omitted (or `null` halves) in a pristine build.
    */
   readonly syncRuntimeStatus?: SyncRuntimeStatusProvider
+  /**
+   * Local outbox maintenance state for the status DTO. Supplied by the composition root from the
+   * edition-independent maintenance job; omitted in unit tests that do not exercise the job.
+   */
+  readonly outboxMaintenanceStatus?: OutboxMaintenanceStatusProvider
   /**
    * Local per-entity removal store (list + forget). The composition root wires the PGlite
    * implementation; unit tests may inject a fake. Omitted means the entity surface is unavailable.
@@ -615,6 +637,7 @@ export class DataPlatformService {
   private readonly importer: DatasetImporter
   private readonly syncStatusReader: SyncStatusReader
   private readonly syncRuntimeStatus: SyncRuntimeStatusProvider | null
+  private readonly outboxMaintenanceStatus: OutboxMaintenanceStatusProvider | null
   private readonly syncedEntities: SyncedEntityStore | null
   private readonly entityForgetTransport: EntityForgetTransportProvider | null
   private readonly backupMaintenance: BackupMaintenancePort | null
@@ -656,6 +679,7 @@ export class DataPlatformService {
         }
       })
     this.syncRuntimeStatus = options.syncRuntimeStatus ?? null
+    this.outboxMaintenanceStatus = options.outboxMaintenanceStatus ?? null
     this.syncedEntities = options.syncedEntities ?? null
     this.entityForgetTransport = options.entityForgetTransport ?? null
     this.backupMaintenance = options.backupMaintenance ?? null
@@ -1044,20 +1068,25 @@ export class DataPlatformService {
   // ── Sync ────────────────────────────────────────────────────────────────────────────────────
 
   /**
-   * Read-only sync snapshot: the database counters plus the live scheduler / data-API state.
+   * Read-only sync snapshot: the database counters plus the live scheduler / data-API state and the
+   * local outbox maintenance state.
    *
    * The runtime halves come from the injected {@link SyncRuntimeStatusProvider}; without one (a
-   * pristine build) they are `null`, which is also what the renderer uses to hide the live rows.
+   * pristine build) they are `null`, which is also what the renderer uses to hide the live rows. The
+   * `outboxMaintenance` field is only present when the composition root wires the local maintenance
+   * job (both editions); a pristine build still reports it, because the outbox exists there too.
    */
   async syncStatus(): Promise<DataPlatformResult<SyncStatusDto>> {
     try {
       const counters = await this.syncStatusReader.read()
       const runtime = this.syncRuntimeStatus?.read() ?? NO_SYNC_RUNTIME_STATUS
-      return success({
+      const status: SyncStatusDto = {
         ...counters,
         scheduler: runtime.scheduler ?? null,
         availability: runtime.availability ?? null
-      })
+      }
+      if (!this.outboxMaintenanceStatus) return success(status)
+      return success({ ...status, outboxMaintenance: this.readOutboxMaintenance() })
     } catch (error) {
       return failure('internal', `Failed to read the sync status: ${errorMessage(error)}`)
     }
@@ -1172,6 +1201,20 @@ export class DataPlatformService {
   }
 
   // ── Internals ───────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * Reads the local outbox maintenance state.
+   *
+   * A failing provider lowers to "not scheduled" (`null`) instead of failing the whole sync-status
+   * response: the status page must keep showing the counters even if the maintenance job is wedged.
+   */
+  private readOutboxMaintenance(): SyncOutboxMaintenanceDto | null {
+    try {
+      return this.outboxMaintenanceStatus?.read() ?? null
+    } catch {
+      return null
+    }
+  }
 
   /**
    * Vault gate for the backup surface.

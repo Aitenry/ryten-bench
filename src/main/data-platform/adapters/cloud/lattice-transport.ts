@@ -216,8 +216,21 @@ function optionalStringArray(record: Record<string, unknown>, context: string): 
 
 const PAYLOAD_HASH_RE = /^sha256:[0-9a-f]{64}$/i
 
-function readPayload(record: Record<string, unknown>, context: string): string {
-  const encoded = requiredString(record, context, 'payload', 'payload_base64')
+function readPayload(
+  record: Record<string, unknown>,
+  context: string,
+  op: 'upsert' | 'delete'
+): string {
+  const encoded = pick(record, 'payload', 'payload_base64')
+  if (typeof encoded !== 'string') {
+    throw malformed(`${context} must be a string (payload / payload_base64)`)
+  }
+  // A server-side tombstone (the "forget this entity" purge) carries an empty payload: the account
+  // holds no key material, so it cannot produce a decryptable envelope for a delete. The engine
+  // hashes the payload it is given, and `sha256("")` matches the empty-payload hash the server
+  // reports, so the tombstone flows through unchanged and the applier only needs the op.
+  if (op === 'delete' && encoded === '') return ''
+  if (encoded.length === 0) throw malformed(`${context} must be a non-empty string (payload)`)
   if (!isBase64(encoded)) throw malformed(`${context}.payload is not valid base64`)
   return decodePayload(encoded)
 }
@@ -272,13 +285,15 @@ function parseRemoteChange(
     defaults.defaultSeq ??
     requiredNumber(record, context, 'seq')
   const payloadHashKeys = defaults.payloadHashKeys ?? ['payload_hash', 'payloadHash']
+  const op = readOp(record, context)
+  const payload = readPayload(record, context, op)
   return {
     seq,
     dataset: dataset as DatasetId,
     entityId,
-    op: readOp(record, context),
+    op,
     hlc: requiredString(record, context, 'hlc'),
-    payload: readPayload(record, context),
+    payload,
     payloadHash: readPayloadHash(record, context, ...payloadHashKeys)
   }
 }

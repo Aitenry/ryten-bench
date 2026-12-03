@@ -16,13 +16,14 @@
  *
  * ## Supported datasets
  *
- * `notes.documents`, `notes.todos`, `notes.wikis` and `notes.images` have an exporter (the datasets
- * whose appliers and canonical payloads exist). `settings.app` is supported only when a settings
- * store reader is wired: it is a single entity read from `settings.json`, not a database table, so
- * the exporter cannot produce it without the store port. Requesting any other dataset throws
- * `unsupported-dataset` instead of silently writing an empty dataset into a backup. The IPC service
- * narrows the *default* backup selection with `supports()`; an explicit request for an unsupported
- * dataset is the caller's error and surfaces as `invalid-argument`.
+ * `notes.documents`, `notes.todos`, `notes.wikis`, `notes.images`, `notes.document-links`,
+ * `assistant.topics` and `assistant.messages` have an exporter (the datasets whose appliers and
+ * canonical payloads exist). `settings.app` is supported only when a settings store reader is wired:
+ * it is a single entity read from `settings.json`, not a database table, so the exporter cannot
+ * produce it without the store port. Requesting any other dataset throws `unsupported-dataset`
+ * instead of silently writing an empty dataset into a backup. The IPC service narrows the *default*
+ * backup selection with `supports()`; an explicit request for an unsupported dataset is the caller's
+ * error and surfaces as `invalid-argument`.
  *
  * For `notes.wikis` the directory rows are embedded in the wiki payload (see `appliers/wiki.ts`),
  * and their portable ids are created through the same `syncIdFor()` identity map the sync recorder
@@ -35,6 +36,13 @@
  * pair. The exporter resolves both identities through `syncIdFor()` (creating a missing mapping for
  * a link written before the platform was enabled) and repairs the link's own mapping, so a restore
  * writes the same portable set members the sync layer would have sent.
+ *
+ * `assistant.topics` exports one entity per `harness_topic` row; its payload identifies the owning
+ * workspace by the path-derived `workspaceKey` instead of the local serial key (see
+ * `appliers/topics.ts`). `assistant.messages` exports one entity per `harness_dialogue` row; the
+ * entity id is the deterministic UUIDv5 of the canonical payload (content-addressed, see
+ * `appliers/messages.ts`), so the exporter derives the identity the sync recorder writes and repairs
+ * the mapping for a message written before the platform was enabled.
  *
  * ## Cursor
  *
@@ -66,15 +74,21 @@ import {
   documentPayloadFromRow,
   documentLinkPayload,
   imagePayloadFromRow,
+  messagePayloadFromRow,
   settingsAppPayloadFromSettings,
   todoPayloadFromRow,
+  topicPayloadFromRow,
   wikiDirectoryPayloads,
   wikiPayloadFromRow,
+  type TopicPayloadRow,
   type WikiDirectorySourceRow
 } from './payloads.ts'
 import { documentLinkSyncId, ensureDocumentLinkMapping } from './appliers/document-links.ts'
+import { ensureEntityMapping } from './appliers/deferred.ts'
 import { imageIdFromDataUrl, imageSyncIdFromImageId, parseImagePayload } from './appliers/images.ts'
+import { messageSyncId } from './appliers/messages.ts'
 import { SETTINGS_APP_ENTITY_ID, SETTINGS_APP_LOCAL_ID } from './appliers/settings.ts'
+import { workspaceKeyForPath } from './appliers/topics.ts'
 import { wikiDirectoryLocalId } from './appliers/wiki.ts'
 import type { PgliteTransaction } from './sync-store.ts'
 
@@ -139,6 +153,22 @@ interface DocumentLinkExportRow {
   directory_id: number
   doc_id: number
   sort_order: number | null
+}
+
+/** `harness_topic` row plus the owning workspace path (the portable workspace key derives from it). */
+interface TopicExportRow extends TopicPayloadRow {
+  id: number
+  workspace_path: string
+}
+
+/** `harness_dialogue` row plus the local topic id whose portable id the payload references. */
+interface MessageExportRow {
+  id: number
+  topic_id: number
+  role: 'user' | 'assistant'
+  content: string
+  blocks: string | null
+  created_at: string | null
 }
 
 export class PgliteDatasetExporter implements DatasetExporter {
@@ -225,6 +255,10 @@ export class PgliteDatasetExporter implements DatasetExporter {
         return this.exportWikis(tx)
       case 'notes.images':
         return this.exportImages(tx)
+      case 'assistant.topics':
+        return this.exportTopics(tx)
+      case 'assistant.messages':
+        return this.exportMessages(tx)
       case 'settings.app':
         return this.exportSettingsApp(tx)
       default:
@@ -393,6 +427,63 @@ export class PgliteDatasetExporter implements DatasetExporter {
         on conflict (dataset, local_id) do update set sync_id = excluded.sync_id
       `)
       entities.push({ entityId: syncId, payload: imagePayloadFromRow(row) })
+    }
+    return entities
+  }
+
+  /**
+   * Exports every conversation topic.
+   *
+   * The portable identity is the topic's `data_entity_map.sync_id`; the payload identifies its
+   * workspace by the path-derived `workspaceKey`, never by the local serial key (see
+   * `appliers/topics.ts`). Missing mappings (a topic written before the platform was enabled) are
+   * created through `syncIdFor()` inside the export transaction so a restore can reuse them.
+   */
+  private async exportTopics(tx: PgliteTransaction): Promise<BackupEntityPayload[]> {
+    const result = await tx.execute(sql`
+      select t.id, t.title, t.model, t.selected_tools, t.memory_scope, t.created_at, t.updated_at,
+             t.pinned_at, t.archived_at, t.plan_mode, t.team_mode, w.path as workspace_path
+      from harness_topic t
+      join workspace w on w.id = t.workspace_id
+      order by t.id
+    `)
+    const entities: BackupEntityPayload[] = []
+    for (const row of result.rows as unknown as TopicExportRow[]) {
+      const { syncId } = await this.recorder.syncIdFor(tx, 'assistant.topics', String(row.id))
+      entities.push({
+        entityId: syncId,
+        payload: canonicalJson(topicPayloadFromRow(row, workspaceKeyForPath(row.workspace_path)))
+      })
+    }
+    return entities
+  }
+
+  /**
+   * Exports every conversation message.
+   *
+   * The entity id is the deterministic content-addressed UUIDv5 of the canonical payload (which
+   * includes the topic's portable id), so the exporter derives the same identity the sync recorder
+   * writes; the mapping is repaired here so a restore and a later local write reuse it. Messages are
+   * read in `id` order (the caller sorts by entity id for comparisons); the payload's `createdAt`
+   * preserves the display order.
+   */
+  private async exportMessages(tx: PgliteTransaction): Promise<BackupEntityPayload[]> {
+    const result = await tx.execute(sql`
+      select id, topic_id, role, content, blocks, created_at
+      from harness_dialogue
+      order by id
+    `)
+    const entities: BackupEntityPayload[] = []
+    for (const row of result.rows as unknown as MessageExportRow[]) {
+      const { syncId: topicSyncId } = await this.recorder.syncIdFor(
+        tx,
+        'assistant.topics',
+        String(row.topic_id)
+      )
+      const payload = messagePayloadFromRow(row, topicSyncId)
+      const entityId = messageSyncId(payload)
+      await ensureEntityMapping(tx, 'assistant.messages', String(row.id), entityId)
+      entities.push({ entityId, payload: canonicalJson(payload) })
     }
     return entities
   }

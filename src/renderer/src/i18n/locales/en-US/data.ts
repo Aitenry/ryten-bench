@@ -217,6 +217,8 @@ export const enUSData: typeof zhCNData = {
     schedulerLastRun: 'Last sync',
     schedulerNextRun: 'Next sync',
     schedulerNever: 'Not yet',
+    outboxMaintenance: 'Outbox maintenance',
+    outboxMaintenanceSummary: '{{time}} · {{compacted}} compacted · {{pruned}} pruned',
     pausedVaultLocked: 'Sync is paused: unlock the vault to resume.',
     lastSyncError: 'Last sync error',
     pending: 'Pending',

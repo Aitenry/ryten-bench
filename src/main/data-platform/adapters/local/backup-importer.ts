@@ -57,20 +57,26 @@ import type { RemoteChange } from '../../ports/cloud.ts'
 import { parseDocumentPayload } from './appliers/documents.ts'
 import { documentLinkSyncId, parseDocumentLinkPayload } from './appliers/document-links.ts'
 import { parseImagePayload } from './appliers/images.ts'
+import { messageSyncId, parseMessagePayload } from './appliers/messages.ts'
 import {
   parseSettingsAppPayload,
   SETTINGS_APP_ENTITY_ID
 } from './appliers/settings.ts'
 import { parseTodoPayload } from './appliers/todos.ts'
+import { parseTopicPayload, workspaceKeyForPath } from './appliers/topics.ts'
 import { parseWikiPayload, WIKI_DIRECTORY_LOCAL_ID_PREFIX } from './appliers/wiki.ts'
 import { DatasetAdapterError } from './errors.ts'
 import {
   documentLinkPayload,
   documentPayloadFromRow,
+  messagePayloadFromRow,
   settingsAppPayloadFromSettings,
   todoPayloadFromRow,
+  topicPayloadFromRow,
   wikiDirectoryPayloads,
   wikiPayloadFromRow,
+  type MessagePayloadRow,
+  type TopicPayloadRow,
   type WikiDirectorySourceRow
 } from './payloads.ts'
 import { isSupportedBackupDataset } from './supported-datasets.ts'
@@ -145,6 +151,20 @@ interface DocumentLinkCurrentRow {
   sort_order: number | null
 }
 
+/** Current `harness_topic` row of one mapped topic, plus its owning workspace path. */
+interface TopicCurrentRow extends TopicPayloadRow {
+  sync_id: string
+  id: number
+  workspace_path: string
+}
+
+/** Current `harness_dialogue` row of one mapped message, plus its owning topic's portable id. */
+interface MessageCurrentRow extends MessagePayloadRow {
+  sync_id: string
+  id: number
+  topic_sync_id: string
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
@@ -152,21 +172,25 @@ function errorMessage(error: unknown): string {
 /**
  * Restore order within one import call: referenced datasets before the datasets that reference them.
  *
- * Images go first (`documents_content.image_id` / `wiki.image_id` foreign keys), then the documents
- * and wikis, and only then the document links: a link stores its local foreign keys, so both the
- * document row and the wiki directory must already exist. Datasets written through their appliers
- * tolerate a missing reference by deferring the link, but ordering makes the restore materialise
- * the links in its own transaction instead of relying on a replay hook.
+ * Images and topics go first (`documents_content.image_id` / `wiki.image_id` foreign keys, and a
+ * message's `harness_dialogue.topic_id` foreign key), then the documents and wikis, then messages
+ * (which need their topic) and only then the document links (which need both the document and the
+ * wiki directory). Datasets written through their appliers tolerate a missing reference by deferring
+ * it, but ordering makes the restore materialise the referencing rows in its own transaction
+ * instead of relying on a replay hook.
  */
 function importPriority(dataset: DatasetId): number {
   switch (dataset) {
     case 'notes.images':
+    case 'assistant.topics':
       return 0
     case 'notes.documents':
     case 'notes.wikis':
       return 1
-    case 'notes.document-links':
+    case 'assistant.messages':
       return 2
+    case 'notes.document-links':
+      return 3
     default:
       return 1
   }
@@ -289,6 +313,26 @@ export class PgliteBackupImporter {
           // The data URL is its own canonical form; parsing also proves the md5 matches the id.
           parseImagePayload(entity.entityId, payload)
           return { entityId: entity.entityId, payload, canonical: payload }
+        case 'assistant.topics':
+          // The normalized parse is the canonical shape (optional fields defaulted), so comparing it
+          // with the re-exported payload is byte-safe.
+          return {
+            entityId: entity.entityId,
+            payload,
+            canonical: canonicalJson(parseTopicPayload(payload))
+          }
+        case 'assistant.messages': {
+          const parsed = parseMessagePayload(payload)
+          // The entity id is derived from the payload; a payload that does not hash to it would
+          // restore the message under the wrong content-addressed identity.
+          if (messageSyncId(parsed) !== entity.entityId) {
+            throw new DatasetAdapterError(
+              'invalid-payload',
+              `${dataset} entity "${entity.entityId}" does not match its payload`
+            )
+          }
+          return { entityId: entity.entityId, payload, canonical: canonicalJson(parsed) }
+        }
         case 'settings.app': {
           // The allow-list parser drops non-whitelisted keys; its normalized projection is the
           // canonical form the exporter wrote, so the "already current" comparison is byte-safe.
@@ -405,6 +449,10 @@ export class PgliteBackupImporter {
         return this.readCurrentWikis(tx)
       case 'notes.images':
         return this.readCurrentImages(tx)
+      case 'assistant.topics':
+        return this.readCurrentTopics(tx)
+      case 'assistant.messages':
+        return this.readCurrentMessages(tx)
       case 'settings.app':
         return this.readCurrentSettings()
       default:
@@ -431,6 +479,56 @@ export class PgliteBackupImporter {
     if (store === null) return Promise.resolve(new Map())
     const payload = settingsAppPayloadFromSettings(() => store.readAll())
     return Promise.resolve(new Map([[SETTINGS_APP_ENTITY_ID, payload]]))
+  }
+
+  /**
+   * Current canonical payload of every mapped topic, keyed by its portable id.
+   *
+   * A still-deferred topic (its `local_id` is the deferral marker) has no current payload: the
+   * importer treats it as a stale mapping and re-applies the backup entity, which either
+   * materialises it or defers again.
+   */
+  private async readCurrentTopics(tx: PgliteTransaction): Promise<Map<string, string>> {
+    const result = await tx.execute(sql`
+      select m.sync_id as sync_id, t.id, t.title, t.model, t.selected_tools, t.memory_scope,
+             t.created_at, t.updated_at, t.pinned_at, t.archived_at, t.plan_mode, t.team_mode,
+             w.path as workspace_path
+      from data_entity_map m
+      join harness_topic t on t.id::text = m.local_id
+      join workspace w on w.id = t.workspace_id
+      where m.dataset = 'assistant.topics' and m.local_id ~ '^[0-9]+$'
+    `)
+    const current = new Map<string, string>()
+    for (const row of result.rows as unknown as TopicCurrentRow[]) {
+      current.set(
+        row.sync_id,
+        canonicalJson(topicPayloadFromRow(row, workspaceKeyForPath(row.workspace_path)))
+      )
+    }
+    return current
+  }
+
+  /**
+   * Current canonical payload of every mapped message, keyed by its content-addressed id.
+   *
+   * The payload references the topic's portable id, so the query joins the topic mapping. Deferred
+   * messages (a `pending:` local id) have no current payload and are re-applied by the importer.
+   */
+  private async readCurrentMessages(tx: PgliteTransaction): Promise<Map<string, string>> {
+    const result = await tx.execute(sql`
+      select m.sync_id as sync_id, d.id, d.role, d.content, d.blocks, d.created_at,
+             tm.sync_id as topic_sync_id
+      from data_entity_map m
+      join harness_dialogue d on d.id::text = m.local_id
+      join data_entity_map tm
+        on tm.dataset = 'assistant.topics' and tm.local_id = d.topic_id::text
+      where m.dataset = 'assistant.messages' and m.local_id ~ '^[0-9]+$'
+    `)
+    const current = new Map<string, string>()
+    for (const row of result.rows as unknown as MessageCurrentRow[]) {
+      current.set(row.sync_id, canonicalJson(messagePayloadFromRow(row, row.topic_sync_id)))
+    }
+    return current
   }
 
   /**

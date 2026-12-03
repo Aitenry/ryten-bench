@@ -101,3 +101,26 @@ export const data_forgotten = pgTable(
   },
   (table) => [primaryKey({ columns: [table.dataset, table.sync_id] })]
 )
+
+/**
+ * Payloads of inbound entities that cannot be materialised yet because a referenced local row is
+ * missing (for example an `assistant.messages` change whose `assistant.topics` topic has not been
+ * applied on this device yet).
+ *
+ * The `data_entity_map` row of such an entity carries the marker local id `pending:`; this table
+ * keeps the canonical payload until the referenced entity arrives (see `appliers/messages.ts` and
+ * `appliers/topics.ts`). It exists as a table rather than as an encoded `local_id` because message
+ * bodies are unbounded: a btree index entry cannot hold them. The row is deleted as soon as the
+ * entity materialises or its tombstone arrives.
+ */
+export const data_deferred_entity = pgTable(
+  'data_deferred_entity',
+  {
+    dataset: text().notNull(),
+    sync_id: uuid().notNull(),
+    /** Canonical payload exactly as received, so the deferred entity applies byte-identically later. */
+    payload: text().notNull(),
+    created_at: timestamp({ mode: 'string' }).defaultNow().notNull()
+  },
+  (table) => [primaryKey({ columns: [table.dataset, table.sync_id] })]
+)
