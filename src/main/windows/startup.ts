@@ -334,6 +334,10 @@ async function runDatabaseInitializationSteps(): Promise<void> {
       name: m.splash.stepInitWorkspace,
       execute: async () => {
         await applyWorkspaceSettings(startupDatabase!.getDatabase())
+        // Encrypted storage: migrations and the workspace reconciliation so far live only in the
+        // in-memory database. Take one snapshot before the splash page reports ready, otherwise a
+        // crash right after startup would lose the migration writes. No-op for the legacy layout.
+        await startupDatabase!.flushSnapshot()
       }
     }
   ]

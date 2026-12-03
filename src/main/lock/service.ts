@@ -1,6 +1,7 @@
 import { app, BrowserWindow, powerMonitor } from 'electron'
 import logger from 'electron-log'
 import { activeHarnessStreams, settingsStore } from '../context'
+import { getDatabaseRef } from '../database/instance'
 import { stopProfileBackupMaintenance } from '../data-platform/app/backup-maintenance-job'
 import { sealProfileForLock } from '../data-platform/vault/profile-vault-runtime'
 import { getVaultService } from '../data-platform/vault/runtime'
@@ -46,6 +47,8 @@ import { DeferredSealCoordinator, hasRegisteredActiveWork } from './deferred-sea
 
 /** Idle check interval (second-level precision is enough; a tighter loop only wastes power) */
 const IDLE_TICK_MS = 15_000
+/** Upper bound for the lock-time encrypted snapshot; the screen is already up, work keeps running. */
+const LOCK_SNAPSHOT_TIMEOUT_MS = 10_000
 
 let locked = false
 let idleTimer: ReturnType<typeof setInterval> | null = null
@@ -138,10 +141,24 @@ function applyContentProtection(on: boolean): void {
 }
 
 /**
+ * True while the open database is encrypted at rest (vault-backed snapshot layout).
+ *
+ * In this layout locking must not close the database: the on-disk bytes are already ciphertext, the
+ * in-memory database key stays installed, and in-flight AI turns / scheduled runs keep working.
+ */
+function hasEncryptedDatabase(): boolean {
+  const database = getDatabaseRef()
+  return database !== null && database.isInitialized() && database.isEncrypted
+}
+
+/**
  * True while AI turns, scheduled runs, the sync loop or another registered background job still
  * uses the open profile. The deferred seal waits for this to turn false.
  */
 function hasDrainingProfileWork(): boolean {
+  // Encrypted-at-rest storage: there is nothing to seal or close, so there is nothing to drain.
+  // Locking flushes a bounded snapshot and drops the vault master key while all work keeps running.
+  if (hasEncryptedDatabase()) return false
   if (activeHarnessStreams.size > 0) return true
   try {
     if (scheduleRunner.isBusy()) return true
@@ -177,11 +194,50 @@ async function lockVaultForScreen(): Promise<boolean> {
 }
 
 /**
- * The at-rest phase of a lock: seal the profile (closes the database), stop the maintenance loop and
- * drop the vault key. Runs only after the deferred drain has finished — never while AI/scheduled
- * work is still using the database.
+ * Flushes a bounded encrypted snapshot for the lock transition.
+ *
+ * Runs in the background (the screen is already up) and never rejects: a failed or slow snapshot
+ * leaves the previous complete snapshot on disk, which is a safe state. The database stays open.
+ */
+async function flushEncryptedSnapshotForLock(): Promise<void> {
+  const database = getDatabaseRef()
+  if (!database || !database.isEncrypted) return
+  try {
+    const flushed = await database.flushSnapshot({ timeoutMs: LOCK_SNAPSHOT_TIMEOUT_MS })
+    if (flushed) {
+      logger.info('[LockScreen] Encrypted database snapshot flushed for the lock screen')
+    } else {
+      logger.warn(
+        '[LockScreen] Encrypted database snapshot still running after the lock screen went up; it continues in the background'
+      )
+    }
+  } catch (error) {
+    logger.warn('[LockScreen] Failed to flush the encrypted database snapshot:', error)
+  }
+}
+
+/**
+ * The at-rest phase of a lock.
+ *
+ * Two layouts:
+ * - **encrypted at rest** (vault-backed snapshot store): the database is already ciphertext on disk
+ *   and must stay open, so only a bounded snapshot is flushed and the vault master key dropped —
+ *   in-flight AI turns and scheduled runs keep using the open database;
+ * - **legacy nodefs**: seal the profile (closes the database), stop the maintenance loop and drop
+ *   the vault key. Runs only after the deferred drain has finished.
  */
 async function sealProfileForDeferredLock(): Promise<void> {
+  if (hasEncryptedDatabase()) {
+    // Order matters: make the committed writes durable first, then seal (a no-op for encrypted
+    // storage) and finally drop the master key the sync/backup cipher needs.
+    await flushEncryptedSnapshotForLock()
+    const skipped = await sealProfileForLock()
+    logger.info(
+      `[LockScreen] Encrypted database stays open for the lock screen (profile seal ${skipped.action}: ${skipped.reason ?? 'done'})`
+    )
+    await lockVaultForScreen()
+    return
+  }
   const sealed = await sealProfileForLock()
   if (!sealed.ok) {
     logger.warn(
@@ -206,7 +262,9 @@ function startDeferredSeal(reason: string): void {
   void deferredSeal.schedule().then((outcome) => {
     if (outcome === 'sealed') {
       logger.info(
-        `[LockScreen] Deferred seal completed after the ${reason} lock; the local profile is sealed and the vault key is dropped`
+        hasEncryptedDatabase()
+          ? `[LockScreen] At-rest transition completed after the ${reason} lock; the database stayed open on encrypted storage and the vault key is dropped`
+          : `[LockScreen] Deferred seal completed after the ${reason} lock; the local profile is sealed and the vault key is dropped`
       )
     }
   })
@@ -215,9 +273,10 @@ function startDeferredSeal(reason: string): void {
 /**
  * Puts the lock screen up immediately (screen phase of the lock).
  *
- * The profile stays plaintext, the database stays open and the vault key stays in memory: in-flight
- * AI turns, scheduled runs and background jobs continue unaffected. The seal/key-drop runs later via
- * the deferred coordinator.
+ * In the legacy layout the profile stays plaintext, the database stays open and the vault key stays
+ * in memory until the deferred drain finishes. With encrypted-at-rest storage the database stays
+ * open permanently: in-flight AI turns, scheduled runs and background jobs continue unaffected
+ * while a bounded snapshot is flushed and the vault master key is dropped.
  */
 function enterLocked(reason: string): boolean {
   const lock = readStoredLock()
@@ -240,7 +299,11 @@ function enterLocked(reason: string): boolean {
     }
   }
   applyContentProtection(true)
-  logger.info(`[LockScreen] Locked (${reason}); the profile seal waits for active work to drain`)
+  logger.info(
+    hasEncryptedDatabase()
+      ? `[LockScreen] Locked (${reason}); the encrypted database stays open while the vault key is dropped`
+      : `[LockScreen] Locked (${reason}); the profile seal waits for active work to drain`
+  )
   broadcast()
   return true
 }
@@ -258,8 +321,8 @@ let pendingLock: Promise<boolean> | null = null
 
 /**
  * Locks the app. Resolves as soon as the lock screen is up (screen phase); the at-rest transition
- * (seal + key drop) runs in the background after the active work drains, so locking never interrupts
- * an AI turn or a scheduled run.
+ * (bounded snapshot + key drop, or seal + key drop for the legacy layout) runs in the background, so
+ * locking never interrupts an AI turn or a scheduled run.
  */
 export function lockNow(reason: string): Promise<boolean> {
   if (pendingLock) return pendingLock

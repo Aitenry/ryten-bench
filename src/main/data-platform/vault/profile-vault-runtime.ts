@@ -12,11 +12,13 @@
  *   `profiles/live.ts` uses for an account switch;
  * - the `vault.sealOnLock` system setting gates sealing (default on; a missing setting means on).
  *
- * Scope note: only the PGlite directory is sealed today. The plugin-state, file-history and sync
- * cache entries still sit at the `userData` root next to machine-level files (settings, vault
- * metadata, logs, plugins), so they cannot be moved into one sealable directory without relocating
- * the database/plugin/attachment roots — a broader profile-layout refactor. The controller itself
- * is root-agnostic and can seal them once they share a directory.
+ * Scope note: the profile container is only used by the **legacy** layout (a sealed container from
+ * older builds) and for the upgrade path. With the encrypted-at-rest store (see
+ * `../../database/encrypted-migration.ts`) the database directory is always ciphertext, so locking
+ * neither closes the database nor seals it: `sealProfileForLock`/`sealProfileForQuit` become no-ops
+ * and `openProfileAfterUnlock` only opens the database when it is not open yet. Plugin-state,
+ * file-history and sync cache entries still live at the `userData` root and stay plaintext — the
+ * same scope as before.
  */
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -29,9 +31,11 @@ import {
   setDatabaseInstance
 } from '../../database/instance.ts'
 import { createDatabase, getDatabaseDir } from '../../database/loading.ts'
+import { hasDatabaseEncryptionKey } from '../../database/encryption-key.ts'
 import { runMigrations } from '../../database/orm.ts'
 import { applyWorkspaceSettings } from '../../database/workspace-settings.ts'
-import { getVaultService } from './runtime.ts'
+import { VAULT_DIR_NAME, getVaultService } from './runtime.ts'
+import { VAULT_FILE_NAME } from './service.ts'
 import {
   ProfileVaultController,
   type ProfileHandle,
@@ -82,6 +86,24 @@ export function getProfileContainerPath(userDataDir = app.getPath('userData')): 
   return join(userDataDir, PROFILE_CONTAINER_FILE)
 }
 
+/**
+ * True when the database is (or is about to be) encrypted at rest.
+ *
+ * Two situations count: the open connection already uses the encrypted snapshot layout, or the
+ * database snapshot key is installed (after a vault unlock, even before the connection is opened).
+ * In both cases the profile container must no longer seal the database directory — the on-disk
+ * bytes are already ciphertext — and locking must not close the database.
+ */
+export function isEncryptedDatabaseStorageActive(): boolean {
+  if (getDatabaseRef()?.isEncrypted === true) return true
+  return hasDatabaseEncryptionKey()
+}
+
+/** True when the vault metadata exists on disk (an initialized vault). */
+export function isVaultInitializedOnDisk(userDataDir = app.getPath('userData')): boolean {
+  return existsSync(join(userDataDir, VAULT_DIR_NAME, VAULT_FILE_NAME))
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((done) => setTimeout(done, ms))
 }
@@ -117,6 +139,9 @@ function createDatabaseProfileHandle(): ProfileHandle {
         // The active workspace lives in machine-level settings while the rows live in this
         // database: realign them exactly like the account-switch path does after reconnecting.
         await applyWorkspaceSettings(database.getDatabase())
+        // With encrypted storage the migration/schema writes live only in memory until a snapshot
+        // is taken; make them durable before startup reports ready.
+        await database.flushSnapshot()
       } catch (error) {
         await database.close().catch((closeError: unknown) => {
           logger.warn('[ProfileVault] Failed to close a half-opened database:', closeError)
@@ -153,21 +178,27 @@ export function getProfileVaultController(): ProfileVaultController {
 }
 
 /**
- * True when the plaintext profile is missing/empty while a sealed container exists.
+ * True when the database must not be opened before the vault is unlocked.
  *
- * Used by the startup flow: the database must not be created (which would look like an empty
- * profile) before the sealed profile has been opened after a successful vault unlock.
+ * Two layouts gate startup:
+ * - the legacy sealed container (`vault-profile.bin` + no plaintext profile) from older builds;
+ * - an initialized vault: from that moment on the database is encrypted at rest with a key derived
+ *   from the vault master key, so the splash page has to collect an unlock factor before the
+ *   database (or its migration from the legacy nodefs cluster) can be opened. This is intentionally
+ *   broader than "an encrypted snapshot exists" — after the upgrade every start requires the vault.
  */
 export function isProfileSealedOnDisk(userDataDir = app.getPath('userData')): boolean {
-  if (!existsSync(getProfileContainerPath(userDataDir))) return false
-  const profileRoot = getSealedProfileRoot()
-  try {
-    return readdirSync(profileRoot).length === 0
-  } catch {
-    // Missing directory means the plaintext is sealed (or never existed yet — the container check
-    // above already rules out the "never existed" case for this feature).
-    return true
+  if (existsSync(getProfileContainerPath(userDataDir))) {
+    const profileRoot = getSealedProfileRoot()
+    try {
+      return readdirSync(profileRoot).length === 0
+    } catch {
+      // Missing directory means the plaintext is sealed (or never existed yet — the container check
+      // above already rules out the "never existed" case for this feature).
+      return true
+    }
   }
+  return isVaultInitializedOnDisk(userDataDir)
 }
 
 /** Current profile-sealing status for the Vault settings page. */
@@ -175,11 +206,21 @@ export function getProfileVaultStatus(): ProfileVaultStatus {
   return getProfileVaultController().status()
 }
 
+/** Logger-free marker of a skipped seal because the database is already encrypted at rest. */
+const ENCRYPTED_ALREADY_AT_REST = 'encrypted-database-at-rest'
+
 /**
  * Seal the profile before the lock screen shows. Never throws: a failure keeps the plaintext and
  * reopens the database, the caller decides whether to keep locking.
+ *
+ * With encrypted-at-rest storage the database directory is already ciphertext and the database must
+ * stay open (in-flight AI turns / scheduled runs keep using it), so there is nothing to seal; the
+ * lock path flushes a snapshot and drops the vault master key instead.
  */
 export async function sealProfileForLock(): Promise<ProfileVaultResult> {
+  if (isEncryptedDatabaseStorageActive()) {
+    return { ok: true, action: 'skipped', reason: ENCRYPTED_ALREADY_AT_REST }
+  }
   if (!isSealOnLockEnabled()) {
     return { ok: true, action: 'skipped', reason: 'disabled-by-setting' }
   }
@@ -199,8 +240,14 @@ export async function sealProfileForLock(): Promise<ProfileVaultResult> {
  * Seal the profile before the application exits. Best effort: the caller only awaits it so the
  * plaintext is removed while the vault key is still available; if it fails the plaintext stays and
  * the next startup opens it normally (the sealed marker is only present after a verified seal).
+ *
+ * With encrypted-at-rest storage the database is already ciphertext: `Database.close()` takes the
+ * final snapshot during quit, so no profile container is written.
  */
 export async function sealProfileForQuit(): Promise<ProfileVaultResult> {
+  if (isEncryptedDatabaseStorageActive()) {
+    return { ok: true, action: 'skipped', reason: ENCRYPTED_ALREADY_AT_REST }
+  }
   if (!isSealOnLockEnabled()) {
     return { ok: true, action: 'skipped', reason: 'disabled-by-setting' }
   }
@@ -217,11 +264,48 @@ export async function sealProfileForQuit(): Promise<ProfileVaultResult> {
 }
 
 /**
+ * Opens the encrypted-at-rest database after a successful unlock.
+ *
+ * The database directory is not a sealed container in this layout: it either already holds the
+ * encrypted snapshot or a legacy nodefs cluster that `Database.connect()` migrates (crash-safe) on
+ * open. An older build's `vault-profile.bin` is still handled first by the profile controller, so
+ * upgrading users keep their data; the extracted plaintext cluster is then migrated to ciphertext.
+ */
+async function openEncryptedDatabaseAfterUnlock(): Promise<ProfileVaultResult> {
+  const userDataDir = app.getPath('userData')
+  if (existsSync(getProfileContainerPath(userDataDir))) {
+    const opened = await getProfileVaultController().openAfterUnlock()
+    if (!opened.ok) return opened
+  }
+  if (getDatabaseRef()?.isInitialized()) {
+    return { ok: true, action: 'skipped', reason: 'encrypted-database-already-open' }
+  }
+  const database = await createDatabase()
+  try {
+    await runMigrations(database.getDatabase())
+    await applyWorkspaceSettings(database.getDatabase())
+    await database.flushSnapshot()
+  } catch (error) {
+    await database.close().catch((closeError: unknown) => {
+      logger.warn('[ProfileVault] Failed to close a half-opened database:', closeError)
+    })
+    throw error
+  }
+  setDatabaseInstance(database)
+  logger.info('[ProfileVault] Encrypted database opened after the vault unlock')
+  return { ok: true, action: 'opened', reason: null }
+}
+
+/**
  * Open the profile after a successful unlock (lock screen code, vault passphrase/recovery/PRF or
  * the startup vault gate). Never throws.
  */
 export async function openProfileAfterUnlock(): Promise<ProfileVaultResult> {
   try {
+    // Encrypted storage: opening the database requires the vault key (already installed by the
+    // unlock handler), and the database stays open across lock/unlock cycles, so a normal runtime
+    // unlock is a no-op. Only the startup gate / legacy upgrade actually opens it here.
+    if (isEncryptedDatabaseStorageActive()) return await openEncryptedDatabaseAfterUnlock()
     return await getProfileVaultController().openAfterUnlock()
   } catch (error) {
     logger.error('[ProfileVault] Unexpected error while opening the profile:', error)

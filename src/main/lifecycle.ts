@@ -2,6 +2,7 @@ import { app } from 'electron'
 import logger from 'electron-log'
 import { activeHarnessStreams, streamAbortControllers } from './context'
 import { getDatabaseRef } from './database/instance'
+import { clearDatabaseEncryptionKey } from './database/encryption-key'
 import { stopProfileBackupMaintenance } from './data-platform/app/backup-maintenance-job'
 import { sealProfileForQuit } from './data-platform/vault/profile-vault-runtime'
 import { listContributions } from './plugins/contributions'
@@ -90,10 +91,12 @@ export function registerLifecycleHooks(): void {
         }
         try {
           // Seal the local profile while the vault master key is still in memory (the vault stays
-          // unlocked for the lifetime of the process). The controller quiesces the database itself
-          // — the close below is a no-op afterwards. A failed seal keeps the plaintext on disk and
-          // the next startup opens it normally (the sealed marker is only written after a verified
-          // seal). Note: `app.exit()` bypasses `before-quit`, so a forced exit cannot seal.
+          // unlocked for the lifetime of the process). With encrypted-at-rest storage this is a
+          // no-op: the database directory is already ciphertext and the final snapshot is taken by
+          // `database.close()` below. For the legacy plaintext layout it quiesces the database and
+          // packs it into the container; a failed seal keeps the plaintext on disk and the next
+          // startup opens it normally (the sealed marker is only written after a verified seal).
+          // Note: `app.exit()` bypasses `before-quit`, so a forced exit cannot seal.
           const sealed = await sealProfileForQuit()
           if (!sealed.ok) {
             logger.warn(
@@ -107,9 +110,16 @@ export function registerLifecycleHooks(): void {
         try {
           const database = getDatabaseRef()
           if (database) {
+            // Encrypted storage: close() takes the final snapshot, so "quit flushes" is covered here
+            // even though `sealProfileForQuit()` is a no-op for this layout.
             await database.close()
           }
+        } catch (error) {
+          logger.warn('[Lifecycle] Failed to close the database during quit:', error)
         } finally {
+          // The database is closed (its final snapshot is written): the in-memory snapshot key is no
+          // longer needed and is wiped before the process exits.
+          clearDatabaseEncryptionKey()
           try {
             // Release plugin resources before quit (the `app.before-quit` contribution point, e.g.
             // harness shutting down the Mnemon singleton): await + catch each one — a single plugin

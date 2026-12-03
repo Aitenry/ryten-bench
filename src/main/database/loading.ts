@@ -1,8 +1,10 @@
 import * as path from 'path'
 import { app } from 'electron'
-import { PGlite } from '@electric-sql/pglite'
-import * as fs from 'fs/promises'
+import type { PGlite } from '@electric-sql/pglite'
 import logger from 'electron-log'
+import { DatabaseStore, type FlushSnapshotOptions } from './store'
+import type { SnapshotStats } from '../data-platform/vault/encrypted-fs/index.ts'
+import { getDatabaseEncryptionKey } from './encryption-key'
 
 // Note: do not change `logger.transports.file.fileName` inside database modules.
 // electron-log is a process-wide singleton; setting it again here (historically to database.log)
@@ -21,8 +23,22 @@ export function getDatabaseDir(): string {
   return path.join(app.getPath('userData'), 'RytenBenchDB')
 }
 
+/**
+ * The application database connection.
+ *
+ * Two layouts share this facade so every caller (`getDatabaseInstance()`, the ORM, migrations,
+ * account switches) keeps working unchanged:
+ *
+ * - **encrypted at rest**: when a database key derived from the unlocked vault is installed, the
+ *   directory holds one encrypted snapshot and PGlite runs in memory. Locking never closes the
+ *   database; it only flushes a snapshot and drops the vault master key.
+ * - **legacy nodefs**: no vault / no key — the original `new PGlite(dbDir)` behaviour.
+ *
+ * The store itself is Electron-free and unit-testable (`./store.ts`); this class only resolves the
+ * userData path and the in-memory key.
+ */
 export class Database {
-  private db: PGlite | null = null
+  private store: DatabaseStore | null = null
 
   constructor() {
     // The constructor does not initialize automatically
@@ -30,39 +46,79 @@ export class Database {
 
   /** Connect to the database (creates the PGlite instance and ensures the data directory exists) */
   async connect(): Promise<void> {
-    if (this.db) {
+    if (this.store) {
       logger.warn('Database already connected')
       return
     }
 
-    // Ensure the directory exists (the path is resolved at this moment; see the note on getDatabaseDir)
+    // The path is resolved at this moment (see the note on getDatabaseDir). The key is the
+    // purpose-specific subkey derived from the vault master key; `null` keeps the legacy layout.
     const dbDir = getDatabaseDir()
-    await fs.mkdir(dbDir, { recursive: true })
-
-    this.db = new PGlite(dbDir)
-    logger.info('Connected to PGLite database at:', dbDir)
+    const key = getDatabaseEncryptionKey()
+    this.store = await DatabaseStore.open({
+      dataDir: dbDir,
+      key,
+      logger: {
+        info: (message) => logger.info(message),
+        warn: (message, error) => logger.warn(message, error)
+      }
+    })
+    if (this.store.isEncrypted) {
+      logger.info('Connected to the encrypted-at-rest PGlite database at:', dbDir)
+    } else {
+      logger.info('Connected to PGLite database at:', dbDir)
+    }
   }
 
   getDatabase(): PGlite {
-    if (!this.db) {
+    if (!this.store) {
       throw new Error('Database not initialized. Call connect() first.')
     }
-    return this.db
+    return this.store.getClient()
   }
 
   isInitialized(): boolean {
-    return this.db !== null
+    return this.store !== null
+  }
+
+  /** True when the database is encrypted at rest (snapshot layout) rather than the legacy nodefs cluster. */
+  get isEncrypted(): boolean {
+    return this.store?.isEncrypted ?? false
+  }
+
+  /** Stats of the last encrypted snapshot (`null` for the legacy layout or before the first one). */
+  get lastSnapshot(): SnapshotStats | null {
+    return this.store?.lastSnapshot ?? null
+  }
+
+  /** English diagnostic of the last failed encrypted snapshot; `null` while snapshots succeed. */
+  get lastSnapshotError(): string | null {
+    return this.store?.lastSnapshotError ?? null
+  }
+
+  /**
+   * Writes the current database state to the encrypted snapshot (no-op for the legacy layout).
+   *
+   * Used after migrations and on the lock path so committed writes are durable on encrypted disk
+   * without closing the database. Returns `false` when a bounded flush timed out (the snapshot keeps
+   * running in the background); the previous snapshot remains a safe complete state.
+   */
+  async flushSnapshot(options: FlushSnapshotOptions = {}): Promise<boolean> {
+    if (!this.store) return false
+    return this.store.flushSnapshot(options)
   }
 
   async close(): Promise<void> {
-    if (!this.db) {
+    if (!this.store) {
       logger.warn('Database not initialized, nothing to close')
       return
     }
 
-    await this.db.close()
+    // For the encrypted layout close() takes the final snapshot before releasing the in-memory
+    // engine; that is the "flush on quit" durability point.
+    await this.store.close()
     logger.info('Database connection closed.')
-    this.db = null
+    this.store = null
   }
 }
 
