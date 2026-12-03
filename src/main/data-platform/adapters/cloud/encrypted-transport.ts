@@ -18,6 +18,17 @@
  * data must fail closed, never be applied. A locked vault surfaces as
  * `CloudTransportError('vault-locked')` from the cipher; the scheduler treats it as a pause (see
  * `sync-scheduler.ts`), not as a backoff-worthy failure. `capabilities()` is delegated untouched.
+ *
+ * Large payloads are compressed **on the wire only** by `payload-codec.ts`: the canonical plaintext
+ * is passed through the codec before sealing, so the cipher seals either the plaintext (below the
+ * threshold) or one versioned gzip marker string. The account still stores one opaque value and the
+ * AAD/hash contract is unchanged; the local dataset payload, its `payloadHash` and the outbox stay
+ * byte-identical, so backup comparisons and restore idempotency are unaffected. On the way in the
+ * marker is decoded after decryption, and a malformed marker is non-retryable account-data
+ * corruption.
+ *
+ * `payloadBudget()` composes the sealed-envelope size with the wrapped transport's wire encoding,
+ * so the engine can stall a payload that can never fit the server's cap before preparing a batch.
  * `forgetEntity()` carries only routing metadata (dataset + entity id) and no payload, so it is
  * passed straight through: there is nothing to seal and no ciphertext to authenticate.
  * `putKeyRecord()` / `getKeyRecord()` are passed through for the same reason: the vault key escrow
@@ -37,6 +48,7 @@ import {
   type CloudCapabilities,
   type CloudTransport,
   type ForgetEntityRequest,
+  type PayloadWireBudget,
   type PullRequest,
   type PullResult,
   type PushChange,
@@ -48,6 +60,7 @@ import {
 } from '../../ports/cloud.ts'
 import type { PayloadCipher } from '../../ports/payload-cipher.ts'
 import { payloadAad } from './payload-aad.ts'
+import { PayloadCodecError, decodePayloadFromWire, encodePayloadForWire } from './payload-codec.ts'
 
 export interface EncryptedCloudTransportOptions {
   /** The transport that actually talks to the account (Lattice in production, a fake in tests). */
@@ -85,6 +98,33 @@ export class EncryptedCloudTransport implements CloudTransport {
 
   capabilities(): Promise<CloudCapabilities> {
     return this.inner.capabilities()
+  }
+
+  /**
+   * Composes the sealed-envelope size with the wrapped transport's wire encoding.
+   *
+   * Returns `undefined` when the inner transport does not report a budget or when the cipher cannot
+   * predict its envelope length (a simple test cipher): the engine then pushes as before. In
+   * production both are present, so the number reported here is exactly what the server validates.
+   */
+  payloadBudget(): PayloadWireBudget | undefined {
+    const innerBudget = this.inner.payloadBudget
+    if (typeof innerBudget !== 'function') return undefined
+    const sealedBytes = this.cipher.sealedBytes
+    if (typeof sealedBytes !== 'function') return undefined
+    const budget = innerBudget.call(this.inner)
+    if (!budget) return undefined
+    const innerWireBytesForLength = budget.wireBytesForLength
+    if (typeof innerWireBytesForLength !== 'function') return undefined
+    return {
+      maxPayloadBytes: budget.maxPayloadBytes,
+      maxBatchBytes: budget.maxBatchBytes,
+      wirePayloadBytes: (payload) => {
+        // Compression happens before sealing: budget the marker the cipher will actually encrypt.
+        const marker = encodePayloadForWire(payload)
+        return innerWireBytesForLength.call(budget, sealedBytes.call(this.cipher, marker))
+      }
+    }
   }
 
   async push(request: PushRequest): Promise<PushResult> {
@@ -206,11 +246,15 @@ export class EncryptedCloudTransport implements CloudTransport {
 
   // ── Internals ────────────────────────────────────────────────────────────────────────────────
 
-  /** Seals the plaintext payload and replaces the hash with one over the ciphertext envelope. */
+  /** Seals the wire-encoded plaintext payload and replaces the hash with one over the ciphertext. */
   private sealChange(change: PushChange): PushChange {
     let envelope: string
     try {
-      envelope = this.cipher.seal(change.payload, payloadAad(change))
+      // Compression is wire-only: the dataset payload is unchanged, but the cipher seals the smaller
+      // marker string. The hash below is still over the envelope, so the account-side contract and
+      // the engine's integrity check are untouched.
+      const wirePayload = encodePayloadForWire(change.payload)
+      envelope = this.cipher.seal(wirePayload, payloadAad(change))
     } catch (error) {
       // A locked vault is a precondition the scheduler pauses on; any other cipher failure is a
       // local bug/corruption and must not become a retry loop either.
@@ -253,6 +297,18 @@ export class EncryptedCloudTransport implements CloudTransport {
         `Payload authentication failed for ${describeChange(change)}`
       )
     }
-    return { ...change, payload: plaintext, payloadHash: hashPayload(plaintext) }
+    // Compression is a wire concern: undo the marker so the engine verifies and applies the exact
+    // canonical plaintext. A marker this build cannot understand is corrupted account data.
+    let decoded: string
+    try {
+      decoded = decodePayloadFromWire(plaintext)
+    } catch (error) {
+      if (!(error instanceof PayloadCodecError)) throw error
+      throw new CloudTransportError(
+        'server',
+        `Payload decoding failed for ${describeChange(change)}: ${error.message}`
+      )
+    }
+    return { ...change, payload: decoded, payloadHash: hashPayload(decoded) }
   }
 }

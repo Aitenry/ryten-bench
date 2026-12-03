@@ -476,6 +476,12 @@ export interface SyncStatusDto {
   readonly acked: number
   /** Changes that hit the attempt cap and are no longer sent automatically. */
   readonly stalled: number
+  /**
+   * Subset of {@link stalled}: changes whose payload can never fit the account server's per-change
+   * wire cap, even after the transport's wire compression. They are reported as "too large to sync"
+   * instead of being retried forever.
+   */
+  readonly stalledTooLarge: number
   /** Per-dataset counts, only for datasets that have any row. */
   readonly datasets: readonly SyncDatasetStatus[]
   /**

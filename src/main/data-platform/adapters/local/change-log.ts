@@ -10,7 +10,7 @@ import type { PgliteDatabase } from 'drizzle-orm/pglite'
 import type * as schema from '../../../database/schema'
 import { data_change, data_sync_state } from '../../../database/schema/data-platform.ts'
 import type { ChangeRecord } from '../../domain/change'
-import type { OpenBatch } from '../../ports/sync-store'
+import type { ChangeStallReason, OpenBatch } from '../../ports/sync-store'
 
 /** Drizzle instance or transaction: both expose the same query builders the adapter uses. */
 export type ChangeLogDb = Pick<
@@ -22,6 +22,8 @@ export interface StoredChange extends ChangeRecord {
   seq: number
   state: 'pending' | 'inflight' | 'acked'
   attempts: number
+  /** Why the row is stalled (`null` while it is still eligible or for a generic poison change). */
+  stallReason: ChangeStallReason | null
 }
 
 function toRecord(row: typeof data_change.$inferSelect): StoredChange {
@@ -36,7 +38,8 @@ function toRecord(row: typeof data_change.$inferSelect): StoredChange {
     payload: row.payload,
     payloadHash: row.payload_hash,
     state: row.state as StoredChange['state'],
-    attempts: row.attempts
+    attempts: row.attempts,
+    stallReason: (row.stall_reason as ChangeStallReason | null) ?? null
   }
 }
 
@@ -330,6 +333,103 @@ export async function countStalledChanges(
       )
     )
   return rows[0]?.count ?? 0
+}
+
+/**
+ * Counts stalled rows whose recorded reason is `payload-too-large`.
+ *
+ * A subset of {@link countStalledChanges}: the status page reports the generic stalled count plus
+ * this specific explanation, so the user learns the change is too large to sync rather than just
+ * "stuck".
+ */
+export async function countStalledTooLargeChanges(
+  db: ChangeLogDb,
+  options: { datasets: readonly string[]; maxAttempts: number }
+): Promise<number> {
+  if (options.datasets.length === 0) return 0
+  const rows = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(data_change)
+    .where(
+      and(
+        eq(data_change.state, 'pending'),
+        inArray(data_change.dataset, [...options.datasets]),
+        sql`${data_change.attempts} >= ${options.maxAttempts}`,
+        eq(data_change.stall_reason, 'payload-too-large')
+      )
+    )
+  return rows[0]?.count ?? 0
+}
+
+/**
+ * Pins changes as stalled: `attempts` is raised to the cap and the reason is recorded.
+ *
+ * Reuses the attempts/stalled mechanism instead of introducing a new lifecycle state: the existing
+ * `listPendingForPush` filter (`attempts < maxAttempts`) stops selecting the row automatically, and
+ * `countStalledChanges` keeps counting it. Only pending/in-flight rows are touched; an already
+ * acknowledged row is history and must not be rewritten.
+ */
+export async function stallChanges(
+  db: ChangeLogDb,
+  opIds: readonly string[],
+  reason: ChangeStallReason,
+  maxAttempts: number
+): Promise<void> {
+  if (opIds.length === 0) return
+  await db
+    .update(data_change)
+    .set({
+      state: 'pending',
+      attempts: sql`greatest(${data_change.attempts}, ${maxAttempts})`,
+      stall_reason: reason,
+      updated_at: sql`now()`
+    })
+    .where(
+      and(
+        inArray(data_change.op_id, [...opIds]),
+        inArray(data_change.state, ['pending', 'inflight'])
+      )
+    )
+}
+
+/**
+ * Abandons the persisted open batch: in-flight rows return to the outbox and `stalledOpIds` are
+ * pinned as stalled.
+ *
+ * The batch was never accepted by the server, so `device_seq` is deliberately **not** advanced —
+ * the next batch reuses the same sequence and the server's dense numbering stays intact.
+ */
+export async function discardOpenBatch(
+  db: PgliteDatabase<typeof schema>,
+  stateId: string,
+  stalledOpIds: readonly string[],
+  reason: ChangeStallReason,
+  maxAttempts: number
+): Promise<void> {
+  await db.transaction(async (tx) => {
+    await tx
+      .update(data_change)
+      .set({ state: 'pending', updated_at: sql`now()` })
+      .where(eq(data_change.state, 'inflight'))
+    if (stalledOpIds.length > 0) {
+      await tx
+        .update(data_change)
+        .set({
+          attempts: sql`greatest(${data_change.attempts}, ${maxAttempts})`,
+          stall_reason: reason,
+          updated_at: sql`now()`
+        })
+        .where(and(inArray(data_change.op_id, [...stalledOpIds]), eq(data_change.state, 'pending')))
+    }
+    const updated = await tx
+      .update(data_sync_state)
+      .set({ open_batch: null, updated_at: sql`now()` })
+      .where(eq(data_sync_state.id, stateId))
+      .returning({ id: data_sync_state.id })
+    if (updated.length === 0) {
+      throw new Error(`Sync state ${stateId} does not exist; call ensureSyncState first`)
+    }
+  })
 }
 
 /** Forgets sync progress; in-flight rows return to the outbox. */

@@ -234,6 +234,8 @@ export const enUSData: typeof zhCNData = {
     acked: 'Acknowledged',
     stalled: 'Stalled',
     stalledHint: '{{count}} changes reached the retry cap and are no longer sent automatically.',
+    tooLargeHint:
+      '{{count}} changes are too large to sync: their payload cannot fit the account server limit even after wire compression.',
     syncHint: 'These counters stay at 0 until the sync engine is wired.',
     datasetStatusTitle: 'Per-dataset counts',
     datasetStatusEmpty: 'No pending or acknowledged changes yet.',

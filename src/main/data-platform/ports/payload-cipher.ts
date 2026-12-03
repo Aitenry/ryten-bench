@@ -18,4 +18,12 @@ export interface PayloadCipher {
   seal(plaintext: string, aad: string): string
   /** Decrypts and authenticates `envelope` for `aad`; throws when it does not verify. */
   open(envelope: string, aad: string): string
+  /**
+   * Byte length of the envelope string `seal(plaintext, aad)` would produce, **without** sealing.
+   *
+   * Only used by the transport's payload budget: the engine must know whether a change can fit the
+   * server's per-payload cap before it prepares a batch. Optional so a simple test cipher can omit
+   * it; without it the transport reports no budget and the engine simply sends the batch.
+   */
+  sealedBytes?(plaintext: string): number
 }

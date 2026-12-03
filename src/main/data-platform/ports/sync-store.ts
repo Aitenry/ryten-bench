@@ -45,6 +45,15 @@ export function pendingEntityKey(ref: PendingEntityRef): string {
   return `${ref.dataset}\u0000${ref.entityId}`
 }
 
+/**
+ * Why a outbox row was pinned as stalled (it reached the attempt cap and is no longer sent).
+ *
+ * `'payload-too-large'` is the only reason the engine itself can prove before a request: the sealed
+ * wire payload exceeds the account server's per-change cap. A row with no reason is a generic poison
+ * change (a conflict the dataset's merge policy cannot resolve).
+ */
+export type ChangeStallReason = 'payload-too-large'
+
 export interface BatchOutcome {
   deviceSeq: number
   /** Changes that must not be sent again (stored by the server or resolved from it). */
@@ -66,6 +75,34 @@ export interface SyncStore {
   ): Promise<PendingChange[]>
   /** Number of pending rows that reached the attempt cap (reported, never retried silently). */
   countStalled(datasets: readonly DatasetId[], maxAttempts: number): Promise<number>
+  /**
+   * Number of pending rows stalled specifically because their payload can never fit the account
+   * server's per-change wire cap (a subset of {@link countStalled}).
+   */
+  countStalledTooLarge(datasets: readonly DatasetId[], maxAttempts: number): Promise<number>
+  /**
+   * Pins changes as stalled: `attempts` is raised to `maxAttempts` (so the existing
+   * {@link listPending} filter never returns them again) and the reason is recorded for the status
+   * page. Reuses the attempts/stalled mechanism instead of adding a parallel lifecycle state.
+   */
+  stallChanges(
+    opIds: readonly string[],
+    reason: ChangeStallReason,
+    maxAttempts: number
+  ): Promise<void>
+  /**
+   * Abandons the persisted open batch without advancing `deviceSeq`: its in-flight rows return to
+   * the outbox and `stalledOpIds` are pinned as stalled with `reason`.
+   *
+   * Used when a batch prepared by an older build (or by a payload that can never fit) contains a
+   * change that can never be sent. The batch was never sent, so keeping the device sequence
+   * unadvanced preserves the server's dense batch numbering.
+   */
+  discardOpenBatch(
+    stalledOpIds: readonly string[],
+    reason: ChangeStallReason,
+    maxAttempts: number
+  ): Promise<void>
   /**
    * Newest HLC of a local change that has not been acknowledged by the account yet, per entity,
    * keyed by {@link pendingEntityKey}.

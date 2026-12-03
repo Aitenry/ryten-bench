@@ -496,6 +496,7 @@ const EMPTY_SYNC_COUNTERS: SyncStatusCounters = Object.freeze({
   inflight: 0,
   acked: 0,
   stalled: 0,
+  stalledTooLarge: 0,
   datasets: Object.freeze([])
 })
 
