@@ -49,8 +49,11 @@ import { DocumentLinksApplier } from '../data-platform/adapters/local/appliers/d
 import { DocumentsApplier } from '../data-platform/adapters/local/appliers/documents.ts'
 import { ImagesApplier } from '../data-platform/adapters/local/appliers/images.ts'
 import { MessagesApplier } from '../data-platform/adapters/local/appliers/messages.ts'
+import { ScheduleRunsApplier } from '../data-platform/adapters/local/appliers/schedule-runs.ts'
+import { SchedulesApplier } from '../data-platform/adapters/local/appliers/schedules.ts'
 import { SettingsApplier } from '../data-platform/adapters/local/appliers/settings.ts'
 import { TodoApplier } from '../data-platform/adapters/local/appliers/todos.ts'
+import { TodoDependenciesApplier } from '../data-platform/adapters/local/appliers/todo-dependencies.ts'
 import { TopicsApplier } from '../data-platform/adapters/local/appliers/topics.ts'
 import { WikisApplier } from '../data-platform/adapters/local/appliers/wiki.ts'
 import { createPgliteBackupImporter } from '../data-platform/adapters/local/backup-importer.ts'
@@ -444,8 +447,14 @@ export function createDataPlatformService(): DataPlatformService {
     .register('notes.images', new ImagesApplier())
     .register('notes.wikis', new WikisApplier())
     .register('notes.todos', new TodoApplier())
+    // Task-plan edges are a set of (task, prerequisite) members; a missing todo defers the edge.
+    .register('notes.todo-dependencies', new TodoDependenciesApplier())
     .register('assistant.topics', new TopicsApplier())
     .register('assistant.messages', new MessagesApplier())
+    // Scheduled tasks reference a session/workspace by portable identity; runs are append-only
+    // history rows keyed to a schedule and defer until the schedule exists locally.
+    .register('assistant.schedules', new SchedulesApplier())
+    .register('assistant.schedule-runs', new ScheduleRunsApplier())
     .register('settings.app', new SettingsApplier(createSettingsAppStorePort(settingsStore)))
   return new DataPlatformService({
     vaultDir: join(userDataDir, 'vault'),

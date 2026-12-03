@@ -29,6 +29,7 @@ import type {
 } from '../../../data-platform/app/change-recorder.ts'
 import { notifyLocalChange } from '../../../data-platform/local-change.ts'
 import { deleteDeferredMessagesForTopic } from '../../../data-platform/adapters/local/appliers/messages.ts'
+import { cleanupSchedulesForDeletedTopic } from '../../../data-platform/adapters/local/appliers/schedules.ts'
 import {
   findTopicSyncIdForLocalId,
   readMessageRecordRow,
@@ -299,6 +300,9 @@ export async function deleteTopicTx(
     }
     // Still-deferred messages can never materialise once the topic is gone.
     if (topicSyncId !== null) await deleteDeferredMessagesForTopic(tx, topicSyncId)
+    // Schedules that target this session cascade from the topic row; clean their identity/deferred
+    // traces first (the topic tombstone propagates, so no schedule tombstones are needed here).
+    await cleanupSchedulesForDeletedTopic(tx, id)
 
     await tx.execute(sql`delete from harness_topic where id = ${id}`)
     return true

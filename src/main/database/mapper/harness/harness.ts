@@ -3,6 +3,7 @@ import logger from 'electron-log'
 import { withOrm } from '../../orm'
 import { changeRecorder, recordingEnabled } from '../../../data-platform/live.ts'
 import { replayDeferredAssistantTopics } from '../../../data-platform/adapters/local/appliers/topics.ts'
+import { replayDeferredSchedules } from '../../../data-platform/adapters/local/appliers/schedules.ts'
 import {
   harness_dialogue,
   harness_dialogue_usage,
@@ -77,6 +78,8 @@ async function createWorkspace(
       // `assistant.topics` applier (the workspace path is their portable identity). Now that the
       // workspace exists, materialise them in the same transaction that created it.
       await replayDeferredAssistantTopics(tx)
+      // Schedules defer on a missing session *or* a missing workspace; both may now exist.
+      await replayDeferredSchedules(tx)
       logger.info(`Created workspace ID=${newId}, name="${name}", path="${path}", kind=${kind}`)
       // Documents/knowledge bases/todos are global data (not owned by any workspace), so no
       // existing data needs migrating

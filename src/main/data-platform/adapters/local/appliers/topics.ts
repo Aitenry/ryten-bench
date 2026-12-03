@@ -50,38 +50,15 @@ import {
   listDeferredEntities
 } from './deferred.ts'
 import { deleteDeferredMessagesForTopic, replayDeferredAssistantMessages } from './messages.ts'
-import { uuidV5 } from './uuid.ts'
+import { cleanupSchedulesForDeletedTopic, replayDeferredSchedules } from './schedules.ts'
+import { normalizeWorkspacePath, workspaceKeyForPath } from './workspace-identity.ts'
 
 const DATASET = 'assistant.topics' as const
 
-/**
- * Namespace of the `assistant.topics` workspace keys. Changing it re-keys every workspace, so it is
- * a wire-contract constant and must never be edited.
- */
-const WORKSPACE_KEY_NAMESPACE = '7d8e9f0a-1b2c-4d3e-9f4a-5b6c7d8e9f0a'
-
-/**
- * Canonical workspace key: a deterministic UUIDv5 of the workspace's normalised absolute path.
- *
- * This is the portable workspace identity the topic payload carries. It is intentionally derived
- * from the path rather than the display name, because names may collide and are renamed freely,
- * while `workspace.path` is unique and stable within an installation.
- */
-export function workspaceKeyForPath(path: string): string {
-  return uuidV5(WORKSPACE_KEY_NAMESPACE, normalizeWorkspacePath(path))
-}
-
-/** Path normalisation used by {@link workspaceKeyForPath}; see the file header for the rationale. */
-export function normalizeWorkspacePath(path: string): string {
-  let normalized = path.trim().replace(/\\/g, '/')
-  while (normalized.length > 1 && normalized.endsWith('/')) {
-    normalized = normalized.slice(0, -1)
-  }
-  // Windows paths are case-insensitive: the same directory must hash identically whatever the
-  // drive-letter/path casing of the row that recorded it.
-  if (process.platform === 'win32') normalized = normalized.toLowerCase()
-  return normalized
-}
+// Re-exported for the existing importers (the helpers themselves live in a neutral module because
+// the schedules applier also resolves workspace keys and the topic applier replays deferred
+// schedules, so importing each other directly would be a cycle).
+export { normalizeWorkspacePath, workspaceKeyForPath }
 
 /** Canonical `assistant.topics` payload. */
 export interface TopicPayload {
@@ -240,6 +217,8 @@ async function materializeTopic(
       await updateTopicRow(tx, localId, payload, workspaceId)
       await clearDeferredPayloadIfAny(tx, syncId)
       await replayDeferredAssistantMessages(tx, syncId)
+      // A schedule may have been deferred because its target session did not exist yet.
+      await replayDeferredSchedules(tx)
       return true
     }
     // A stale mapping whose row is gone (partial data loss): recreate the row below.
@@ -252,6 +231,9 @@ async function materializeTopic(
   await insertTopic(tx, syncId, payload, workspaceId)
   await clearDeferredPayloadIfAny(tx, syncId)
   await replayDeferredAssistantMessages(tx, syncId)
+  // The topic a deferred schedule targets now exists: materialise those schedules (and their
+  // deferred runs) in the same transaction that made the topic visible.
+  await replayDeferredSchedules(tx)
   return true
 }
 
@@ -278,7 +260,9 @@ async function deleteTopic(tx: PgliteTransaction, syncId: string): Promise<void>
           where dataset = 'assistant.messages' and local_id in (${localIds})
         `)
       }
-      // The dialogue rows and their usage rows cascade from the topic row.
+      // The dialogue rows and their usage rows cascade from the topic row. Schedules that target
+      // this session also cascade, so their identity/deferred traces are cleaned before the delete.
+      await cleanupSchedulesForDeletedTopic(tx, topicId)
       await tx.execute(sql`delete from harness_topic where id = ${topicId}`)
     }
   }

@@ -16,14 +16,15 @@
  *
  * ## Supported datasets
  *
- * `notes.documents`, `notes.todos`, `notes.wikis`, `notes.images`, `notes.document-links`,
- * `assistant.topics` and `assistant.messages` have an exporter (the datasets whose appliers and
- * canonical payloads exist). `settings.app` is supported only when a settings store reader is wired:
- * it is a single entity read from `settings.json`, not a database table, so the exporter cannot
- * produce it without the store port. Requesting any other dataset throws `unsupported-dataset`
- * instead of silently writing an empty dataset into a backup. The IPC service narrows the *default*
- * backup selection with `supports()`; an explicit request for an unsupported dataset is the caller's
- * error and surfaces as `invalid-argument`.
+ * `notes.documents`, `notes.todos`, `notes.todo-dependencies`, `notes.wikis`, `notes.images`,
+ * `notes.document-links`, `assistant.topics`, `assistant.messages`, `assistant.schedules` and
+ * `assistant.schedule-runs` have an exporter (the datasets whose appliers and canonical payloads
+ * exist). `settings.app` is supported only when a settings store reader is wired: it is a single
+ * entity read from `settings.json`, not a database table, so the exporter cannot produce it without
+ * the store port. Requesting any other dataset throws `unsupported-dataset` instead of silently
+ * writing an empty dataset into a backup. The IPC service narrows the *default* backup selection
+ * with `supports()`; an explicit request for an unsupported dataset is the caller's error and
+ * surfaces as `invalid-argument`.
  *
  * For `notes.wikis` the directory rows are embedded in the wiki payload (see `appliers/wiki.ts`),
  * and their portable ids are created through the same `syncIdFor()` identity map the sync recorder
@@ -75,11 +76,16 @@ import {
   documentLinkPayload,
   imagePayloadFromRow,
   messagePayloadFromRow,
+  schedulePayloadFromRow,
+  scheduleRunPayloadFromRow,
   settingsAppPayloadFromSettings,
+  todoDependencyPayload,
   todoPayloadFromRow,
   topicPayloadFromRow,
   wikiDirectoryPayloads,
   wikiPayloadFromRow,
+  type ScheduleRowPayloadSource,
+  type ScheduleRunRowPayloadSource,
   type TopicPayloadRow,
   type WikiDirectorySourceRow
 } from './payloads.ts'
@@ -87,7 +93,9 @@ import { documentLinkSyncId, ensureDocumentLinkMapping } from './appliers/docume
 import { ensureEntityMapping } from './appliers/deferred.ts'
 import { imageIdFromDataUrl, imageSyncIdFromImageId, parseImagePayload } from './appliers/images.ts'
 import { messageSyncId } from './appliers/messages.ts'
+import { scheduleRunSyncId } from './appliers/schedule-runs.ts'
 import { SETTINGS_APP_ENTITY_ID, SETTINGS_APP_LOCAL_ID } from './appliers/settings.ts'
+import { todoDependencySyncId } from './appliers/todo-dependencies.ts'
 import { workspaceKeyForPath } from './appliers/topics.ts'
 import { wikiDirectoryLocalId } from './appliers/wiki.ts'
 import type { PgliteTransaction } from './sync-store.ts'
@@ -171,6 +179,27 @@ interface MessageExportRow {
   created_at: string | null
 }
 
+/** One `task_dependencies` edge; both ids stay local until mapped to `notes.todos` sync ids. */
+interface TodoDependencyExportRow {
+  id: number
+  task_id: number
+  depends_on_task_id: number
+}
+
+/** `scheduled_tasks` row plus the two local workspace paths the portable keys derive from. */
+interface ScheduleExportRow extends ScheduleRowPayloadSource {
+  id: string
+  topic_id: number | null
+  workspace_path: string | null
+  target_workspace_path: string | null
+}
+
+/** `scheduled_task_runs` row plus the local schedule id whose portable id the payload references. */
+interface ScheduleRunExportRow extends ScheduleRunRowPayloadSource {
+  id: number
+  task_id: string
+}
+
 export class PgliteDatasetExporter implements DatasetExporter {
   private readonly getDb: () => Promise<Orm>
   private readonly recorder: ChangeRecorder
@@ -251,6 +280,12 @@ export class PgliteDatasetExporter implements DatasetExporter {
         return this.exportDocumentLinks(tx)
       case 'notes.todos':
         return this.exportTodos(tx)
+      case 'notes.todo-dependencies':
+        return this.exportTodoDependencies(tx)
+      case 'assistant.schedules':
+        return this.exportSchedules(tx)
+      case 'assistant.schedule-runs':
+        return this.exportScheduleRuns(tx)
       case 'notes.wikis':
         return this.exportWikis(tx)
       case 'notes.images':
@@ -299,6 +334,113 @@ export class PgliteDatasetExporter implements DatasetExporter {
     for (const row of rows) {
       const { syncId } = await this.recorder.syncIdFor(tx, 'notes.todos', String(row.id))
       entities.push({ entityId: syncId, payload: canonicalJson(todoPayloadFromRow(row)) })
+    }
+    return entities
+  }
+
+  /**
+   * Exports one entity per `task_dependencies` edge (the `notes.todo-dependencies` set).
+   *
+   * The payload references the two todos' `notes.todos` sync ids; the entity id is the deterministic
+   * UUIDv5 of that pair, so the exporter derives the same member id the sync recorder writes. The
+   * mapping is repaired here so a restore and a later local write reuse the same portable id.
+   */
+  private async exportTodoDependencies(tx: PgliteTransaction): Promise<BackupEntityPayload[]> {
+    const result = await tx.execute(sql`
+      select id, task_id, depends_on_task_id from task_dependencies order by id
+    `)
+    const entities: BackupEntityPayload[] = []
+    for (const row of result.rows as unknown as TodoDependencyExportRow[]) {
+      const { syncId: taskId } = await this.recorder.syncIdFor(
+        tx,
+        'notes.todos',
+        String(row.task_id)
+      )
+      const { syncId: dependsOnTaskId } = await this.recorder.syncIdFor(
+        tx,
+        'notes.todos',
+        String(row.depends_on_task_id)
+      )
+      const entityId = todoDependencySyncId(taskId, dependsOnTaskId)
+      await ensureEntityMapping(tx, 'notes.todo-dependencies', String(row.id), entityId)
+      entities.push({
+        entityId,
+        payload: canonicalJson(todoDependencyPayload(taskId, dependsOnTaskId))
+      })
+    }
+    return entities
+  }
+
+  /**
+   * Exports one entity per `scheduled_tasks` row.
+   *
+   * The payload mirrors the user-visible columns. `workspaceKey` / `targetWorkspaceKey` are derived
+   * from the owning workspace paths (never the local serials) and `topicId` is the portable
+   * `assistant.topics` id of the fixed session, so the payload is device-independent. The persisted
+   * `timestamptz` text is passed through verbatim, so the exported bytes equal the recorded ones.
+   */
+  private async exportSchedules(tx: PgliteTransaction): Promise<BackupEntityPayload[]> {
+    const result = await tx.execute(sql`
+      select s.id, s.topic_id, s.title, s.prompt, s.enabled, s.when_kind, s.when_json,
+             s.next_run_at, s.last_run_at, s.last_status, s.created_at, s.updated_at,
+             s.target_mode, s.target_memory_scope, s.agent_config, s.model,
+             w.path as workspace_path, tw.path as target_workspace_path
+      from scheduled_tasks s
+      left join workspace w on w.id = s.workspace_id
+      left join workspace tw on tw.id = s.target_workspace_id
+      order by s.id
+    `)
+    const entities: BackupEntityPayload[] = []
+    for (const row of result.rows as unknown as ScheduleExportRow[]) {
+      const { syncId } = await this.recorder.syncIdFor(tx, 'assistant.schedules', row.id)
+      const topicId =
+        row.topic_id === null
+          ? null
+          : (await this.recorder.syncIdFor(tx, 'assistant.topics', String(row.topic_id))).syncId
+      let payload: ReturnType<typeof schedulePayloadFromRow>
+      try {
+        payload = schedulePayloadFromRow(row, {
+          workspaceKey:
+            row.workspace_path === null ? null : workspaceKeyForPath(row.workspace_path),
+          targetWorkspaceKey:
+            row.target_workspace_path === null
+              ? null
+              : workspaceKeyForPath(row.target_workspace_path),
+          topicId
+        })
+      } catch {
+        // The schedule mapper skips a legacy row whose rule/columns are invalid (it cannot be shown
+        // by the UI either). A default backup must not fail because of such a row: it is skipped
+        // here instead, and a restore treats its existing mapping as stale.
+        continue
+      }
+      entities.push({ entityId: syncId, payload: canonicalJson(payload) })
+    }
+    return entities
+  }
+
+  /**
+   * Exports one entity per `scheduled_task_runs` row.
+   *
+   * The entity id is the deterministic UUIDv5 of the owning schedule's portable id and the run's
+   * canonical `ran_at` text, so the exporter derives the same identity the sync recorder writes; the
+   * mapping is repaired for a row written before the platform was enabled.
+   */
+  private async exportScheduleRuns(tx: PgliteTransaction): Promise<BackupEntityPayload[]> {
+    const result = await tx.execute(sql`
+      select id, task_id, status, ran_at, detail from scheduled_task_runs order by id
+    `)
+    const entities: BackupEntityPayload[] = []
+    for (const row of result.rows as unknown as ScheduleRunExportRow[]) {
+      const { syncId: scheduleSyncId } = await this.recorder.syncIdFor(
+        tx,
+        'assistant.schedules',
+        row.task_id
+      )
+      const payload = scheduleRunPayloadFromRow(row, scheduleSyncId)
+      const entityId = scheduleRunSyncId(scheduleSyncId, payload.startedAt)
+      await ensureEntityMapping(tx, 'assistant.schedule-runs', String(row.id), entityId)
+      entities.push({ entityId, payload: canonicalJson(payload) })
     }
     return entities
   }

@@ -10,6 +10,17 @@ import { and, desc, eq, sql } from 'drizzle-orm'
 import { withOrm } from '../orm'
 import { scheduled_task_runs, scheduled_tasks } from '../schema'
 import { normalizeAgentSelection, type AgentSelection } from '../../../shared/harness/agent-config'
+import { changeRecorder, recordingEnabled } from '../../data-platform/live.ts'
+import {
+  createScheduledTaskTx,
+  deleteScheduledTaskTx,
+  markScheduledTaskRunTx,
+  replaceScheduledTaskRunTx,
+  updateScheduledTaskTx,
+  type ScheduledTaskPatchColumns,
+  type ScheduledTaskRunMarkValues,
+  type ScheduledTaskRunReplaceValues
+} from './harness/schedule-transaction.ts'
 import type {
   ScheduleCreateInput,
   ScheduleRunArtifact,
@@ -146,25 +157,26 @@ export async function createScheduledTask(
 ): Promise<ScheduledTask> {
   return withOrm('createScheduledTask', async (db) => {
     const when = serializeWhen(input.when)
-    const now = new Date().toISOString()
-    await db.insert(scheduled_tasks).values({
-      id: input.id,
-      workspace_id: input.workspaceId ?? null,
-      topic_id: input.topicId,
-      target_mode: input.targetMode ?? null,
-      target_workspace_id: input.targetWorkspaceId ?? null,
-      target_memory_scope: input.targetMemoryScope ?? null,
-      agent_config: serializeAgentConfig(input.agentConfig),
-      model: input.model ?? null,
-      title: input.title,
-      prompt: input.prompt,
-      when_kind: when.kind,
-      when_json: when.json,
-      enabled: true,
-      next_run_at: input.nextRunAt,
-      created_at: now,
-      updated_at: now
-    })
+    await createScheduledTaskTx(
+      db,
+      changeRecorder,
+      {
+        id: input.id,
+        workspaceId: input.workspaceId ?? null,
+        topicId: input.topicId,
+        targetMode: input.targetMode ?? null,
+        targetWorkspaceId: input.targetWorkspaceId ?? null,
+        targetMemoryScope: input.targetMemoryScope ?? null,
+        agentConfigJson: serializeAgentConfig(input.agentConfig),
+        model: input.model ?? null,
+        title: input.title,
+        prompt: input.prompt,
+        whenKind: when.kind,
+        whenJson: when.json,
+        nextRunAt: input.nextRunAt
+      },
+      { record: recordingEnabled }
+    )
     const rows = await db.select().from(scheduled_tasks).where(eq(scheduled_tasks.id, input.id))
     const task = rows[0] ? toTask(rows[0]) : null
     if (!task) throw new Error('scheduled task created but could not be read back')
@@ -178,29 +190,35 @@ export async function updateScheduledTask(
   patch: ScheduledTaskPatch
 ): Promise<ScheduledTask | undefined> {
   return withOrm('updateScheduledTask', async (db) => {
-    const values: Partial<typeof scheduled_tasks.$inferInsert> = {
-      updated_at: new Date().toISOString()
+    const columns: ScheduledTaskPatchColumns = {}
+    if (patch.title !== undefined) columns.title = patch.title
+    if (patch.prompt !== undefined) columns.prompt = patch.prompt
+    if (patch.topicId !== undefined) columns.topicId = patch.topicId
+    if (patch.targetMode !== undefined) columns.targetMode = patch.targetMode
+    if (patch.targetWorkspaceId !== undefined) {
+      columns.targetWorkspaceId = patch.targetWorkspaceId
     }
-    if (patch.title !== undefined) values.title = patch.title
-    if (patch.prompt !== undefined) values.prompt = patch.prompt
-    if (patch.topicId !== undefined) values.topic_id = patch.topicId
-    if (patch.targetMode !== undefined) values.target_mode = patch.targetMode
-    if (patch.targetWorkspaceId !== undefined) values.target_workspace_id = patch.targetWorkspaceId
-    if (patch.targetMemoryScope !== undefined) values.target_memory_scope = patch.targetMemoryScope
-    if (patch.agentConfig !== undefined)
-      values.agent_config = serializeAgentConfig(patch.agentConfig)
-    if (patch.model !== undefined) values.model = patch.model ?? null
-    if (patch.workspaceId !== undefined) values.workspace_id = patch.workspaceId ?? null
-    if (patch.enabled !== undefined) values.enabled = patch.enabled
-    if (patch.nextRunAt !== undefined) values.next_run_at = patch.nextRunAt
-    if (patch.lastRunAt !== undefined) values.last_run_at = patch.lastRunAt
-    if (patch.lastStatus !== undefined) values.last_status = patch.lastStatus
+    if (patch.targetMemoryScope !== undefined) {
+      columns.targetMemoryScope = patch.targetMemoryScope
+    }
+    if (patch.agentConfig !== undefined) {
+      columns.agentConfigJson = serializeAgentConfig(patch.agentConfig)
+    }
+    if (patch.model !== undefined) columns.model = patch.model ?? null
+    if (patch.workspaceId !== undefined) columns.workspaceId = patch.workspaceId ?? null
+    if (patch.enabled !== undefined) columns.enabled = patch.enabled
+    if (patch.nextRunAt !== undefined) columns.nextRunAt = patch.nextRunAt
+    if (patch.lastRunAt !== undefined) columns.lastRunAt = patch.lastRunAt
+    if (patch.lastStatus !== undefined) columns.lastStatus = patch.lastStatus
     if (patch.when !== undefined) {
       const when = serializeWhen(patch.when)
-      values.when_kind = when.kind
-      values.when_json = when.json
+      columns.whenKind = when.kind
+      columns.whenJson = when.json
     }
-    await db.update(scheduled_tasks).set(values).where(eq(scheduled_tasks.id, id))
+    const updated = await updateScheduledTaskTx(db, changeRecorder, id, columns, {
+      record: recordingEnabled
+    })
+    if (!updated) return undefined
     const rows = await db.select().from(scheduled_tasks).where(eq(scheduled_tasks.id, id))
     const task = rows[0] ? toTask(rows[0]) : null
     return task ?? undefined
@@ -210,10 +228,7 @@ export async function updateScheduledTask(
 /** Delete a task (run records cascade via the foreign key); returns whether anything was actually deleted */
 export async function deleteScheduledTask(id: string): Promise<boolean> {
   return withOrm('deleteScheduledTask', async (db) => {
-    const rows = await db.delete(scheduled_tasks).where(eq(scheduled_tasks.id, id)).returning({
-      id: scheduled_tasks.id
-    })
-    return rows.length > 0
+    return deleteScheduledTaskTx(db, changeRecorder, id, { record: recordingEnabled })
   })
 }
 
@@ -236,28 +251,20 @@ export async function markScheduledTaskRun(args: {
   artifacts?: ScheduleRunArtifact[] | null
 }): Promise<ScheduledTask | undefined> {
   return withOrm('markScheduledTaskRun', async (db) => {
-    await db.transaction(async (tx) => {
-      await tx
-        .update(scheduled_tasks)
-        .set({
-          last_run_at: args.ranAt,
-          last_status: args.status,
-          next_run_at: args.nextRunAt,
-          enabled: args.enabled ?? args.nextRunAt !== null,
-          updated_at: args.ranAt
-        })
-        .where(eq(scheduled_tasks.id, args.taskId))
-      await tx.insert(scheduled_task_runs).values({
-        task_id: args.taskId,
-        status: args.status,
-        ran_at: args.ranAt,
-        detail: args.detail ?? null,
-        topic_id: args.topicId ?? null,
-        dialogue_id: args.dialogueId ?? null,
-        usage_json: serializeJson(args.usage),
-        steps_json: serializeJson(args.steps),
-        artifacts_json: serializeJson(args.artifacts)
-      })
+    const run: ScheduledTaskRunMarkValues = {
+      status: args.status,
+      ranAt: args.ranAt,
+      nextRunAt: args.nextRunAt,
+      enabled: args.enabled ?? args.nextRunAt !== null,
+      detail: args.detail ?? null,
+      topicId: args.topicId ?? null,
+      dialogueId: args.dialogueId ?? null,
+      usageJson: serializeJson(args.usage),
+      stepsJson: serializeJson(args.steps),
+      artifactsJson: serializeJson(args.artifacts)
+    }
+    await markScheduledTaskRunTx(db, changeRecorder, args.taskId, run, {
+      record: recordingEnabled
     })
     const rows = await db.select().from(scheduled_tasks).where(eq(scheduled_tasks.id, args.taskId))
     const task = rows[0] ? toTask(rows[0]) : null
@@ -335,19 +342,23 @@ export async function replaceScheduledTaskRun(
   }
 ): Promise<ScheduleRunRecord | undefined> {
   return withOrm('replaceScheduledTaskRun', async (db) => {
+    const run: ScheduledTaskRunReplaceValues = {
+      status: result.status,
+      detail: result.detail ?? null,
+      topicId: result.topicId ?? null,
+      dialogueId: result.dialogueId ?? null,
+      usageJson: serializeJson(result.usage),
+      stepsJson: serializeJson(result.steps),
+      artifactsJson: serializeJson(result.artifacts)
+    }
+    const updated = await replaceScheduledTaskRunTx(db, changeRecorder, taskId, runId, run, {
+      record: recordingEnabled
+    })
+    if (!updated) return undefined
     const rows = await db
-      .update(scheduled_task_runs)
-      .set({
-        status: result.status,
-        detail: result.detail ?? null,
-        topic_id: result.topicId ?? null,
-        dialogue_id: result.dialogueId ?? null,
-        usage_json: serializeJson(result.usage),
-        steps_json: serializeJson(result.steps),
-        artifacts_json: serializeJson(result.artifacts)
-      })
+      .select()
+      .from(scheduled_task_runs)
       .where(and(eq(scheduled_task_runs.id, runId), eq(scheduled_task_runs.task_id, taskId)))
-      .returning()
     return rows[0] ? toRun(rows[0]) : undefined
   })
 }

@@ -62,8 +62,11 @@ import { DocumentsApplier } from '../data-platform/adapters/local/appliers/docum
 import { ImagesApplier } from '../data-platform/adapters/local/appliers/images.ts'
 import { MessagesApplier } from '../data-platform/adapters/local/appliers/messages.ts'
 import { DatasetApplierRegistry } from '../data-platform/adapters/local/appliers/registry.ts'
+import { ScheduleRunsApplier } from '../data-platform/adapters/local/appliers/schedule-runs.ts'
+import { SchedulesApplier } from '../data-platform/adapters/local/appliers/schedules.ts'
 import { SettingsApplier } from '../data-platform/adapters/local/appliers/settings.ts'
 import { TodoApplier } from '../data-platform/adapters/local/appliers/todos.ts'
+import { TodoDependenciesApplier } from '../data-platform/adapters/local/appliers/todo-dependencies.ts'
 import { TopicsApplier } from '../data-platform/adapters/local/appliers/topics.ts'
 import { WikisApplier } from '../data-platform/adapters/local/appliers/wiki.ts'
 import { PgliteSyncStore } from '../data-platform/adapters/local/sync-store.ts'
@@ -125,12 +128,15 @@ const SCOPE_KEY = 'scope'
  */
 const SYNCABLE_DATASETS: readonly DatasetId[] = [
   'assistant.messages',
+  'assistant.schedules',
+  'assistant.schedule-runs',
   'assistant.topics',
   'notes.documents',
   'notes.document-links',
   'notes.images',
   'notes.wikis',
   'notes.todos',
+  'notes.todo-dependencies',
   'settings.app'
 ]
 
@@ -219,10 +225,16 @@ function createApplierRegistry(): DatasetApplierRegistry {
       .register('notes.images', new ImagesApplier())
       .register('notes.wikis', new WikisApplier())
       .register('notes.todos', new TodoApplier())
+      // Task-plan edges are a set of (task, prerequisite) members; a missing todo defers the edge.
+      .register('notes.todo-dependencies', new TodoDependenciesApplier())
       // Assistant conversations: topics are LWW metadata rows; messages are append-only entities
       // with content-addressed ids (a message arriving before its topic is deferred until it exists).
       .register('assistant.topics', new TopicsApplier())
       .register('assistant.messages', new MessagesApplier())
+      // Scheduled tasks reference a session/workspace by portable identity; runs are append-only
+      // history rows keyed to a schedule and defer until the schedule exists locally.
+      .register('assistant.schedules', new SchedulesApplier())
+      .register('assistant.schedule-runs', new ScheduleRunsApplier())
       // Settings live in `settings.json` (electron-store), not PGlite: the applier writes the
       // whitelisted portable keys through this port when a remote change arrives. The local-write
       // half is wired in `ipc/settings.ts` through the shared `settings-sync` module.
