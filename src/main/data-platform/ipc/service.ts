@@ -68,11 +68,15 @@ import {
   type BackupManifest,
   type BackupPayload,
   type BackupStoreUsage,
-  type RestoredDataset
+  type RestoredDataset,
+  type ValidBackupListEntry
 } from '../backup/index.ts'
 import { isDatasetAdapterError } from '../adapters/local/errors.ts'
 import { CloudTransportError } from '../ports/cloud.ts'
-import type { ForgetEntityRequest as CloudForgetEntityRequest } from '../ports/cloud.ts'
+import type {
+  BackupRegistration,
+  ForgetEntityRequest as CloudForgetEntityRequest
+} from '../ports/cloud.ts'
 import {
   isSyncedEntityError,
   type SyncedEntityStore,
@@ -287,6 +291,42 @@ export interface EntityForgetTransportProvider {
 }
 
 /**
+ * Connected account transport as seen by the backup registration path: the optional metadata
+ * read/write/delete endpoints. A pristine build never supplies one, so every local backup reports
+ * `registeredToAccount: null`; an older account server simply omits the calls (`putBackup` absent)
+ * and the backup store keeps working locally.
+ */
+export interface BackupAccountTransport {
+  putBackup?(record: BackupRegistration): Promise<void>
+  deleteBackup?(backupId: string): Promise<void>
+  listBackups?(): Promise<readonly string[]>
+}
+
+/**
+ * Resolves the connected account transport for backup registration.
+ *
+ * Same delegation pattern as {@link EntityForgetTransportProvider}: the connected composition
+ * registers a provider that lazily builds the Lattice transport, and a pristine build registers
+ * none. The provider returns `null` while the user is signed out, so a local backup still loads
+ * (with an unknown registration state) instead of failing on the account.
+ */
+export interface BackupAccountTransportProvider {
+  get(): Promise<BackupAccountTransport | null> | BackupAccountTransport | null
+}
+
+/**
+ * Minimal log sink for the best-effort account registration.
+ *
+ * The service stays Electron-free, so the composition root supplies the `electron-log` adapter. A
+ * failure to register is reported at `info` level (it is expected while offline and must not spam
+ * warnings); `debug` is used for the successful/idempotent skips.
+ */
+export interface DataPlatformLogPort {
+  info(message: string, error?: unknown): void
+  debug(message: string, error?: unknown): void
+}
+
+/**
  * Connected account transport as seen by the vault key escrow path: the optional key-record
  * read/write pair. A pristine build never supplies one; an older account server answers the
  * endpoint with `404`/`501`, which the transport maps to `unsupported`.
@@ -424,6 +464,19 @@ export interface DataPlatformServiceOptions {
    */
   readonly vaultEscrowTransport?: VaultEscrowTransportProvider
   /**
+   * Connected transport for account-side backup registration (`/v1/data/backups`).
+   * Omitted in a pristine build: every backup then reports `registeredToAccount: null` and no
+   * account call is made.
+   */
+  readonly backupAccountTransport?: BackupAccountTransportProvider
+  /**
+   * Device id recorded in the account backup metadata. Omitted disables registration entirely
+   * (the record requires a device id); the local backup store is unaffected.
+   */
+  readonly deviceId?: () => string
+  /** Log sink for the best-effort registration; defaults to a no-op. */
+  readonly log?: DataPlatformLogPort
+  /**
    * Runtime port of the background backup maintenance job. The composition root starts/stops the
    * job with the vault lifecycle and supplies this view; omitted in unit tests that do not exercise
    * the maintenance surface.
@@ -451,6 +504,25 @@ export const NO_SYNC_RUNTIME_STATUS: SyncRuntimeStatus = Object.freeze({
   scheduler: null,
   availability: null
 })
+
+/** Default log sink: the service may be used in plain Node tests without a logger. */
+const NOOP_LOG: DataPlatformLogPort = Object.freeze({
+  info(): void {
+    // No logger is wired (unit test / alternate composition): the diagnostic is dropped.
+  },
+  debug(): void {
+    // No logger is wired (unit test / alternate composition): the diagnostic is dropped.
+  }
+})
+
+/**
+ * Upper bound for the account round-trip of one catalog refresh.
+ *
+ * The local catalog is the user-facing list and must not wait on a slow account server. When the
+ * refresh exceeds this bound the catalog reports `registeredToAccount: null` (unknown) and the
+ * refresh finishes in the background; the next refresh uses its result.
+ */
+const BACKUP_REGISTRATION_REFRESH_TIMEOUT_MS = 2_000
 
 function success<T>(data: T): DataPlatformResult<T> {
   return { ok: true, data }
@@ -599,6 +671,39 @@ function payloadByteLength(payload: BackupPayload): number {
   return typeof payload === 'string' ? Buffer.byteLength(payload, 'utf8') : payload.byteLength
 }
 
+/**
+ * Projects a backup manifest onto the metadata the account stores so the console can list it.
+ *
+ * Everything comes from the already-decrypted manifest (entity counts, per-dataset stored bytes and
+ * the manifest's own timestamps/version), so registering never re-reads chunk files. `totalBytes`
+ * is the on-disk size of the backup's unique chunks (the same figure the catalog shows as
+ * "stored"); the encrypted manifest file itself is not included, exactly like the manifest totals.
+ * No entity ids, chunk hashes or payload bytes are part of the record.
+ */
+export function toBackupRegistration(
+  manifest: BackupManifest,
+  deviceId: string
+): BackupRegistration {
+  let entityCount = 0
+  const datasets = manifest.datasets.map((dataset) => {
+    entityCount += dataset.entities
+    return {
+      dataset: dataset.id,
+      entities: dataset.entities,
+      bytes: dataset.bytesStored
+    }
+  })
+  return {
+    backupId: manifest.id,
+    deviceId,
+    createdAt: manifest.createdAt,
+    formatVersion: manifest.version,
+    entityCount,
+    totalBytes: manifest.totalStoredBytes,
+    datasets
+  }
+}
+
 /** Copies the manager's exact accounting into the wire DTO (the shapes are identical by design). */
 function toBackupStoreUsageDto(usage: BackupStoreUsage): BackupStoreUsageDto {
   return {
@@ -710,6 +815,15 @@ export class DataPlatformService {
   private readonly syncedEntities: SyncedEntityStore | null
   private readonly entityForgetTransport: EntityForgetTransportProvider | null
   private readonly vaultEscrowTransport: VaultEscrowTransportProvider | null
+  private readonly backupAccountTransport: BackupAccountTransportProvider | null
+  private readonly deviceId: (() => string) | null
+  private readonly log: DataPlatformLogPort
+  /**
+   * Per-backup account registration state: `true` = registered, `false` = known local-only, absent
+   * = unknown. Cleared whenever the account list cannot be read, so an offline/unsupported account
+   * reports `null` instead of a stale flag.
+   */
+  private readonly backupRegistration = new Map<string, boolean>()
   private readonly backupMaintenance: BackupMaintenancePort | null
   private readonly now: (() => number) | undefined
   private readonly generateId: (() => string) | undefined
@@ -753,6 +867,9 @@ export class DataPlatformService {
     this.syncedEntities = options.syncedEntities ?? null
     this.entityForgetTransport = options.entityForgetTransport ?? null
     this.vaultEscrowTransport = options.vaultEscrowTransport ?? null
+    this.backupAccountTransport = options.backupAccountTransport ?? null
+    this.deviceId = options.deviceId ?? null
+    this.log = options.log ?? NOOP_LOG
     this.backupMaintenance = options.backupMaintenance ?? null
     this.now = options.now
     this.generateId = options.generateId
@@ -1013,12 +1130,23 @@ export class DataPlatformService {
 
   // ── Backups ─────────────────────────────────────────────────────────────────────────────────
 
-  /** Backup catalog, newest first; unreadable backups are reported as invalid entries. */
+  /**
+   * Backup catalog, newest first; unreadable backups are reported as invalid entries.
+   *
+   * Every call also refreshes the per-backup account registration state: it reads the account's
+   * registered backup ids (when a connected transport exists) and registers any local backup the
+   * account does not know yet, so backups created offline/before this feature converge. The refresh
+   * is best effort — a pristine build, a signed-out/offline account or an older server reports
+   * `registeredToAccount: null` and never fails the local catalog.
+   */
   async listBackups(): Promise<DataPlatformResult<BackupListEntryDto[]>> {
     const locked = this.lockedFailure('list backups')
     if (locked) return locked
     try {
       const entries = await this.backupStore().list()
+      await this.refreshAccountBackupRegistration(
+        entries.filter((entry): entry is ValidBackupListEntry => entry.valid)
+      )
       return success(
         entries.map((entry): BackupListEntryDto => {
           if (entry.valid) {
@@ -1026,6 +1154,7 @@ export class DataPlatformService {
               valid: true,
               id: entry.id,
               pinned: entry.pinned,
+              registeredToAccount: this.backupRegistration.get(entry.id) ?? null,
               manifest: toBackupManifestSummary(entry.manifest)
             }
           }
@@ -1050,6 +1179,10 @@ export class DataPlatformService {
    * payloads. Datasets the exporter does not support are dropped from the *default* selection (a
    * backup covers what this build can produce); an explicit unsupported `datasetIds` entry fails
    * with `invalid-argument`.
+   *
+   * After the local backup commits, its metadata is registered on the account when a connected
+   * transport is available. That step is best effort: a failure is logged and the backup is still
+   * created (and reported as local-only by the catalog).
    */
   async createBackup(
     datasets?: readonly BackupDatasetPayload[],
@@ -1104,6 +1237,9 @@ export class DataPlatformService {
           }))
         }))
       })
+      // The local backup is committed; publishing its metadata to the account is best effort and
+      // can never fail the creation (offline, signed out or an older server leaves it local-only).
+      await this.registerBackupWithAccount(manifest)
       return success(toBackupManifestSummary(manifest))
     } catch (error) {
       // A dataset this build cannot export is a bad request, not a storage failure.
@@ -1180,6 +1316,10 @@ export class DataPlatformService {
   /**
    * Deletes one backup directory. Pinned backups are refused (`backup-pinned`) unless the user
    * unpins them first; chunks are reclaimed by `garbageCollect()`, not by this call.
+   *
+   * After the local delete commits, the account registration is removed too (best effort: an
+   * offline or unsupported account leaves a stale console row for the next refresh/registration
+   * reconciliation, but never fails the delete).
    */
   async deleteBackup(id: string): Promise<DataPlatformResult<{ id: string }>> {
     if (!isBackupId(id)) {
@@ -1189,6 +1329,8 @@ export class DataPlatformService {
     if (locked) return locked
     try {
       await this.backupStore().delete(id)
+      this.backupRegistration.delete(id)
+      await this.unregisterBackupFromAccount(id)
       return success({ id })
     } catch (error) {
       return backupFailure(error)
@@ -1496,6 +1638,161 @@ export class DataPlatformService {
     const provider = this.vaultEscrowTransport
     if (!provider) return null
     return await provider.get()
+  }
+
+  /**
+   * Resolves the connected account transport for backup registration, or `null` when this build has
+   * none / the user is signed out. A provider failure means "no account right now": the catalog must
+   * never fail because the registration wiring did.
+   */
+  private async resolveBackupAccountTransport(): Promise<BackupAccountTransport | null> {
+    const provider = this.backupAccountTransport
+    if (!provider) return null
+    try {
+      return await provider.get()
+    } catch (error) {
+      this.log.debug(
+        '[DataPlatform] The account transport for backup registration is unavailable',
+        error
+      )
+      return null
+    }
+  }
+
+  /** The device id to record, or `null` when the composition root did not supply one. */
+  private backupDeviceId(): string | null {
+    const read = this.deviceId
+    if (!read) return null
+    try {
+      const id = read()
+      return typeof id === 'string' && id.length > 0 ? id : null
+    } catch (error) {
+      this.log.debug(
+        '[DataPlatform] The device id could not be read; registration is skipped',
+        error
+      )
+      return null
+    }
+  }
+
+  /**
+   * Refreshes the per-backup registration flags from the account and converges local backups that
+   * the account does not know yet.
+   *
+   * Bounded and best effort: the local catalog is returned even when the account is unreachable or
+   * slow (see {@link BACKUP_REGISTRATION_REFRESH_TIMEOUT_MS}); the state is cleared (reported as
+   * `null`, i.e. unknown) when there is no connected transport, the account is unreachable, or the
+   * server has no backup endpoint, because a stale "registered" flag while offline would mislead.
+   */
+  private async refreshAccountBackupRegistration(
+    entries: readonly ValidBackupListEntry[]
+  ): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([
+        this.refreshAccountBackupRegistrationNow(entries),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, BACKUP_REGISTRATION_REFRESH_TIMEOUT_MS)
+          // Never keep the process alive just for the registration refresh bound.
+          timer.unref?.()
+        })
+      ])
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+    }
+  }
+
+  /**
+   * The actual registration refresh. Never throws and never fails the local list: a local backup
+   * missing from a successful account list is registered once per refresh, while one already known
+   * to be registered (this session, including a just-created one) is skipped so repeated refreshes
+   * do not issue duplicate `PUT`s.
+   */
+  private async refreshAccountBackupRegistrationNow(
+    entries: readonly ValidBackupListEntry[]
+  ): Promise<void> {
+    const transport = await this.resolveBackupAccountTransport()
+    const list = transport?.listBackups
+    if (!transport || typeof list !== 'function') {
+      this.backupRegistration.clear()
+      return
+    }
+    let registeredIds: Set<string>
+    try {
+      registeredIds = new Set(await list.call(transport))
+    } catch (error) {
+      this.backupRegistration.clear()
+      this.log.debug(
+        '[DataPlatform] The account backup list could not be read; registration state is unknown',
+        error
+      )
+      return
+    }
+    for (const entry of entries) {
+      if (registeredIds.has(entry.id)) {
+        this.backupRegistration.set(entry.id, true)
+        continue
+      }
+      // Already accepted by the account this session: the list may lag a moment behind the write.
+      // A previous failure (`false`) is retried on the next refresh.
+      if (this.backupRegistration.get(entry.id) === true) continue
+      await this.registerBackupWithTransport(transport, entry.manifest)
+    }
+    for (const id of [...this.backupRegistration.keys()]) {
+      if (!entries.some((entry) => entry.id === id)) this.backupRegistration.delete(id)
+    }
+  }
+
+  /**
+   * Registers one just-created backup with the account. Best effort by contract: the local backup is
+   * already committed, so any account failure only logs and leaves the backup local-only.
+   */
+  private async registerBackupWithAccount(manifest: BackupManifest): Promise<void> {
+    const transport = await this.resolveBackupAccountTransport()
+    if (!transport) return
+    if (typeof transport.putBackup !== 'function') return
+    await this.registerBackupWithTransport(transport, manifest)
+  }
+
+  /**
+   * Publishes one backup's manifest metadata. A failure records the backup as local-only (`false` in
+   * the catalog) and is logged at info level; it never propagates to the caller.
+   */
+  private async registerBackupWithTransport(
+    transport: BackupAccountTransport,
+    manifest: BackupManifest
+  ): Promise<void> {
+    const put = transport.putBackup
+    if (typeof put !== 'function') return
+    const deviceId = this.backupDeviceId()
+    if (deviceId === null) return
+    try {
+      await put.call(transport, toBackupRegistration(manifest, deviceId))
+      this.backupRegistration.set(manifest.id, true)
+      this.log.debug(`[DataPlatform] Backup ${manifest.id} registered to the account`)
+    } catch (error) {
+      this.backupRegistration.set(manifest.id, false)
+      this.log.info(
+        `[DataPlatform] Backup ${manifest.id} is local-only: account registration failed`,
+        error
+      )
+    }
+  }
+
+  /** Removes one backup's account registration. Best effort: the local delete already committed. */
+  private async unregisterBackupFromAccount(backupId: string): Promise<void> {
+    const transport = await this.resolveBackupAccountTransport()
+    const remove = transport?.deleteBackup
+    if (!transport || typeof remove !== 'function') return
+    try {
+      await remove.call(transport, backupId)
+      this.log.debug(`[DataPlatform] Backup ${backupId} unregistered from the account`)
+    } catch (error) {
+      this.log.info(
+        `[DataPlatform] Backup ${backupId} was deleted locally but its account registration could not be removed`,
+        error
+      )
+    }
   }
 
   private backupStore(): BackupManager {

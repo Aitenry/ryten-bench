@@ -58,7 +58,7 @@ import { createPgliteDatasetExporter } from '../data-platform/adapters/local/dat
 import { createPgliteSyncedEntityStore } from '../data-platform/adapters/local/synced-entities.ts'
 import type { ChangeLogDb } from '../data-platform/adapters/local/change-log.ts'
 import { getSyncStatus } from '../data-platform/adapters/local/sync-status.ts'
-import { changeRecorder } from '../data-platform/live.ts'
+import { changeRecorder, getDataPlatformDeviceId } from '../data-platform/live.ts'
 import {
   DATA_PLATFORM_MAX_CONFLICT_ATTEMPTS,
   DATA_PLATFORM_SYNC_STATE_ID,
@@ -66,7 +66,9 @@ import {
   NO_SYNC_RUNTIME_STATUS,
   isPlainRecord,
   normalizeSyncScope,
+  type BackupAccountTransportProvider,
   type BackupMaintenancePort,
+  type DataPlatformLogPort,
   type EntityForgetTransportProvider,
   type OutboxMaintenanceStatusProvider,
   type SyncRuntimeStatus,
@@ -263,6 +265,51 @@ const vaultEscrowTransportPort: VaultEscrowTransportProvider = {
 }
 
 /**
+ * Connected transport for account-side backup registration, registered by the connected composition.
+ *
+ * Same lazy-provider pattern as the escrow transport above: the provider resolves a signed-in
+ * account transport on every call and returns `null` while signed out. A pristine build never
+ * registers one, so every backup reports `registeredToAccount: null` and no account call is made.
+ */
+let backupAccountTransportProvider: BackupAccountTransportProvider | null = null
+
+/**
+ * Registers (or with `null` clears) the connected transport used for backup registration.
+ * Exported for the connected cloud composition only.
+ */
+export function setBackupAccountTransportProvider(
+  provider: BackupAccountTransportProvider | null
+): void {
+  backupAccountTransportProvider = provider
+}
+
+/** Delegating provider read on every catalog refresh (the account can sign in after startup). */
+const backupAccountTransportPort: BackupAccountTransportProvider = {
+  async get() {
+    const provider = backupAccountTransportProvider
+    if (provider === null) return null
+    return await provider.get()
+  }
+}
+
+/**
+ * `electron-log` adapter for the edition-neutral best-effort backup registration diagnostics.
+ *
+ * Registration failures are expected while offline, so they are reported at `info` (not `warn`);
+ * the service stays free of `electron-log` imports.
+ */
+const dataPlatformLog: DataPlatformLogPort = {
+  info(message: string, error?: unknown): void {
+    if (error === undefined) logger.info(message)
+    else logger.info(message, error)
+  },
+  debug(message: string, error?: unknown): void {
+    if (error === undefined) logger.debug(message)
+    else logger.debug(message, error)
+  }
+}
+
+/**
  * Readiness predicate for the backup maintenance loop.
  *
  * The loop reads and writes the vault-encrypted backup store, so it must only run on a usable
@@ -427,6 +474,11 @@ export function createDataPlatformService(): DataPlatformService {
     // Account-side vault key escrow: the connected composition registers the transport; a pristine
     // build leaves it null and both channels answer `unsupported`.
     vaultEscrowTransport: vaultEscrowTransportPort,
+    // Account-side backup registration: metadata only (counts/sizes/dataset ids). A pristine build
+    // leaves the provider null, so the catalog reports `registeredToAccount: null` without a call.
+    backupAccountTransport: backupAccountTransportPort,
+    deviceId: getDataPlatformDeviceId,
+    log: dataPlatformLog,
     // The maintenance loop itself is started/stopped by the vault lifecycle below; the service only
     // reads its state and triggers a manual cycle.
     backupMaintenance: backupMaintenancePort

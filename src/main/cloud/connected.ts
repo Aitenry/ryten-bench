@@ -6,6 +6,7 @@
  * pristine build never traverses any of it.
  */
 import { installDataPlatformSync } from './data-platform-sync'
+import { installBackupRegistration } from './backup-registration'
 import { installVaultEscrow } from './vault-escrow'
 import { registerLatticeIpc } from '../ipc/lattice'
 import { hasLatticeSession } from '../lattice/session'
@@ -38,6 +39,10 @@ export function installCloud(): void {
   // Account-side vault key escrow: registers the lazy Lattice transport the data-platform service
   // uses to read/write the one encrypted key record per account (a second machine restores with it).
   installVaultEscrow()
+  // Account-side backup registration: registers the lazy Lattice transport that publishes each
+  // backup's metadata (sizes/counts/dataset ids) so the platform console can list it. Not installed
+  // in a pristine build, where every backup stays local-only.
+  installBackupRegistration()
 }
 
 export function isCloudSignedIn(): boolean {

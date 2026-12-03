@@ -308,6 +308,12 @@ export interface BackupValidEntryDto {
   readonly id: string
   /** Pinned backups are never removed by the retention policy. */
   readonly pinned: boolean
+  /**
+   * Whether the backup's metadata is registered to the connected account (so the platform console
+   * can show it). `null` means unknown: no connected account transport (pristine build), signed out,
+   * the account is unreachable, or the account server has no backup metadata endpoint.
+   */
+  readonly registeredToAccount: boolean | null
   readonly manifest: BackupManifestSummary
 }
 

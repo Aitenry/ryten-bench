@@ -93,6 +93,18 @@ const BackupCard: React.FC<{
               {t('data.backups.pinned')}
             </Tag>
           )}
+          {entry.registeredToAccount !== null && (
+            <Tag
+              color={entry.registeredToAccount ? 'green' : undefined}
+              style={{ marginInlineEnd: 0 }}
+            >
+              {t(
+                entry.registeredToAccount
+                  ? 'data.backups.registeredToAccount'
+                  : 'data.backups.localOnly'
+              )}
+            </Tag>
+          )}
         </div>
         <div
           style={{
@@ -248,6 +260,11 @@ const BackupsView: React.FC<{
 
   const locked = list.failure?.code === 'vault-locked'
   const entries = list.data ?? []
+  /** Backups confirmed to be visible on the account (unknown/local-only entries are not counted). */
+  const registeredCount = entries.reduce(
+    (count, entry) => (entry.valid && entry.registeredToAccount === true ? count + 1 : count),
+    0
+  )
   // A cycle started earlier (for example the one that runs on unlock) is reported by the status
   // channel; a cycle started from this page is tracked locally until its IPC call resolves.
   const running = maintenanceRunning || maintenance.data?.running === true
@@ -448,6 +465,12 @@ const BackupsView: React.FC<{
           ) : undefined
         }
       />
+
+      {registeredCount > 0 && (
+        <div style={{ marginBottom: 10, fontSize: 12, color: token.colorTextTertiary }}>
+          {t('data.backups.registeredSummary', { count: registeredCount })}
+        </div>
+      )}
 
       {list.loading && !list.data ? (
         <Skeleton active paragraph={{ rows: 5 }} />

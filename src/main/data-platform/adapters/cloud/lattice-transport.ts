@@ -26,6 +26,11 @@
  *   (one opaque, already-encrypted blob, at most {@link KEY_RECORD_MAX_BYTES}); `GET` returns
  *   `{ record }`, or `404` when the account has none (mapped to `null`). The transport does not
  *   encrypt or parse the record: it is authenticated ciphertext already.
+ * - `PUT  /v1/data/backups/{backupId}` registers one backup's metadata (sizes, entity counts and
+ *   dataset ids only — no payload or ciphertext); `DELETE` removes one registration (`404` means it
+ *   is already gone, so a retried delete succeeds) and `GET /v1/data/backups` lists the account's
+ *   registered backup ids (`{ items }`, `404` → no registrations). These endpoints are not sealed:
+ *   the metadata is exactly what the platform console shows, and nothing payload-derived is sent.
  *
  * Payloads cross the wire as base64 of the port's payload string. The port payload is an opaque
  * string: `EncryptedCloudTransport` hands this adapter the vault AEAD envelope, while plain-Node
@@ -37,6 +42,7 @@ import type { DatasetId } from '../../../../shared/data-platform/datasets.ts'
 import { isDatasetId } from '../../../../shared/data-platform/datasets.ts'
 import { CloudTransportError } from '../../ports/cloud.ts'
 import type {
+  BackupRegistration,
   CloudCapabilities,
   CloudTransport,
   ForgetEntityRequest,
@@ -63,7 +69,8 @@ const ENDPOINTS = {
   pull: `${DATA_API_PREFIX}/changes`,
   snapshot: `${DATA_API_PREFIX}/snapshot`,
   entities: `${DATA_API_PREFIX}/entities`,
-  keyRecord: `${DATA_API_PREFIX}/key-record`
+  keyRecord: `${DATA_API_PREFIX}/key-record`,
+  backups: `${DATA_API_PREFIX}/backups`
 } as const
 
 /** Server-side size cap of one account key record (bytes), shared with `vault/key-escrow.ts`. */
@@ -317,7 +324,8 @@ function readServerErrorCode(json: unknown): string | null {
 // Transport
 // ---------------------------------------------------------------------------------------------
 
-type TransportContext = 'capabilities' | 'push' | 'pull' | 'snapshot' | 'forget' | 'key-record'
+type TransportContext =
+  'capabilities' | 'push' | 'pull' | 'snapshot' | 'forget' | 'key-record' | 'backup'
 
 export class LatticeDataTransport implements CloudTransport {
   private readonly http: HttpClient
@@ -456,6 +464,81 @@ export class LatticeDataTransport implements CloudTransport {
       throw malformed(`key record body.record exceeds ${KEY_RECORD_MAX_BYTES} bytes`)
     }
     return value
+  }
+
+  /**
+   * Registers one backup's metadata (`PUT /v1/data/backups/{backupId}`).
+   *
+   * The body is the fixed server contract in snake_case. It carries no payload bytes, entity ids or
+   * chunk hashes: the console only shows what was backed up, how many entities and how many bytes.
+   * The endpoint is idempotent per backup id, so a retried registration is safe.
+   */
+  async putBackup(record: BackupRegistration): Promise<void> {
+    if (typeof record?.backupId !== 'string' || record.backupId.length === 0) {
+      throw malformed('backup registration must carry a non-empty backup id')
+    }
+    if (!Array.isArray(record.datasets)) {
+      throw malformed('backup registration must carry a dataset list')
+    }
+    const body = {
+      device_id: record.deviceId,
+      created_at: record.createdAt,
+      format_version: record.formatVersion,
+      ...(record.label !== undefined ? { label: record.label } : {}),
+      entity_count: record.entityCount,
+      total_bytes: record.totalBytes,
+      datasets: record.datasets.map((dataset) => ({
+        dataset: dataset.dataset,
+        entities: dataset.entities,
+        bytes: dataset.bytes
+      }))
+    }
+    const response = await this.send({
+      method: 'PUT',
+      path: `${ENDPOINTS.backups}/${encodeURIComponent(record.backupId)}`,
+      body
+    })
+    this.throwForStatus(response, 'backup')
+  }
+
+  /**
+   * Removes one backup's account registration (`DELETE /v1/data/backups/{backupId}`).
+   *
+   * `404` is success: the registration is already gone, and a retried delete (or one for a backup
+   * whose registration never reached the server) must not fail the local delete.
+   */
+  async deleteBackup(backupId: string): Promise<void> {
+    if (typeof backupId !== 'string' || backupId.length === 0) {
+      throw malformed('backup id must be a non-empty string')
+    }
+    const response = await this.send({
+      method: 'DELETE',
+      path: `${ENDPOINTS.backups}/${encodeURIComponent(backupId)}`
+    })
+    if (response.status === 404) return
+    this.throwForStatus(response, 'backup')
+  }
+
+  /**
+   * Lists the backup ids registered to the account (`GET /v1/data/backups`).
+   *
+   * Only the ids are projected: that is all the catalog needs to mark a backup as registered. A
+   * server without the endpoint (or an account with no registrations) answers `404`/`501` or omits
+   * `items`, which all mean "no registered backups" rather than an error.
+   */
+  async listBackups(): Promise<readonly string[]> {
+    const response = await this.send({ method: 'GET', path: ENDPOINTS.backups })
+    if (response.status === 404 || response.status === 501) return []
+    this.throwForStatus(response, 'backup')
+    const record = asRecord(response.json, 'backup list body')
+    const items = pick(record, 'items')
+    if (items === undefined || items === null) return []
+    if (!Array.isArray(items)) throw malformed('backup list body.items must be an array')
+    return items.map((entry, index) => {
+      const context = `backup list body.items[${index}]`
+      const item = asRecord(entry, context)
+      return requiredString(item, context, 'backup_id', 'backupId', 'id')
+    })
   }
 
   // ── Internals ────────────────────────────────────────────────────────────────────────────────
