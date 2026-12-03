@@ -26,7 +26,7 @@
  * stored in component state, logged or persisted.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, App, Button, Input, Skeleton, Switch, Tag, theme } from 'antd'
+import { Alert, App, Button, Input, Skeleton, Switch, Tag, Tooltip, theme } from 'antd'
 import {
   RiFileCopyLine,
   RiFingerprintLine,
@@ -368,14 +368,15 @@ const VaultView: React.FC<{
       title={t('data.vault.sealingTitle')}
       description={t('data.vault.sealingDescription')}
       extra={
-        <Button
-          size="small"
-          icon={<RiRefreshLine size={13} />}
-          loading={profile.loading}
-          onClick={profile.reload}
-        >
-          {t('data.vault.profileRefresh')}
-        </Button>
+        <Tooltip title={t('data.vault.profileRefresh')}>
+          <Button
+            size="small"
+            icon={<RiRefreshLine size={13} />}
+            aria-label={t('data.vault.profileRefresh')}
+            loading={profile.loading}
+            onClick={profile.reload}
+          />
+        </Tooltip>
       }
     >
       <SettingRow
@@ -569,32 +570,34 @@ const VaultView: React.FC<{
       {embedded ? (
         // The panel owns the page header; the switcher and the page actions share one row.
         <EmbeddedDataHeader toolbar={toolbar}>
-          <Button
-            icon={<RiRefreshLine size={14} />}
-            onClick={() => {
-              status.reload()
-              profile.reload()
-            }}
-            loading={status.loading || profile.loading}
-          >
-            {t('data.vault.refresh')}
-          </Button>
+          <Tooltip title={t('data.vault.refresh')}>
+            <Button
+              icon={<RiRefreshLine size={14} />}
+              aria-label={t('data.vault.refresh')}
+              onClick={() => {
+                status.reload()
+                profile.reload()
+              }}
+              loading={status.loading || profile.loading}
+            />
+          </Tooltip>
         </EmbeddedDataHeader>
       ) : (
         <SettingsPageHeader
           title={t('data.sections.vault.label')}
           description={t('data.sections.vault.description')}
           extra={
-            <Button
-              icon={<RiRefreshLine size={14} />}
-              onClick={() => {
-                status.reload()
-                profile.reload()
-              }}
-              loading={status.loading || profile.loading}
-            >
-              {t('data.vault.refresh')}
-            </Button>
+            <Tooltip title={t('data.vault.refresh')}>
+              <Button
+                icon={<RiRefreshLine size={14} />}
+                aria-label={t('data.vault.refresh')}
+                onClick={() => {
+                  status.reload()
+                  profile.reload()
+                }}
+                loading={status.loading || profile.loading}
+              />
+            </Tooltip>
           }
         />
       )}

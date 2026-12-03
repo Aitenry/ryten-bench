@@ -11,7 +11,7 @@
  * other action is disabled while it runs.
  */
 import React, { useCallback, useEffect, useState } from 'react'
-import { App, Alert, Button, Empty, Popconfirm, Skeleton, Tag, theme } from 'antd'
+import { App, Alert, Button, Empty, Popconfirm, Skeleton, Tag, Tooltip, theme } from 'antd'
 import {
   RiAddLine,
   RiArchiveStackLine,
@@ -19,8 +19,7 @@ import {
   RiErrorWarningLine,
   RiLoopRightLine,
   RiPushpin2Line,
-  RiPushpinLine,
-  RiRefreshLine
+  RiPushpinLine
 } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
 import type { DataSectionId } from '@renderer/navigation/dataNav'
@@ -361,24 +360,24 @@ const BackupsView: React.FC<{
     }
   }, [list, maintenance, maintenanceRunning, message, t])
 
+  /**
+   * Page actions: one primary action plus a single icon-only maintenance shortcut.
+   *
+   * The catalog refreshes on mount and after every action, so the old explicit "refresh" button was
+   * redundant; maintenance runs by itself on unlock and daily, so its manual trigger does not need
+   * a label next to the primary action.
+   */
   const headerActions = (
     <>
-      <Button
-        icon={<RiRefreshLine size={14} />}
-        onClick={list.reload}
-        disabled={disabled}
-        loading={list.loading}
-      >
-        {t('data.backups.refresh')}
-      </Button>
-      <Button
-        icon={<RiLoopRightLine size={14} />}
-        loading={maintenanceRunning}
-        disabled={locked || busy || running}
-        onClick={() => void handleRunMaintenance()}
-      >
-        {maintenanceRunning ? t('data.backups.maintenanceRunning') : t('data.backups.runMaintenance')}
-      </Button>
+      <Tooltip title={t('data.backups.runMaintenance')}>
+        <Button
+          icon={<RiLoopRightLine size={14} />}
+          aria-label={t('data.backups.runMaintenance')}
+          loading={maintenanceRunning}
+          disabled={locked || busy || running}
+          onClick={() => void handleRunMaintenance()}
+        />
+      </Tooltip>
       <Button
         type="primary"
         icon={<RiAddLine size={14} />}
@@ -489,15 +488,6 @@ const BackupsView: React.FC<{
                   </div>
                 }
               >
-                <Button
-                  type="primary"
-                  icon={<RiAddLine size={14} />}
-                  loading={creating}
-                  disabled={locked || busy || running}
-                  onClick={() => void handleCreate()}
-                >
-                  {t('data.backups.create')}
-                </Button>
               </Empty>
             </div>
           </SettingsSection>

@@ -11,7 +11,7 @@
  * section copy and the off-count hint state that explicitly.
  */
 import React, { useCallback, useEffect, useState } from 'react'
-import { Alert, App, Button, Skeleton, Switch, theme } from 'antd'
+import { Alert, App, Button, Skeleton, Switch, Tooltip, theme } from 'antd'
 import { RiRefreshLine, RiSaveLine } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
 import { DATASETS, type DatasetId } from '@shared/data-platform/datasets'
@@ -295,16 +295,17 @@ const SyncView: React.FC<{
 
   const headerActions = (
     <>
-      <Button
-        icon={<RiRefreshLine size={14} />}
-        onClick={() => {
-          status.reload()
-          scopeResource.reload()
-        }}
-        loading={status.loading || scopeResource.loading}
-      >
-        {t('data.sync.refresh')}
-      </Button>
+      <Tooltip title={t('data.sync.refresh')}>
+        <Button
+          icon={<RiRefreshLine size={14} />}
+          aria-label={t('data.sync.refresh')}
+          onClick={() => {
+            status.reload()
+            scopeResource.reload()
+          }}
+          loading={status.loading || scopeResource.loading}
+        />
+      </Tooltip>
       <Button
         type="primary"
         icon={<RiSaveLine size={14} />}
