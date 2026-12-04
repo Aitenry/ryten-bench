@@ -33,6 +33,10 @@ export function initCloudRuntime(): boolean {
 /** Register the plugin-center / account IPC channels and start the cloud services. */
 export function installCloud(): void {
   registerLatticeIpc()
+  // Account-side vault key escrow first: the sync loop's password-less data-key bootstrap asks the
+  // escrow status channel whether this account already owns a key, so the transport provider must be
+  // registered before the loop can start on a restored session.
+  installVaultEscrow()
   // Data-platform cloud sync: only meaningful in a signed-in account and only when the account
   // server advertises `/v1/data`. Idempotent, never throws at startup (a missing server endpoint
   // simply leaves local features working).
@@ -40,9 +44,6 @@ export function installCloud(): void {
   // One-shot import of the retired hub plugin-data sync into the `plugins.state` dataset (connected
   // only: it reads the legacy `lattice-sync.json`). Best effort and idempotent; see the module.
   installPluginStateMigration()
-  // Account-side vault key escrow: registers the lazy Lattice transport the data-platform service
-  // uses to read/write the one encrypted key record per account (a second machine restores with it).
-  installVaultEscrow()
   // Account-side backup registration: registers the lazy Lattice transport that publishes each
   // backup's metadata (sizes/counts/dataset ids) so the platform console can list it. Not installed
   // in a pristine build, where every backup stays local-only.

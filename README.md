@@ -537,7 +537,12 @@ from the hub or from a local package, and both paths end in the same host instal
   Keychain on macOS, libsecret on Linux; only ciphertext is written to `userData/vault/device-key.json`).
   Backups and sync therefore work from first use without the user creating anything, and a startup
   auto-unlock (`tryAutoUnlockProfileWithDeviceKey`) opens encrypted data without a prompt while the
-  lock screen is off. A passphrase vault is now an **optional hardening layer**: it wraps the same
+  lock screen is off. A stale `lock.view: true` left behind after the vault was removed is repaired
+  at startup (the keystore key is used again) instead of leaving backups/sync without a data key.
+  A restored signed-in session provisions the key without a password; when the account already
+  escrows a different key, sync and backups pause with an explicit "restore the account key" state
+  rather than silently creating a second identity. A passphrase vault is now an **optional hardening
+  layer**: it wraps the same
   data key, so upgrading to it never changes the encryption identity and different passphrases on
   different devices are compatible. Once a vault exists the PGlite profile is **always encrypted at
   rest**: the database runs in memory and its only on-disk form is one encrypted gzip snapshot, so

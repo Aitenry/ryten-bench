@@ -433,6 +433,15 @@ const SyncView: React.FC<{
                 <Alert type="warning" showIcon title={t('data.sync.pausedVaultLocked')} />
               </div>
             )}
+            {syncStatus?.scheduler?.pausedReason === 'vault-uninitialized' && (
+              <div style={{ padding: '0 18px 14px' }}>
+                <Alert
+                  type="warning"
+                  showIcon
+                  title={t('data.sync.pausedVaultUninitialized')}
+                />
+              </div>
+            )}
             {syncStatus?.scheduler?.lastError && (
               <div style={{ padding: '0 18px 14px' }}>
                 <Alert

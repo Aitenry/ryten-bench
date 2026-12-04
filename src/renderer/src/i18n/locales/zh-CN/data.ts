@@ -216,6 +216,8 @@ export const zhCNData = {
     outboxMaintenance: '发件箱维护',
     outboxMaintenanceSummary: '{{time}} · 合并 {{compacted}} · 清理 {{pruned}}',
     pausedVaultLocked: '同步已暂停：解锁保险库后恢复。',
+    pausedVaultUninitialized:
+      '同步已暂停：此设备还没有数据密钥。请登录账户后在「保险库」恢复账户密钥，或初始化保险库。',
     lastSyncError: '上次同步错误',
     pending: '待发送',
     inflight: '发送中',

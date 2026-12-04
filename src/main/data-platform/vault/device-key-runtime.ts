@@ -14,6 +14,7 @@
  */
 import { safeStorage } from 'electron'
 import logger from 'electron-log'
+import { existsSync } from 'node:fs'
 import { mkdir, readFile, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { settingsStore } from '../../context.ts'
@@ -56,13 +57,23 @@ function isKeystoreUsable(): boolean {
 
 class SafeStorageDeviceKeyStore implements DeviceKeyStore {
   private readonly filePath: string
+  private readonly vaultFile: string
 
   constructor(vaultDir: string) {
     this.filePath = join(vaultDir, DEVICE_KEY_FILE_NAME)
+    this.vaultFile = join(vaultDir, 'vault.json')
   }
 
+  /**
+   * A keystore copy is disabled only while the lock screen is **enforceable**: the switch is on and
+   * a vault actually exists to unlock with. A settings file that still says `view: true` after the
+   * vault was removed (stale state seen in the field) must not block the zero-setup key, or the
+   * profile ends up with no key at all and both backups and sync stay dead.
+   */
   get available(): boolean {
-    return !isLockScreenEnabled() && isKeystoreUsable()
+    if (!isKeystoreUsable()) return false
+    if (!isLockScreenEnabled()) return true
+    return !existsSync(this.vaultFile)
   }
 
   async load(): Promise<Buffer | null> {

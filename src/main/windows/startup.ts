@@ -10,7 +10,7 @@ import {
   withDeferredSealCriticalSection,
   enterDeferredSealCriticalSection
 } from '../lock/critical-section'
-import { releaseStartupDeferredSeal } from '../lock/service'
+import { releaseStartupDeferredSeal, reconcileLockScreenWithoutVault } from '../lock/service'
 import { initKeystore } from '../crypto/provider-key'
 import { settingsStore } from '../context'
 import {
@@ -537,6 +537,10 @@ async function performInitializationTasks(): Promise<boolean> {
     sendInitProgress(preSteps[i].name, (i / TOTAL_STEPS) * 100, i + 1, TOTAL_STEPS)
     await preSteps[i].execute()
   }
+
+  // A persisted lock-screen switch without a vault cannot be cleared by any factor; repair it before
+  // the data key is restored, otherwise the stale switch keeps the keystore copy disabled forever.
+  reconcileLockScreenWithoutVault()
 
   // Zero-setup profiles: restore the data key from the OS keystore before deciding whether the
   // splash must ask for a vault factor. A user who never created a vault (or who left the lock
