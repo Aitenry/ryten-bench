@@ -68,24 +68,10 @@ const GraphView: React.FC<GraphViewProps> = ({
 
   const loadDocs = useCallback(async (wikiId: number) => {
     try {
-      const directories = await notesApi.wikis.getDirectories(wikiId)
-      const docIds = new Set<number>()
-      const docList: { id: number; title: string }[] = []
-
-      for (const dir of directories) {
-        const refs = await notesApi.wikis.getNotesByDirectory(dir.id)
-        for (const ref of refs) {
-          if (!docIds.has(ref.doc_id)) {
-            docIds.add(ref.doc_id)
-            const doc = await notesApi.docs.getById(ref.doc_id)
-            if (doc) {
-              docList.push({ id: doc.id, title: doc.title })
-            }
-          }
-        }
-      }
-
-      setDocs(docList)
+      // One query for the whole wiki: the previous implementation issued one `getById` request per
+      // document (N+1), which made the graph toolbar slow on large knowledge bases.
+      const rows = await notesApi.docs.listInWiki(wikiId)
+      setDocs(rows.map((row) => ({ id: row.id, title: row.title })))
     } catch (error) {
       console.error('Failed to load docs:', error)
     }

@@ -288,11 +288,20 @@ export async function buildGraph(
 
       for (let i = 0; i < allChunks.length; i += maxConcurrency) {
         const batch = allChunks.slice(i, i + maxConcurrency)
-        const existingNames = [...entityNameToId.keys()]
+        const knownNames = [...entityNameToId.keys()]
+        // Only names that actually occur in the chunk are useful to the gleaning pass. Passing the
+        // whole graph made this prompt grow without bound (thousands of names per chunk) and
+        // distracted the model; the cap protects the context window on very large graphs.
         const batchResults =
-          existingNames.length > 0
+          knownNames.length > 0
             ? await Promise.all(
-                batch.map((chunk) => gleanEntities(ctx, chunk.content, existingNames))
+                batch.map((chunk) =>
+                  gleanEntities(
+                    ctx,
+                    chunk.content,
+                    filterEntitiesInText(knownNames, chunk.content).slice(0, 120)
+                  )
+                )
               )
             : batch.map(() => [] as Omit<ExtractedEntity, 'source_doc_ids'>[])
 
@@ -441,11 +450,13 @@ export async function buildGraph(
 
       for (let ci = 1; ci < chunks.length; ci++) {
         if (accumulated.length > 0 && chunkEntityLists[ci].length > 0) {
+          // Bound both sides: a long document can accumulate hundreds of entities, and sending
+          // all of them in every cross-chunk prompt was the slowest phase of the build.
           crossChunkTasks.push({
             docId,
             docTitle,
-            previousEntities: [...accumulated],
-            currentEntities: chunkEntityLists[ci],
+            previousEntities: accumulated.slice(-80),
+            currentEntities: chunkEntityLists[ci].slice(0, 80),
             existingPairs: allDocPairs
           })
         }

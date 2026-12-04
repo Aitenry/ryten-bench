@@ -131,35 +131,68 @@ export async function searchDocsHandler(params: {
   query?: string
   page?: number
   pageSize?: number
+  wikiId?: number
 }): Promise<string> {
   const tr = getDocsToolTexts()
   // An omitted / blank query means "list documents" (most recently updated first). The model
   // often wants the index before choosing one, and forcing a keyword just made it invent one.
   const query = params.query?.trim() ?? ''
   const isList = query === ''
-  const { getDocPage } = await import('../../database/mapper/notes/document')
   const page = Math.max(1, params.page ?? 1)
   const pageSize = Math.min(50, Math.max(1, params.pageSize ?? 10))
-  // getDocPage searches title/summary/tags + body; an empty pattern matches every row, so the
-  // same query serves as the plain document list
-  const result = await getDocPage(query, page, pageSize)
-  if (!result.items.length) {
-    return isList ? tr.docs.listEmpty : mainFormat(tr.docs.searchEmpty, { query })
+
+  const { searchDocumentsHybrid } = await import('../../search/document-search')
+  const result = await searchDocumentsHybrid({
+    query,
+    page,
+    pageSize,
+    wikiId: params.wikiId
+  })
+
+  if (result.hits.length === 0) {
+    if (isList) return tr.docs.listEmpty
+    const extra =
+      result.semanticConfigured && result.semanticNote
+        ? `\n${mainFormat(tr.docs.searchSemanticNote, { note: result.semanticNote })}`
+        : ''
+    return `${mainFormat(tr.docs.searchEmpty, { query })}${extra}`
   }
+
   const count = mainPlural(tr.docs.searchCount_one, tr.docs.searchCount_other, result.total)
   const lines = [
     isList
       ? mainFormat(tr.docs.listHeader, { count })
-      : mainFormat(tr.docs.searchHeader, { query, count })
+      : mainFormat(tr.docs.searchHeader, { query, count, mode: result.mode })
   ]
-  for (const doc of result.items) {
-    lines.push(`  [${doc.id}] **${doc.title}**`)
-    if (doc.tags) {
-      const tagList = JSON.parse(doc.tags) as string[]
-      lines.push(`    ${mainFormat(tr.docs.tagsLabel, { tags: tagList.join(tr.listSeparator) })}`)
+
+  for (const doc of result.hits) {
+    if (isList) {
+      lines.push(`  [${doc.docId}] **${doc.title}**`)
+    } else {
+      const score = `${Math.max(0, Math.min(1, doc.score)).toFixed(2)}`
+      lines.push(
+        `  [${doc.docId}] **${doc.title}** (${mainFormat(tr.docs.searchScoreLabel, { score })})`
+      )
+    }
+    if (doc.tags.length > 0) {
+      lines.push(`    ${mainFormat(tr.docs.tagsLabel, { tags: doc.tags.join(tr.listSeparator) })}`)
     }
     if (doc.summary) lines.push(`    ${mainFormat(tr.docs.summaryLabel, { summary: doc.summary })}`)
+    if (!isList && doc.snippet) {
+      lines.push(`    ${mainFormat(tr.docs.searchSnippetLabel, { snippet: doc.snippet })}`)
+    }
+    if (!isList && doc.matchedFields.length > 0) {
+      lines.push(
+        `    ${mainFormat(tr.docs.searchMatchedLabel, {
+          fields: doc.matchedFields.join(tr.listSeparator)
+        })}`
+      )
+    }
     lines.push('')
+  }
+
+  if (!isList && result.semanticConfigured && !result.semanticUsed && result.semanticNote) {
+    lines.push(mainFormat(tr.docs.searchSemanticNote, { note: result.semanticNote }))
   }
   if (result.total > pageSize) {
     lines.push(

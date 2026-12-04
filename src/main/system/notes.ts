@@ -8,6 +8,8 @@ import { documentIpcHandlers } from '../ipc/notes/document'
 import { wikiIpcHandlers } from '../ipc/notes/wiki'
 import { nodePositionIpcHandlers } from '../ipc/notes/node-position'
 import { graphIpcHandlers } from '../ipc/notes/graph'
+import { embeddingIpcHandlers } from '../ipc/notes/embedding'
+import { startEmbeddingIndexer, stopEmbeddingIndexer } from '../search/indexer'
 import { notesToolContributions } from '../tools/notes'
 
 /**
@@ -38,15 +40,19 @@ export function startNotes(): void {
     registerIpcHandlers(documentIpcHandlers),
     registerIpcHandlers(wikiIpcHandlers),
     registerIpcHandlers(nodePositionIpcHandlers),
-    registerIpcHandlers(graphIpcHandlers)
+    registerIpcHandlers(graphIpcHandlers),
+    registerIpcHandlers(embeddingIpcHandlers)
   ]
 
   registerBuiltinHarnessTools(notesToolContributions)
+  // Low-priority semantic-index backfill; a no-op unless an embedding model is configured.
+  startEmbeddingIndexer()
 }
 
 export function stopNotes(): void {
   if (!started) return
   started = false
+  stopEmbeddingIndexer()
   unregisterBuiltinHarnessTools(notesToolContributions)
   for (const dispose of disposers.reverse()) {
     try {

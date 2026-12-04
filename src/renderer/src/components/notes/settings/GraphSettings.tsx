@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react'
-import { InputNumber, Switch, Select } from 'antd'
+import { InputNumber, Switch, Select, Button, Space, Modal } from 'antd'
+import { SyncOutlined } from '@ant-design/icons'
 import { useMessage } from '@renderer/hooks/useMessage'
 import type { SystemSettings, GraphSettings as GraphSettingsType } from '@renderer/types/settings'
 import type { ProviderOption } from '@renderer/types/components'
@@ -11,6 +12,33 @@ import {
   SettingRow
 } from '@renderer/components/system/settings/SettingsUI'
 
+interface EmbeddingIndexStatus {
+  configured: boolean
+  model: string | null
+  modelKey: string | null
+  error: string | null
+  rebuilding: boolean
+  stats: {
+    documents: number
+    indexedDocuments: number
+    skippedDocuments: number
+    failedDocuments: number
+    chunks: number
+    embeddedChunks: number
+    cachedEmbeddings: number
+  }
+  entities: {
+    entities: number
+    indexedEntities: number
+  }
+  runtime: {
+    queueLength: number
+    running: boolean
+    lastError: string | null
+    lastRunAt: string | null
+  }
+}
+
 const GraphSettings: React.FC = () => {
   const { viewMessage } = useMessage()
   const { t } = useTranslation()
@@ -18,6 +46,7 @@ const GraphSettings: React.FC = () => {
   const [settings, setSettings] = useState<SystemSettings | null>(null)
   const [providers, setProviders] = useState<ProviderOption[]>([])
   const [embeddingProviders, setEmbeddingProviders] = useState<ProviderOption[]>([])
+  const [indexStatus, setIndexStatus] = useState<EmbeddingIndexStatus | null>(null)
 
   const loadSettings = useCallback(async () => {
     const msgKey = 'graph-settings-load'
@@ -39,9 +68,95 @@ const GraphSettings: React.FC = () => {
     }
   }, [viewMessage, t])
 
+  const loadIndexStatus = useCallback(async () => {
+    try {
+      const status = (await window.api.system.invoke(
+        'notes:embedding-index-status'
+      )) as EmbeddingIndexStatus
+      setIndexStatus(status)
+    } catch (error) {
+      console.error('Failed to load embedding index status:', error)
+    }
+  }, [])
+
   useEffect(() => {
     loadSettings().then()
-  }, [loadSettings])
+    loadIndexStatus().then()
+  }, [loadSettings, loadIndexStatus])
+
+  // Poll the counters while the page is open. Entity indexing runs in the background without a
+  // "running" flag in the document runtime, so a slow [6s] poll keeps coverage readable; a rebuild
+  // or a queued document job switches to the faster [2.5s] cadence.
+  useEffect(() => {
+    if (!indexStatus?.configured) return
+    const busy =
+      indexStatus.rebuilding || indexStatus.runtime.running || indexStatus.runtime.queueLength > 0
+    const timer = setInterval(
+      () => {
+        loadIndexStatus().then()
+      },
+      busy ? 2500 : 6000
+    )
+    return () => clearInterval(timer)
+  }, [
+    indexStatus?.configured,
+    indexStatus?.rebuilding,
+    indexStatus?.runtime.running,
+    indexStatus?.runtime.queueLength,
+    loadIndexStatus
+  ])
+
+  const handleRebuildIndex = (): void => {
+    Modal.confirm({
+      title: t('graphSettings.index.rebuildConfirmTitle'),
+      content: t('graphSettings.index.rebuildConfirmContent'),
+      okText: t('graphSettings.index.rebuild'),
+      cancelText: t('common.action.cancel'),
+      onOk: async () => {
+        try {
+          const result = (await window.api.system.invoke('notes:embedding-index-rebuild')) as {
+            started: boolean
+            reason?: string
+          }
+          if (result.started) {
+            viewMessage(
+              'embedding-index-rebuild',
+              'success',
+              t('graphSettings.index.rebuildStarted'),
+              3
+            )
+          } else if (result.reason === 'not-configured') {
+            viewMessage(
+              'embedding-index-rebuild',
+              'warning',
+              t('graphSettings.index.rebuildNotConfigured'),
+              3
+            )
+          } else if (result.reason === 'already-running') {
+            viewMessage(
+              'embedding-index-rebuild',
+              'info',
+              t('graphSettings.index.rebuildAlreadyRunning'),
+              2
+            )
+          } else {
+            viewMessage(
+              'embedding-index-rebuild',
+              'error',
+              t('graphSettings.index.rebuildFailed', { reason: result.reason ?? '' })
+            )
+          }
+          await loadIndexStatus()
+        } catch (error) {
+          viewMessage(
+            'embedding-index-rebuild',
+            'error',
+            t('graphSettings.index.rebuildFailed', { reason: String(error) })
+          )
+        }
+      }
+    })
+  }
 
   const updateSettings = async (updates: Partial<SystemSettings>): Promise<void> => {
     const msgKey = 'graph-settings-save'
@@ -69,7 +184,8 @@ const GraphSettings: React.FC = () => {
   }
 
   const handleEmbeddingModelChange = (value: number): void => {
-    updateSettings({ defaultEmbeddingModelId: value }).then()
+    // The index status depends on this selection; refresh it once the setting is persisted.
+    void updateSettings({ defaultEmbeddingModelId: value }).then(() => loadIndexStatus())
   }
 
   return (
@@ -173,6 +289,68 @@ const GraphSettings: React.FC = () => {
               }
               style={{ width: 260 }}
             />
+          }
+        />
+      </SettingsSection>
+
+      {/* Knowledge index: status + rebuild */}
+      <SettingsSection title={t('graphSettings.index.sectionTitle')}>
+        <SettingRow
+          title={
+            indexStatus?.configured
+              ? t('graphSettings.index.stats', {
+                  documents: indexStatus.stats.documents,
+                  chunks: indexStatus.stats.chunks,
+                  embedded: indexStatus.stats.embeddedChunks
+                })
+              : t('graphSettings.index.notConfigured')
+          }
+          description={[
+            indexStatus?.model
+              ? t('graphSettings.index.modelLabel', { model: indexStatus.model })
+              : null,
+            indexStatus?.configured
+              ? t('graphSettings.index.cacheStats', {
+                  cached: indexStatus.stats.cachedEmbeddings
+                })
+              : null,
+            indexStatus?.configured
+              ? t('graphSettings.index.entityStats', {
+                  indexed: indexStatus.entities?.indexedEntities ?? 0,
+                  entities: indexStatus.entities?.entities ?? 0
+                })
+              : null,
+            indexStatus?.error
+              ? t('graphSettings.index.error', { error: indexStatus.error })
+              : null,
+            indexStatus?.runtime.lastError
+              ? t('graphSettings.index.error', { error: indexStatus.runtime.lastError })
+              : null,
+            indexStatus?.rebuilding ? t('graphSettings.index.rebuilding') : null,
+            !indexStatus?.rebuilding && indexStatus?.runtime.running
+              ? t('graphSettings.index.busy')
+              : null,
+            indexStatus?.runtime.lastRunAt
+              ? t('graphSettings.index.lastRun', {
+                  time: new Date(indexStatus.runtime.lastRunAt).toLocaleString()
+                })
+              : t('graphSettings.index.neverRun')
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+          control={
+            <Space>
+              <Button icon={<SyncOutlined />} onClick={() => void loadIndexStatus()}>
+                {t('graphSettings.index.refresh')}
+              </Button>
+              <Button
+                type="primary"
+                onClick={handleRebuildIndex}
+                disabled={!indexStatus?.configured || indexStatus?.rebuilding}
+              >
+                {t('graphSettings.index.rebuild')}
+              </Button>
+            </Space>
           }
         />
       </SettingsSection>

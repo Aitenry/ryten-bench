@@ -48,6 +48,20 @@ function broadcast(channel: string, payload: unknown): void {
 }
 
 /**
+ * Bring the entity semantic index up to date after a build/append. This is best-effort: a missing
+ * embedding model or a provider error must not turn a successful graph build into a failure.
+ */
+function scheduleEntityIndex(wikiId: number): void {
+  void import('../../search/entity-index')
+    .then(async ({ indexEntitiesForWiki, resetEntityIndexCache }) => {
+      // A build can merge/delete entities; drop the in-memory map so removed ids do not linger.
+      resetEntityIndexCache()
+      await indexEntitiesForWiki(wikiId)
+    })
+    .catch((error) => logger.warn('[entity-index] Failed to index wiki entities:', error))
+}
+
+/**
  * Build the graph model from system settings; returns null when no default model is configured (the
  * caller emits an error event).
  */
@@ -102,6 +116,7 @@ const graphBuildStartHandler: IpcHandlerMap = {
           entityCount: result.entities.length,
           relationCount: result.relations.length
         })
+        scheduleEntityIndex(wikiId)
       } catch (error) {
         logger.error('Error in notes:graph-build-start:', error)
         broadcast(HOME_GRAPH_BUILD_ERROR_CHANNEL, {
@@ -160,7 +175,13 @@ export const graphIpcHandlers: IpcHandlerMap = {
 
   'notes:graph-entity-delete': async (id: number) => {
     try {
-      return await deleteEntity(id)
+      const deleted = await deleteEntity(id)
+      if (deleted) {
+        void import('../../search/entity-index')
+          .then(({ forgetEntityVector }) => forgetEntityVector(id))
+          .catch(() => undefined)
+      }
+      return deleted
     } catch (error) {
       logger.error('Error in notes:graph-entity-delete:', error)
       throw error
@@ -219,6 +240,7 @@ export const graphIpcHandlers: IpcHandlerMap = {
         entityCount: result.entitiesAdded,
         relationCount: result.relationsAdded
       })
+      scheduleEntityIndex(wikiId)
       return result
     } catch (error) {
       logger.error('Error in notes:graph-docs-append:', error)

@@ -41,24 +41,38 @@ export const MATERIALS_DOCS_EDIT_TOOL = 'materials_docs_edit'
 // Search — cross-document full-text search (no command: the tool is the operation)
 // ============================================================================
 
-const SEARCH_DESCRIPTION = `「资料整理 · 文档搜索」全文搜索资料库文档（标题/摘要/标签/正文），返回文档 ID、标题与摘要。
+const SEARCH_DESCRIPTION = `Search the document library (titles, summaries, tags and full body) and return ranked document IDs with the matching snippet.
 
-省略 query（或传空串）时按最近更新列出文档，可当索引用；拿到 docId 后用 materials_docs_read 打开正文 /
-标题树，用 materials_docs_edit 按行或文本片段精修。分页用 page / pageSize（默认 1 / 10，pageSize 最大 50）。`
+Pass the user's own words as the query: the search combines keyword ranking with semantic recall when an embedding model is configured, so it also finds documents that do not contain the exact phrase. Results include a relevance score, the fields that matched and a snippet; use the returned docId with materials_docs_read (outline/body) or materials_docs_edit (line/text edits).
+
+Omit query (or pass an empty string) to list the most recently updated documents as an index. Paginate with page / pageSize (defaults 1 / 10, pageSize max 50). Narrow to one knowledge base with wikiId.`
 
 const searchSchema = z.object({
   query: z
     .string()
     .optional()
-    .describe('Search text (title/summary/tags/body); omit or leave empty to list documents'),
+    .describe(
+      'Natural-language or keyword query over title/summary/tags/body; omit or leave empty to list documents'
+    ),
+  wikiId: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe('Only search documents archived in this knowledge base'),
   page: z.number().int().min(1).optional().describe('Page number (default 1)'),
-  pageSize: z.number().int().min(1).max(100).optional().describe('Page size (default 10)')
+  pageSize: z.number().int().min(1).max(50).optional().describe('Page size (default 10, max 50)')
 })
 
 type SearchParams = z.infer<typeof searchSchema>
 
 async function dispatchSearch(params: SearchParams): Promise<string> {
-  return searchDocsHandler({ query: params.query, page: params.page, pageSize: params.pageSize })
+  return searchDocsHandler({
+    query: params.query,
+    page: params.page,
+    pageSize: params.pageSize,
+    wikiId: params.wikiId
+  })
 }
 
 export function buildMaterialsDocsSearchTool(): StructuredToolInterface {

@@ -105,6 +105,29 @@ export const graph_relations = pgTable(
 )
 
 /**
+ * Persistent prompt/response cache for graph extraction.
+ *
+ * A rebuild used to repeat every LLM extraction call for unchanged documents. The key is the hash
+ * of the full prompt + model, so a changed prompt or model naturally misses; the prompt text itself
+ * is never stored (it may contain document content), only its hash and the model response.
+ */
+export const graph_llm_cache = pgTable(
+  'graph_llm_cache',
+  {
+    cache_key: text().primaryKey().notNull(),
+    model_key: text().notNull(),
+    response: text().notNull(),
+    created_at: timestamp({ mode: 'string' }).defaultNow()
+  },
+  (table) => [
+    index('idx_graph_llm_cache_model').using(
+      'btree',
+      table.model_key.asc().nullsLast().op('text_ops')
+    )
+  ]
+)
+
+/**
  * Graph build job table: at most one job per knowledge base (uq_graph_build_jobs_wiki);
  * config / processed_note_ids are JSON strings
  */

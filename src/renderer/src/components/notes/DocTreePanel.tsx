@@ -147,6 +147,11 @@ const DocTreePanel: React.FC<DocTreePanelProps> = ({
 
   const [search, setSearch] = useState('')
   const [searchFocused, setSearchFocused] = useState(false)
+  /** Full-text/semantic hits for the search box (title-only local filtering stays as a fallback). */
+  const [hybridHits, setHybridHits] = useState<
+    Array<{ docId: number; title: string; snippet: string; score: number }>
+  >([])
+  const [hybridLoading, setHybridLoading] = useState(false)
   const [sectionOpen, setSectionOpen] = useState<Record<string, boolean>>({
     docs: true,
     todos: true,
@@ -415,6 +420,46 @@ const DocTreePanel: React.FC<DocTreePanelProps> = ({
   }, [todos])
 
   const searchLower = search.trim().toLowerCase()
+
+  /* Full-text / semantic document search (debounced). One character still uses the instant local
+     title filter; two or more are worth an IPC round-trip and surface body matches. */
+  useEffect(() => {
+    const query = search.trim()
+    if (query.length < 2) {
+      setHybridHits([])
+      setHybridLoading(false)
+      return
+    }
+    let cancelled = false
+    setHybridHits([])
+    setHybridLoading(true)
+    const timer = setTimeout(() => {
+      void notesApi.docs
+        .searchHybrid(query, 1, 30)
+        .then((result) => {
+          if (!cancelled) {
+            setHybridHits(
+              result.hits.map((hit) => ({
+                docId: hit.docId,
+                title: hit.title,
+                snippet: hit.snippet,
+                score: hit.score
+              }))
+            )
+          }
+        })
+        .catch((error) => {
+          console.error('Failed to search documents:', error)
+        })
+        .finally(() => {
+          if (!cancelled) setHybridLoading(false)
+        })
+    }, 400)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [search])
 
   /* ── Row styles ── */
   const rowStyle = (selected: boolean, indent = 0, isDoc = false): React.CSSProperties => ({
@@ -904,13 +949,34 @@ const DocTreePanel: React.FC<DocTreePanelProps> = ({
 
   /* ── Search mode ── */
   const renderSearchResults = (): React.ReactNode => {
-    const matchedDocs = [...allDocs]
+    const titleMatches = [...allDocs]
       .sort((a, b) => String(b.updated_at ?? '').localeCompare(String(a.updated_at ?? '')))
       .filter((d) => d.title.toLowerCase().includes(searchLower))
+    const seenDocIds = new Set(titleMatches.map((doc) => doc.id))
+    const hybridOnly = hybridHits
+      .filter((hit) => !seenDocIds.has(hit.docId))
+      .map((hit) => allDocs.find((doc) => doc.id === hit.docId))
+      .filter((doc): doc is DocListItem => doc != null)
+    const matchedDocs = [...titleMatches, ...hybridOnly]
+    const hybridById = new Map(hybridHits.map((hit) => [hit.docId, hit]))
     const matchedTodos = todos.filter((t) => t.title.toLowerCase().includes(searchLower))
     const matchedWikis = wikis.filter((w) => w.title.toLowerCase().includes(searchLower))
     const total = matchedDocs.length + matchedTodos.length + matchedWikis.length
     if (total === 0) {
+      if (hybridLoading) {
+        return (
+          <div
+            style={{
+              marginTop: 32,
+              textAlign: 'center',
+              fontSize: 12,
+              color: token.colorTextTertiary
+            }}
+          >
+            {t('common.state.loading')}
+          </div>
+        )
+      }
       return (
         <Empty
           image={Empty.PRESENTED_IMAGE_SIMPLE}
@@ -931,9 +997,11 @@ const DocTreePanel: React.FC<DocTreePanelProps> = ({
             )}
             {matchedDocs.map((d) => {
               const isSel = selection?.kind === 'doc' && selection.docId === d.id
+              const hit = hybridById.get(d.id)
               return (
                 <div
                   key={`doc-${d.id}`}
+                  title={hit?.snippet || undefined}
                   style={rowStyle(isSel, 1)}
                   onClick={() => onSelect({ kind: 'doc', docId: d.id })}
                   onMouseEnter={(e) => {
@@ -953,6 +1021,9 @@ const DocTreePanel: React.FC<DocTreePanelProps> = ({
                     style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}
                   >
                     {d.title}
+                    {hit?.snippet && !d.title.toLowerCase().includes(searchLower) ? (
+                      <span style={{ color: token.colorTextTertiary }}> — {hit.snippet}</span>
+                    ) : null}
                   </span>
                   {rowMenu([
                     {

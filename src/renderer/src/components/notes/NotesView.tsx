@@ -19,6 +19,7 @@ import ArchiveDocModal from './ArchiveDocModal'
 const GraphView = lazy(() => import('./graph/GraphView'))
 import type { Selection } from '../../types/notes'
 import { OPEN_WIKI_GRAPH_EVENT } from '../../providers/notes/build-progress'
+import { consumePendingDocument } from '../../utils/notes/open-doc-request'
 
 const NotesView: React.FC = () => {
   const { token } = theme.useToken()
@@ -149,6 +150,15 @@ const NotesView: React.FC = () => {
   useEffect(() => {
     loadAll().then()
   }, [loadAll])
+
+  /**
+   * Cross-page handoff from a chat deliverable card ("open this knowledge-base document"):
+   * the card stores the document id and navigates here, and this page selects it once on mount.
+   */
+  useEffect(() => {
+    const docId = consumePendingDocument()
+    if (docId !== null) setSelection({ kind: 'doc', docId })
+  }, [])
 
   /* ── Graph build completed notification → jump to that wiki's graph view (dispatched by BuildProgressProvider) ── */
   useEffect(() => {

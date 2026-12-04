@@ -16,13 +16,13 @@ export const MATERIALS_GRAPH_TOOL = 'materials_graph'
 
 const COMMANDS = ['graph.search', 'graph.entity'] as const
 
-const DESCRIPTION = `「资料整理 · 图谱」知识图谱实体与关系。
+const DESCRIPTION = `Knowledge-graph entities and relations.
 
-  graph.search      搜索实体（返回实体 ID/类型/别名/置信度/来源文档）：query?, wikiId?, type?, limit?
-                    （省略 query 或传空串时列出实体，可按 wikiId/type 过滤）
-  graph.entity      实体详情 + 出入关系 + 来源文档：entityId, includeRelations?, limit?
+  graph.search      Ranked entity search across all knowledge bases (or one wiki), returning entity ID, type, aliases, confidence, description and source documents: query?, wikiId?, type?, limit?
+                    (omit query or pass an empty string to list entities; wikiId/type narrow the set)
+  graph.entity      Entity detail with incoming/outgoing relations and source documents: entityId, includeRelations?, limit?
 
-命中后可用 graph.entity 查看关系与来源文档；来源文档的正文用 materials_docs_read 读取。`
+Search matches entity names, aliases and descriptions, and also uses semantic entity similarity when an embedding model is configured, so pass the concept the user remembers rather than an exact name. Open a hit with graph.entity to see relations, then read its source document body with materials_docs_read. Prefer this tool for "what is related to X" questions; use materials_docs_search for document content.`
 
 const schema = z.object({
   command: z.enum(COMMANDS).describe('Operation to run; see the tool description'),

@@ -1,19 +1,36 @@
 import { BaseChatModel } from '../ai/chat-model'
 import { GraphData } from '../database/mapper/notes/graph'
 import type { BuildConfig, ProgressCallback } from './types'
-import { createCachedInvoke, type ServiceContext } from './service/llm-invoke'
+import {
+  createCachedInvoke,
+  type PersistentPromptCache,
+  type ServiceContext
+} from './service/llm-invoke'
 import { buildGraph as buildGraphFn } from './service/build-graph'
 import { appendDocs as appendDocsFn } from './service/append-docs'
+import {
+  deleteCachedGraphResponse,
+  getCachedGraphResponse,
+  putCachedGraphResponse
+} from '../database/mapper/notes/graph-cache'
 
 export class KnowledgeGraphService {
   private ctx: ServiceContext
 
   constructor(model: BaseChatModel) {
     const cache = new Map<string, string>()
+    const modelKey = `${model.provider}:${model.model}`
+    // Persistent extraction cache: rebuilding an unchanged document replays the stored responses
+    // instead of paying for the same model calls again. The adapter is failure-tolerant.
+    const persistent: PersistentPromptCache = {
+      get: (key) => getCachedGraphResponse(key),
+      set: (key, value) => putCachedGraphResponse(key, modelKey, value),
+      delete: (key) => deleteCachedGraphResponse(key)
+    }
     this.ctx = {
       model,
       cache,
-      cachedInvoke: createCachedInvoke(model, cache)
+      cachedInvoke: createCachedInvoke(model, cache, persistent)
     }
   }
 
