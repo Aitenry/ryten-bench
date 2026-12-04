@@ -32,10 +32,45 @@ export const zhCNMarkdown = {
     taskList: '任务列表',
     codeBlock: '代码块',
     horizontalRule: '分割线',
+    insert: '插入',
+    insertImage: '图片',
+    insertVideo: '视频',
+    insertAudio: '音频',
+    insertEmbed: '网页 / 嵌入',
+    tableAddRowBefore: '上方插入行',
+    tableAddRowAfter: '下方插入行',
+    tableDeleteRow: '删除行',
+    tableAddColumnBefore: '左侧插入列',
+    tableAddColumnAfter: '右侧插入列',
+    tableDeleteColumn: '删除列',
+    tableDelete: '删除表格',
+    find: '查找与替换 Ctrl+F',
+    source: 'Markdown 源码',
+    sourceActive: '返回所见即所得',
     boldShort: '加粗',
     italicShort: '斜体',
     underlineShort: '下划线',
     clearFormat: '清除格式'
+  },
+  image: {
+    width: '宽度',
+    auto: '自动宽度',
+    autoShort: '自动',
+    caption: '说明文字',
+    captionTitle: '图片说明文字',
+    captionPlaceholder: '输入显示在图片下方的说明文字（留空则移除）'
+  },
+  find: {
+    placeholder: '查找',
+    replacePlaceholder: '替换为',
+    next: '下一个',
+    previous: '上一个',
+    replace: '替换',
+    replaceAll: '全部替换',
+    caseSensitive: '区分大小写',
+    matchCount: '{{current}}/{{total}}',
+    noMatches: '无匹配',
+    close: '关闭'
   },
   toc: {
     title: '目录'
@@ -81,6 +116,14 @@ export const zhCNMarkdown = {
     tableDescription: '3×3 表格（含表头）',
     horizontalRule: '分割线',
     horizontalRuleDescription: '--- 水平分割线',
+    image: '图片',
+    imageDescription: '上传或通过链接插入图片',
+    video: '视频',
+    videoDescription: '上传或通过链接插入视频',
+    audio: '音频',
+    audioDescription: '上传或通过链接插入音频',
+    embed: '嵌入网页',
+    embedDescription: '嵌入网页 / iframe',
     /* Slash-menu search terms (space separated): UI entries that switch with the language */
     keywords: {
       paragraph: '正文 文本 text paragraph',
@@ -96,7 +139,39 @@ export const zhCNMarkdown = {
       blockMath: '公式 数学 块级 math latex katex formula equation',
       mermaid: '图表 图 流程图 mermaid diagram flow chart sequence gantt',
       table: '表格 table grid cell',
-      horizontalRule: '分割线 水平线 hr divider rule separator'
+      horizontalRule: '分割线 水平线 hr divider rule separator',
+      image: '图片 图像 上传 image picture photo upload',
+      video: '视频 影片 movie video upload media',
+      audio: '音频 声音 音乐 audio sound music upload',
+      embed: '嵌入 网页 iframe web embed url'
+    }
+  },
+  media: {
+    video: '视频',
+    audio: '音频',
+    embed: '嵌入网页',
+    open: '在新窗口打开',
+    remove: '移除',
+    insert: {
+      image: '插入图片',
+      video: '插入视频',
+      audio: '插入音频',
+      embed: '嵌入网页'
+    },
+    fromUrl: '链接',
+    fromFile: '本地文件',
+    chooseFile: '选择文件',
+    fileTooLarge: '文件超过 {{limit}} MB，请改用链接或压缩后再插入。',
+    fileReadFailed: '读取媒体文件失败，请重试。',
+    insertConfirm: '插入',
+    titlePlaceholder: '标题（可选）',
+    posterPlaceholder: '视频封面图链接（可选）',
+    hint: '本地文件会内嵌到文档中；大文件建议使用链接，避免文档体积过大。',
+    urlPlaceholder: {
+      image: 'https://example.com/image.png',
+      video: 'https://example.com/video.mp4',
+      audio: 'https://example.com/audio.mp3',
+      embed: 'https://example.com/embed'
     }
   },
   mermaid: {

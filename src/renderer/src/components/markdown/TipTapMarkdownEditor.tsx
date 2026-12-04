@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { theme, Dropdown, Tooltip } from 'antd'
+import { App, theme, Dropdown, Tooltip } from 'antd'
 import type { GlobalToken } from 'antd'
 import { useEditor, EditorContent, useEditorState, type Editor } from '@tiptap/react'
 import { BubbleMenu } from '@tiptap/react/menus'
@@ -22,11 +22,31 @@ import {
   RiCheckboxLine,
   RiCodeBoxLine,
   RiSeparator,
-  RiFormatClear
+  RiFormatClear,
+  RiAddLine,
+  RiImageLine,
+  RiVideoLine,
+  RiMusic2Line,
+  RiGlobalLine,
+  RiInsertRowTop,
+  RiInsertRowBottom,
+  RiDeleteRow,
+  RiInsertColumnLeft,
+  RiInsertColumnRight,
+  RiDeleteColumn,
+  RiDeleteBin6Line,
+  RiTable2,
+  RiSearchLine,
+  RiCodeSSlashLine,
+  RiText
 } from '@remixicon/react'
 import { buildMarkdownEditorExtensions, getMarkdownSafe } from './markdownExtensions'
-import { buildSlashMenuExtension } from './slash-menu'
+import { buildSlashMenuExtension, MEDIA_INSERT_EVENT } from './slash-menu'
 import type { SlashMenuTheme } from './slash-menu'
+import MediaInsertModal from './MediaInsertModal'
+import type { MediaInsertKind, MediaInsertPayload } from './MediaInsertModal'
+import EditorFindBar from './EditorFindBar'
+import ImageCaptionModal from './ImageCaptionModal'
 import { useTranslation, Trans } from '@renderer/i18n'
 import 'katex/dist/katex.min.css'
 import './tiptap-content.css'
@@ -81,6 +101,9 @@ function loadImage(src: string): Promise<HTMLImageElement> {
 }
 
 const MAX_IMAGE_SIZE = 1600
+
+/** Local media is inlined as a data URL; keep it small enough that autosave stays responsive. */
+const MAX_MEDIA_FILE_BYTES = 25 * 1024 * 1024
 
 /**
  * Image compression strategy:
@@ -151,7 +174,22 @@ const TipTapMarkdownEditor: React.FC<TipTapMarkdownEditorProps> = ({
 }) => {
   const { t } = useTranslation()
   const { token } = theme.useToken()
+  const { message } = App.useApp()
   const editorRef = useRef<Editor | null>(null)
+  const [mediaModal, setMediaModal] = useState<{ open: boolean; kind: MediaInsertKind }>({
+    open: false,
+    kind: 'image'
+  })
+  const [findOpen, setFindOpen] = useState(false)
+  const [bubbleScrollTarget, setBubbleScrollTarget] = useState<HTMLDivElement | null>(null)
+  const [captionModal, setCaptionModal] = useState<{ open: boolean; value: string }>({
+    open: false,
+    value: ''
+  })
+  const [sourceMode, setSourceMode] = useState(false)
+  const [sourceText, setSourceText] = useState('')
+  const sourceTextRef = useRef('')
+  const sourceTextareaRef = useRef<HTMLTextAreaElement | null>(null)
   const lastMdRef = useRef(value)
 
   /* The default placeholder comes from a translation key; the editor is created on mount only
@@ -194,15 +232,108 @@ const TipTapMarkdownEditor: React.FC<TipTapMarkdownEditorProps> = ({
   const [linkPop, setLinkPop] = useState<{ top: number; left: number; value: string } | null>(null)
   const linkInputRef = useRef<HTMLInputElement | null>(null)
 
-  const insertImageAt = useCallback((dataUrl: string, pos?: number) => {
+  const insertImageAt = useCallback((dataUrl: string, pos?: number, alt?: string) => {
     const ed = editorRef.current
     if (!ed || ed.isDestroyed) return
     const insertPos = pos ?? ed.state.selection.from
     ed.chain()
       .focus()
-      .insertContentAt(insertPos, { type: 'image', attrs: { src: dataUrl } })
+      .insertContentAt(insertPos, { type: 'image', attrs: { src: dataUrl, alt: alt ?? null } })
       .run()
   }, [])
+
+  const insertMediaAt = useCallback(
+    (
+      attrs: {
+        src: string
+        mediaType: 'video' | 'audio' | 'embed'
+        title?: string
+        poster?: string
+      },
+      pos?: number
+    ) => {
+      const ed = editorRef.current
+      if (!ed || ed.isDestroyed) return
+      const insertPos = pos ?? ed.state.selection.from
+      ed.chain().focus().insertContentAt(insertPos, { type: 'media', attrs }).run()
+    },
+    []
+  )
+
+  const handleInsertMedia = useCallback(
+    async (payload: MediaInsertPayload): Promise<void> => {
+      if (payload.file) {
+        if (payload.kind === 'image') {
+          const dataUrl = await compressImageFile(payload.file)
+          if (dataUrl) insertImageAt(dataUrl, undefined, payload.title)
+          else message.error(t('markdown.media.fileReadFailed'))
+          return
+        }
+        if (payload.file.size > MAX_MEDIA_FILE_BYTES) {
+          message.warning(t('markdown.media.fileTooLarge', { limit: 25 }))
+          return
+        }
+        try {
+          const dataUrl = await readFileAsDataUrl(payload.file)
+          insertMediaAt({
+            src: dataUrl,
+            mediaType: payload.kind,
+            title: payload.title,
+            poster: payload.poster
+          })
+        } catch {
+          message.error(t('markdown.media.fileReadFailed'))
+        }
+        return
+      }
+      if (!payload.src) return
+      if (payload.kind === 'image') {
+        insertImageAt(payload.src, undefined, payload.title)
+      } else {
+        insertMediaAt({
+          src: payload.src,
+          mediaType: payload.kind,
+          title: payload.title,
+          poster: payload.poster
+        })
+      }
+    },
+    [insertImageAt, insertMediaAt, message, t]
+  )
+
+  const openMediaDialog = useCallback((kind: MediaInsertKind) => {
+    setMediaModal({ open: true, kind })
+  }, [])
+
+  const appendBubbleToBody = useCallback(() => document.body, [])
+
+  const openCaptionDialog = useCallback(() => {
+    const ed = editorRef.current
+    if (!ed || ed.isDestroyed) return
+    const caption = (ed.getAttributes('image').caption as string | null) ?? ''
+    setCaptionModal({ open: true, value: caption })
+  }, [])
+
+  /**
+   * Toggle between WYSIWYG and raw Markdown. The source textarea is the escape hatch for syntax the
+   * WYSIWYG layer cannot represent well (complex tables, raw HTML, MDX), so toggling back writes
+   * the text through the editor's parser and triggers one normal update.
+   */
+  const toggleSourceMode = useCallback(() => {
+    const ed = editorRef.current
+    if (!ed || ed.isDestroyed) return
+    if (!sourceMode) {
+      const markdown = getMarkdownSafe(ed)
+      sourceTextRef.current = markdown
+      setSourceText(markdown)
+      setFindOpen(false)
+      setSourceMode(true)
+      return
+    }
+    ed.commands.setContent(sourceTextRef.current, { emitUpdate: false })
+    setSourceMode(false)
+    onChangeRef.current?.(getMarkdownSafe(ed))
+  }, [sourceMode])
 
   const editor = useEditor({
     extensions: [
@@ -235,18 +366,46 @@ const TipTapMarkdownEditor: React.FC<TipTapMarkdownEditorProps> = ({
       },
       handlePaste: (view, event) => {
         const files = event.clipboardData?.files
-        const images = files ? Array.from(files).filter((f) => f.type.startsWith('image/')) : []
-        if (images.length === 0) return false
-        // Pasted screenshots/images: compress, then insert as a dataURL
+        const media = files
+          ? Array.from(files).filter(
+              (file) =>
+                file.type.startsWith('image/') ||
+                file.type.startsWith('video/') ||
+                file.type.startsWith('audio/')
+            )
+          : []
+        if (media.length === 0) return false
+        // Pasted screenshots/images are compressed; audio/video are inlined when small enough.
         event.preventDefault()
         const pos = view.state.selection.from
         void (async () => {
           let p = pos
-          for (const file of images) {
-            const dataUrl = await compressImageFile(file)
-            if (dataUrl) {
-              insertImageAt(dataUrl, p)
+          for (const file of media) {
+            if (file.type.startsWith('image/')) {
+              const dataUrl = await compressImageFile(file)
+              if (dataUrl) {
+                insertImageAt(dataUrl, p)
+                p += 1
+              }
+              continue
+            }
+            if (file.size > MAX_MEDIA_FILE_BYTES) {
+              message.warning(t('markdown.media.fileTooLarge', { limit: 25 }))
+              continue
+            }
+            try {
+              const dataUrl = await readFileAsDataUrl(file)
+              insertMediaAt(
+                {
+                  src: dataUrl,
+                  mediaType: file.type.startsWith('audio/') ? 'audio' : 'video',
+                  title: file.name
+                },
+                p
+              )
               p += 1
+            } catch {
+              message.error(t('markdown.media.fileReadFailed'))
             }
           }
         })()
@@ -255,18 +414,46 @@ const TipTapMarkdownEditor: React.FC<TipTapMarkdownEditorProps> = ({
       handleDrop: (view, event, _slice, moved) => {
         if (moved) return false
         const files = event.dataTransfer?.files
-        const images = files ? Array.from(files).filter((f) => f.type.startsWith('image/')) : []
-        if (images.length === 0) return false
+        const media = files
+          ? Array.from(files).filter(
+              (file) =>
+                file.type.startsWith('image/') ||
+                file.type.startsWith('video/') ||
+                file.type.startsWith('audio/')
+            )
+          : []
+        if (media.length === 0) return false
         event.preventDefault()
         const coords = view.posAtCoords({ left: event.clientX, top: event.clientY })
         const pos = coords?.pos ?? view.state.selection.from
         void (async () => {
           let p = pos
-          for (const file of images) {
-            const dataUrl = await compressImageFile(file)
-            if (dataUrl) {
-              insertImageAt(dataUrl, p)
+          for (const file of media) {
+            if (file.type.startsWith('image/')) {
+              const dataUrl = await compressImageFile(file)
+              if (dataUrl) {
+                insertImageAt(dataUrl, p)
+                p += 1
+              }
+              continue
+            }
+            if (file.size > MAX_MEDIA_FILE_BYTES) {
+              message.warning(t('markdown.media.fileTooLarge', { limit: 25 }))
+              continue
+            }
+            try {
+              const dataUrl = await readFileAsDataUrl(file)
+              insertMediaAt(
+                {
+                  src: dataUrl,
+                  mediaType: file.type.startsWith('audio/') ? 'audio' : 'video',
+                  title: file.name
+                },
+                p
+              )
               p += 1
+            } catch {
+              message.error(t('markdown.media.fileReadFailed'))
             }
           }
         })()
@@ -281,9 +468,39 @@ const TipTapMarkdownEditor: React.FC<TipTapMarkdownEditorProps> = ({
   })
   editorRef.current = editor
 
+  /* The bubble menu listens to this element's scroll events; without it, scrolling the document
+     would leave a body-portaled menu at its old screen position. */
+  useEffect(() => {
+    if (!editor) return
+    const node =
+      scrollRef?.current ??
+      (editor.view.dom.closest('.tiptap-editor-scroll') as HTMLDivElement | null)
+    setBubbleScrollTarget(node)
+  }, [editor, scrollRef])
+
+  /* Slash-menu entries cannot reach React state, so they dispatch a DOM event on the editor. */
+  useEffect(() => {
+    if (!editor) return
+    const dom = editor.view.dom
+    const handler = (event: Event): void => {
+      const detail = (event as CustomEvent<{ kind: MediaInsertKind }>).detail
+      if (!detail?.kind) return
+      openMediaDialog(detail.kind)
+    }
+    dom.addEventListener(MEDIA_INSERT_EVENT, handler)
+    return () => dom.removeEventListener(MEDIA_INSERT_EVENT, handler)
+  }, [editor, openMediaDialog])
+
   /* Sync when the external value changes (switching documents when a modal reuses the same
      instance) */
   useEffect(() => {
+    if (sourceMode) {
+      if (value !== sourceTextRef.current) {
+        sourceTextRef.current = value
+        setSourceText(value)
+      }
+      return
+    }
     const ed = editorRef.current
     if (!ed || ed.isDestroyed) return
     const current = getMarkdownSafe(ed)
@@ -291,7 +508,7 @@ const TipTapMarkdownEditor: React.FC<TipTapMarkdownEditorProps> = ({
       lastMdRef.current = value
       ed.commands.setContent(value, { emitUpdate: false })
     }
-  }, [value])
+  }, [value, sourceMode])
 
   /* Ready callback */
   useEffect(() => {
@@ -340,19 +557,31 @@ const TipTapMarkdownEditor: React.FC<TipTapMarkdownEditorProps> = ({
     return () => document.removeEventListener('mousedown', handler)
   }, [linkPop])
 
-  /* ── Ctrl+S save ── */
+  /* ── Ctrl+S save / Ctrl+F find ── */
   useEffect(() => {
     if (readOnly) return
     const handler = (e: KeyboardEvent): void => {
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
         e.preventDefault()
+        if (sourceMode) {
+          onSaveRef.current?.(sourceTextRef.current)
+          return
+        }
         const ed = editorRef.current
         if (ed && !ed.isDestroyed) onSaveRef.current?.(getMarkdownSafe(ed))
+        return
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+        if (sourceMode) return
+        const ed = editorRef.current
+        if (!ed || ed.isDestroyed || !ed.isFocused) return
+        e.preventDefault()
+        setFindOpen(true)
       }
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [readOnly])
+  }, [readOnly, sourceMode])
 
   /* ── Theme CSS variables ── */
   const cssVars = {
@@ -380,29 +609,102 @@ const TipTapMarkdownEditor: React.FC<TipTapMarkdownEditorProps> = ({
   return (
     <div className={`tiptap-editor-root ${className ?? ''}`} style={cssVars}>
       {editor && !readOnly && showToolbar && (
-        <EditorToolbar editor={editor} token={token} onLinkClick={openLinkPop} />
+        <EditorToolbar
+          editor={editor}
+          token={token}
+          onLinkClick={openLinkPop}
+          onInsertMedia={openMediaDialog}
+          onFind={() => setFindOpen(true)}
+          onToggleSource={toggleSourceMode}
+          sourceMode={sourceMode}
+        />
       )}
+
+      {editor && !readOnly && !sourceMode && (
+        <EditorFindBar editor={editor} open={findOpen} onClose={() => setFindOpen(false)} />
+      )}
+
       <div className="tiptap-editor-scroll custom-scrollbar" ref={scrollRef}>
         <div className="tiptap-editor-body">
-          <EditorContent editor={editor} />
+          {sourceMode ? (
+            <textarea
+              ref={sourceTextareaRef}
+              className="tiptap-source-editor"
+              value={sourceText}
+              spellCheck={false}
+              onChange={(event) => {
+                const next = event.target.value
+                sourceTextRef.current = next
+                setSourceText(next)
+                onChangeRef.current?.(next)
+              }}
+            />
+          ) : (
+            <EditorContent editor={editor} />
+          )}
         </div>
       </div>
 
-      {editor && !readOnly && (
+      {editor && !readOnly && !sourceMode && (
         <BubbleMenu
           editor={editor}
           className="tiptap-bubble-menu"
-          options={{ placement: 'top', offset: 8 }}
+          // The menu defaults to the editor's parent, which lives inside the scroll container
+          // (`overflow-y: auto`). Near the top of the document the menu was clipped by that
+          // container/toolbar. Render it on body with fixed positioning instead; Floating UI's
+          // flip middleware then keeps it inside the viewport.
+          appendTo={appendBubbleToBody}
+          // The portal is outside `.tiptap-editor-root`, so pass the editor's CSS variables along;
+          // otherwise the menu's border/background tokens would be unresolved on body.
+          style={cssVars}
+          options={{
+            strategy: 'fixed',
+            placement: 'top',
+            offset: 8,
+            scrollTarget: bubbleScrollTarget ?? undefined
+          }}
           shouldShow={({ state }) => {
             const { selection } = state
-            // Hide the text-format toolbar when an atomic node such as Mermaid/KaTeX is
-            // selected (NodeSelection)
-            if (selection instanceof NodeSelection) return false
+            // Text-format buttons are useless for atomic nodes (Mermaid/KaTeX/media); images are
+            // the exception because the bubble menu also carries their width presets.
+            if (selection instanceof NodeSelection) {
+              return selection.node.type.name === 'image'
+            }
             return Boolean(selection && !selection.empty)
           }}
         >
-          <BubbleButtons editor={editor} onLinkClick={openLinkPop} />
+          <BubbleButtons
+            editor={editor}
+            onLinkClick={openLinkPop}
+            onEditCaption={openCaptionDialog}
+          />
         </BubbleMenu>
+      )}
+
+      {!readOnly && (
+        <MediaInsertModal
+          open={mediaModal.open}
+          kind={mediaModal.kind}
+          onCancel={() => setMediaModal((current) => ({ ...current, open: false }))}
+          onInsert={(payload) => {
+            void handleInsertMedia(payload)
+          }}
+        />
+      )}
+
+      {!readOnly && (
+        <ImageCaptionModal
+          open={captionModal.open}
+          initialValue={captionModal.value}
+          onCancel={() => setCaptionModal((current) => ({ ...current, open: false }))}
+          onSave={(caption) => {
+            const ed = editorRef.current
+            if (ed && !ed.isDestroyed) {
+              ed.chain().updateAttributes('image', { caption }).run()
+            }
+            setCaptionModal((current) => ({ ...current, open: false }))
+          }}
+        />
       )}
 
       {linkPop && (
@@ -445,6 +747,10 @@ interface EditorToolbarProps {
   editor: Editor
   token: GlobalToken
   onLinkClick: () => void
+  onInsertMedia: (kind: MediaInsertKind) => void
+  onFind: () => void
+  onToggleSource: () => void
+  sourceMode: boolean
 }
 
 /**
@@ -458,7 +764,14 @@ type ToolbarHeadingLabelKey =
   | 'markdown.toolbar.heading3'
   | 'markdown.toolbar.heading4'
 
-const EditorToolbar: React.FC<EditorToolbarProps> = ({ editor, onLinkClick }) => {
+const EditorToolbar: React.FC<EditorToolbarProps> = ({
+  editor,
+  onLinkClick,
+  onInsertMedia,
+  onFind,
+  onToggleSource,
+  sourceMode
+}) => {
   const { t } = useTranslation()
   const state = useEditorState({
     editor,
@@ -478,6 +791,7 @@ const EditorToolbar: React.FC<EditorToolbarProps> = ({ editor, onLinkClick }) =>
             bulletList: ed.isActive('bulletList'),
             orderedList: ed.isActive('orderedList'),
             taskList: ed.isActive('taskList'),
+            table: ed.isActive('table'),
             codeBlock: ed.isActive('codeBlock'),
             heading: ([1, 2, 3, 4] as const).find((l) => ed.isActive('heading', { level: l })) ?? 0,
             chars: ed.state.doc.textContent.replace(/\s/g, '').length
@@ -486,6 +800,26 @@ const EditorToolbar: React.FC<EditorToolbarProps> = ({ editor, onLinkClick }) =>
   })
 
   if (!state) return null
+
+  // Source mode edits the raw Markdown string, not the ProseMirror document. Showing formatting
+  // buttons here would mutate a hidden document and then be overwritten when the user returns.
+  if (sourceMode) {
+    return (
+      <div className="tiptap-toolbar">
+        <Tooltip title={t('markdown.toolbar.sourceActive')} placement="bottom">
+          <button
+            className="tiptap-toolbar-btn tiptap-toolbar-btn-active"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={onToggleSource}
+          >
+            <RiCodeSSlashLine size={15} />
+          </button>
+        </Tooltip>
+        <span className="tiptap-toolbar-label">{t('markdown.toolbar.source')}</span>
+        <div className="tiptap-toolbar-spacer" />
+      </div>
+    )
+  }
 
   const prevent = (e: React.MouseEvent): void => e.preventDefault()
 
@@ -635,14 +969,131 @@ const EditorToolbar: React.FC<EditorToolbarProps> = ({ editor, onLinkClick }) =>
         () => editor.chain().focus().toggleTaskList().run(),
         state.taskList
       )}
+      {state.table && (
+        <Dropdown
+          trigger={['click']}
+          menu={{
+            items: [
+              {
+                key: 'addRowBefore',
+                icon: <RiInsertRowTop size={15} />,
+                label: t('markdown.toolbar.tableAddRowBefore')
+              },
+              {
+                key: 'addRowAfter',
+                icon: <RiInsertRowBottom size={15} />,
+                label: t('markdown.toolbar.tableAddRowAfter')
+              },
+              {
+                key: 'deleteRow',
+                icon: <RiDeleteRow size={15} />,
+                label: t('markdown.toolbar.tableDeleteRow')
+              },
+              { type: 'divider' as const },
+              {
+                key: 'addColumnBefore',
+                icon: <RiInsertColumnLeft size={15} />,
+                label: t('markdown.toolbar.tableAddColumnBefore')
+              },
+              {
+                key: 'addColumnAfter',
+                icon: <RiInsertColumnRight size={15} />,
+                label: t('markdown.toolbar.tableAddColumnAfter')
+              },
+              {
+                key: 'deleteColumn',
+                icon: <RiDeleteColumn size={15} />,
+                label: t('markdown.toolbar.tableDeleteColumn')
+              },
+              { type: 'divider' as const },
+              {
+                key: 'deleteTable',
+                icon: <RiDeleteBin6Line size={15} />,
+                label: t('markdown.toolbar.tableDelete')
+              }
+            ],
+            onClick: ({ key }) => {
+              const chain = editor.chain().focus()
+              if (key === 'addRowBefore') chain.addRowBefore().run()
+              else if (key === 'addRowAfter') chain.addRowAfter().run()
+              else if (key === 'deleteRow') chain.deleteRow().run()
+              else if (key === 'addColumnBefore') chain.addColumnBefore().run()
+              else if (key === 'addColumnAfter') chain.addColumnAfter().run()
+              else if (key === 'deleteColumn') chain.deleteColumn().run()
+              else if (key === 'deleteTable') chain.deleteTable().run()
+            }
+          }}
+        >
+          <button className="tiptap-toolbar-btn" onMouseDown={prevent}>
+            <RiTable2 size={15} />
+          </button>
+        </Dropdown>
+      )}
       {btn(
         t('markdown.toolbar.codeBlock'),
         <RiCodeBoxLine size={15} />,
         () => editor.chain().focus().toggleCodeBlock().run(),
         state.codeBlock
       )}
+      <Dropdown
+        trigger={['click']}
+        menu={{
+          items: [
+            {
+              key: 'image',
+              icon: <RiImageLine size={15} />,
+              label: t('markdown.toolbar.insertImage')
+            },
+            {
+              key: 'video',
+              icon: <RiVideoLine size={15} />,
+              label: t('markdown.toolbar.insertVideo')
+            },
+            {
+              key: 'audio',
+              icon: <RiMusic2Line size={15} />,
+              label: t('markdown.toolbar.insertAudio')
+            },
+            {
+              key: 'embed',
+              icon: <RiGlobalLine size={15} />,
+              label: t('markdown.toolbar.insertEmbed')
+            },
+            { type: 'divider' as const },
+            {
+              key: 'table',
+              icon: <RiTable2 size={15} />,
+              label: t('markdown.slash.table')
+            }
+          ],
+          onClick: ({ key }) => {
+            if (key === 'table') {
+              editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()
+              return
+            }
+            onInsertMedia(key as MediaInsertKind)
+          }
+        }}
+      >
+        <button
+          className="tiptap-toolbar-btn"
+          onMouseDown={prevent}
+          title={t('markdown.toolbar.insert')}
+        >
+          <RiAddLine size={16} />
+          <RiArrowDropDownLine size={12} />
+        </button>
+      </Dropdown>
       {btn(t('markdown.toolbar.horizontalRule'), <RiSeparator size={15} />, () =>
         editor.chain().focus().setHorizontalRule().run()
+      )}
+      <div className="tiptap-toolbar-divider" />
+      {btn(t('markdown.toolbar.find'), <RiSearchLine size={15} />, onFind)}
+      {btn(
+        sourceMode ? t('markdown.toolbar.sourceActive') : t('markdown.toolbar.source'),
+        <RiCodeSSlashLine size={15} />,
+        onToggleSource,
+        sourceMode
       )}
       <div className="tiptap-toolbar-spacer" />
       <span className="tiptap-toolbar-label">
@@ -665,24 +1116,31 @@ const EditorToolbar: React.FC<EditorToolbarProps> = ({ editor, onLinkClick }) =>
 interface BubbleButtonsProps {
   editor: Editor
   onLinkClick: () => void
+  onEditCaption: () => void
 }
 
-const BubbleButtons: React.FC<BubbleButtonsProps> = ({ editor, onLinkClick }) => {
+const BubbleButtons: React.FC<BubbleButtonsProps> = ({ editor, onLinkClick, onEditCaption }) => {
   const { t } = useTranslation()
   const state = useEditorState({
     editor,
-    selector: ({ editor: ed }) =>
-      ed
-        ? {
-            bold: ed.isActive('bold'),
-            italic: ed.isActive('italic'),
-            underline: ed.isActive('underline'),
-            strike: ed.isActive('strike'),
-            code: ed.isActive('code'),
-            highlight: ed.isActive('highlight'),
-            link: ed.isActive('link')
-          }
-        : null
+    selector: ({ editor: ed }) => {
+      if (!ed) return null
+      const selection = ed.state.selection
+      const image =
+        selection instanceof NodeSelection && selection.node.type.name === 'image'
+          ? { width: selection.node.attrs.width as string | null }
+          : null
+      return {
+        bold: ed.isActive('bold'),
+        italic: ed.isActive('italic'),
+        underline: ed.isActive('underline'),
+        strike: ed.isActive('strike'),
+        code: ed.isActive('code'),
+        highlight: ed.isActive('highlight'),
+        link: ed.isActive('link'),
+        image
+      }
+    }
   })
 
   if (!state) return null
@@ -704,6 +1162,27 @@ const BubbleButtons: React.FC<BubbleButtonsProps> = ({ editor, onLinkClick }) =>
       </button>
     </Tooltip>
   )
+
+  if (state.image) {
+    const currentWidth = state.image.width == null ? null : String(state.image.width)
+    const presets: Array<string | null> = [null, '25%', '50%', '75%', '100%']
+    return (
+      <>
+        <span className="tiptap-toolbar-label">{t('markdown.image.width')}</span>
+        {presets.map((width) =>
+          btn(
+            width ?? t('markdown.image.auto'),
+            <span style={{ fontSize: 11, padding: '0 3px' }}>
+              {width ?? t('markdown.image.autoShort')}
+            </span>,
+            () => editor.chain().updateAttributes('image', { width }).run(),
+            (width ?? null) === currentWidth
+          )
+        )}
+        {btn(t('markdown.image.caption'), <RiText size={14} />, onEditCaption)}
+      </>
+    )
+  }
 
   return (
     <>
@@ -744,6 +1223,32 @@ const BubbleButtons: React.FC<BubbleButtonsProps> = ({ editor, onLinkClick }) =>
         state.highlight
       )}
       {btn(t('markdown.toolbar.link'), <RiLink size={14} />, onLinkClick, state.link)}
+      {editor.isActive('table') && (
+        <>
+          <div className="tiptap-toolbar-divider" />
+          {btn(t('markdown.toolbar.tableAddRowBefore'), <RiInsertRowTop size={14} />, () =>
+            editor.chain().focus().addRowBefore().run()
+          )}
+          {btn(t('markdown.toolbar.tableAddRowAfter'), <RiInsertRowBottom size={14} />, () =>
+            editor.chain().focus().addRowAfter().run()
+          )}
+          {btn(t('markdown.toolbar.tableDeleteRow'), <RiDeleteRow size={14} />, () =>
+            editor.chain().focus().deleteRow().run()
+          )}
+          {btn(t('markdown.toolbar.tableAddColumnBefore'), <RiInsertColumnLeft size={14} />, () =>
+            editor.chain().focus().addColumnBefore().run()
+          )}
+          {btn(t('markdown.toolbar.tableAddColumnAfter'), <RiInsertColumnRight size={14} />, () =>
+            editor.chain().focus().addColumnAfter().run()
+          )}
+          {btn(t('markdown.toolbar.tableDeleteColumn'), <RiDeleteColumn size={14} />, () =>
+            editor.chain().focus().deleteColumn().run()
+          )}
+          {btn(t('markdown.toolbar.tableDelete'), <RiDeleteBin6Line size={14} />, () =>
+            editor.chain().focus().deleteTable().run()
+          )}
+        </>
+      )}
       {btn(t('markdown.toolbar.clearFormat'), <RiFormatClear size={14} />, () =>
         editor.chain().focus().unsetAllMarks().clearNodes().run()
       )}
