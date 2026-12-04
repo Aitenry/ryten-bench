@@ -23,6 +23,18 @@ export function registerLockIpc(): void {
   ipcMain.handle('lock-screen-state', () => getLockScreenSnapshot())
 
   /**
+   * Synchronous first-frame seed for the renderer.
+   *
+   * The renderer must know on its very first paint whether the lock screen (the passphrase page) is
+   * up: otherwise the startup loading page shows for a moment before the lock layer covers it. The
+   * async `lock-screen-state` invoke resolves after that first paint, so preload reads this one
+   * synchronously before any page script runs (the same pattern as `plugin-channels-sync`).
+   */
+  ipcMain.on('lock-screen-state-sync', (event) => {
+    event.returnValue = getLockScreenSnapshot()
+  })
+
+  /**
    * Manual lock (Esc). When disabled, or when no vault exists to unlock the screen with, returns
    * the current snapshot and does nothing.
    */

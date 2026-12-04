@@ -91,6 +91,11 @@ interface Api {
     getPathForFile: (file: File) => string
   }
   lock: {
+    /**
+     * Snapshot read synchronously in preload, before any page script: the very first render uses it
+     * to decide whether the lock screen (passphrase page) or the startup loading page comes first.
+     */
+    getInitialState: () => LockScreenSnapshot | null
     /** Lock-screen snapshot held by the main process (no secret material at all) */
     getState: () => Promise<LockScreenSnapshot>
     /** Lock manually (Esc) */

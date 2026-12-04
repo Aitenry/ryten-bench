@@ -27,10 +27,11 @@ import logo from '@renderer/assets/logo.png'
  * Readiness gate (user report: "the splash flashes past and the content jumps when it disappears"):
  * the fade-out waits for `whenStartupReady()` — the shell's first painted frame plus the restored
  * route/session selection — and then for one more painted frame, so the main UI is already in its
- * final shape underneath the splash. The visible-animation minimum (`MIN_SPLASH_MS`) starts when the
- * splash is actually visible: while the lock screen covers the window the clock does not run, so the
- * animation is never reduced to a flash after unlocking. A bounded fallback keeps a stuck readiness
- * marker from holding the loading screen forever.
+ * final shape underneath the splash. `MIN_SPLASH_MS` is measured from this component's mount, which
+ * is exactly when it becomes visible: with the app lock screen enabled `Root` mounts it only after
+ * the unlock, so the launch flow is passphrase page → loading page → main UI and the logo animation
+ * below (sheen, sparks) always starts from its first frame instead of running unseen behind the lock
+ * layer. A bounded fallback keeps a stuck readiness marker from holding the loading screen forever.
  *
  * Vault gate: when the previous run sealed the local profile (`vault-profile.bin`), the startup flow
  * waits for a vault unlock before it may open the database. The splash renders the **shared**
@@ -39,10 +40,10 @@ import logo from '@renderer/assets/logo.png'
  * the main process and the normal `init-complete` event dismisses this page.
  *
  * The app lock screen is the merged gate. When it is enabled it is the surface that asks for the
- * vault unlock, so this splash keeps its plain loading animation instead of rendering a second card
- * (the user reported seeing the passphrase asked twice). Only a profile without the app lock screen
- * uses the splash gate. After a successful splash unlock the card closes immediately, so the
- * remaining database initialization is covered by the normal loading animation.
+ * vault unlock, before this page is even mounted, so the splash never renders a second card (the
+ * user reported seeing the passphrase asked twice). Only a profile without the app lock screen uses
+ * the splash gate. After a successful splash unlock the card closes immediately, so the remaining
+ * database initialization is covered by the normal loading animation.
  */
 interface StartupSplashProps {
   /** Notify the root component to remove the splash once the fade-out finishes */
@@ -72,13 +73,9 @@ const StartupSplash: React.FC<StartupSplashProps> = ({ onDone }) => {
   const isDark = effectiveTheme === 'dark'
   const [error, setError] = useState<string | null>(null)
   const [leaving, setLeaving] = useState(false)
+  /** When this page became visible: `Root` mounts it only once it may be shown. */
   const mountedAtRef = useRef(performance.now())
-  /** When the splash animation became actually visible (the lock screen may cover it for a while). */
-  const visibleSinceRef = useRef(performance.now())
-  const wasCoveredRef = useRef(false)
   const finishedRef = useRef(false)
-  /** `init-complete` arrived while the lock screen still covered the window: fade once it releases. */
-  const pendingFinishRef = useRef(false)
 
   // ── Startup vault gate ─────────────────────────────────────────────────────────────────────
   /** True while the profile is sealed and the database may not be opened before the vault unlock. */
@@ -86,8 +83,6 @@ const StartupSplash: React.FC<StartupSplashProps> = ({ onDone }) => {
   /** The lock screen is the merged vault gate: when it is enabled it handles the unlock itself. */
   const lockScreenState = useLockScreenState()
   const lockScreenEnabled = lockScreenState.enabled
-  /** While the lock screen overlay is up the splash animation is hidden behind it. */
-  const lockScreenLocked = lockScreenState.locked
   useEffect(() => installLockScreenBridge(), [])
 
   /** Only a profile without the app lock screen needs this splash's own gate. */
@@ -150,7 +145,7 @@ const StartupSplash: React.FC<StartupSplashProps> = ({ onDone }) => {
   const scheduleFade = useCallback(async (): Promise<void> => {
     await Promise.race([whenStartupReady(), delay(READY_TIMEOUT_MS)])
     await nextPaint()
-    const visibleSince = visibleSinceRef.current || mountedAtRef.current
+    const visibleSince = mountedAtRef.current
     const wait = Math.max(0, MIN_SPLASH_MS - (performance.now() - visibleSince)) + FINAL_HOLD_MS
     window.setTimeout(() => {
       setLeaving(true)
@@ -161,31 +156,8 @@ const StartupSplash: React.FC<StartupSplashProps> = ({ onDone }) => {
   const finish = useCallback(() => {
     if (finishedRef.current) return
     finishedRef.current = true
-    if (lockScreenLocked) {
-      // The lock screen covers the splash: keep it mounted and start the visible-minimum clock only
-      // after the window is revealed, otherwise the animation is reduced to a flash.
-      pendingFinishRef.current = true
-      return
-    }
     void scheduleFade()
-  }, [lockScreenLocked, scheduleFade])
-
-  // The lock screen release reveals the splash: restart the visible-animation clock and run a fade
-  // that was waiting for the reveal.
-  useEffect(() => {
-    if (lockScreenLocked) {
-      wasCoveredRef.current = true
-      return
-    }
-    if (wasCoveredRef.current) {
-      wasCoveredRef.current = false
-      visibleSinceRef.current = performance.now()
-    }
-    if (pendingFinishRef.current) {
-      pendingFinishRef.current = false
-      void scheduleFade()
-    }
-  }, [lockScreenLocked, scheduleFade])
+  }, [scheduleFade])
 
   useEffect(() => {
     const loading = window.loading
