@@ -428,6 +428,12 @@ export interface EnsureAccountKeyResult {
   readonly adopted: boolean
 }
 
+/** Outcome of the password-less {@link DataPlatformService.prepareDataKey} bootstrap. */
+export interface PrepareDataKeyResult {
+  /** A new device-local key was provisioned by this call. */
+  readonly created: boolean
+}
+
 export interface DataPlatformServiceOptions {
   /** Directory that stores `vault.json` (production: `<userData>/vault`). */
   readonly vaultDir: string
@@ -1022,6 +1028,64 @@ export class DataPlatformService {
     } catch (error) {
       return escrowTransportFailure(error)
     }
+  }
+
+  /**
+   * Password-less data-key bootstrap for a signed-in session (startup / sync start / backup page).
+   *
+   * `ensureAccountKey` needs the account password, which exists only during an interactive sign-in.
+   * This is the other half: a **restored** session must still become usable without asking the user
+   * to log in again, but it must not silently create a second encryption identity when the account
+   * already escrows one (that would make the account's other devices unable to decrypt this
+   * device's payloads).
+   *
+   * Rules:
+   * - key already installed: ready;
+   * - a real vault exists but is locked: `vault-locked` (the user unlocks with a factor);
+   * - the account escrow record exists (verified through the read-only status channel): do **not**
+   *   generate a key; report `vault-uninitialized` and let the user restore the account key / sign
+   *   in again (adoption is impossible without the account password);
+   * - the account status cannot be verified (offline / server error): fail closed with that code;
+   * - no record (or no account transport at all, e.g. pristine): provision a device key and use it.
+   */
+  async prepareDataKey(): Promise<DataPlatformResult<PrepareDataKeyResult>> {
+    const vault = this.vault()
+    if (vault.status.state === 'unlocked') return success({ created: false })
+    if (vault.status.initialized) {
+      return failure(
+        'vault-locked',
+        'The vault is locked; unlock it before using backups or sync'
+      )
+    }
+
+    const escrow = await this.getVaultEscrowStatus()
+    if (escrow.ok) {
+      if (escrow.data.available && escrow.data.recordExists) {
+        return failure(
+          'vault-uninitialized',
+          'This account already holds a data key; restore it from Settings → System data → Vault or sign in again'
+        )
+      }
+    } else if (escrow.code !== 'unsupported') {
+      return failure(
+        escrow.code,
+        'The account data key could not be verified; sign in again to use backups and sync'
+      )
+    }
+
+    let created = false
+    try {
+      created = await vault.ensureMasterKey()
+    } catch (error) {
+      this.log.debug('[DataPlatform] Data key provisioning failed:', error)
+    }
+    if (!created) {
+      return failure(
+        'vault-uninitialized',
+        'No secure storage is available for a data key; initialize a vault first'
+      )
+    }
+    return success({ created: true })
   }
 
   /**
@@ -1704,32 +1768,29 @@ export class DataPlatformService {
    * Key gate for the backup surface.
    *
    * Backups need a data key, not a user-created vault: a profile whose key lives in the OS keystore
-   * (zero-setup) or was adopted from the account can back up immediately. The gate therefore makes
-   * sure a key exists (`VaultService.ensureMasterKey`) before deciding, and only reports
-   * `vault-locked` when a real vault exists and is locked (for example while the lock screen is up).
-   * A profile with no key source at all reports `vault-uninitialized` instead of the old, misleading
-   * "unlock the vault" message.
+   * (zero-setup) or was adopted from the account can back up immediately. The gate therefore uses
+   * the password-less bootstrap (`prepareDataKey`), which also refuses to mint a fresh identity when
+   * the account already escrows another key. Only a real locked vault reports `vault-locked`; a
+   * profile with no key source reports `vault-uninitialized`.
    */
   private async backupGate(operation: string): Promise<DataPlatformFailure | null> {
-    try {
-      await this.vault().ensureMasterKey()
-    } catch (error) {
-      this.log.debug('[DataPlatform] Data key provisioning failed:', error)
-    }
-    const status = this.vault().status
-    if (status.state === 'unlocked') return null
-    if (!status.initialized) {
+    const prepared = await this.prepareDataKey()
+    if (!prepared.ok) {
+      // Keep the actionable code/message from the bootstrap; append the operation for diagnostics.
       return {
         ok: false,
-        code: 'vault-uninitialized',
-        message: `No data key is available in this profile; initialize a vault before trying to ${operation}`
+        code: prepared.code,
+        message: `${prepared.message} (while trying to ${operation})`
       }
     }
-    return {
-      ok: false,
-      code: 'vault-locked',
-      message: `The vault is locked; unlock it before trying to ${operation}`
+    if (this.vault().status.state !== 'unlocked') {
+      return {
+        ok: false,
+        code: 'vault-locked',
+        message: `The vault is locked; unlock it before trying to ${operation}`
+      }
     }
+    return null
   }
 
   private vault(): VaultService {

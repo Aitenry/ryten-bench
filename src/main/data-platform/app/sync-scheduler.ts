@@ -62,12 +62,18 @@ export interface SchedulerClock {
 export interface SchedulerSignals {
   isOnline(): boolean
   isVaultUnlocked(): boolean
+  /**
+   * Optional finer-grained key state (account-rooted data key): distinguishes "a vault exists but
+   * is locked" from "this profile has no data key yet" so the UI can name the right fix. When
+   * omitted, `isVaultUnlocked` degrades to locked/unlocked.
+   */
+  dataKeyState?(): 'unlocked' | 'locked' | 'uninitialized'
   isSignedIn(): boolean
   isSyncing?(): boolean
 }
 
 /** Why the loop is paused on a precondition the user must fix (not a failed attempt). */
-export type SchedulerPausedReason = 'vault-locked'
+export type SchedulerPausedReason = 'vault-locked' | 'vault-uninitialized'
 
 /** Snapshot for the Data Platform page; timestamps are epoch milliseconds. */
 export interface SchedulerState {
@@ -252,9 +258,20 @@ export class SyncScheduler {
 
   // ── Internals ────────────────────────────────────────────────────────────────────────────────
 
+  private keyState(): 'unlocked' | 'locked' | 'uninitialized' {
+    if (this.signals.dataKeyState) return this.signals.dataKeyState()
+    return this.signals.isVaultUnlocked() ? 'unlocked' : 'locked'
+  }
+
+  private pausedReasonForKey(): SchedulerPausedReason | null {
+    const state = this.keyState()
+    if (state === 'unlocked') return null
+    return state === 'locked' ? 'vault-locked' : 'vault-uninitialized'
+  }
+
   private canRun(): boolean {
     if (!this.signals.isSignedIn()) return false
-    if (!this.signals.isVaultUnlocked()) return false
+    if (this.keyState() !== 'unlocked') return false
     if (!this.signals.isOnline()) return false
     if (this.signals.isSyncing?.() === true) return false
     return true
@@ -268,9 +285,9 @@ export class SyncScheduler {
       return Promise.resolve()
     }
     if (!this.canRun()) {
-      // The cycle is skipped by a precondition (offline, signed out, locked vault). Mirror the
-      // vault state into `pausedReason` so the page can explain why nothing is syncing.
-      this.pausedReason = this.signals.isVaultUnlocked() ? null : 'vault-locked'
+      // The cycle is skipped by a precondition (offline, signed out, no key / locked vault). Mirror
+      // the key state into `pausedReason` so the page can explain why nothing is syncing.
+      this.pausedReason = this.pausedReasonForKey()
       this.scheduleNext()
       return Promise.resolve()
     }

@@ -212,6 +212,38 @@ const loopRuntime = new SyncLoopRuntime({
   log: (message, error) => logger.warn(message, error)
 })
 
+/**
+ * Retry for the password-less data-key bootstrap.
+ *
+ * A restored session can reach this loop before the account's escrow state is reachable (no
+ * network, server restart). The loop stays paused with an actionable reason, and this timer proves
+ * again once a minute; as soon as a key exists the scheduler is woken so syncing starts without a
+ * manual action.
+ */
+let keyProvisionRetry: ReturnType<typeof setTimeout> | null = null
+
+function scheduleKeyProvisionRetry(userId: string): void {
+  if (keyProvisionRetry !== null) return
+  keyProvisionRetry = setTimeout(() => {
+    keyProvisionRetry = null
+    if (!isLatticeLoggedIn() || activeUserId !== userId) return
+    void getDataPlatformService()
+      .prepareDataKey()
+      .then((prepared) => {
+        if (!prepared.ok) {
+          scheduleKeyProvisionRetry(userId)
+          return
+        }
+        logger.info(
+          '[DataPlatformSync] Data key became available; waking the sync loop'
+        )
+        loopRuntime.scheduler?.requestPush()
+      })
+      .catch(() => scheduleKeyProvisionRetry(userId))
+  }, 60_000)
+  keyProvisionRetry.unref?.()
+}
+
 function scopeSignature(): string {
   return readEnabledDatasets().join(',')
 }
@@ -267,6 +299,21 @@ function isVaultUnlocked(): boolean {
   } catch (error) {
     logger.warn('[DataPlatformSync] Failed to read the vault state:', error)
     return false
+  }
+}
+
+/**
+ * Finer-grained key state for the scheduler's paused reason: a vault that cannot be opened needs a
+ * factor, while a profile without any key needs the account restore / initialization path.
+ */
+function dataKeyState(): 'unlocked' | 'locked' | 'uninitialized' {
+  if (hasAccountKeyConflict()) return 'locked'
+  try {
+    const status = getDataPlatformService().status()
+    return status.ok ? status.data.state : 'uninitialized'
+  } catch (error) {
+    logger.warn('[DataPlatformSync] Failed to read the data key state:', error)
+    return 'uninitialized'
   }
 }
 
@@ -438,6 +485,20 @@ async function startLoop(userId: string): Promise<SyncLoopHandle | null> {
     setAvailability(false, 0, 'The account data space is switching')
     return null
   }
+
+  // Password-less data-key bootstrap for a restored session (no account password is available
+  // here). The loop still starts so the page can show the right paused reason; it resumes
+  // automatically once a key exists.
+  const prepared = await getDataPlatformService().prepareDataKey()
+  if (!prepared.ok) {
+    logger.info(
+      `[DataPlatformSync] Data key not ready (${prepared.code}): ${prepared.message}; the loop starts paused`
+    )
+    if (prepared.code !== 'vault-locked') scheduleKeyProvisionRetry(userId)
+  } else if (prepared.data.created) {
+    logger.info('[DataPlatformSync] Provisioned a device data key for the restored session')
+  }
+
   // 1. Capability gate. A server without `/v1/data` answers 404 → version 0, which is the
   //    negotiated "unsupported" outcome, not an error. The decorator is built first so the same
   //    encrypted transport is used for every operation, including this probe (which is delegated).
@@ -522,6 +583,7 @@ async function startLoop(userId: string): Promise<SyncLoopHandle | null> {
   const signals: SchedulerSignals = {
     isOnline,
     isVaultUnlocked,
+    dataKeyState,
     isSignedIn: () => isLatticeLoggedIn()
   }
   const nextScheduler = new SyncScheduler({

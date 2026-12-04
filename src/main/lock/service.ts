@@ -430,6 +430,24 @@ export function cancelDeferredSealForQuit(): void {
   startupSealGate.clear()
 }
 
+/**
+ * Repairs a persisted lock-screen switch that has no vault to unlock with.
+ *
+ * Only a vault factor can clear the lock, so a profile without `vault.json` must never report the
+ * screen as enabled: leaving it on disabled the OS-keystore data-key copy and made backups/sync
+ * report "no data key" with an unlock hint the user could not act on (reported after an update).
+ * Runs once at startup after `loadConfig()`, before the data key is restored.
+ */
+export function reconcileLockScreenWithoutVault(): void {
+  const lock = readStoredLock()
+  if (!lock.view) return
+  if (readVaultState() !== 'uninitialized') return
+  writeStoredLock({ view: false })
+  logger.warn(
+    '[LockScreen] The lock screen was enabled without a vault; disabling it (there is no unlock factor)'
+  )
+}
+
 /** Settings-page switch / auto-lock duration (both can be changed through dedicated channels besides the general settings channel) */
 export function configureLock(patch: {
   enabled?: boolean

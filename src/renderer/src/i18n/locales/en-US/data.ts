@@ -230,6 +230,8 @@ export const enUSData: typeof zhCNData = {
     outboxMaintenance: 'Outbox maintenance',
     outboxMaintenanceSummary: '{{time}} · {{compacted}} compacted · {{pruned}} pruned',
     pausedVaultLocked: 'Sync is paused: unlock the vault to resume.',
+    pausedVaultUninitialized:
+      'Sync is paused: this device has no data key yet. Sign in and restore the account key under Vault, or initialize a vault.',
     lastSyncError: 'Last sync error',
     pending: 'Pending',
     inflight: 'In flight',
