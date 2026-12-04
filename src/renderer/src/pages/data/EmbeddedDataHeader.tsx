@@ -10,6 +10,10 @@
  * - the leading control keeps its natural width as far as possible but may shrink when the window
  *   is narrow, instead of pushing the actions onto a second line;
  * - the actions keep their natural width and stay right-aligned.
+ *
+ * The leading control is usually the panel's section switcher. A view that replaces a section (the
+ * backup detail) passes its own leading action instead — the return button — so its page actions
+ * never crowd or clip the tabs.
  */
 import React from 'react'
 

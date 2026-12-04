@@ -136,7 +136,12 @@ const VaultView: React.FC<{
   embedded?: boolean
   /** Panel-owned leading control of the toolbar row (the section switcher). */
   toolbar?: React.ReactNode
-}> = ({ embedded = false, toolbar }) => {
+  /**
+   * Render the refresh action. The pristine System data panel renders the vault as the panel's
+   * only content and hides the whole toolbar row, so it passes `false`.
+   */
+  showRefresh?: boolean
+}> = ({ embedded = false, toolbar, showRefresh = true }) => {
   const { t } = useTranslation()
   const { token } = theme.useToken()
   const { effectiveTheme } = useTheme()
@@ -825,25 +830,9 @@ const VaultView: React.FC<{
   return (
     <div className="vault-panel" style={vaultVars}>
       {embedded ? (
-        // The panel owns the page header; the switcher and the page actions share one row.
-        <EmbeddedDataHeader toolbar={toolbar}>
-          <Tooltip title={t('data.vault.refresh')}>
-            <Button
-              icon={<RiRefreshLine size={14} />}
-              aria-label={t('data.vault.refresh')}
-              onClick={() => {
-                status.reload()
-                profile.reload()
-              }}
-              loading={status.loading || profile.loading}
-            />
-          </Tooltip>
-        </EmbeddedDataHeader>
-      ) : (
-        <SettingsPageHeader
-          title={t('data.sections.vault.label')}
-          description={t('data.sections.vault.description')}
-          extra={
+        showRefresh ? (
+          // The panel owns the page header; the switcher and the page actions share one row.
+          <EmbeddedDataHeader toolbar={toolbar}>
             <Tooltip title={t('data.vault.refresh')}>
               <Button
                 icon={<RiRefreshLine size={14} />}
@@ -855,6 +844,26 @@ const VaultView: React.FC<{
                 loading={status.loading || profile.loading}
               />
             </Tooltip>
+          </EmbeddedDataHeader>
+        ) : null
+      ) : (
+        <SettingsPageHeader
+          title={t('data.sections.vault.label')}
+          description={t('data.sections.vault.description')}
+          extra={
+            showRefresh ? (
+              <Tooltip title={t('data.vault.refresh')}>
+                <Button
+                  icon={<RiRefreshLine size={14} />}
+                  aria-label={t('data.vault.refresh')}
+                  onClick={() => {
+                    status.reload()
+                    profile.reload()
+                  }}
+                  loading={status.loading || profile.loading}
+                />
+              </Tooltip>
+            ) : undefined
           }
         />
       )}

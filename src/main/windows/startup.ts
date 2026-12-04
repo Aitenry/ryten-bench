@@ -17,7 +17,7 @@ import {
   isProfileSealedOnDisk,
   tryAutoUnlockProfileWithDeviceKey
 } from '../data-platform/vault/profile-vault-runtime'
-import { startProfileBackupMaintenance } from '../data-platform/app/backup-maintenance-job'
+import { backupSeam } from '@backup'
 import { safeSend } from '../safe-send'
 import { mainMessages } from '../i18n'
 import { GraphSettings, HarnessSettings, TraySettings } from '../types/settings'
@@ -570,7 +570,7 @@ async function performInitializationTasks(): Promise<boolean> {
     // The normal unlock handler starts the maintenance loop; the device-key path has no such
     // handler, so start it here now that the database is ready. The job re-checks readiness and
     // simply pauses when something is still missing.
-    void startProfileBackupMaintenance()
+    void backupSeam.startMaintenance()
   }
   return true
 }

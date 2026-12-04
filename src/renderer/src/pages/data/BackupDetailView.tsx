@@ -6,6 +6,11 @@
  * the entry from the catalog again instead of trusting passed state, so a stale id shows the
  * "not found" state rather than crashing.
  *
+ * Inside the panel the section switcher is hidden: a detail is a subpage of the catalog, so the
+ * "back to the backup list" action is the leading control of the toolbar row and the page actions
+ * (pin / restore / delete) stay on the right. This keeps the actions from overlapping or clipping
+ * the tabs when the panel is narrow.
+ *
  * Restore is deliberately **upsert-only** for now: the confirm dialog says so explicitly and the
  * main-process `replace` option is not requested.
  */
@@ -80,15 +85,13 @@ const ReclaimableBytesRow: React.FC<{ backupId: string }> = ({ backupId }) => {
 
 const BackupDetailView: React.FC<{
   backupId: string
-  /** Rendered inside the System data panel: the panel owns the page header and tabs. */
+  /** Rendered inside the System data panel: the panel owns the page header. */
   embedded?: boolean
-  /** Panel-owned leading control of the toolbar row (the section switcher). */
-  toolbar?: React.ReactNode
   /** Return to the backup list inside the same panel. */
   onBack: () => void
   /** Switch the panel to another section (the vault unlock action). */
   onOpenSection: (section: DataSectionId) => void
-}> = ({ backupId, embedded = false, toolbar, onBack, onOpenSection }) => {
+}> = ({ backupId, embedded = false, onBack, onOpenSection }) => {
   const { t } = useTranslation()
   const { token } = theme.useToken()
   const { message, modal } = App.useApp()
@@ -184,9 +187,12 @@ const BackupDetailView: React.FC<{
     </Button>
   )
 
-  const headerActions = validEntry ? (
+  /**
+   * Page actions of a readable backup. The return action is delivered separately: when embedded it
+   * is the leading control of the toolbar row, so the actions never crowd the section switcher.
+   */
+  const pageActions = validEntry ? (
     <>
-      {backButton}
       <Popconfirm
         title={
           validEntry.pinned
@@ -233,20 +239,25 @@ const BackupDetailView: React.FC<{
         </Button>
       </Popconfirm>
     </>
-  ) : (
-    backButton
-  )
+  ) : null
 
   return (
     <>
       {embedded ? (
-        // The panel owns the page header; the switcher and the page actions share one row.
-        <EmbeddedDataHeader toolbar={toolbar}>{headerActions}</EmbeddedDataHeader>
+        // The detail replaces the catalog, so the section switcher is hidden: the return action is
+        // the leading control of the toolbar row. The page actions keep the right-hand side and can
+        // no longer overlap (or clip) the tabs.
+        <EmbeddedDataHeader toolbar={backButton}>{pageActions}</EmbeddedDataHeader>
       ) : (
         <SettingsPageHeader
           title={t('data.backupDetail.detailTitle')}
           description={t('data.backupDetail.detailDescription')}
-          extra={headerActions}
+          extra={
+            <>
+              {backButton}
+              {pageActions}
+            </>
+          }
         />
       )}
 

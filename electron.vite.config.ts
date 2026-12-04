@@ -27,6 +27,28 @@ const cloudMainSeam = resolve('src/main/cloud/' + edition.edition)
 const cloudPreloadSeam = resolve('src/preload/cloud/' + edition.edition)
 const cloudUiSeam = resolve('src/renderer/src/cloud/' + edition.edition)
 
+/**
+ * Backup seam: the connected edition carries the encrypted store, the dataset adapters and the
+ * maintenance job; a pristine build resolves to a stub, so none of those modules enters its bundle.
+ */
+const backupSeam = resolve('src/main/backup/' + edition.edition)
+
+/**
+ * Preload backup seam: the connected build exposes the `data-platform:backup:*` invoke wrappers,
+ * a pristine build contributes nothing (so the method names stay out of its preload bundle).
+ */
+const backupPreloadSeam = resolve('src/preload/backup/' + edition.edition)
+
+/**
+ * System data panel: the connected edition keeps the four data views (overview / backups / sync /
+ * vault), while a pristine build renders the vault alone. Selecting the file here keeps the
+ * connected-only backup and sync views out of the pristine renderer graph entirely.
+ */
+const systemDataPanel = resolve(
+  'src/renderer/src/components/system/settings/' +
+    (edition.edition === 'pristine' ? 'PristineSystemDataSettings.tsx' : 'SystemDataSettings.tsx')
+)
+
 export default defineConfig({
   main: {
     define: editionDefine,
@@ -34,6 +56,7 @@ export default defineConfig({
       alias: {
         '@shared': resolve('src/shared'),
         '@cloud': cloudMainSeam,
+        '@backup': backupSeam,
         '@cloud-tools': resolve('src/main/cloud/tools-' + edition.edition)
       }
     },
@@ -50,7 +73,8 @@ export default defineConfig({
     define: editionDefine,
     resolve: {
       alias: {
-        '@cloud-preload': cloudPreloadSeam
+        '@cloud-preload': cloudPreloadSeam,
+        '@backup-preload': backupPreloadSeam
       }
     },
     build: {
@@ -63,7 +87,8 @@ export default defineConfig({
       alias: {
         '@renderer': resolve('src/renderer/src'),
         '@shared': resolve('src/shared'),
-        '@cloud-ui': cloudUiSeam
+        '@cloud-ui': cloudUiSeam,
+        '@system-data-settings': systemDataPanel
       }
     },
     plugins: [tailwindcss(), react()],

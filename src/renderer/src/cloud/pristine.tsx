@@ -9,6 +9,7 @@
 import React from 'react'
 import LocalPluginDetail from '@renderer/pages/local/PluginDetail'
 import LocalPluginRepository from '@renderer/pages/local/PluginRepository'
+import ActivityDock from '@renderer/components/system/shell/activity/ActivityDock'
 import type { CloudRoute, CloudUiSeam } from './contract'
 
 /** No cloud services: the provider is a pass-through. */
@@ -20,10 +21,11 @@ export const CloudProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 export const cloudRoutes: readonly CloudRoute[] = []
 
 /**
- * There is no account in this edition, so the account dock renders nothing. The shell's local
- * parts of the dock (notifications / settings / appearance) are unaffected.
+ * There is no account in this edition, so the slot carries the shell activity feed instead:
+ * running work (chat / plugin / evolution / indexer) with the local vault as the idle fallback.
+ * The dock's notifications / settings / appearance buttons are unaffected.
  */
-export const CloudAccountDock: React.FC = () => null
+export const CloudAccountDock: React.FC = ActivityDock
 
 /** No cloud strings are registered in this edition. */
 export const cloudI18n: undefined = undefined

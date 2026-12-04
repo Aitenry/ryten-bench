@@ -2,7 +2,7 @@ import { app, BrowserWindow, powerMonitor } from 'electron'
 import logger from 'electron-log'
 import { activeHarnessStreams, settingsStore } from '../context'
 import { getDatabaseRef } from '../database/instance'
-import { stopProfileBackupMaintenance } from '../data-platform/app/backup-maintenance-job'
+import { backupSeam } from '@backup'
 import { sealProfileForLock } from '../data-platform/vault/profile-vault-runtime'
 import { getVaultService } from '../data-platform/vault/runtime'
 import { scheduleRunner } from '../runtime/harness/schedule-runner'
@@ -202,7 +202,7 @@ function hasDrainingProfileWork(): boolean {
 async function lockVaultForScreen(): Promise<boolean> {
   if (readVaultState() !== 'unlocked') return readVaultState() === 'locked'
   try {
-    await stopProfileBackupMaintenance()
+    await backupSeam.stopMaintenance()
   } catch (error) {
     logger.warn('[LockScreen] Failed to stop backup maintenance before locking the vault:', error)
   }

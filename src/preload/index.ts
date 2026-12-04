@@ -4,6 +4,8 @@ import type { LlmProviderInput, LlmProviderConfig } from '../main/database/mappe
 import type { LockScreenSnapshot, SystemSettings } from '../main/types/settings'
 import type { PluginListEntry } from '../shared/plugin/types'
 import { PLUGIN_CHANNEL_RE } from '../shared/plugin/protocol'
+import { createBackupPreloadApi } from '@backup-preload'
+import { ACTIVITY_CHANNELS, type ActivitySnapshot } from '../shared/activity'
 import { normalizeThemeMode, resolveThemeMode, type EffectiveTheme } from '../shared/theme'
 import { createCloudPreloadApi } from '@cloud-preload'
 import { APP_UPDATE_CHANNELS, type AppUpdateState } from '../shared/update/types'
@@ -11,17 +13,6 @@ import type { PluginInboxMessage } from '../shared/plugin/inbox'
 import { PLUGIN_INBOX_IPC } from '../shared/plugin/inbox'
 import {
   DATA_PLATFORM_IPC,
-  type BackupBytesDto,
-  type BackupCreateRequest,
-  type BackupCreateResultDto,
-  type BackupDeleteResultDto,
-  type BackupIdRequest,
-  type BackupListEntryDto,
-  type BackupMaintenanceStateDto,
-  type BackupPinRequest,
-  type BackupPinResultDto,
-  type BackupRestoreResultDto,
-  type BackupStoreUsageDto,
   type DataPlatformResult,
   type EnrollPrfRequest,
   type ForgetEntityRequest,
@@ -339,54 +330,13 @@ const baseApi = {
       ipcRenderer.invoke(DATA_PLATFORM_IPC.vaultEnrollPrf, request) as Promise<
         DataPlatformResult<VaultStatusDto>
       >,
-    /** Backup catalog, newest first; unreadable backups are flagged instead of failing the list. */
-    listBackups: () =>
-      ipcRenderer.invoke(DATA_PLATFORM_IPC.backupList) as Promise<
-        DataPlatformResult<BackupListEntryDto[]>
-      >,
-    /** Create a backup of the selected datasets (the main process exports the data). */
-    createBackup: (request?: BackupCreateRequest) =>
-      ipcRenderer.invoke(DATA_PLATFORM_IPC.backupCreate, request) as Promise<
-        DataPlatformResult<BackupCreateResultDto>
-      >,
-    /** Verify and restore a backup (payload application stays in the main process). */
-    restoreBackup: (request: BackupIdRequest) =>
-      ipcRenderer.invoke(DATA_PLATFORM_IPC.backupRestore, request) as Promise<
-        DataPlatformResult<BackupRestoreResultDto>
-      >,
-    /** Delete a backup; a pinned backup is refused (`backup-pinned`) until it is unpinned. */
-    deleteBackup: (request: BackupIdRequest) =>
-      ipcRenderer.invoke(DATA_PLATFORM_IPC.backupDelete, request) as Promise<
-        DataPlatformResult<BackupDeleteResultDto>
-      >,
-    /** Pin / unpin a backup so the retention policy keeps it. */
-    pinBackup: (request: BackupPinRequest) =>
-      ipcRenderer.invoke(DATA_PLATFORM_IPC.backupPin, request) as Promise<
-        DataPlatformResult<BackupPinResultDto>
-      >,
     /**
-     * Exact on-disk usage of the backup store (unique chunk files plus manifest files). Unlike the
-     * sum of the manifest totals this does not count a shared chunk once per backup.
+     * Backups exist only in the connected edition: that build ships the store, the
+     * `data-platform:backup:*` handlers and the maintenance job. The edition-selected
+     * `@backup-preload` seam contributes the invoke wrappers in the connected build and nothing in a
+     * pristine one, so those method names never enter its preload bundle.
      */
-    getBackupStoreUsage: () =>
-      ipcRenderer.invoke(DATA_PLATFORM_IPC.backupUsage) as Promise<
-        DataPlatformResult<BackupStoreUsageDto>
-      >,
-    /** Bytes a delete followed by garbage collection would actually free for one backup. */
-    getBackupBytes: (request: BackupIdRequest) =>
-      ipcRenderer.invoke(DATA_PLATFORM_IPC.backupBytes, request) as Promise<
-        DataPlatformResult<BackupBytesDto>
-      >,
-    /** Background maintenance status: last/next run, counters and failed state. */
-    getBackupMaintenanceState: () =>
-      ipcRenderer.invoke(DATA_PLATFORM_IPC.backupMaintenanceState) as Promise<
-        DataPlatformResult<BackupMaintenanceStateDto>
-      >,
-    /** Run one verify → retention → garbage-collection cycle now; resolves with the post-run state. */
-    runBackupMaintenance: () =>
-      ipcRenderer.invoke(DATA_PLATFORM_IPC.backupMaintenanceRun) as Promise<
-        DataPlatformResult<BackupMaintenanceStateDto>
-      >,
+    ...createBackupPreloadApi(),
     /** Sync snapshot: cursor, outbox counts and stalled changes. */
     getSyncStatus: () =>
       ipcRenderer.invoke(DATA_PLATFORM_IPC.syncStatus) as Promise<
@@ -453,6 +403,19 @@ const baseApi = {
   },
   /** Current platform (the renderer uses it to decide whether to draw the custom title bar and whether to leave room for the macOS traffic lights) */
   platform: process.platform as NodeJS.Platform,
+  /** Shell activity feed: running background work pushed by the main process. */
+  activity: {
+    getSnapshot: () => ipcRenderer.invoke(ACTIVITY_CHANNELS.snapshot) as Promise<ActivitySnapshot>,
+    acknowledgeFailures: () => ipcRenderer.invoke(ACTIVITY_CHANNELS.acknowledge) as Promise<void>,
+    onChanged: (listener: (snapshot: ActivitySnapshot) => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, snapshot: ActivitySnapshot): void =>
+        listener(snapshot)
+      ipcRenderer.on(ACTIVITY_CHANNELS.changed, handler)
+      return () => {
+        ipcRenderer.off(ACTIVITY_CHANNELS.changed, handler)
+      }
+    }
+  },
   mermaid: {
     preview: (svg: string) => ipcRenderer.invoke('mermaid-preview', svg) as Promise<void>
   },

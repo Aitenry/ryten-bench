@@ -1,5 +1,5 @@
 /**
- * Launcher for `pnpm dev` / `pnpm start`.
+ * Launcher for `pnpm dev` / `pnpm dev:pristine` / `pnpm start`.
  *
  * IDEs (VS Code, Cursor and anything that hosts an Electron-based terminal) export
  * `ELECTRON_RUN_AS_NODE=1` into their integrated terminals. A child `electron` process then starts
@@ -13,12 +13,37 @@
 import { spawn } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { EDITION_CONFIG_FILES } from '../scripts/build-edition.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
-const mode = process.argv[2] === 'start' ? 'start' : 'dev'
+const args = process.argv.slice(2)
+const mode = args[0] === 'start' ? 'start' : 'dev'
 
 const env = { ...process.env }
 delete env.ELECTRON_RUN_AS_NODE
+
+/**
+ * `--edition <connected|pristine>` runs the app against that edition's configuration file.
+ *
+ * The edition is a build-time constant: `electron.vite.config.ts` resolves it before any bundle
+ * exists, so the choice has to reach electron-vite as `RYTENBENCH_EDITION_CONFIG` (the same
+ * variable `scripts/build-edition.mjs` uses). Without the flag the tracked
+ * `rytenbench.config.json` decides, which keeps `pnpm dev` on the connected edition.
+ */
+const editionIndex = args.indexOf('--edition')
+if (editionIndex !== -1) {
+  const edition = args[editionIndex + 1]
+  const configFile = Object.hasOwn(EDITION_CONFIG_FILES, edition ?? '')
+    ? EDITION_CONFIG_FILES[edition]
+    : null
+  if (!configFile) {
+    const known = Object.keys(EDITION_CONFIG_FILES).join(' or ')
+    console.error(`[dev] unknown edition '${edition ?? ''}' (expected ${known})`)
+    process.exit(1)
+  }
+  env.RYTENBENCH_EDITION_CONFIG = configFile
+  console.log(`[dev] edition '${edition}' from ${configFile}`)
+}
 
 function run(command, args, options = {}) {
   return new Promise((resolve, reject) => {

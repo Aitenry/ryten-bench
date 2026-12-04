@@ -22,6 +22,8 @@
       "@shared/*": ["src/shared/*"],
       "@cloud-tools": ["src/main/cloud/tools-connected.ts"],
       "@cloud": ["src/main/cloud/connected"],
+      "@backup": ["src/main/backup/connected.ts"],
+      "@backup-preload": ["src/preload/backup/connected.ts"],
       "@cloud-preload": ["src/preload/cloud/connected"]
     }
   }

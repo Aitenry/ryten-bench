@@ -7,6 +7,7 @@ import { registerPluginsIpc } from './plugins'
 import { registerUpdateIpc } from './update'
 import { registerPluginInboxIpc } from './inbox'
 import { registerDataPlatformIpc } from './data-platform'
+import { registerActivityIpc } from '../activity/bridge'
 import { installDeviceKeyCustody } from '../data-platform/vault/device-key-runtime'
 import { installCloud } from '@cloud'
 
@@ -52,6 +53,8 @@ export function registerCoreIpc(): void {
   // Data platform: vault lifecycle, local backups and the per-dataset sync scope. Local-only by
   // design; the connected cloud transport is a separate concern behind the `@cloud` seam.
   registerDataPlatformIpc()
+  // Shell activity feed: the renderer subscribes and receives pushed snapshots of running work.
+  registerActivityIpc()
   // Edition-specific shell capabilities (connected: plugin center / account / cloud sync IPC;
   // pristine: no-op). Kept behind the `@cloud` seam so the pristine bundle contains none of it.
   installCloud()

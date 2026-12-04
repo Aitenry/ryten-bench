@@ -25,6 +25,7 @@
  * running a cycle whose first store read would throw `vault-locked`.
  */
 import logger from 'electron-log'
+import { IS_PRISTINE_BUILD } from '../../../shared/edition/runtime.ts'
 import {
   BackupMaintenance,
   type BackupMaintenanceState,
@@ -272,6 +273,10 @@ export async function runBackupMaintenanceNow(): Promise<BackupMaintenanceState 
  * calls this again and arms the loop once the profile is ready.
  */
 export async function startProfileBackupMaintenance(): Promise<BackupMaintenanceState | null> {
+  // A pristine build has no backup store, so the lifecycle hooks call this entry point but nothing
+  // is ever armed: no background verification/retention cycle runs over a subsystem that edition
+  // does not ship.
+  if (IS_PRISTINE_BUILD) return null
   if (current !== null) return current.getState()
   const readiness = readProfileReadiness()
   if (!readiness.ready) {

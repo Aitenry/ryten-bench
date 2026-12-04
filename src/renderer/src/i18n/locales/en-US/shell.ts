@@ -1,4 +1,4 @@
-import type { zhCNShell } from '../zh-CN/shell'
+﻿import type { zhCNShell } from '../zh-CN/shell'
 
 /* App shell copy: window frame, route skeleton and build-progress notifications. */
 export const enUSShell: typeof zhCNShell = {
@@ -127,6 +127,43 @@ export const enUSShell: typeof zhCNShell = {
     timeHoursAgo: '{{count}} h ago',
     fromPlugin: 'From {{name}}'
   },
+  activity: {
+    dock: {
+      multi: '{{count}} active · {{kind}}',
+      failed: '{{name}} failed',
+      view: 'View'
+    },
+    panel: {
+      title: 'Activity',
+      close: 'Close activity panel',
+      empty: 'Nothing is running'
+    },
+    vault: {
+      title: 'Local vault',
+      uninitialized: 'Not set',
+      locked: 'Locked',
+      unlocked: 'Unlocked',
+      keystore: 'Keychain'
+    },
+    kind: {
+      chat: 'Chat',
+      plugin: 'Plugin',
+      evolution: 'Evolution',
+      workspace: 'Workspace'
+    },
+    chat: { title: 'Chat in progress' },
+    plugin: {
+      install: 'Installing plugin',
+      update: 'Updating plugin',
+      uninstall: 'Uninstalling plugin'
+    },
+    evolution: { title: 'Self-evolution · Learning' },
+    workspace: { title: 'Workspace indexing' },
+    stat: {
+      queue: '{{count}} queued',
+      step: 'Step {{current}}/{{total}}'
+    }
+  },
   routing: {
     loading: 'LOADING'
   },
@@ -140,3 +177,4 @@ export const enUSShell: typeof zhCNShell = {
     completedSummary_other: '{{entityCount}} entities, {{relationCount}} relations'
   }
 }
+

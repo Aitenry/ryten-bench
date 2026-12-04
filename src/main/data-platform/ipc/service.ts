@@ -58,18 +58,15 @@ import type {
   VaultEscrowStatusDto,
   VaultStatusDto
 } from '../../../shared/data-platform/api.ts'
-import {
-  createFileBackupStore,
-  createVaultEncryption,
-  isBackupError,
-  type BackupErrorCode,
-  type BackupMaintenanceState,
-  type BackupManager,
-  type BackupManifest,
-  type BackupPayload,
-  type BackupStoreUsage,
-  type RestoredDataset,
-  type ValidBackupListEntry
+import { isBackupError, type BackupErrorCode } from '../backup/errors.ts'
+import type {
+  BackupMaintenanceState,
+  BackupManager,
+  BackupManifest,
+  BackupPayload,
+  BackupStoreUsage,
+  RestoredDataset,
+  ValidBackupListEntry
 } from '../backup/index.ts'
 import { isDatasetAdapterError } from '../adapters/local/errors.ts'
 import { CloudTransportError } from '../ports/cloud.ts'
@@ -434,6 +431,12 @@ export interface PrepareDataKeyResult {
   readonly created: boolean
 }
 
+/** Clock and id generator forwarded to the injected backup store factory (deterministic tests). */
+export interface BackupStoreFactoryOptions {
+  readonly now?: () => number
+  readonly generateId?: () => string
+}
+
 export interface DataPlatformServiceOptions {
   /** Directory that stores `vault.json` (production: `<userData>/vault`). */
   readonly vaultDir: string
@@ -443,8 +446,26 @@ export interface DataPlatformServiceOptions {
    * private lazily-constructed vault over {@link vaultDir}.
    */
   readonly vaultService?: VaultService
-  /** Backup store root (production: `<userData>/backups`). */
-  readonly backupsDir: string
+  /**
+   * Backup store root (production: `<userData>/backups`).
+   *
+   * Together with {@link createBackupStore} this is omitted in a pristine build: the backup surface
+   * is not part of that edition, so the service creates no store and every backup method answers
+   * `unsupported`.
+   */
+  readonly backupsDir?: string
+  /**
+   * Builds the encrypted backup store for {@link backupsDir}.
+   *
+   * Injected by the connected composition (`@backup` seam) and by unit tests, so this module never
+   * imports the store implementation and a pristine bundle does not contain it. The clock and id
+   * generator are forwarded so deterministic tests keep working.
+   */
+  readonly createBackupStore?: (
+    rootDir: string,
+    vault: VaultService,
+    options: BackupStoreFactoryOptions
+  ) => BackupManager
   /** Persisted scope switches (production: the app `settings.json` store). */
   readonly scopeStore: SyncScopeStore
   /** Entity export port for backups; defaults to `nullExporter` only when no database is wired. */
@@ -821,7 +842,12 @@ function toEntitySummaryDto(entity: SyncedEntitySummary): SyncEntitySummaryDto {
 
 export class DataPlatformService {
   private readonly vaultDir: string
-  private readonly backupsDir: string
+  /** Backup store root; `null` in a pristine build, where the backup surface is absent. */
+  private readonly backupsDir: string | null
+  /** Builds the encrypted backup store; `null` when this edition has no backup surface. */
+  private readonly createBackupStore:
+    | ((rootDir: string, vault: VaultService, options: BackupStoreFactoryOptions) => BackupManager)
+    | null
   private readonly scopeStore: SyncScopeStore
   private readonly exporter: DatasetExporter
   private readonly importer: DatasetImporter
@@ -855,8 +881,18 @@ export class DataPlatformService {
     if (typeof options.vaultDir !== 'string' || options.vaultDir.length === 0) {
       throw new Error('DataPlatformService requires a vault directory')
     }
-    if (typeof options.backupsDir !== 'string' || options.backupsDir.length === 0) {
-      throw new Error('DataPlatformService requires a backup store directory')
+    if (
+      options.backupsDir !== undefined &&
+      (typeof options.backupsDir !== 'string' || options.backupsDir.length === 0)
+    ) {
+      throw new Error(
+        'DataPlatformService requires a non-empty backup store directory when one is given'
+      )
+    }
+    if ((options.backupsDir === undefined) !== (options.createBackupStore === undefined)) {
+      throw new Error(
+        'DataPlatformService requires backupsDir and createBackupStore together (or neither)'
+      )
     }
     if (
       !options.scopeStore ||
@@ -867,7 +903,8 @@ export class DataPlatformService {
     }
     this.vaultDir = options.vaultDir
     this.vaultService = options.vaultService ?? null
-    this.backupsDir = options.backupsDir
+    this.backupsDir = options.backupsDir ?? null
+    this.createBackupStore = options.createBackupStore ?? null
     this.scopeStore = options.scopeStore
     this.exporter = options.exporter ?? nullExporter
     this.importer = options.importer ?? nullImporter
@@ -1774,6 +1811,15 @@ export class DataPlatformService {
    * profile with no key source reports `vault-uninitialized`.
    */
   private async backupGate(operation: string): Promise<DataPlatformFailure | null> {
+    if (this.backupsDir === null || this.createBackupStore === null) {
+      // A pristine build ships no backup store and registers no backup channel; the guard keeps a
+      // direct service call from provisioning a data key for a surface the edition does not have.
+      return {
+        ok: false,
+        code: 'unsupported',
+        message: 'Backups are not available in this build'
+      }
+    }
     const prepared = await this.prepareDataKey()
     if (!prepared.ok) {
       // Keep the actionable code/message from the bootstrap; append the operation for diagnostics.
@@ -1968,11 +2014,16 @@ export class DataPlatformService {
 
   private backupStore(): BackupManager {
     if (this.backupManager) return this.backupManager
+    const rootDir = this.backupsDir
+    const createStore = this.createBackupStore
+    if (rootDir === null || createStore === null) {
+      // Defensive: the backup gate rejects every surface before this point in a pristine build.
+      throw new Error('Backups are not available in this build')
+    }
     const vault = this.vault()
-    this.backupManager = createFileBackupStore(this.backupsDir, {
-      encryption: createVaultEncryption(vault),
-      now: this.now,
-      generateId: this.generateId
+    this.backupManager = createStore(rootDir, vault, {
+      ...(this.now ? { now: this.now } : {}),
+      ...(this.generateId ? { generateId: this.generateId } : {})
     })
     return this.backupManager
   }

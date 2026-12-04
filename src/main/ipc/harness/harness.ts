@@ -1,8 +1,9 @@
-import { BrowserWindow, app, dialog } from 'electron'
+﻿import { BrowserWindow, app, dialog } from 'electron'
 import { join } from 'path'
 import * as fs from 'fs'
 import logger from 'electron-log'
 import { isSenderAlive, safeSend } from '../../safe-send'
+import { activity } from '../../activity/index.ts'
 import { mainFormat, mainMessages } from '../../i18n'
 import { getScheduleToolTexts } from '../../i18n/tool-results-schedule'
 import {
@@ -2269,6 +2270,17 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
       // After a user turn completes, trigger the goal-round driver (auto-continue turns are scheduled recursively inside the driver)
       // Every turn (including auto turns dispatched by the goal driver) is registered in activeHarnessStreams,
       // so lifecycle can intercept and wait for persistence on quit (fix: previously only the first turn was tracked, so quitting during an auto turn lost the reply)
+      const chatActivity = activity.begin({
+        id: options?.topicId != null ? `chat:${options.topicId}` : `chat:${Date.now()}`,
+        kind: 'chat',
+        titleKey: 'shell.activity.chat.title',
+        ...(question.trim()
+          ? { params: { name: question.replace(/\s+/g, ' ').trim().slice(0, 24) } }
+          : {}),
+        ...(options?.topicId != null
+          ? { target: { kind: 'topic' as const, id: String(options.topicId) } }
+          : {})
+      })
       const trackTurn = (p: Promise<TurnOutcome>): Promise<TurnOutcome> => {
         activeHarnessStreams.add(p)
         p.finally(() => activeHarnessStreams.delete(p))
@@ -2299,7 +2311,10 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
         })
         .catch((err) => logger.error('[Harness] Error executing turn:', err))
       activeHarnessStreams.add(streamPromise)
-      streamPromise.finally(() => activeHarnessStreams.delete(streamPromise))
+      streamPromise.finally(() => {
+        activeHarnessStreams.delete(streamPromise)
+        chatActivity.done()
+      })
       return { started: true }
     }
   )
@@ -3749,3 +3764,4 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
     unregister()
   }
 }
+

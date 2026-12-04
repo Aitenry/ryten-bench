@@ -1,6 +1,8 @@
 import type { StructuredToolInterface } from '../../../ai/tools'
+import { activity, type ActivityHandle } from '../../../activity/index.ts'
 import { getMnemonComponent } from '../../../services/harness/mnemon-singleton'
 import { spawnCuratorAgent, type StartMemoryAgentResult } from '../memory-agent'
+import { subagentSessions } from '../subagent-sessions'
 import { analyzeRuntimeMemory, formatHygieneReport } from './hygiene'
 import { buildReviewSystemPrompt, buildReviewTaskMessage } from './prompt'
 import { buildSkillManageTool } from './tool'
@@ -128,5 +130,39 @@ export async function startEvolutionReview(
   })
 
   if (!result.ok) return { ok: false, reason: result.reason, message: result.message }
+
+  // The reviewer runs as a background subagent; keep the shell activity until it leaves `running`.
+  watchCuratorReview(
+    result.agentId,
+    input.topicId,
+    activity.begin({
+      id: `evolution:${result.agentId}`,
+      kind: 'evolution',
+      titleKey: 'shell.activity.evolution.title',
+      target: { kind: 'memory' }
+    })
+  )
+
   return { ok: true, agentId: result.agentId, label: result.label, focus }
+}
+
+/**
+ * Ends the evolution activity when the curator subagent stops running. The session registry is the
+ * only completion signal the reviewer exposes, so this polls it (2s, unref'd) instead of adding a
+ * second event channel for one background job.
+ */
+function watchCuratorReview(agentId: string, topicId: number, handle: ActivityHandle): void {
+  const timer = setInterval(() => {
+    let running: boolean
+    try {
+      const row = subagentSessions.list(topicId).find((item) => item.id === agentId)
+      running = row?.status === 'running'
+    } catch {
+      return
+    }
+    if (running) return
+    clearInterval(timer)
+    handle.done()
+  }, 2_000)
+  timer.unref?.()
 }

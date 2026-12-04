@@ -13,6 +13,15 @@
  * readable error and the UI says "installing/uninstalling, please wait". Queueing would run an
  * install after "the user already clicked uninstall", which is exactly what must be avoided.
  */
+import { activity } from '../activity/index.ts'
+
+/** Action shown by the activity dock; the label above stays for rejection messages. */
+export type PluginOperationAction = 'install' | 'update' | 'uninstall'
+
+export interface PluginOperationMeta {
+  readonly action: PluginOperationAction
+  readonly name: string
+}
 
 interface ActiveOperation {
   label: string
@@ -60,17 +69,29 @@ export async function waitForPluginOperations(timeoutMs = 15_000): Promise<boole
  * an operation.
  *
  * @param label User-readable action name ("installing" / "uninstalling")
+ * @param meta Optional activity-dock description (action + plugin name); omitted for internal
+ *   callers that should not surface as shell activity.
  */
 export async function withPluginOperation<T>(
   pluginId: string,
   label: string,
-  run: () => Promise<T>
+  run: () => Promise<T>,
+  meta?: PluginOperationMeta
 ): Promise<T> {
   const running = active.get(pluginId)
   if (running) {
     throw new Error(`插件 '${pluginId}' ${running.label}，请稍候再试`)
   }
   active.set(pluginId, { label, startedAt: Date.now() })
+  const handle = meta
+    ? activity.begin({
+        id: `plugin:${pluginId}`,
+        kind: 'plugin',
+        titleKey: `shell.activity.plugin.${meta.action}`,
+        params: { name: meta.name },
+        target: { kind: 'plugin', id: pluginId }
+      })
+    : null
   const task = (async () => await run())()
   inFlight.add(task)
   try {
@@ -78,5 +99,6 @@ export async function withPluginOperation<T>(
   } finally {
     inFlight.delete(task)
     active.delete(pluginId)
+    handle?.done()
   }
 }

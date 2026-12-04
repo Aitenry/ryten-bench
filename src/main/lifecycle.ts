@@ -3,7 +3,7 @@ import logger from 'electron-log'
 import { activeHarnessStreams, streamAbortControllers } from './context'
 import { getDatabaseRef } from './database/instance'
 import { clearDatabaseEncryptionKey } from './database/encryption-key'
-import { stopProfileBackupMaintenance } from './data-platform/app/backup-maintenance-job'
+import { backupSeam } from '@backup'
 import { sealProfileForQuit } from './data-platform/vault/profile-vault-runtime'
 import { listContributions } from './plugins/contributions'
 import { APP_BEFORE_QUIT, type AppHook } from './plugins/app-hooks'
@@ -126,7 +126,7 @@ async function performQuitTeardown(): Promise<void> {
   try {
     // Stop the background backup maintenance loop before the profile is sealed: its cycle
     // reads and writes the backup store through the vault key and must not run during exit.
-    await stopProfileBackupMaintenance()
+    await backupSeam.stopMaintenance()
   } catch (error) {
     logger.warn('[Lifecycle] Failed to stop backup maintenance before quit:', error)
   }

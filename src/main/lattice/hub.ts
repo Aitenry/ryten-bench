@@ -1015,8 +1015,11 @@ export async function installLatticePlugin(
     return { ok: false, error: '账号数据空间正在切换，请稍候再安装/更新' }
   }
   try {
-    return await withPluginOperation(id, '正在安装/更新', () =>
-      installLatticePluginInner(id, version)
+    return await withPluginOperation(
+      id,
+      '正在安装/更新',
+      () => installLatticePluginInner(id, version),
+      { action: 'install', name: id }
     )
   } catch (err) {
     // Lock conflict (another entry is installing/uninstalling the same plugin): reject readably instead of letting the two operations overwrite each other
