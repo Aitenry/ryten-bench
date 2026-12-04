@@ -10,6 +10,7 @@ import {
   type AppUpdateState,
   type AppUpdateStage
 } from '../../shared/update/types'
+import { BUILD_EDITION, type EditionName } from '../../shared/edition'
 import { createUpdateSource, type UpdateSource } from './sources'
 import { backupStorageForUpdate } from '../storage/update-backup'
 
@@ -24,12 +25,19 @@ function errorMessage(error: unknown): string {
 }
 
 /** The content fingerprint is an extra top-level key in electron-builder's latest*.yml. */
-type UpdateInfoWithContentHash = UpdateInfo & { contentSha256?: unknown }
+type UpdateInfoWithExtras = UpdateInfo & { contentSha256?: unknown; edition?: unknown }
 
 function readContentHash(value: unknown): string | null {
   if (typeof value !== 'string') return null
   const normalized = value.trim().toLowerCase()
   return /^[a-f0-9]{64}$/.test(normalized) ? normalized : null
+}
+
+/** The edition a manifest was published for; `null` when the field is missing or unrecognised. */
+function readEdition(value: unknown): EditionName | null {
+  if (typeof value !== 'string') return null
+  const normalized = value.trim().toLowerCase()
+  return normalized === 'connected' || normalized === 'pristine' ? normalized : null
 }
 
 /**
@@ -93,7 +101,7 @@ class UpdateService {
       this.source = createUpdateSource()
       await this.configureUpdater(this.source)
       this.wireUpdater()
-      this.installContentHashPolicy()
+      this.installAvailabilityPolicy()
       this.updateState({ stage: 'idle', currentVersion: app.getVersion(), source: this.source.id })
       this.startupTimer = setTimeout(() => {
         void this.checkForUpdates()
@@ -103,7 +111,9 @@ class UpdateService {
       }, RECHECK_INTERVAL_MS)
       this.startupTimer.unref?.()
       this.recheckTimer.unref?.()
-      logger.info(`[Update] Service started with source "${this.source.id}"`)
+      logger.info(
+        `[Update] Service started with source "${this.source.id}" (channel "${this.source.channel}")`
+      )
     } catch (error) {
       logger.warn('[Update] Failed to start updater:', error)
       this.source = null
@@ -201,13 +211,18 @@ class UpdateService {
   }
 
   /**
-   * Same-version content updates are a deliberate product rule: a small fix may be published
-   * without bumping the version. electron-updater rejects equal semver by design, so we only
-   * override that **one** decision when the remote latest*.yml carries a content SHA-256 and it
-   * differs from the installed app.asar's SHA-256. Version upgrades / downgrades still use the
-   * upstream comparison untouched.
+   * Availability policy installed on top of electron-updater's own version comparison:
+   *
+   * 1. **Edition guard** — every manifest declares the edition it was published for. A pristine
+   *    install must never accept a connected package (and vice versa); a manifest without the
+   *    field fails closed, because the release pipeline always stamps it.
+   * 2. **Same-version content updates** — a deliberate product rule: a small fix may be published
+   *    without bumping the version. electron-updater rejects equal semver by design, so we only
+   *    override that **one** decision when the remote manifest carries a content SHA-256 and it
+   *    differs from the installed app.asar's SHA-256. Version upgrades / downgrades still use the
+   *    upstream comparison untouched.
    */
-  private installContentHashPolicy(): void {
+  private installAvailabilityPolicy(): void {
     const updater = autoUpdater as unknown as ContentAwareUpdater
     if (updater.__contentHashPolicyInstalled) return
     if (typeof updater.isUpdateAvailable !== 'function') {
@@ -218,9 +233,17 @@ class UpdateService {
     }
     const original = updater.isUpdateAvailable.bind(updater)
     updater.isUpdateAvailable = async (info: UpdateInfo): Promise<boolean> => {
-      const remoteHash = readContentHash((info as UpdateInfoWithContentHash).contentSha256)
+      const extras = info as UpdateInfoWithExtras
+      const remoteEdition = readEdition(extras.edition)
+      if (remoteEdition !== BUILD_EDITION) {
+        logger.warn(
+          `[Update] Ignoring ${info.version} from the ${remoteEdition ?? 'unstamped'} manifest; this build is ${BUILD_EDITION}`
+        )
+        return false
+      }
+      const remoteHash = readContentHash(extras.contentSha256)
       logger.info(
-        `[Update] Availability check: version=${info.version}, remoteContentSha256=${remoteHash ? `${remoteHash.slice(0, 12)}…` : 'none'}`
+        `[Update] Availability check: version=${info.version}, edition=${remoteEdition}, remoteContentSha256=${remoteHash ? `${remoteHash.slice(0, 12)}…` : 'none'}`
       )
       if (remoteHash && info.version === app.getVersion()) {
         const localHash = await this.getLocalContentHash()
@@ -262,6 +285,10 @@ class UpdateService {
     autoUpdater.autoDownload = false
     autoUpdater.autoInstallOnAppQuit = false
     autoUpdater.autoRunAppAfterInstall = true
+    // The channel selects which manifest of the release this edition reads (`latest*.yml` for the
+    // connected build, `pristine*.yml` for the local-only one). Assign it before `allowDowngrade`,
+    // because electron-updater re-enables downgrades whenever the channel is set.
+    autoUpdater.channel = source.channel
     autoUpdater.allowPrerelease = source.allowPrerelease ?? false
     autoUpdater.allowDowngrade = false
     // electron-updater refuses to run in unpackaged builds unless this is set (local feed testing).
