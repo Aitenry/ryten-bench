@@ -1,5 +1,16 @@
 import React, { useState, useEffect, useCallback } from 'react'
-import { Button, Input, Tabs, Switch, Empty, Popconfirm, Modal, Tooltip, theme } from 'antd'
+import {
+  Button,
+  Input,
+  InputNumber,
+  Tabs,
+  Switch,
+  Empty,
+  Popconfirm,
+  Modal,
+  Tooltip,
+  theme
+} from 'antd'
 import {
   FolderOutlined,
   PlusOutlined,
@@ -19,6 +30,11 @@ import {
 import EntityCard, { EntityChip } from '@renderer/components/system/EntityCard'
 import { harnessApi } from '../../../api/harness'
 import { useMemoryScope, useMemoryScopeName } from '../../../utils/harness/memory-scope'
+import {
+  EVOLUTION_LIMITS,
+  normalizeEvolutionConfig,
+  type EvolutionConfig
+} from '@shared/harness/evolution'
 
 /**
  * Mnemon memory management (three layers)
@@ -322,6 +338,38 @@ const RuntimeGroupCard: React.FC<{
   )
 }
 
+/** Compact labeled number input used by the self-evolution card. */
+const EvolutionNumberField: React.FC<{
+  label: string
+  value: number
+  min: number
+  max: number
+  unit: string
+  disabled?: boolean
+  onChange: (value: number) => void
+}> = ({ label, value, min, max, unit, disabled, onChange }) => {
+  const t = useThemeTokens()
+  return (
+    <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+      <span style={{ fontSize: 12, color: t.textSecondary }}>{label}</span>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <InputNumber
+          size="small"
+          min={min}
+          max={max}
+          value={value}
+          disabled={disabled}
+          onChange={(next) => {
+            if (typeof next === 'number' && Number.isFinite(next)) onChange(next)
+          }}
+          style={{ width: 84 }}
+        />
+        <span style={{ fontSize: 11, color: t.textTertiary }}>{unit}</span>
+      </div>
+    </label>
+  )
+}
+
 const MemorySettings: React.FC = () => {
   const { t: translate } = useTranslation()
   const { viewMessage } = useMessage()
@@ -330,6 +378,9 @@ const MemorySettings: React.FC = () => {
   const [settings, setSettings] = useState<SystemSettings | null>(null)
   const [memoryPath, setMemoryPath] = useState('')
   const [savingPath, setSavingPath] = useState(false)
+  const [savingEvolution, setSavingEvolution] = useState(false)
+  /** Self-evolution settings (defaults until the settings file loads) */
+  const evolution = normalizeEvolutionConfig(settings?.harness?.evolution)
   const [snapshot, setSnapshot] = useState<MnemonSnapshot | null>(null)
   const [loadingSnapshot, setLoadingSnapshot] = useState(false)
   /** Memory scope of the current conversation (plugin conversation = that plugin's own memory;
@@ -452,6 +503,32 @@ const MemorySettings: React.FC = () => {
       )
     } finally {
       setSavingPath(false)
+    }
+  }
+
+  /**
+   * Persist one self-evolution setting. Optimistic: the switch reacts immediately, and a failed
+   * write rolls the local snapshot back and shows the error.
+   */
+  const handleUpdateEvolution = async (patch: Partial<EvolutionConfig>): Promise<void> => {
+    const msgKey = 'memory-evolution'
+    const previousHarness = settings?.harness
+    const nextEvolution = normalizeEvolutionConfig({ ...evolution, ...patch })
+    const nextHarness: HarnessSettings = { ...(settings?.harness ?? {}), evolution: nextEvolution }
+    setSettings((prev) => (prev ? { ...prev, harness: nextHarness } : prev))
+    setSavingEvolution(true)
+    try {
+      await window.api.systemSettings.update({ harness: nextHarness })
+    } catch (error) {
+      setSettings((prev) => (prev ? { ...prev, harness: previousHarness ?? prev.harness } : prev))
+      viewMessage(
+        msgKey,
+        'error',
+        translate('memorySettings.evolution.saveFailed', { reason: String(error) }),
+        3
+      )
+    } finally {
+      setSavingEvolution(false)
     }
   }
 
@@ -709,6 +786,135 @@ const MemorySettings: React.FC = () => {
         emptyText={translate('memorySettings.runtime.emptyMemory')}
         onRemove={(entry) => handleRemoveRuntime({ content: entry.content, target: 'memory' })}
       />
+
+      {/* Self-evolution: background memory/skill review */}
+      <div
+        style={{
+          padding: '14px',
+          border: `1px solid ${t.cardBorder}`,
+          borderRadius: 10,
+          background: t.formBg
+        }}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 13.5, fontWeight: 600, color: t.text }}>
+              {translate('memorySettings.evolution.title')}
+            </div>
+            <div
+              style={{
+                fontSize: 12,
+                color: t.textSecondary,
+                marginTop: 3,
+                lineHeight: '17px',
+                maxWidth: 560
+              }}
+            >
+              {translate('memorySettings.evolution.description')}
+            </div>
+          </div>
+          <Switch
+            checked={evolution.enabled}
+            loading={savingEvolution}
+            onChange={(checked) => void handleUpdateEvolution({ enabled: checked })}
+          />
+        </div>
+
+        {evolution.enabled && (
+          <>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
+                gap: 10,
+                marginTop: 12
+              }}
+            >
+              <EvolutionNumberField
+                label={translate('memorySettings.evolution.memoryTurns')}
+                value={evolution.memoryNudgeTurns}
+                min={EVOLUTION_LIMITS.memoryNudgeTurns.min}
+                max={EVOLUTION_LIMITS.memoryNudgeTurns.max}
+                unit={translate('memorySettings.evolution.turnsUnit')}
+                onChange={(value) => void handleUpdateEvolution({ memoryNudgeTurns: value })}
+              />
+              <EvolutionNumberField
+                label={translate('memorySettings.evolution.skillIterations')}
+                value={evolution.skillNudgeIterations}
+                min={EVOLUTION_LIMITS.skillNudgeIterations.min}
+                max={EVOLUTION_LIMITS.skillNudgeIterations.max}
+                unit={translate('memorySettings.evolution.iterationsUnit')}
+                onChange={(value) => void handleUpdateEvolution({ skillNudgeIterations: value })}
+              />
+              <EvolutionNumberField
+                label={translate('memorySettings.evolution.cooldown')}
+                value={evolution.reviewCooldownMinutes}
+                min={EVOLUTION_LIMITS.reviewCooldownMinutes.min}
+                max={EVOLUTION_LIMITS.reviewCooldownMinutes.max}
+                unit={translate('memorySettings.evolution.minutesUnit')}
+                onChange={(value) => void handleUpdateEvolution({ reviewCooldownMinutes: value })}
+              />
+              <EvolutionNumberField
+                label={translate('memorySettings.evolution.dailyCap')}
+                value={evolution.maxReviewsPerDay}
+                min={EVOLUTION_LIMITS.maxReviewsPerDay.min}
+                max={EVOLUTION_LIMITS.maxReviewsPerDay.max}
+                unit={translate('memorySettings.evolution.reviewsUnit')}
+                onChange={(value) => void handleUpdateEvolution({ maxReviewsPerDay: value })}
+              />
+            </div>
+
+            <div
+              className="flex items-center gap-4 flex-wrap"
+              style={{ marginTop: 12, fontSize: 12, color: t.textSecondary }}
+            >
+              <label className="flex items-center gap-2" style={{ cursor: 'pointer' }}>
+                <Switch
+                  size="small"
+                  checked={evolution.writeMemory}
+                  onChange={(checked) => void handleUpdateEvolution({ writeMemory: checked })}
+                />
+                {translate('memorySettings.evolution.allowMemory')}
+              </label>
+              <label className="flex items-center gap-2" style={{ cursor: 'pointer' }}>
+                <Switch
+                  size="small"
+                  checked={evolution.writeSkills}
+                  onChange={(checked) => void handleUpdateEvolution({ writeSkills: checked })}
+                />
+                {translate('memorySettings.evolution.allowSkills')}
+              </label>
+            </div>
+
+            <div
+              style={{
+                fontSize: 11,
+                color: t.textTertiary,
+                marginTop: 10,
+                lineHeight: '16px'
+              }}
+            >
+              {translate('memorySettings.evolution.hint')}
+            </div>
+          </>
+        )}
+
+        {snapshot?.evolution && (
+          <div style={{ fontSize: 11, color: t.textTertiary, marginTop: 10, lineHeight: '16px' }}>
+            {translate('memorySettings.evolution.statusLine', {
+              memory: snapshot.evolution.stats.memoryReviews,
+              skill: snapshot.evolution.stats.skillReviews,
+              turns: snapshot.evolution.totalTurns
+            })}
+            {' · '}
+            {snapshot.evolution.counters.lastReviewAt
+              ? translate('memorySettings.evolution.lastReview', {
+                  time: new Date(snapshot.evolution.counters.lastReviewAt).toLocaleString()
+                })
+              : translate('memorySettings.evolution.neverReviewed')}
+          </div>
+        )}
+      </div>
     </div>
   )
 

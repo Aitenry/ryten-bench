@@ -44,6 +44,12 @@ import { sandboxPromptSection } from './permission'
 import { RecordQueue, startGraphStream, invokeGraph, type GraphRunOptions } from './graph'
 import { SpillStore } from './spill'
 import type { MnemonComponent } from './mnemon'
+import { buildEvolutionStatusTool, buildSkillManageTool } from './evolution/tool'
+import { buildEvolutionPromptSection } from './evolution/prompt'
+import { scanContent } from './evolution/security'
+import { SkillStore } from './evolution/skills'
+import { getEvolutionStateStore } from './evolution/state'
+import { normalizeEvolutionConfig, type EvolutionConfig } from './evolution/types'
 import type { RuntimeStream } from './types'
 import type {
   MemoryInjection,
@@ -107,6 +113,8 @@ export interface AgentRuntimeOptions {
   nonInteractive?: boolean
   /** Mnemon memory component (process-level singleton, injected by HarnessService) */
   mnemon?: MnemonComponent
+  /** Self-evolution settings (nudge intervals, write permissions); defaults apply when omitted */
+  evolution?: EvolutionConfig
   /** Total tool-call cap (the model-level "tool call rounds"; defaults to the built-in value) */
   maxToolCalls?: number
   /**
@@ -142,7 +150,11 @@ export class Runtime {
   private readonly systemPrompt: string
   /** Skills enabled this turn (the system prompt only indexes them; the skill tool loads bodies on demand) */
   private readonly skills: SkillInfo[]
+  /** Agent-managed skill store (only when a skills root is configured) */
+  private readonly skillStore?: SkillStore
   private readonly mnemon?: MnemonComponent
+  /** Normalized self-evolution config (drives skill_manage/status tools and prompt guidance) */
+  private readonly evolution: EvolutionConfig
   /** Graph recursion cap: far wider than the tool-call guard (about 2 node steps per round plus
    *  wrap-up headroom), so the tool guard fires first; even if it is hit, graph.ts wraps up
    *  gracefully (no error). */
@@ -163,6 +175,10 @@ export class Runtime {
     this.maxToolCalls = Math.max(MIN_TOOL_CALLS, Math.floor(opts.maxToolCalls ?? MAX_TOOL_CALLS))
     this.recursionLimit = this.maxToolCalls * 2 + 20
     this.mnemon = opts.mnemon
+    this.evolution = normalizeEvolutionConfig(opts.evolution)
+    this.skillStore = opts.skillsPath
+      ? new SkillStore({ root: opts.skillsPath, scan: scanContent })
+      : undefined
     this.fsTools = buildFsTools({
       workspacePath: opts.workspacePath,
       memoryPath: opts.memoryPath,
@@ -267,8 +283,43 @@ export class Runtime {
       this.workflowTool,
       ...(this.mnemon ? this.mnemon.tools : []),
       // Skills: the system prompt only indexes them, the skill tool loads bodies on demand (not
-      // mounted when there are none)
-      ...(this.skills.length > 0 ? [buildSkillTool(this.skills)] : []),
+      // mounted when there are none). Loading a skill records a use so the status tool can show
+      // which procedural memory is actually earning its place.
+      ...(this.skills.length > 0
+        ? [
+            buildSkillTool(this.skills, (id) => {
+              if (this.mnemon)
+                getEvolutionStateStore(this.mnemon.service.storageRoot).recordSkillUse(id)
+            })
+          ]
+        : []),
+      // Agent-managed procedural memory: create/patch/delete skills from experience
+      ...(this.skillStore && this.evolution.writeSkills
+        ? [
+            buildSkillManageTool({
+              store: this.skillStore,
+              onWrite: (name, kind) => {
+                if (this.mnemon) {
+                  getEvolutionStateStore(this.mnemon.service.storageRoot).recordSkillWrite(
+                    name,
+                    kind
+                  )
+                }
+              }
+            })
+          ]
+        : []),
+      // Learning-loop observability: counters, review history, memory hygiene and skill usage
+      ...(this.mnemon
+        ? [
+            buildEvolutionStatusTool({
+              state: getEvolutionStateStore(this.mnemon.service.storageRoot),
+              runtimeMemory: this.mnemon.runtimeMemory,
+              skills: this.skillStore,
+              config: this.evolution
+            })
+          ]
+        : []),
       ...(this.taskTool ? [this.taskTool] : []),
       ...(this.authoringTool ? [this.authoringTool] : []),
       // Model route list: agent_create's `model` field only accepts enabled provider:model values,
@@ -366,6 +417,11 @@ task is non-blocking: it returns a session id immediately and keeps running in t
       for (const section of this.mnemon.promptSections) {
         prompt += section
       }
+      // Learning-loop guidance: facts vs procedures, when to save a skill, and the maintenance
+      // duty. Only meaningful when the memory system is enabled.
+      prompt += buildEvolutionPromptSection({
+        skills: !!this.skillStore && this.evolution.writeSkills
+      })
     }
     return prompt
   }

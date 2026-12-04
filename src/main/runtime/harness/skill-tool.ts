@@ -12,7 +12,11 @@ import { findSkill, type SkillInfo } from './skills-core'
  * The system prompt only carries the skill index (see buildSkillsPromptSection); the body is
  * returned by this tool when it is actually used.
  */
-export function buildSkillTool(skills: SkillInfo[]): StructuredToolInterface {
+export function buildSkillTool(
+  skills: SkillInfo[],
+  /** Called when a skill body is actually loaded (usage ledger for the evolution status). */
+  onLoad?: (id: string) => void
+): StructuredToolInterface {
   const texts = getAgentToolTexts()
   return tool(
     async ({ name }) => {
@@ -23,6 +27,7 @@ export function buildSkillTool(skills: SkillInfo[]): StructuredToolInterface {
           names: skills.map((item) => `${item.name} (${item.id})`).join(', ')
         })
       }
+      onLoad?.(skill.id)
       return `${mainFormat(texts.skill.header, { name: skill.name, id: skill.id })}\n\n${skill.content}`
     },
     {
@@ -30,7 +35,9 @@ export function buildSkillTool(skills: SkillInfo[]): StructuredToolInterface {
       description:
         'Load the full instructions of a skill listed under "Available Skills" in the system prompt. Call it with the skill name (or id) before following that skill; the returned text is the skill body.',
       schema: z.object({
-        name: z.string().describe('Skill name or directory id, exactly as listed in Available Skills')
+        name: z
+          .string()
+          .describe('Skill name or directory id, exactly as listed in Available Skills')
       })
     }
   )

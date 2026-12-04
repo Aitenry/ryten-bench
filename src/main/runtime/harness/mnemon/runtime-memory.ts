@@ -16,6 +16,7 @@ import {
   type RuntimeMemoryTargetView,
   type RuntimeMemoryUsage
 } from './types'
+import { formatSecurityFindings, scanContent } from '../evolution/security'
 
 /**
  * RuntimeMemoryController — the single source of truth for runtime hot memory
@@ -215,6 +216,10 @@ export class RuntimeMemoryController {
           message: mainFormat(tm.errors.entryTooLarge, { limit: RUNTIME_ENTRY_MAX_BYTES })
         }
       }
+      // Write-time security scan: hot memory is injected into every future system prompt, so a
+      // persistent instruction smuggled into an entry would hijack later sessions.
+      const scan = scanContent(content)
+      if (!scan.safe) return { success: false, message: formatSecurityFindings(scan.findings) }
       // Never add identical content twice
       const duplicate = data.entries.some((e) => e.target === target && e.content === content)
       if (duplicate) {
@@ -277,6 +282,8 @@ export class RuntimeMemoryController {
       // replace
       const content = request.content?.trim()
       if (!content) return { success: false, message: tm.errors.newContentRequired }
+      const scan = scanContent(content)
+      if (!scan.safe) return { success: false, message: formatSecurityFindings(scan.findings) }
       const replaced = { from: existing.content, to: content }
       // An overflowing replace fails with an error (the caller should tidy up explicitly first)
       const usage = this.usageOf(data.entries, target)
@@ -410,7 +417,10 @@ export class RuntimeMemoryController {
         }
       }
     } catch (err) {
-      logger.warn('[Mnemon.RuntimeMemory] Failed to read memories.json, using empty fact source:', err)
+      logger.warn(
+        '[Mnemon.RuntimeMemory] Failed to read memories.json, using empty fact source:',
+        err
+      )
     }
     const fresh: RuntimeMemoryFile = { version: RUNTIME_MEMORY_VERSION, entries: [] }
     this.cached = fresh

@@ -1,4 +1,5 @@
 import logger from 'electron-log'
+import type { StructuredToolInterface } from '../../ai/tools'
 import type { SubAgentConfig, SubAgentMainModelDescriptor } from '../../services/harness/types'
 import { MAX_TOOL_CALLS, MIN_TOOL_CALLS } from './agent'
 import { subagentSessions } from './subagent-sessions'
@@ -120,14 +121,30 @@ export function buildTaskMessage(answer: string, question?: string): string {
 }
 
 /**
- * Start a memory-curation subagent (returns immediately, without waiting for it to finish).
+ * Shared spawn path for every silent memory/skill curator.
  *
- * Model and guards share the same source as the main turn: the provider is decided by the caller
- * (defaulting to the default provider), and "tool call rounds" comes from that model's settings,
- * clamped between MIN_TOOL_CALLS..MAX_TOOL_CALLS.
+ * The manual "save to memory" button and the automatic evolution reviewer differ only in their
+ * prompt, task message and optional extra tools; provider resolution, guardrails, tool mounting and
+ * the system-prompt extension must stay identical, otherwise the two paths drift.
  */
-export async function startMemoryAgent(
-  params: StartMemoryAgentParams
+export interface CuratorAgentParams {
+  /** Stable ASCII agent name (also the top-bar label template input). */
+  name: string
+  description: string
+  systemPrompt: string
+  taskMessage: string
+  topicId: number
+  workspaceId: number
+  memoryScope?: string | null
+  memoryPath?: string
+  providerId?: number
+  maxToolRounds?: number
+  /** Additional tools beyond mnemon_* (e.g. skill_manage for the evolution reviewer). */
+  extraTools?: StructuredToolInterface[]
+}
+
+export async function spawnCuratorAgent(
+  params: CuratorAgentParams
 ): Promise<StartMemoryAgentResult> {
   const mnemon = getMnemonComponent(params.memoryPath, params.workspaceId, params.memoryScope)
   if (!mnemon) return { ok: false, reason: 'memory-disabled' }
@@ -151,8 +168,8 @@ export async function startMemoryAgent(
     model = await providerService.createModel(providerId)
   } catch (err) {
     // The specified provider may have been disabled/deleted (e.g. it was the model used by that
-    // reply): fall back to the default provider instead of letting the button die; only error if the
-    // fallback also fails.
+    // reply): fall back to the default provider instead of letting the curator die; only error if
+    // the fallback also fails.
     const fallbackId = await resolveProviderId(undefined).catch(() => undefined)
     if (fallbackId != null && fallbackId !== providerId) {
       logger.warn(
@@ -169,7 +186,7 @@ export async function startMemoryAgent(
   }
 
   // Model descriptor at spawn time: after the session is persisted, a cold resume still returns to
-  // the model this memory-curation task used
+  // the model this curation task used
   let modelDescriptor: SubAgentMainModelDescriptor | undefined
   try {
     const providerConfig = await providerService.getConfig(usedProviderId)
@@ -180,30 +197,50 @@ export async function startMemoryAgent(
 
   const maxToolCalls = Math.max(MIN_TOOL_CALLS, Math.floor(params.maxToolRounds ?? MAX_TOOL_CALLS))
   const config: SubAgentConfig = {
-    name: MEMORY_AGENT_NAME,
-    description: 'Summarises a conversation turn and writes the durable parts into Mnemon memory.',
-    systemPrompt: MEMORY_AGENT_PROMPT
+    name: params.name,
+    description: params.description,
+    systemPrompt: params.systemPrompt
   }
 
-  const row = subagentSessions.start(
-    params.topicId,
-    config,
-    buildTaskMessage(params.answer, params.question),
-    {
-      mainModel: model,
-      mainModelDescriptor: modelDescriptor,
-      // Do not parse 'provider:model': memory curation follows the current default model, without
-      // picking a model separately
-      resolveModel: async () => undefined,
-      // Memory tools only: this agent does not touch the filesystem or business data
-      buildTools: () => mnemon.tools,
-      recursionLimit: maxToolCalls * 2 + 20,
-      maxToolCalls,
-      // Memory routing rules (when to use hot memory/documents/spaces) share the same source as the
-      // main agent, preventing it from writing facts to the wrong layer
-      extendSystemPrompt: () => `${MEMORY_AGENT_PROMPT}${mnemon.promptSections.join('')}`
-    }
-  )
+  const row = subagentSessions.start(params.topicId, config, params.taskMessage, {
+    mainModel: model,
+    mainModelDescriptor: modelDescriptor,
+    // Do not parse 'provider:model': curation follows the current default model, without picking a
+    // model separately
+    resolveModel: async () => undefined,
+    // Memory tools only (plus explicitly injected extras): this agent does not touch the
+    // filesystem or business data
+    buildTools: () => [...mnemon.tools, ...(params.extraTools ?? [])],
+    recursionLimit: maxToolCalls * 2 + 20,
+    maxToolCalls,
+    // Memory routing rules (when to use hot memory/documents/spaces) share the same source as the
+    // main agent, preventing it from writing facts to the wrong layer
+    extendSystemPrompt: () => `${params.systemPrompt}${mnemon.promptSections.join('')}`
+  })
 
   return { ok: true, agentId: row.id, label: row.label }
+}
+
+/**
+ * Start a memory-curation subagent (returns immediately, without waiting for it to finish).
+ *
+ * Model and guards share the same source as the main turn: the provider is decided by the caller
+ * (defaulting to the default provider), and "tool call rounds" comes from that model's settings,
+ * clamped between MIN_TOOL_CALLS..MAX_TOOL_CALLS.
+ */
+export async function startMemoryAgent(
+  params: StartMemoryAgentParams
+): Promise<StartMemoryAgentResult> {
+  return spawnCuratorAgent({
+    name: MEMORY_AGENT_NAME,
+    description: 'Summarises a conversation turn and writes the durable parts into Mnemon memory.',
+    systemPrompt: MEMORY_AGENT_PROMPT,
+    taskMessage: buildTaskMessage(params.answer, params.question),
+    topicId: params.topicId,
+    workspaceId: params.workspaceId,
+    memoryScope: params.memoryScope,
+    memoryPath: params.memoryPath,
+    providerId: params.providerId,
+    maxToolRounds: params.maxToolRounds
+  })
 }

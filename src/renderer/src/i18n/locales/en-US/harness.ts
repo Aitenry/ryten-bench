@@ -507,7 +507,8 @@ export const harnessEnUS: typeof harnessZhCN = {
       toolOpenChange: 'View change',
       /** Image result card: clicking the row (or its thumbnail) opens the large preview */
       toolPreviewImage: 'View image',
-      deliveredFiles: 'Delivered files',
+      workDocumentWithId: 'Library document #{{id}}',
+      workLibraryDocument: 'Knowledge-base document',
       workEditedFiles: 'Edited {{count}} file(s)',
       workDiffTip: '{{added}} lines added / {{removed}} removed · {{percent}}% added',
       workShowAll: 'Show all ({{count}} more)',
@@ -855,7 +856,8 @@ export const harnessEnUS: typeof harnessZhCN = {
         'The file returns to its content before this change; later pending changes become obsolete too.',
       confirmRevertAllTitle: 'Revert all pending changes?',
       confirmKeepAllTitle: 'Keep all these changes?',
-      confirmKeepAllBody: 'This clears {{count}} pending change(s) across {{files}} file(s); file content is unchanged.',
+      confirmKeepAllBody:
+        'This clears {{count}} pending change(s) across {{files}} file(s); file content is unchanged.',
       confirmDeleteCreateBody: 'This change created the file; reverting deletes it.',
       applyAndKeep: 'Write review result and keep',
       reviewedPartial: 'Some changes kept; {{count}} still pending',
@@ -1025,6 +1027,26 @@ export const harnessEnUS: typeof harnessZhCN = {
       emptyMemory: 'No project memory yet',
       removeConfirm: 'Delete this memory entry?',
       contentRequired: 'Please enter the memory content'
+    },
+    evolution: {
+      title: 'Self-evolution (background learning)',
+      description:
+        'A silent reviewer periodically turns finished turns into durable memory and reusable skills. It runs as a background subagent, so it never interrupts the conversation and never asks questions.',
+      memoryTurns: 'Review memory every',
+      skillIterations: 'Review skills every',
+      cooldown: 'Minimum gap',
+      dailyCap: 'Daily review cap',
+      turnsUnit: 'turns',
+      iterationsUnit: 'tool calls',
+      minutesUnit: 'min',
+      reviewsUnit: 'reviews',
+      allowMemory: 'Write hot memory',
+      allowSkills: 'Create / patch skills',
+      hint: 'A user correction triggers a memory review early; a complex turn with errors triggers a skill review early. Turning this off stops all automatic learning (the manual "Save to memory" action still works).',
+      statusLine: 'Reviews so far: {{memory}} memory · {{skill}} skill · {{turns}} turns observed',
+      lastReview: 'Last review: {{time}}',
+      neverReviewed: 'No review has run yet',
+      saveFailed: 'Failed to save learning settings: {{reason}}'
     },
     targets: {
       userLabel: 'User profile',

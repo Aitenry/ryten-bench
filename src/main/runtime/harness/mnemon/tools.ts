@@ -5,6 +5,7 @@ import { mainFormat, mainPlural, mainToolMessages } from '../../../i18n'
 import type { MnemonService } from './service'
 import type { RuntimeMemoryController } from './runtime-memory'
 import type { DocumentController } from './documents'
+import { formatSecurityFindings, scanContent } from '../evolution/security'
 import {
   MNEMON_CATEGORIES,
   MNEMON_EDGE_TYPES,
@@ -348,6 +349,10 @@ export function buildMnemonTools(ctx: MnemonToolContext): StructuredToolInterfac
     tool(
       async ({ content, category, importance, tags, entities, source, memory_body_id }) => {
         try {
+          // Write-time scan (model-authored content only): the archive hook calls the service
+          // directly, so overflow archiving of pre-existing entries is never blocked by this.
+          const scan = scanContent(content ?? '')
+          if (!scan.safe) return formatSecurityFindings(scan.findings)
           const insight = await service.remember({
             content,
             category: category as never,

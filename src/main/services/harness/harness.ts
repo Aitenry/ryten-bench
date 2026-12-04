@@ -38,6 +38,7 @@ import { buildHumanMessage } from './message-builder'
 import type { UploadedFileRef } from './message-builder'
 import { runStream } from './stream-handler'
 import { DEFAULT_MAX_TOOL_ROUNDS } from '../../../shared/model-params'
+import type { EvolutionConfig } from '../../runtime/harness/evolution/types'
 
 class HarnessService {
   private readonly model: BaseChatModel
@@ -65,6 +66,8 @@ class HarnessService {
   private readonly nonInteractive: boolean
   /** Whether the model routed for this turn declares image input support (runtime gate for read_image) */
   private readonly supportsImageInput: boolean
+  /** Self-evolution settings (nudge intervals, write permissions) */
+  private readonly evolution?: EvolutionConfig
 
   /**
    * @param model Created BaseChatModel instance (provided by the external ProviderService)
@@ -98,7 +101,8 @@ class HarnessService {
     modelDescriptor?: SubAgentMainModelDescriptor,
     suppressPlanMode = false,
     supportsImageInput = false,
-    nonInteractive = false
+    nonInteractive = false,
+    evolution?: EvolutionConfig
   ) {
     this.model = model
     this.tools = tools
@@ -115,6 +119,7 @@ class HarnessService {
     this.suppressPlanMode = suppressPlanMode
     this.supportsImageInput = supportsImageInput
     this.nonInteractive = nonInteractive
+    this.evolution = evolution
     logger.info(
       `HarnessService initialized with the agent Runtime (skillsPath=${this.skillsPath ?? 'disabled'}, workspacePath=${this.workspacePath ?? 'disabled'}, memoryPath=${this.memoryPath ?? 'disabled'}, workspaceId=${this.workspaceId}, memoryScope=${this.memoryScopeDirName ?? 'disabled'}, subAgents=${this.subAgents.length}, maxToolRounds=${this.maxToolRounds}, model=${this.modelDescriptor ? `${this.modelDescriptor.providerId}/${this.modelDescriptor.model}` : 'default'})`
     )
@@ -145,6 +150,7 @@ class HarnessService {
       suppressPlanMode: this.suppressPlanMode,
       supportsImageInput: this.supportsImageInput,
       nonInteractive: this.nonInteractive,
+      evolution: this.evolution,
       onUsageRecord,
       mnemon: getMnemonComponent(
         this.memoryPath,

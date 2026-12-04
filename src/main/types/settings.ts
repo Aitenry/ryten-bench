@@ -1,3 +1,5 @@
+import type { EvolutionConfig } from '../../shared/harness/evolution'
+
 /**
  * Lock screen settings (persisted form).
  *
@@ -130,6 +132,14 @@ export interface HarnessSettings {
    * and an existing choice is never overridden.
    */
   storageDefaultsApplied?: boolean
+  /**
+   * Self-evolution loop (background memory/skill review).
+   *
+   * Absent = defaults (enabled, 10 turns / 10 iterations, 15 minute cooldown, 12 reviews/day).
+   * The loop is deliberately opt-out: it only writes memory when a review is due, and every
+   * review is capped by cooldown, daily budget and the model's tool-round limit.
+   */
+  evolution?: EvolutionConfig
 }
 
 export type ThemeMode = 'light' | 'dark' | 'auto'

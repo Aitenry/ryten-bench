@@ -257,6 +257,29 @@ export interface MnemonSnapshot {
     limitBytes?: number
     documents: MnemonDocumentItem[]
   }
+  /** Self-evolution ledger of this memory scope (absent when the loop never ran here) */
+  evolution?: {
+    counters: {
+      turnsSinceMemoryReview: number
+      iterationsSinceSkillReview: number
+      lastReviewAt: string | null
+    }
+    stats: {
+      memoryReviews: number
+      skillReviews: number
+      skillsCreated: number
+      skillsPatched: number
+    }
+    totalTurns: number
+    totalToolCalls: number
+    totalToolErrors: number
+    reviews: Array<{
+      at: string
+      focus: 'memory' | 'skill' | 'both'
+      reasons: string[]
+      agentId?: string
+    }>
+  }
 }
 
 /** Return of `harness:mnemon-bodies` */
@@ -280,6 +303,24 @@ export interface MnemonBodyInsight {
 
 /** Tool card semantic category: decides the icon, the meta info and "what opens on click" */
 export type ToolCardKind = 'file' | 'dir' | 'search' | 'command'
+
+/**
+ * One validated `present` deliverable: a workspace file or a knowledge-base document.
+ *
+ * The card is built from this list, never from the raw tool input: a path that failed validation
+ * (missing file, invented `/knowledge/...` mount, a bare `/` placeholder) must not become a
+ * clickable file card the user cannot open.
+ */
+export interface PresentedDeliverable {
+  /** Workspace virtual path of a file deliverable (exactly one of `path` / `documentId`) */
+  path?: string
+  /** Knowledge-base document id (opened in the library page, not in the workspace panel) */
+  documentId?: number
+  /** Document title resolved by the main process (files show their basename instead) */
+  title?: string
+  /** Optional one-line description supplied by the model */
+  description?: string
+}
 
 /**
  * Customized tool card data (for built-in file/command tools only).
@@ -330,6 +371,8 @@ export interface ToolCard {
   background?: boolean
   /** Full result detail exists; clicking the card opens it in the right panel */
   detail?: boolean
+  /** present: the validated deliverables of this turn (empty/absent = nothing was declared) */
+  deliverables?: PresentedDeliverable[]
 }
 
 /** Images in tool results (data URL: rendered directly by the UI, also used for history replay) */

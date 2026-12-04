@@ -80,7 +80,15 @@ export function buildMnemon(storageRoot: string, workspaceName?: string): Mnemon
   const tools = buildMnemonTools({ service, runtimeMemory, documents, workspaceName })
 
   // 5. prompt sections
-  const promptSections = [buildRoutingSection(), buildRuntimeMemorySection(runtimeMemory)]
+  //    Built lazily on every access, NOT once at construction: the component is a process-level
+  //    singleton, while the Runtime is per request. Freezing the hot-memory snapshot here would
+  //    mean a memory written by the curator/reviewer never reaches the main agent until the app
+  //    restarts. Fresh-per-turn is also the intended boundary: a write inside a turn still only
+  //    becomes visible on the next turn (same trade-off Hermes makes with its frozen snapshot).
+  const getPromptSections = (): string[] => [
+    buildRoutingSection(),
+    buildRuntimeMemorySection(runtimeMemory)
+  ]
 
   logger.info(
     `[Mnemon] Initialized: storageRoot=${storageRoot}, hot memories ${runtimeMemory.snapshot().entries.length}, documents ${documents.snapshot().total}, spaces ${service.registry.list().length}`
@@ -91,7 +99,9 @@ export function buildMnemon(storageRoot: string, workspaceName?: string): Mnemon
     runtimeMemory,
     documents,
     tools,
-    promptSections,
+    get promptSections() {
+      return getPromptSections()
+    },
     close: () => service.close()
   }
 }

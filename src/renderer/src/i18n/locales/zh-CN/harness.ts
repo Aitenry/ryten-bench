@@ -500,7 +500,10 @@ export const harnessZhCN = {
       toolOpenChange: '查看改动',
       /** Image result card: clicking the row (or its thumbnail) opens the large preview */
       toolPreviewImage: '查看大图',
-      deliveredFiles: '交付文件',
+      /** Deliverable card: a knowledge-base document whose title could not be resolved */
+      workDocumentWithId: '资料库文档 #{{id}}',
+      /** Deliverable card: second line of a knowledge-base document without a description */
+      workLibraryDocument: '知识库文档',
       /** Under-reply summary card: which files this answer touched ("已编辑 4 个文件") */
       workEditedFiles: '已编辑 {{count}} 个文件',
       /** Diff ring tooltip / aria-label: absolute line counts plus the additions' share */
@@ -1040,6 +1043,26 @@ export const harnessZhCN = {
       emptyMemory: '暂无项目记忆',
       removeConfirm: '删除这条记忆？',
       contentRequired: '请输入记忆内容'
+    },
+    evolution: {
+      title: '自我进化（后台学习）',
+      description:
+        '一个静默的复盘代理会定期把已完成的对话沉淀为长期记忆和可复用技能。它在后台子代理中运行，不打断对话，也不会向你提问。',
+      memoryTurns: '记忆复盘间隔',
+      skillIterations: '技能复盘间隔',
+      cooldown: '最短间隔',
+      dailyCap: '每日复盘上限',
+      turnsUnit: '轮',
+      iterationsUnit: '次工具调用',
+      minutesUnit: '分钟',
+      reviewsUnit: '次',
+      allowMemory: '允许写入热记忆',
+      allowSkills: '允许创建/修改技能',
+      hint: '用户纠正会提前触发记忆复盘；复杂且出错的任务会提前触发技能复盘。关闭后停止一切自动学习（手动“存入记忆”仍然可用）。',
+      statusLine: '累计复盘：记忆 {{memory}} 次 · 技能 {{skill}} 次 · 已观察 {{turns}} 轮',
+      lastReview: '上次复盘：{{time}}',
+      neverReviewed: '还没有复盘过',
+      saveFailed: '保存学习设置失败：{{reason}}'
     },
     targets: {
       userLabel: '用户画像',
