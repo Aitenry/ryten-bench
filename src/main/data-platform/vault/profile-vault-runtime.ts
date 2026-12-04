@@ -31,7 +31,11 @@ import {
   setDatabaseInstance
 } from '../../database/instance.ts'
 import { createDatabase, getDatabaseDir } from '../../database/loading.ts'
-import { hasDatabaseEncryptionKey } from '../../database/encryption-key.ts'
+import {
+  clearDatabaseEncryptionKey,
+  hasDatabaseEncryptionKey,
+  installDatabaseEncryptionKey
+} from '../../database/encryption-key.ts'
 import { runMigrations } from '../../database/orm.ts'
 import { applyWorkspaceSettings } from '../../database/workspace-settings.ts'
 import { VAULT_DIR_NAME, getVaultService } from './runtime.ts'
@@ -226,6 +230,12 @@ export async function sealProfileForLock(): Promise<ProfileVaultResult> {
   if (isEncryptedDatabaseStorageActive()) {
     return { ok: true, action: 'skipped', reason: ENCRYPTED_ALREADY_AT_REST }
   }
+  if (!isVaultInitializedOnDisk()) {
+    // A device-key-only profile has no passphrase factor: sealing it would leave a container that
+    // only the keystore copy can open, and the lock screen cannot require that copy. The keystore
+    // protects backups/sync, not the at-rest profile, until the user creates a vault.
+    return { ok: true, action: 'skipped', reason: 'no-vault-factor' }
+  }
   if (!isSealOnLockEnabled()) {
     return { ok: true, action: 'skipped', reason: 'disabled-by-setting' }
   }
@@ -252,6 +262,12 @@ export async function sealProfileForLock(): Promise<ProfileVaultResult> {
 export async function sealProfileForQuit(): Promise<ProfileVaultResult> {
   if (isEncryptedDatabaseStorageActive()) {
     return { ok: true, action: 'skipped', reason: ENCRYPTED_ALREADY_AT_REST }
+  }
+  if (!isVaultInitializedOnDisk()) {
+    // No passphrase factor exists yet: the keystore copy is the only key, and sealing would turn a
+    // restart into a container open that does not need (or prove) a user factor. Keep the profile
+    // plaintext at rest until the user creates a vault; backups and sync are still encrypted.
+    return { ok: true, action: 'skipped', reason: 'no-vault-factor' }
   }
   if (!isSealOnLockEnabled()) {
     return { ok: true, action: 'skipped', reason: 'disabled-by-setting' }
@@ -320,4 +336,41 @@ export async function openProfileAfterUnlock(): Promise<ProfileVaultResult> {
       reason: error instanceof Error ? error.message : String(error)
     }
   }
+}
+
+/**
+ * Startup auto-unlock through the operating-system keystore.
+ *
+ * The zero-setup path: a profile whose data key was provisioned into the OS keystore (or adopted
+ * from the account) starts without a passphrase prompt, so backups and sync work immediately. A
+ * user who enabled the lock screen has no keystore copy (the store policy removes it), so this
+ * returns `false` and the normal vault gate stays armed.
+ *
+ * Never throws. On a failed database open the installed key and the derived database key are
+ * rolled back, so the caller can park at the vault gate instead of running on a half-opened store.
+ */
+export async function tryAutoUnlockProfileWithDeviceKey(): Promise<boolean> {
+  const vault = getVaultService(app.getPath('userData'))
+  if (vault.status.state === 'unlocked') return true
+  if (!(await vault.restoreDeviceKey())) return false
+  if (!vault.status.initialized) {
+    // No passphrase vault and no encrypted profile to open: the key is available for backups and
+    // sync, which is exactly the point of provisioning it without user setup.
+    return true
+  }
+  const hadDatabaseKey = hasDatabaseEncryptionKey()
+  if (!installDatabaseEncryptionKey(vault)) {
+    vault.lock()
+    return false
+  }
+  const opened = await openProfileAfterUnlock()
+  if (!opened.ok) {
+    logger.warn(
+      `[ProfileVault] Startup device-key unlock could not open the profile (${opened.reason ?? 'unknown reason'}); falling back to the vault gate`
+    )
+    vault.lock()
+    if (!hadDatabaseKey) clearDatabaseEncryptionKey()
+    return false
+  }
+  return true
 }

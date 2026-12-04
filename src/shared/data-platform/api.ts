@@ -222,6 +222,14 @@ export interface VaultEscrowStatusDto {
   readonly recordExists: boolean
   /** True when the local vault is uninitialized, so restoring from the record is meaningful. */
   readonly restorable: boolean
+  /**
+   * Whether the installed data key matches the account record.
+   *
+   * `null` when the answer is unknown (no record, no local key yet, or a legacy record without a
+   * key id). `false` means the account's data on other devices cannot be decrypted here; sync is
+   * expected to stay paused until the user resolves the conflict.
+   */
+  readonly keyMatches: boolean | null
 }
 
 /**
@@ -610,6 +618,14 @@ export type DataPlatformErrorCode =
   | 'vault-locked'
   /** No vault exists in this profile yet. */
   | 'vault-uninitialized'
+  /**
+   * The local data key differs from the account escrow record.
+   *
+   * Sync/backup are paused instead of uploading payloads encrypted with a key the account's other
+   * devices cannot open. The user resolves this explicitly (use the account key, or keep the local
+   * one and re-escrow); the service never picks silently.
+   */
+  | 'key-mismatch'
   /** `initializeVault` was called although a vault already exists. */
   | 'vault-already-initialized'
   /** The passphrase / recovery code / PRF output did not authenticate. */

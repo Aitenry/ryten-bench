@@ -13,7 +13,11 @@ import {
 import { releaseStartupDeferredSeal } from '../lock/service'
 import { initKeystore } from '../crypto/provider-key'
 import { settingsStore } from '../context'
-import { isProfileSealedOnDisk } from '../data-platform/vault/profile-vault-runtime'
+import {
+  isProfileSealedOnDisk,
+  tryAutoUnlockProfileWithDeviceKey
+} from '../data-platform/vault/profile-vault-runtime'
+import { startProfileBackupMaintenance } from '../data-platform/app/backup-maintenance-job'
 import { safeSend } from '../safe-send'
 import { mainMessages } from '../i18n'
 import { GraphSettings, HarnessSettings, TraySettings } from '../types/settings'
@@ -534,11 +538,16 @@ async function performInitializationTasks(): Promise<boolean> {
     await preSteps[i].execute()
   }
 
+  // Zero-setup profiles: restore the data key from the OS keystore before deciding whether the
+  // splash must ask for a vault factor. A user who never created a vault (or who left the lock
+  // screen disabled) starts straight into the app with a working key, so backups and sync are not
+  // gated on an explicit setup step.
+  const autoUnlocked = await tryAutoUnlockProfileWithDeviceKey()
   // The previous run sealed the profile (lock screen / quit) and only the container is on disk:
   // creating the PGlite directory now would look like a fresh, empty profile. Wait for a vault
   // unlock from the splash page instead; the data-platform unlock handler calls
   // `resumeStartupAfterVaultUnlock()`.
-  if (isProfileSealedOnDisk()) {
+  if (!autoUnlocked && isProfileSealedOnDisk()) {
     armVaultGate()
     logger.info(
       '[Init] The local profile is sealed; waiting for a vault unlock before opening the database'
@@ -552,6 +561,12 @@ async function performInitializationTasks(): Promise<boolean> {
     // let the next unlock resume instead of marking initialization permanently failed.
     armVaultGate()
     return false
+  }
+  if (autoUnlocked) {
+    // The normal unlock handler starts the maintenance loop; the device-key path has no such
+    // handler, so start it here now that the database is ready. The job re-checks readiness and
+    // simply pauses when something is still missing.
+    void startProfileBackupMaintenance()
   }
   return true
 }

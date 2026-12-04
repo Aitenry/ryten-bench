@@ -63,12 +63,22 @@ import {
   scrypt as scryptCallback
 } from 'node:crypto'
 import { MASTER_KEY_BYTES, decodeBase64, encodeBase64 } from './encoding.ts'
+import { keyIdOf } from './device-key.ts'
 import { VaultError } from './errors.ts'
 
 /** Format marker of an escrow record; versioned independently of the local vault file. */
 export const ESCROW_FORMAT = 'rytenbench.vault-escrow'
-/** Version of the escrow record this build writes and accepts. */
-export const ESCROW_FORMAT_VERSION = 1
+/**
+ * Version of the escrow record this build writes.
+ *
+ * Version 2 adds the public `keyId` (SHA-256 fingerprint of the wrapped master key) so a device can
+ * detect that its local data key differs from the account's before it starts syncing. Version 1
+ * records remain readable; their AAD is bound to version 1, so the reader keeps using the version
+ * recorded in the file.
+ */
+export const ESCROW_FORMAT_VERSION = 2
+/** Oldest record version this build still opens (a v1 record has no key id). */
+export const ESCROW_MIN_SUPPORTED_VERSION = 1
 /** Server-side size cap of one account key record (bytes); the real record is ~400 bytes. */
 export const ESCROW_RECORD_MAX_BYTES = 4096
 
@@ -107,10 +117,12 @@ export interface EscrowWrap {
   readonly ciphertext: string
 }
 
-/** Parsed escrow record. Unknown fields are rejected in version 1 (no extension point is needed). */
+/** Parsed escrow record. Version 1 has no `keyId`; version 2 requires it. */
 export interface VaultEscrowRecord {
   readonly format: typeof ESCROW_FORMAT
   readonly version: number
+  /** Public fingerprint of the wrapped key; present from record version 2 on. */
+  readonly keyId?: string
   readonly kdf: EscrowKdfParameters
   readonly wrap: EscrowWrap
   readonly createdAt: string
@@ -247,29 +259,47 @@ export function parseEscrowRecord(input: string | unknown): VaultEscrowRecord {
   if (typeof version !== 'number' || !Number.isInteger(version)) {
     fail('version', 'must be an integer')
   }
-  if (version !== ESCROW_FORMAT_VERSION) {
+  if (
+    version !== ESCROW_MIN_SUPPORTED_VERSION &&
+    version !== ESCROW_FORMAT_VERSION
+  ) {
     throw new VaultError(
       'unsupported-version',
-      `Unsupported vault escrow format version ${version}; this build supports version ${ESCROW_FORMAT_VERSION}`
+      `Unsupported vault escrow format version ${version}; this build supports versions ${ESCROW_MIN_SUPPORTED_VERSION} and ${ESCROW_FORMAT_VERSION}`
     )
   }
   const createdAt = requireString(record, 'createdAt', '<root>')
   if (!ISO_TIMESTAMP_RE.test(createdAt) || Number.isNaN(Date.parse(createdAt))) {
     fail('createdAt', 'must be an ISO-8601 UTC timestamp')
   }
-  assertKnownFields(record, ['format', 'version', 'kdf', 'wrap', 'createdAt'], '<root>')
+  const keyId = record['keyId']
+  if (version >= 2) {
+    if (typeof keyId !== 'string' || !/^[0-9a-f]{64}$/.test(keyId)) {
+      fail('keyId', 'must be a lowercase SHA-256 hex fingerprint')
+    }
+  } else if (keyId !== undefined) {
+    fail('keyId', 'is not part of record version 1')
+  }
+  assertKnownFields(
+    record,
+    version >= 2
+      ? ['format', 'version', 'keyId', 'kdf', 'wrap', 'createdAt']
+      : ['format', 'version', 'kdf', 'wrap', 'createdAt'],
+    '<root>'
+  )
   return {
     format: ESCROW_FORMAT,
     version,
+    ...(typeof keyId === 'string' ? { keyId } : {}),
     kdf: parseKdf(record['kdf']),
     wrap: parseWrap(record['wrap']),
     createdAt
   }
 }
 
-/** AAD binds the format name and record version, exactly like the vault session envelope. */
-function recordAad(): Buffer {
-  return Buffer.from(`${AAD_PREFIX}|${ESCROW_FORMAT_VERSION}`, 'utf8')
+/** AAD binds the format name and the record's own version (v1 and v2 records stay readable). */
+function recordAad(version: number): Buffer {
+  return Buffer.from(`${AAD_PREFIX}|${version}`, 'utf8')
 }
 
 function assertMasterKey(value: Buffer): void {
@@ -329,11 +359,12 @@ export async function createEscrowRecord(
   try {
     const nonce = randomBytes(WRAP_NONCE_BYTES)
     const cipher = createCipheriv(WRAP_ALGORITHM, kek, nonce)
-    cipher.setAAD(recordAad())
+    cipher.setAAD(recordAad(ESCROW_FORMAT_VERSION))
     const body = Buffer.concat([cipher.update(masterKey), cipher.final(), cipher.getAuthTag()])
     const record: VaultEscrowRecord = {
       format: ESCROW_FORMAT,
       version: ESCROW_FORMAT_VERSION,
+      keyId: keyIdOf(masterKey),
       kdf: {
         name: 'scrypt',
         salt: encodeBase64(salt),
@@ -385,7 +416,7 @@ export async function openEscrowRecord(record: string, accountPassword: string):
     const tag = body.subarray(MASTER_KEY_BYTES)
     try {
       const decipher = createDecipheriv(WRAP_ALGORITHM, kek, nonce)
-      decipher.setAAD(recordAad())
+      decipher.setAAD(recordAad(parsed.version))
       decipher.setAuthTag(tag)
       const masterKey = Buffer.concat([decipher.update(ciphertext), decipher.final()])
       if (masterKey.length !== MASTER_KEY_BYTES) {

@@ -85,6 +85,10 @@ import {
 } from '../data-platform/adapters/cloud/lattice-transport.ts'
 import { EncryptedCloudTransport } from '../data-platform/adapters/cloud/encrypted-transport.ts'
 import { VaultPayloadCipher } from '../data-platform/vault/payload-cipher.ts'
+import {
+  getAccountKeyConflict,
+  hasAccountKeyConflict
+} from '../data-platform/vault/account-key-state.ts'
 import { getVaultService } from '../data-platform/vault/runtime.ts'
 import { SyncLoopRuntime, type SyncLoopHandle } from '../data-platform/app/sync-loop-runtime.ts'
 import type { CloudTransport } from '../data-platform/ports/cloud.ts'
@@ -254,9 +258,9 @@ function createApplierRegistry(): DatasetApplierRegistry {
 }
 
 function isVaultUnlocked(): boolean {
-  // An uninitialized vault counts as "not unlocked", exactly like the backup surface: the design
-  // makes the vault the encryption boundary for cloud payloads, so nothing is sent before a key
-  // exists / while the profile is locked.
+  // An uninitialized profile has no key; a key mismatch is a hard stop even when a key exists,
+  // because pushing under a different identity would corrupt the account's decryptability.
+  if (hasAccountKeyConflict()) return false
   try {
     const status = getDataPlatformService().status()
     return status.ok && status.data.state === 'unlocked'
@@ -420,6 +424,13 @@ async function reconcileSession(userId: string | null): Promise<void> {
 }
 
 async function startLoop(userId: string): Promise<SyncLoopHandle | null> {
+  // A key conflict is a hard stop: this device's data key differs from the account's escrowed key,
+  // so any pull would fail authentication and any push would become unreadable elsewhere. The Vault
+  // page reports the conflict; syncing resumes only after it is resolved.
+  if (hasAccountKeyConflict()) {
+    setAvailability(false, 0, getAccountKeyConflict() ?? 'The local data key conflicts with the account')
+    return null
+  }
   // The account data space is being swapped: the database this loop would bind to is about to be
   // closed (a store bound to it would fail forever afterwards). `resumeLatticeAfterProfileSwitch()`
   // broadcasts the new session once the swap is done, and that broadcast retries this start.

@@ -58,7 +58,9 @@ export const enUSData: typeof zhCNData = {
   errors: {
     invalidArgument: 'The request arguments are invalid.',
     vaultLocked: 'The vault is locked; unlock it in Settings → System data → Vault first.',
-    vaultUninitialized: 'No vault exists yet; initialize it first.',
+    vaultUninitialized: 'This device has no data key yet; initialize a vault or sign in.',
+    keyMismatch:
+      'This device\u2019s data key differs from the key stored on the account. Sync is paused so the data cannot become undecryptable on your other devices.',
     vaultAlreadyInitialized: 'The vault already exists; it cannot be initialized twice.',
     invalidFactor: 'The passphrase or recovery code is not correct. Try again.',
     vaultMissingSlot: 'The vault has no such unlock method; choose another one.',
@@ -273,16 +275,25 @@ export const enUSData: typeof zhCNData = {
     refresh: 'Refresh',
     eyebrow: 'Local data encryption',
     heroUninitialized:
-      'No vault yet. Create one to encrypt local data and backups with a passphrase.',
+      'There is no data key yet. Backups and sync provision one automatically, or set a passphrase lock now.',
+    heroDeviceProtected:
+      'The data key is protected by the OS keystore: backups and sync work without a passphrase. Upgrade to a passphrase lock only if you want the lock screen.',
     heroLocked:
       'The vault is locked: unlock it with a fingerprint, passphrase or recovery code from the lock screen or the panel below.',
     heroUnlocked:
       'The vault is unlocked: local data is decrypted, and fingerprint and recovery settings live here.',
     heroUnavailable: 'The vault state could not be read. Refresh and try again.',
     lockNow: 'Lock now',
+    setPassphrase: 'Set passphrase',
+    upgradeToPassphrase: 'Upgrade to passphrase lock',
+    deviceProtectedTitle: 'OS keystore protection',
+    deviceProtectedDescription:
+      'The data key is held in the operating system keystore (Windows DPAPI / macOS Keychain / Linux libsecret) and unlocks at startup. A passphrase lock is optional; enabling the lock screen removes the keystore copy on this device.',
+    keyConflictTitle: 'Data key differs from the account',
+    keyConflictDescription:
+      'The data key stored on this device differs from the key escrowed on the account, so data synced by your other devices cannot be decrypted here. Sync is paused to prevent corruption. Confirm on a device that holds the complete data before resolving it; this version never overwrites either key automatically.',
     locking: 'Locking…',
-    lockNowUnavailable:
-      'The lock screen is off: enable it in the lock screen settings below (a vault is required).',
+    lockNowUnavailable: 'The lock screen is off: enable it in the lock screen settings below.',
     mergedGateTitle: 'One unlock surface',
     mergedGateDescription:
       'Unlocking is no longer duplicated here: the lock screen (the startup splash at launch) presents every available vault factor (fingerprint, passphrase or recovery code) and opens local data on success.',
@@ -316,6 +327,7 @@ export const enUSData: typeof zhCNData = {
       'The recovery code is shown only once. If you forget the passphrase, it is the only way to recover your data; store it offline.',
     recoveryCopy: 'Copy recovery code',
     recoveryCopied: 'Recovery code copied',
+    recoveryDone: 'I saved it',
     factorPassphrase: 'Passphrase',
     factorRecovery: 'Recovery code',
     passphraseHint: 'Enter the passphrase chosen at setup.',

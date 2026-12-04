@@ -25,7 +25,7 @@
  * renderer), so its provider declares `enrollsAtInitialization = false` and its slot is appended by
  * `addPrfSlot` without changing vault.json's format.
  */
-import { hkdfSync, randomBytes } from 'node:crypto'
+import { hkdfSync, randomBytes, timingSafeEqual } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -42,6 +42,7 @@ import {
   type SealContainerResult,
   type VerifyContainerResult
 } from './container.ts'
+import { keyIdOf, type DeviceKeyStore } from './device-key.ts'
 import { MASTER_KEY_BYTES } from './encoding.ts'
 import {
   openPayload as openEnvelope,
@@ -127,6 +128,12 @@ export interface VaultServiceOptions {
   chunkSize?: number
   /** Clock used for `createdAt`; injectable for tests. */
   now?: () => number
+  /**
+   * Optional operating-system-keystore custody for the data key. When present, the key can be
+   * restored at startup and provisioned without a passphrase, so backups and sync never depend on
+   * the user having created a vault first. When absent the service uses the passphrase vault only.
+   */
+  deviceKeyStore?: DeviceKeyStore
 }
 
 export interface InitializeResult {
@@ -156,6 +163,7 @@ export class VaultService {
   private readonly providers: KeyProvider[]
   private readonly chunkSize: number
   private readonly now: () => number
+  private deviceKeys: DeviceKeyStore | null
   private masterKey: Buffer | null = null
   private vault: VaultFile | null = null
   private initialized: boolean
@@ -183,6 +191,7 @@ export class VaultService {
       )
     }
     this.now = settings.now ?? Date.now
+    this.deviceKeys = settings.deviceKeyStore ?? null
     this.initialized = existsSync(this.vaultFilePath)
     // Metadata-only read: `status` must report the enrolled slot kinds / PRF credential id while the
     // vault is locked, including right after a process restart. This reads public vault.json fields
@@ -203,6 +212,141 @@ export class VaultService {
     }
   }
 
+  // ── Data key custody ────────────────────────────────────────────────────────────────────────
+  //
+  // The master key is the profile's encryption identity, independent of how it is unlocked. It
+  // can come from a vault factor (passphrase / recovery code / PRF), from the operating-system
+  // keystore, or from the account escrow record. Keeping the sources behind this small surface is
+  // what lets backups and sync work for a user who never creates a vault.
+
+  /** True while the key is installed in memory (regardless of whether a vault file exists). */
+  get hasMasterKey(): boolean {
+    return this.masterKey !== null
+  }
+
+  /** Public SHA-256 fingerprint of the installed key, or `null` while none is installed. */
+  get keyId(): string | null {
+    return this.masterKey ? keyIdOf(this.masterKey) : null
+  }
+
+  /** True when `candidate` is the installed key (constant time; no key material is exposed). */
+  matchesMasterKey(candidate: Uint8Array): boolean {
+    if (!this.masterKey || !(candidate instanceof Uint8Array)) return false
+    if (candidate.length !== this.masterKey.length) return false
+    return timingSafeEqual(this.masterKey, Buffer.from(candidate))
+  }
+
+  /**
+   * Restores the key from the operating-system keystore, if one is configured and usable.
+   *
+   * Returns `false` (never throws) when the store is absent, unavailable, holds no copy, or the
+   * copy is corrupt. A corrupt copy is cleared so the next provisioning starts from a clean state.
+   */
+  async restoreDeviceKey(): Promise<boolean> {
+    if (this.masterKey) return true
+    const store = this.deviceKeys
+    if (!store || !store.available) return false
+    let stored: Buffer | null
+    try {
+      stored = await store.load()
+    } catch {
+      return false
+    }
+    if (!stored) return false
+    if (!Buffer.isBuffer(stored) || stored.length !== MASTER_KEY_BYTES) {
+      if (Buffer.isBuffer(stored)) stored.fill(0)
+      await store.clear().catch(() => undefined)
+      return false
+    }
+    if (this.masterKey) {
+      stored.fill(0)
+      return true
+    }
+    this.masterKey = stored
+    return true
+  }
+
+  /**
+   * Makes sure a data key exists, generating one into the operating-system keystore when needed.
+   *
+   * This is the zero-setup path: a fresh profile that has no vault gets a key the first time a
+   * feature that needs encryption runs (backup, sync, account escrow), so the user is not forced to
+   * create a passphrase before their data can be protected. A service without a device key store
+   * cannot provision a key and returns `false`; adding a vault remains the only option there.
+   *
+   * @returns `true` when a key is installed afterwards.
+   */
+  async ensureMasterKey(): Promise<boolean> {
+    if (this.masterKey) return true
+    if (await this.restoreDeviceKey()) return true
+    const store = this.deviceKeys
+    if (!store || !store.available) return false
+    const generated = randomBytes(MASTER_KEY_BYTES)
+    this.masterKey = generated
+    if (!(await this.persistDeviceKey())) {
+      // The key still protects this process's writes, but it cannot be called "provisioned": it
+      // would be lost on restart and the data it sealed would become unreadable.
+      this.masterKey.fill(0)
+      this.masterKey = null
+      return false
+    }
+    return true
+  }
+
+  /**
+   * Installs a key obtained elsewhere (account escrow adoption) without creating a vault file.
+   *
+   * The caller owns `key` and must zero it after the call. Persisting the copy makes the adopted
+   * identity survive a restart; a failed persist is not fatal for the current session because the
+   * account escrow record can restore it again.
+   */
+  async installDataKey(
+    key: Buffer,
+    options: { readonly persist?: boolean } = {}
+  ): Promise<void> {
+    if (!Buffer.isBuffer(key) || key.length !== MASTER_KEY_BYTES) {
+      throw new VaultError('invalid-argument', `The data key must be ${MASTER_KEY_BYTES} bytes`)
+    }
+    if (this.masterKey) this.masterKey.fill(0)
+    this.masterKey = Buffer.from(key)
+    if (options.persist !== false) await this.persistDeviceKey()
+  }
+
+  /** Persists the installed key through the device key store. Returns false when unavailable. */
+  async persistDeviceKey(): Promise<boolean> {
+    const store = this.deviceKeys
+    if (!store || !store.available || !this.masterKey) return false
+    try {
+      await store.save(Buffer.from(this.masterKey))
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * Forgets the persisted device key copy (for example when the user enables the lock screen, where
+   * a transparent keystore unlock would defeat the lock). The in-memory key is kept.
+   */
+  async forgetDeviceKey(): Promise<void> {
+    const store = this.deviceKeys
+    if (!store) return
+    await store.clear().catch(() => undefined)
+  }
+
+  /**
+   * Attaches the OS-keystore custody after construction.
+   *
+   * The process-wide vault service is created lazily by `getVaultService()`, and the Electron
+   * composition installs the store factory from `registerCoreIpc()`; attaching keeps the two orders
+   * safe instead of relying on a call-order invariant. A store that is already attached is kept.
+   */
+  attachDeviceKeyStore(store: DeviceKeyStore | null): void {
+    if (this.deviceKeys && store) return
+    this.deviceKeys = store
+  }
+
+
   /**
    * Creates a new vault: generates a random master key, wraps it for every configured provider
    * (passphrase slot + recovery-code slot; interactive factors such as WebAuthn PRF are skipped and
@@ -220,15 +364,22 @@ export class VaultService {
       )
     }
     const factor = passphraseFactor(passphrase)
-    const masterKey = randomBytes(MASTER_KEY_BYTES)
+    // A data key may already exist (provisioned into the OS keystore or adopted from the account):
+    // the vault must wrap that same identity, never replace it, or every payload/backup sealed with
+    // it would become unreadable.
+    const masterKey = this.masterKey
+      ? Buffer.from(this.masterKey)
+      : randomBytes(MASTER_KEY_BYTES)
     try {
       const created = await this.buildVault(masterKey, factor)
+      if (this.masterKey) this.masterKey.fill(0)
       this.masterKey = masterKey
       this.vault = created.vault
       this.initialized = true
+      await this.persistDeviceKey()
       return { recoveryCode: created.recoveryCode }
     } catch (error) {
-      masterKey.fill(0)
+      if (this.masterKey !== masterKey) masterKey.fill(0)
       if (isVaultError(error)) throw error
       throw new VaultError('io-error', `Failed to initialize the vault: ${describeError(error)}`)
     }
@@ -267,6 +418,7 @@ export class VaultService {
       this.masterKey = ownedKey
       this.vault = created.vault
       this.initialized = true
+      await this.persistDeviceKey()
       return { recoveryCode: created.recoveryCode }
     } catch (error) {
       ownedKey.fill(0)
@@ -432,6 +584,10 @@ export class VaultService {
         this.masterKey = masterKey
         this.vault = vault
         this.initialized = true
+        // A successful factor unlock refreshes the keystore copy, so the next launch can start
+        // without a passphrase when the user has not enabled the lock screen (the store policy
+        // decides; an enabled lock screen means "never persist", and this is a no-op).
+        await this.persistDeviceKey()
         return
       }
     }

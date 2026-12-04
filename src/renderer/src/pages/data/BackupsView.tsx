@@ -258,7 +258,11 @@ const BackupsView: React.FC<{
   const [maintenanceError, setMaintenanceError] = useState<string | null>(null)
   const [actionFailure, setActionFailure] = useState<DataPlatformFailure | null>(null)
 
-  const locked = list.failure?.code === 'vault-locked'
+  const failureCode = list.failure?.code
+  const locked = failureCode === 'vault-locked'
+  /** A profile with neither a vault nor a provisionable data key: point the user at the Vault page. */
+  const uninitialized = failureCode === 'vault-uninitialized'
+  const gated = locked || uninitialized
   const entries = list.data ?? []
   /** Backups confirmed to be visible on the account (unknown/local-only entries are not counted). */
   const registeredCount = entries.reduce(
@@ -391,7 +395,7 @@ const BackupsView: React.FC<{
           icon={<RiLoopRightLine size={14} />}
           aria-label={t('data.backups.runMaintenance')}
           loading={maintenanceRunning}
-          disabled={locked || busy || running}
+          disabled={gated || busy || running}
           onClick={() => void handleRunMaintenance()}
         />
       </Tooltip>
@@ -399,7 +403,7 @@ const BackupsView: React.FC<{
         type="primary"
         icon={<RiAddLine size={14} />}
         loading={creating}
-        disabled={locked || busy || running}
+        disabled={gated || busy || running}
         onClick={() => void handleCreate()}
       >
         {t('data.backups.create')}
@@ -456,11 +460,13 @@ const BackupsView: React.FC<{
       />
       <DataFailureAlert
         failure={list.failure}
-        onRetry={locked ? undefined : list.reload}
+        onRetry={gated ? undefined : list.reload}
         action={
-          locked ? (
+          gated ? (
             <Button size="small" type="primary" onClick={() => onOpenSection('vault')}>
-              {t('data.backups.lockedAction')}
+              {uninitialized
+                ? t('data.overview.vaultActionUninitialized')
+                : t('data.backups.lockedAction')}
             </Button>
           ) : undefined
         }

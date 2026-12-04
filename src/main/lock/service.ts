@@ -104,7 +104,10 @@ function writeStoredLock(patch: Partial<Lock>): void {
  */
 function readVaultState(): 'uninitialized' | 'locked' | 'unlocked' {
   try {
-    return getVaultService(app.getPath('userData')).status.state
+    const status = getVaultService(app.getPath('userData')).status
+    // A device-key-only profile is unlocked for backup/sync but has no vault factor: the lock
+    // screen must not treat it as lockable, or enabling the lock would strand the user.
+    return status.initialized ? status.state : 'uninitialized'
   } catch (error) {
     logger.debug('[LockScreen] Vault state unavailable:', error)
     return 'uninitialized'
@@ -450,6 +453,16 @@ export function configureLock(patch: {
     next.autoLockMinutes = patch.autoLockMinutes
   }
   if (Object.keys(next).length > 0) writeStoredLock(next)
+
+  // Enabling the lock must remove the keystore copy, otherwise a restart would unlock the profile
+  // without a factor and the lock would be cosmetic. Disabling it re-copies the current key so the
+  // next launch starts transparently again.
+  const vault = getVaultService(app.getPath('userData'))
+  if (next.view === true) {
+    void vault.forgetDeviceKey()
+  } else if (next.view === false && vault.status.state === 'unlocked') {
+    void vault.persistDeviceKey()
+  }
 
   if (next.view === false && locked) {
     startupSealGate.clear()

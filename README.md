@@ -528,36 +528,45 @@ from the hub or from a local package, and both paths end in the same host instal
   per-backup reclaimable bytes, and — in a connected build — one tag per backup: `Registered to
   account` / 已登记到账号 or `This device only` / 仅本机), **Sync** (per-dataset switches, a "remove
   one item from sync" picker and the local outbox-maintenance status: last run, folded changes,
-  pruned rows) and **Vault** (passphrase, one-time recovery code, WebAuthn PRF fingerprint
-  enrolment/unlock, profile-sealing status, and — on a machine with no local vault — restore from
-  the account's key escrow). Old `/data/**` deep links open Settings on that section.
-- **Vault, backups and sync** — once a vault exists the PGlite profile is **always encrypted at
+  pruned rows) and **Vault** (keystore protection status, passphrase upgrade, one-time recovery
+  code, WebAuthn PRF fingerprint enrolment/unlock, profile-sealing status, and — while no local key
+  exists — restore from the account's key escrow). Old `/data/**` deep links open Settings on that
+  section.
+- **Vault, backups and sync** — the profile's encryption identity is one random 32-byte **data
+  key**, protected by default with the operating system keystore (`safeStorage`: DPAPI on Windows,
+  Keychain on macOS, libsecret on Linux; only ciphertext is written to `userData/vault/device-key.json`).
+  Backups and sync therefore work from first use without the user creating anything, and a startup
+  auto-unlock (`tryAutoUnlockProfileWithDeviceKey`) opens encrypted data without a prompt while the
+  lock screen is off. A passphrase vault is now an **optional hardening layer**: it wraps the same
+  data key, so upgrading to it never changes the encryption identity and different passphrases on
+  different devices are compatible. Once a vault exists the PGlite profile is **always encrypted at
   rest**: the database runs in memory and its only on-disk form is one encrypted gzip snapshot, so
   locking no longer closes it — a lock flushes a bounded snapshot and, once running AI/scheduled
-  work drains, drops the vault master key. A profile that never initialises a vault stays
-  plaintext (the vault is opt-in), and the `plugin-state/*.json` settings files (the fallback for
-  plugins without a snapshot contribution), file-history, chat caches, settings and logs are
-  outside the encrypted store. Synced plugin state, by contrast, lives in the account database
-  (`plugin_state_sync`) and is inside the encrypted store once a vault exists. A startup vault gate
-  requires the passphrase / recovery code or
-  a fingerprint before the database is opened; the same PRF unlock is offered in System data →
-  Vault. Backups are encrypted and content-addressed; after every unlock and daily at 03:00 a
-  maintenance cycle verifies the newest backups, applies retention (last 10 plus one per week for
-  three months; pinned backups survive) and garbage-collects unreferenced chunks. Sync payloads are
-  encrypted client-side with the vault data key, and a synced item can be forgotten locally
+  work drains, drops the data key (the database subkey stays in memory). Enabling the lock screen
+  deletes the keystore copy and brings the startup vault gate back (passphrase / recovery code /
+  fingerprint before the database is opened; the same PRF unlock is offered in System data →
+  Vault). A profile that never initialises a vault keeps its database plaintext at rest, and the
+  `plugin-state/*.json` settings files (the fallback for plugins without a snapshot contribution),
+  file-history, chat caches, settings and logs are outside the encrypted store. Synced plugin state,
+  by contrast, lives in the account database (`plugin_state_sync`) and is inside the encrypted store
+  once a vault exists. Backups are encrypted and content-addressed; after every unlock and daily at
+  03:00 a maintenance cycle verifies the newest backups, applies retention (last 10 plus one per
+  week for three months; pinned backups survive) and garbage-collects unreferenced chunks. Sync
+  payloads are encrypted client-side with the data key, and a synced item can be forgotten locally
   (tombstone plus an account purge when the account is live). The local outbox is bounded by an
   hourly job that folds superseded pending changes and prunes acknowledged rows older than a week.
   The same area exists in both editions; a pristine build simply has no account controls.
-- **Second device: account key escrow** — a machine that has never had a local vault can restore the
-  account's data: at sign-in the vault master key is wrapped with a key derived from the account
-  password (scrypt, N = 2^15, a deliberately lighter cost than the local passphrase slot) and
-  uploaded as one opaque record per account (`PUT/GET /v1/data/key-record`). A fresh install offers
-  **Restore vault from account** in Settings → System data → Vault: it fetches the record, opens it
-  with the account password, adopts the master key into a new local vault protected by a new
-  passphrase, and shows the new recovery code once. The server never sees the master key or the
-  password. The record is **create-once**: an existing record is never overwritten, and a vault
-  created *after* signing in gets its record only on the next sign-in, because the account password
-  is not retained. There is no re-escrow/rotation action yet.
+- **Second device: account-rooted data key** — every sign-in runs `ensureAccountKey`: a machine with
+  no key adopts the account's escrowed key, a machine whose account has no record uploads one
+  (wrapped with the account password through scrypt + AES-256-GCM), and a machine whose local key
+  differs from the record reports `key-mismatch` instead of syncing with a foreign identity (both
+  keys are preserved; sync stays paused until the user resolves it on a device that holds the
+  complete data). The escrow record is versioned (`rytenbench.vault-escrow` v2 carries the public
+  SHA-256 key id; v1 records remain readable) and is never overwritten silently. The server never
+  sees the data key or the password. There is no automatic merge for machines that already created
+  independent keys, and no in-app account-password change flow yet (adding one requires an explicit
+  re-escrow step, because the record's KEK is derived from the password that was current when it was
+  written).
 - **Account backup catalog** — local backups stay local and encrypted; only their manifest metadata
   (dataset ids, entity counts, stored/uncompressed bytes, created-at, device id, optional label) is
   registered to the account (`PUT/DELETE/GET /v1/data/backups`). Registration is **best effort**:
@@ -1276,7 +1285,8 @@ flowchart LR
   (documents, document links, images, wikis, todos, todo dependencies, assistant
   topics/messages/usage/schedules/schedule runs, portable settings and plugin state) in a connected
   build through the `data-platform:*` surface; workspace files are never synchronised. The vault
-  (`userData/vault/`) and the encrypted backup store (`userData/backups/`) are **machine-level**: the
+  (`userData/vault/vault.json` plus the keystore-wrapped `device-key.json`) and the encrypted backup
+  store (`userData/backups/`) are **machine-level**: the
   account data-space switch swaps the database (including synced plugin state), `lattice-sync.json`
   and file history, not these two directories.
 - **Uninstall scope** — a plugin's tables live in the shared database, so removing plugin code and

@@ -15,6 +15,7 @@ const KNOWN_ERROR_KEYS: Record<DataPlatformErrorCode, string> = {
   'invalid-argument': 'data.errors.invalidArgument',
   'vault-locked': 'data.errors.vaultLocked',
   'vault-uninitialized': 'data.errors.vaultUninitialized',
+  'key-mismatch': 'data.errors.keyMismatch',
   'vault-already-initialized': 'data.errors.vaultAlreadyInitialized',
   'invalid-factor': 'data.errors.invalidFactor',
   'vault-missing-slot': 'data.errors.vaultMissingSlot',
