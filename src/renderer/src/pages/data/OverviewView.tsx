@@ -90,20 +90,15 @@ const OverviewView: React.FC<{
   const sync = useDataResource(useCallback(() => window.api.dataPlatform.getSyncStatus(), []))
 
   /**
-   * Backup catalog + exact store usage loader. While the vault is locked the channels are not
-   * called: the locked state is modelled as the failure the channels would return, so the page
-   * renders the same translated message plus an unlock action without a pointless IPC round-trip.
+   * Backup catalog + exact store usage loader.
+   *
+   * The backup channels provision a data key on demand (OS keystore or account escrow), so a fresh
+   * profile is no longer gated on the user having created a vault first. The old synthetic
+   * `vault-locked` failure for an uninitialized profile is gone; a real failure is reported by the
+   * channel itself.
    */
   const loadBackups = useCallback(async (): Promise<DataPlatformResult<OverviewBackupData>> => {
-    const status = vault.data
-    if (!status) return { ok: true, data: { entries: [], usage: null } }
-    if (status.state !== 'unlocked') {
-      return {
-        ok: false,
-        code: 'vault-locked',
-        message: 'The vault is locked; unlock it before reading the backup catalog'
-      }
-    }
+    if (!vault.data) return { ok: true, data: { entries: [], usage: null } }
     const entries = await window.api.dataPlatform.listBackups()
     if (!entries.ok) return entries
     // Exact on-disk accounting: every chunk file once plus every manifest file. Summing the
@@ -157,7 +152,8 @@ const OverviewView: React.FC<{
     : maintenanceState?.started
       ? 'green'
       : undefined
-  const locked = vaultStatus !== null && vaultStatus.state !== 'unlocked'
+  const locked =
+    vaultStatus !== null && vaultStatus.initialized && vaultStatus.state !== 'unlocked'
 
   /**
    * Icon-only refresh: the toolbar already carries page actions, and a labelled button on every
@@ -199,9 +195,9 @@ const OverviewView: React.FC<{
             title={t('data.overview.vaultTitle')}
             icon={<RiShieldKeyholeLine size={15} />}
             extra={
-              locked ? (
+              locked || vaultStatus?.initialized === false ? (
                 <Button size="small" type="primary" onClick={() => onOpenSection('vault')}>
-                  {vaultStatus?.state === 'uninitialized'
+                  {vaultStatus?.initialized === false
                     ? t('data.overview.vaultActionUninitialized')
                     : t('data.overview.vaultActionLocked')}
                 </Button>

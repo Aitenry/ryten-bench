@@ -26,12 +26,13 @@
  * stored in component state, logged or persisted.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, App, Button, Input, Skeleton, Switch, Tag, Tooltip, theme } from 'antd'
+import { Alert, App, Button, Input, Modal, Skeleton, Switch, Tag, Tooltip, theme } from 'antd'
 import {
   RiFileCopyLine,
   RiFingerprintLine,
   RiLock2Line,
   RiLockLine,
+  RiLockPasswordLine,
   RiLockUnlockLine,
   RiRefreshLine,
   RiShieldKeyholeLine
@@ -223,11 +224,17 @@ const VaultView: React.FC<{
     }
   }, [])
 
-  // ── Initialize form ─────────────────────────────────────────────────────────────────────────
+  // ── Initialize dialog ──────────────────────────────────────────────────────────────────────
+  const [initializeOpen, setInitializeOpen] = useState(false)
+  const [initializeFailure, setInitializeFailure] = useState<DataPlatformFailure | null>(null)
   const [passphrase, setPassphrase] = useState('')
   const [passphraseConfirm, setPassphraseConfirm] = useState('')
   const [initializing, setInitializing] = useState(false)
+  /** One-time recovery code; shown in its own dialog because it cannot be retrieved again. */
   const [recoveryCode, setRecoveryCode] = useState<string | null>(null)
+  const [recoveryOpen, setRecoveryOpen] = useState(false)
+  /** A created vault waits for the setup dialog's close animation before the code dialog opens. */
+  const [recoveryPending, setRecoveryPending] = useState(false)
 
   // ── Restore from the account (second-machine path) ──────────────────────────────────────────
   /** Account escrow availability; read only while the local vault is uninitialized. */
@@ -248,20 +255,24 @@ const VaultView: React.FC<{
 
   const vaultStatus = status.data
   const state = vaultStatus?.state
-  /** A vault exists (locked or unlocked): the lock screen can use it as the unlock factor. */
-  const vaultInitialized = state === 'locked' || state === 'unlocked'
+  /** A vault file exists (locked or unlocked): it can serve as the unlock factor for the lock screen. */
+  const vaultInitialized = vaultStatus?.initialized === true
+  /**
+   * A data key provisioned by the OS keystore (no passphrase vault yet). Backups and sync already
+   * work; this state only offers the optional passphrase/lock upgrade.
+   */
+  const deviceProtected = state === 'unlocked' && vaultStatus?.initialized === false
   const lockAvailable = lockState.enabled && vaultInitialized
 
   /**
-   * Account escrow availability, read only while there is no local vault. A pristine build has no
-   * transport and answers `unsupported`, which leaves the restore section hidden; a connected build
-   * with a record offers the second-machine restore form below.
+   * Account escrow state.
+   *
+   * Read on every vault-state change, not only while uninitialized: the same response reports
+   * whether the local data key matches the account record (`keyMatches`), which is the only place
+   * a cross-device identity conflict becomes visible. A pristine build has no transport and answers
+   * `unsupported`, which leaves both the restore form and the conflict alert hidden.
    */
   useEffect(() => {
-    if (state !== 'uninitialized') {
-      setEscrowStatus(null)
-      return
-    }
     let cancelled = false
     void window.api.dataPlatform
       .getVaultEscrowStatus()
@@ -274,7 +285,7 @@ const VaultView: React.FC<{
     return (): void => {
       cancelled = true
     }
-  }, [state, vaultStatus])
+  }, [vaultStatus])
 
   const restorePassphraseTooShort =
     restorePassphrase.length > 0 && restorePassphrase.length < MIN_PASSPHRASE_LENGTH
@@ -303,21 +314,25 @@ const VaultView: React.FC<{
   const handleInitialize = useCallback(async (): Promise<void> => {
     if (!canInitialize) return
     setInitializing(true)
-    setActionFailure(null)
+    setInitializeFailure(null)
     try {
       const result = await window.api.dataPlatform.initializeVault({ passphrase })
       if (result.ok) {
-        setRecoveryCode(result.data.recoveryCode)
         setPassphrase('')
         setPassphraseConfirm('')
+        // The setup dialog closes first; the recovery code dialog opens from `afterOpenChange`, so
+        // the two never overlap during the closing animation.
+        setInitializeOpen(false)
+        setRecoveryCode(result.data.recoveryCode)
+        setRecoveryPending(true)
         message.success(t('data.vault.initialized'))
         status.reload()
         profile.reload()
       } else {
-        setActionFailure(result)
+        setInitializeFailure(result)
       }
     } catch (error) {
-      setActionFailure(failureFromError(error))
+      setInitializeFailure(failureFromError(error))
     } finally {
       setInitializing(false)
     }
@@ -339,6 +354,7 @@ const VaultView: React.FC<{
       })
       if (result.ok) {
         setRecoveryCode(result.data.recoveryCode)
+        setRecoveryOpen(true)
         setAccountPassword('')
         setRestorePassphrase('')
         setRestorePassphraseConfirm('')
@@ -401,6 +417,30 @@ const VaultView: React.FC<{
       message.error(t('data.common.copyFailed'))
     }
   }, [message, recoveryCode, t])
+
+  /** Opens the setup dialog with a clean form; a previous failed attempt must not leak into it. */
+  const openInitialize = useCallback((): void => {
+    setInitializeFailure(null)
+    setRecoveryPending(false)
+    setPassphrase('')
+    setPassphraseConfirm('')
+    setInitializeOpen(true)
+  }, [])
+
+  const closeInitialize = useCallback((): void => {
+    if (initializing) return
+    setInitializeOpen(false)
+  }, [initializing])
+
+  /**
+   * Acknowledges the one-time recovery code. Closing clears it from component state: there is no
+   * second copy on this machine, so nothing may keep it around after the dialog is dismissed.
+   */
+  const closeRecovery = useCallback((): void => {
+    setRecoveryOpen(false)
+    setRecoveryCode(null)
+    setRecoveryPending(false)
+  }, [])
 
   /**
    * Raises the merged unlock gate. The main process seals the local profile before showing the lock
@@ -491,54 +531,108 @@ const VaultView: React.FC<{
     </SettingsSection>
   )
 
-  const initializeSection = (
-    <SettingsSection
+  /**
+   * Vault setup dialog.
+   *
+   * The setup form used to be an always-visible section, which made the page read like a form even
+   * after the vault existed. It is now a dialog opened by the hero action ("Set passphrase"), and
+   * the one-time recovery code gets its own dialog afterwards so it cannot be skipped by accident.
+   */
+  const initializeDialog = (
+    <Modal
+      open={initializeOpen}
       title={t('data.vault.initializeTitle')}
-      description={t('data.vault.initializeDescription')}
+      onCancel={closeInitialize}
+      afterOpenChange={(open) => {
+        if (open || !recoveryPending) return
+        setRecoveryPending(false)
+        setRecoveryOpen(true)
+      }}
+      footer={[
+        <Button key="cancel" onClick={closeInitialize} disabled={initializing}>
+          {t('data.common.cancel')}
+        </Button>,
+        <Button
+          key="create"
+          type="primary"
+          loading={initializing}
+          disabled={!canInitialize}
+          onClick={() => void handleInitialize()}
+        >
+          {initializing ? t('data.vault.initializing') : t('data.vault.initialize')}
+        </Button>
+      ]}
+      width={520}
+      destroyOnHidden
+      maskClosable={!initializing}
     >
-      <div className="vault-form">
-        <label htmlFor="data-vault-passphrase" className="vault-form-label">
-          {t('data.vault.passphrase')}
-        </label>
-        <Input.Password
-          id="data-vault-passphrase"
-          value={passphrase}
-          autoComplete="new-password"
-          placeholder={t('data.vault.passphrasePlaceholder', {
-            count: String(MIN_PASSPHRASE_LENGTH)
-          })}
-          onChange={(event) => setPassphrase(event.target.value)}
-        />
-        {passphraseTooShort && (
-          <span className="vault-form-error">
-            {t('data.vault.passphraseTooShort', { count: String(MIN_PASSPHRASE_LENGTH) })}
-          </span>
-        )}
-        <label htmlFor="data-vault-passphrase-confirm" className="vault-form-label">
-          {t('data.vault.passphraseConfirm')}
-        </label>
-        <Input.Password
-          id="data-vault-passphrase-confirm"
-          value={passphraseConfirm}
-          autoComplete="new-password"
-          placeholder={t('data.vault.passphraseConfirmPlaceholder')}
-          onChange={(event) => setPassphraseConfirm(event.target.value)}
-        />
-        {passphraseMismatch && (
-          <span className="vault-form-error">{t('data.vault.passphraseMismatch')}</span>
-        )}
-        <div className="vault-form-actions">
-          <Button
-            type="primary"
-            loading={initializing}
-            disabled={!canInitialize}
-            onClick={() => void handleInitialize()}
-          >
-            {initializing ? t('data.vault.initializing') : t('data.vault.initialize')}
-          </Button>
+      <div style={vaultVars}>
+        <p className="vault-form-intro">{t('data.vault.initializeDescription')}</p>
+        <div className="vault-form" style={{ maxWidth: 'none', padding: 0 }}>
+          <label htmlFor="data-vault-passphrase" className="vault-form-label">
+            {t('data.vault.passphrase')}
+          </label>
+          <Input.Password
+            id="data-vault-passphrase"
+            value={passphrase}
+            autoComplete="new-password"
+            autoFocus
+            placeholder={t('data.vault.passphrasePlaceholder', {
+              count: String(MIN_PASSPHRASE_LENGTH)
+            })}
+            onChange={(event) => setPassphrase(event.target.value)}
+          />
+          {passphraseTooShort && (
+            <span className="vault-form-error">
+              {t('data.vault.passphraseTooShort', { count: String(MIN_PASSPHRASE_LENGTH) })}
+            </span>
+          )}
+          <label htmlFor="data-vault-passphrase-confirm" className="vault-form-label">
+            {t('data.vault.passphraseConfirm')}
+          </label>
+          <Input.Password
+            id="data-vault-passphrase-confirm"
+            value={passphraseConfirm}
+            autoComplete="new-password"
+            placeholder={t('data.vault.passphraseConfirmPlaceholder')}
+            onChange={(event) => setPassphraseConfirm(event.target.value)}
+          />
+          {passphraseMismatch && (
+            <span className="vault-form-error">{t('data.vault.passphraseMismatch')}</span>
+          )}
+          <DataFailureAlert failure={initializeFailure} />
         </div>
       </div>
-    </SettingsSection>
+    </Modal>
+  )
+
+  /** One-time recovery code: the only copy is this dialog, so it stays until acknowledged. */
+  const recoveryDialog = (
+    <Modal
+      open={recoveryOpen && recoveryCode !== null}
+      title={t('data.vault.recoveryTitle')}
+      width={520}
+      closable={false}
+      maskClosable={false}
+      keyboard={false}
+      footer={[
+        <Button
+          key="copy"
+          icon={<RiFileCopyLine size={13} />}
+          onClick={() => void handleCopyRecoveryCode()}
+        >
+          {t('data.vault.recoveryCopy')}
+        </Button>,
+        <Button key="done" type="primary" onClick={closeRecovery}>
+          {t('data.vault.recoveryDone')}
+        </Button>
+      ]}
+    >
+      <div style={vaultVars}>
+        <p className="vault-form-intro">{t('data.vault.recoveryDescription')}</p>
+        <code className="vault-recovery-code">{recoveryCode}</code>
+      </div>
+    </Modal>
   )
 
   /**
@@ -689,27 +783,41 @@ const VaultView: React.FC<{
         <div className="vault-hero-eyebrow">{t('data.vault.eyebrow')}</div>
         <h3>{t('data.sections.vault.label')}</h3>
         <p>
-          {state === 'uninitialized'
-            ? t('data.vault.heroUninitialized')
-            : state === 'locked'
-              ? t('data.vault.heroLocked')
-              : state === 'unlocked'
-                ? t('data.vault.heroUnlocked')
-                : t('data.vault.heroUnavailable')}
+          {deviceProtected
+            ? t('data.vault.heroDeviceProtected')
+            : state === 'uninitialized'
+              ? t('data.vault.heroUninitialized')
+              : state === 'locked'
+                ? t('data.vault.heroLocked')
+                : state === 'unlocked'
+                  ? t('data.vault.heroUnlocked')
+                  : t('data.vault.heroUnavailable')}
         </p>
       </div>
       <div className="vault-hero-actions">
-        <Button
-          icon={<RiLockLine size={14} />}
-          loading={locking}
-          disabled={!lockAvailable || locking || state === 'locked'}
-          onClick={() => void handleLockNow()}
-        >
-          {locking ? t('data.vault.locking') : t('data.vault.lockNow')}
-        </Button>
-        {!lockAvailable ? (
-          <div className="vault-hero-hint">{t('data.vault.lockNowUnavailable')}</div>
-        ) : null}
+        {deviceProtected || state === 'uninitialized' ? (
+          <Button
+            type="primary"
+            icon={<RiLockPasswordLine size={14} />}
+            onClick={openInitialize}
+          >
+            {deviceProtected ? t('data.vault.upgradeToPassphrase') : t('data.vault.setPassphrase')}
+          </Button>
+        ) : (
+          <>
+            <Button
+              icon={<RiLockLine size={14} />}
+              loading={locking}
+              disabled={!lockAvailable || locking || state === 'locked'}
+              onClick={() => void handleLockNow()}
+            >
+              {locking ? t('data.vault.locking') : t('data.vault.lockNow')}
+            </Button>
+            {!lockAvailable ? (
+              <div className="vault-hero-hint">{t('data.vault.lockNowUnavailable')}</div>
+            ) : null}
+          </>
+        )}
       </div>
     </div>
   )
@@ -751,47 +859,6 @@ const VaultView: React.FC<{
         />
       )}
 
-      {recoveryCode && (
-        <Alert
-          type="success"
-          showIcon
-          style={{ marginBottom: 14 }}
-          title={t('data.vault.recoveryTitle')}
-          description={
-            <div style={{ marginTop: 4 }}>
-              <div style={{ fontSize: 12, color: token.colorTextSecondary }}>
-                {t('data.vault.recoveryDescription')}
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 }}>
-                <code
-                  style={{
-                    flex: 1,
-                    minWidth: 0,
-                    fontFamily: 'monospace',
-                    fontSize: 12.5,
-                    wordBreak: 'break-all',
-                    padding: '8px 10px',
-                    borderRadius: 8,
-                    border: `1px solid ${token.colorBorderSecondary}`,
-                    background: token.colorFillQuaternary,
-                    color: token.colorText
-                  }}
-                >
-                  {recoveryCode}
-                </code>
-                <Button
-                  size="small"
-                  icon={<RiFileCopyLine size={13} />}
-                  onClick={() => void handleCopyRecoveryCode()}
-                >
-                  {t('data.vault.recoveryCopy')}
-                </Button>
-              </div>
-            </div>
-          }
-        />
-      )}
-
       <DataFailureAlert failure={actionFailure} />
       {prfError && (
         <Alert
@@ -807,6 +874,15 @@ const VaultView: React.FC<{
         failure={status.failure}
         onRetry={status.failure ? status.reload : undefined}
       />
+      {escrowStatus?.keyMatches === false && (
+        <Alert
+          type="error"
+          showIcon
+          style={{ marginBottom: 14 }}
+          title={t('data.vault.keyConflictTitle')}
+          description={t('data.vault.keyConflictDescription')}
+        />
+      )}
 
       {status.loading && !vaultStatus ? (
         <Skeleton active paragraph={{ rows: 5 }} />
@@ -816,9 +892,13 @@ const VaultView: React.FC<{
           {stats}
           {state === 'uninitialized' && (
             <>
-              {initializeSection}
               {escrowStatus?.available && escrowStatus.restorable ? restoreSection : null}
             </>
+          )}
+          {deviceProtected && (
+            <SettingsSection title={t('data.vault.deviceProtectedTitle')}>
+              <SettingBlock>{t('data.vault.deviceProtectedDescription')}</SettingBlock>
+            </SettingsSection>
           )}
           {state === 'locked' && (
             <>
@@ -832,7 +912,7 @@ const VaultView: React.FC<{
               {sealingSection}
             </>
           )}
-          {state === 'unlocked' && (
+          {state === 'unlocked' && vaultInitialized && (
             <>
               {prfSupported ? enrollmentSection : null}
               {sealingSection}
@@ -842,6 +922,9 @@ const VaultView: React.FC<{
           <LockScreenSettings vaultInitialized={vaultInitialized} />
         </>
       )}
+
+      {initializeDialog}
+      {recoveryDialog}
     </div>
   )
 }

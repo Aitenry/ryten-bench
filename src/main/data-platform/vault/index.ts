@@ -53,8 +53,21 @@ export {
 } from './prf-key-provider.ts'
 export { RECOVERY_KDF_INFO, RecoveryCodeKeyProvider } from './recovery-code-key-provider.ts'
 export {
+  DEVICE_KEY_FILE_FORMAT,
+  DEVICE_KEY_FILE_MAX_BYTES,
+  DEVICE_KEY_FILE_NAME,
+  DEVICE_KEY_FILE_VERSION,
+  isDeviceKeyStore,
+  keyIdOf,
+  parseDeviceKeyFile,
+  serializeDeviceKeyFile,
+  type DeviceKeyFile,
+  type DeviceKeyStore
+} from './device-key.ts'
+export {
   ESCROW_FORMAT,
   ESCROW_FORMAT_VERSION,
+  ESCROW_MIN_SUPPORTED_VERSION,
   ESCROW_RECORD_MAX_BYTES,
   ESCROW_SCRYPT_N,
   ESCROW_SCRYPT_P,

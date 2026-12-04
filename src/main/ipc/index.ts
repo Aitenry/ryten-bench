@@ -7,6 +7,7 @@ import { registerPluginsIpc } from './plugins'
 import { registerUpdateIpc } from './update'
 import { registerPluginInboxIpc } from './inbox'
 import { registerDataPlatformIpc } from './data-platform'
+import { installDeviceKeyCustody } from '../data-platform/vault/device-key-runtime'
 import { installCloud } from '@cloud'
 
 /**
@@ -34,6 +35,9 @@ import { installCloud } from '@cloud'
  *   only the model provider's own channels here.
  */
 export function registerCoreIpc(): void {
+  // Install the OS-keystore custody before anything can construct the vault service: the data key
+  // must be restorable at startup even for a profile that never created a passphrase vault.
+  installDeviceKeyCustody()
   registerMiscIpc()
   registerLockIpc()
   registerSettingsIpc()

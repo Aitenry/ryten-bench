@@ -16,7 +16,7 @@ import {
   completeLogoutTransition,
   type AccountTransitionDeps
 } from '../lattice/account-transition'
-import { escrowVaultKeyAfterLogin } from '../cloud/vault-escrow'
+import { ensureAccountKeyAfterLogin } from '../cloud/vault-escrow'
 import {
   broadcastLatticeStatus,
   getLatticeStatus,
@@ -258,10 +258,11 @@ export function registerLatticeIpc(): void {
       const result = await client.loginLattice(input.username, input.password)
       logger.info(`[Lattice] IPC login succeeded: ${result.user.username}`)
 
-      // Account-side vault key escrow: while the plaintext password is still available, create the
-      // one-record-per-account encrypted key copy if the vault is unlocked. Fire-and-forget: a
-      // failure must never fail the sign-in, and the password is only forwarded to this one call.
-      void escrowVaultKeyAfterLogin(input.password)
+      // Account-rooted data key: while the plaintext password is still available, create the
+      // account escrow record, adopt it on a fresh device, or detect a key conflict. Awaited so the
+      // sync wiring that starts with the login transition never runs before the identity is known;
+      // the helper swallows failures and never fails the sign-in.
+      await ensureAccountKeyAfterLogin(input.password)
 
       /**
        * Account switch (including logged out -> login, A -> B): the local data space must change

@@ -4,7 +4,7 @@
  * The core escrow logic lives in the edition-independent layers:
  * - `data-platform/vault/key-escrow.ts` (the record format and crypto),
  * - `data-platform/vault/service.ts` (`exportMasterKeyForEscrow`, `adoptMasterKey`),
- * - `data-platform/ipc/service.ts` (`getVaultEscrowStatus`, `publishVaultEscrow`,
+ * - `data-platform/ipc/service.ts` (`getVaultEscrowStatus`, `ensureAccountKey`,
  *   `restoreVaultFromAccount`).
  *
  * This module only supplies the one thing those layers must not import: the Lattice HTTP
@@ -15,18 +15,15 @@
  * - `installVaultEscrow()` registers the lazy transport provider the Data Platform service reads
  *   for the status/restore channels. This runs from `installCloud()`, before sign-in, so the
  *   provider resolves the transport on demand.
- * - `escrowVaultKeyAfterLogin(accountPassword)` is called by the account login handler while the
- *   plaintext password is still available (it is never persisted or logged). It creates the
- *   account record once, if the vault is unlocked and no record exists yet. Failures are logged and
- *   swallowed: a failed escrow must never fail the sign-in.
- *
- * Second-machine limitation: the record can only be created when the vault is already unlocked at
- * sign-in. A user who creates the vault **after** signing in gets no record until the next sign-in;
- * creating one then would need the account password, which is deliberately not retained.
+ * - `ensureAccountKeyAfterLogin(accountPassword)` is called by the account login handler while the
+ *   plaintext password is still available (it is never persisted or logged). It creates, adopts or
+ *   compares the account key record on every sign-in; see the function comment for the three cases.
+ *   Failures are logged and swallowed: a failed key setup must never fail the sign-in.
  */
 import logger from 'electron-log'
 import { createLatticeDataTransport } from '../data-platform/adapters/cloud/lattice-transport.ts'
 import type { CloudTransport } from '../data-platform/ports/cloud.ts'
+import { setAccountKeyConflict } from '../data-platform/vault/account-key-state.ts'
 import { getDataPlatformService, setVaultEscrowTransportProvider } from '../ipc/data-platform.ts'
 import { isLatticeLoggedIn } from '../lattice/client.ts'
 
@@ -57,27 +54,39 @@ export function installVaultEscrow(): void {
 }
 
 /**
- * After a successful sign-in: escrow the vault master key under the account password, unless the
- * account already holds a record.
+ * After a successful sign-in: make the account's escrow record and the local data key the same
+ * identity (see `DataPlatformService.ensureAccountKey`).
  *
- * A locked or uninitialized vault is the normal "nothing to escrow yet" case and stays quiet; a
- * real failure (network, unsupported server) is logged once at warning level. The password is only
- * forwarded to the service call and is never written anywhere.
+ * Unlike the old create-once flow this runs on every sign-in and covers all three cases: create the
+ * record when the account has none (closing the "vault created after the last sign-in" data-loss
+ * window), adopt the account key on a device that has none, and report a key conflict instead of
+ * letting sync upload payloads under a different identity.
+ *
+ * Never throws: a failure must not fail the sign-in. The account password is only forwarded to the
+ * service call and is never written anywhere.
  */
-export async function escrowVaultKeyAfterLogin(accountPassword: string): Promise<void> {
+export async function ensureAccountKeyAfterLogin(accountPassword: string): Promise<void> {
   try {
-    const result = await getDataPlatformService().publishVaultEscrow(accountPassword)
+    const result = await getDataPlatformService().ensureAccountKey(accountPassword)
     if (result.ok) {
       if (result.data.created) {
-        logger.info('[VaultEscrow] Vault key escrow record uploaded for the signed-in account')
+        logger.info('[VaultEscrow] Account key escrow record created for the signed-in account')
+      } else if (result.data.adopted) {
+        logger.info('[VaultEscrow] Adopted the account data key on this device')
       }
+      setAccountKeyConflict(null)
       return
     }
-    if (result.code === 'vault-locked' || result.code === 'unsupported') return
+    if (result.code === 'unsupported') return
+    if (result.code === 'key-mismatch') {
+      setAccountKeyConflict(result.message)
+      logger.warn(`[VaultEscrow] Data key conflict with the account: ${result.message}`)
+      return
+    }
     logger.warn(
-      `[VaultEscrow] Vault key escrow after sign-in failed (${result.code}): ${result.message}`
+      `[VaultEscrow] Account key setup after sign-in failed (${result.code}): ${result.message}`
     )
   } catch (error) {
-    logger.warn('[VaultEscrow] Vault key escrow after sign-in failed:', error)
+    logger.warn('[VaultEscrow] Account key setup after sign-in failed:', error)
   }
 }

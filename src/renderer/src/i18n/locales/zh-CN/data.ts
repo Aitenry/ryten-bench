@@ -57,7 +57,9 @@ export const zhCNData = {
   errors: {
     invalidArgument: '请求参数无效。',
     vaultLocked: '保险库已锁定，请先在「设置 → 系统数据 → 保险库」中解锁。',
-    vaultUninitialized: '尚未创建保险库，请先初始化。',
+    vaultUninitialized: '此设备还没有数据密钥，请初始化保险库或登录账户。',
+    keyMismatch:
+      '本机数据密钥与账户保存的密钥不一致，同步已暂停，以免数据在其他设备上无法解密。',
     vaultAlreadyInitialized: '保险库已存在，无需重复初始化。',
     invalidFactor: '口令或恢复码不正确，请重试。',
     vaultMissingSlot: '保险库没有该解锁方式，请换一种方式。',
@@ -255,13 +257,23 @@ export const zhCNData = {
   vault: {
     refresh: '刷新',
     eyebrow: '本地数据加密',
-    heroUninitialized: '还没有创建保险库。创建后，本机数据与备份会用口令加密。',
+    heroUninitialized: '还没有可用的数据密钥。备份与同步会自动获取密钥；也可以现在设置口令锁。',
+    heroDeviceProtected:
+      '本机数据密钥已由系统钥匙串保护：备份与同步可直接使用，无需口令。需要锁屏时再升级为口令锁。',
     heroLocked: '保险库已锁定：在锁屏或下方用指纹、口令或恢复码解锁后继续。',
     heroUnlocked: '保险库已解锁：本机数据已解密，指纹与恢复码可以在这里管理。',
     heroUnavailable: '暂时无法读取保险库状态，请刷新重试。',
     lockNow: '立即锁定',
+    setPassphrase: '设置口令',
+    upgradeToPassphrase: '升级为口令锁',
+    deviceProtectedTitle: '系统钥匙串保护',
+    deviceProtectedDescription:
+      '数据密钥保存在操作系统钥匙串（Windows DPAPI / macOS Keychain / Linux libsecret）中，启动时自动解锁。口令锁是可选的额外保护；启用锁屏时本机会删除钥匙串副本。',
+    keyConflictTitle: '数据密钥与账户不一致',
+    keyConflictDescription:
+      '本机保存的数据密钥与账户中托管的密钥不同，因此本机无法解密其他设备已同步的数据。为避免数据损坏，同步已暂停。请在一台数据完整的设备上确认后再处理（当前版本不会自动覆盖任何一侧的密钥）。',
     locking: '正在锁定…',
-    lockNowUnavailable: '锁屏未启用：请先在下方「锁屏设置」中启用（需要先创建保险库）。',
+    lockNowUnavailable: '锁屏未启用：请先在下方「锁屏设置」中启用。',
     mergedGateTitle: '统一解锁',
     mergedGateDescription:
       '解锁不再重复出现在这里：锁屏（启动时是启动页）会显示保险库可用的解锁方式（指纹、口令或恢复码），成功后自动打开本机数据。',
@@ -293,6 +305,7 @@ export const zhCNData = {
     recoveryDescription: '恢复码只显示这一次。忘记口令时，它是恢复数据的唯一方式；请离线保存。',
     recoveryCopy: '复制恢复码',
     recoveryCopied: '恢复码已复制',
+    recoveryDone: '我已保存',
     factorPassphrase: '口令',
     factorRecovery: '恢复码',
     passphraseHint: '输入初始化时设置的口令。',

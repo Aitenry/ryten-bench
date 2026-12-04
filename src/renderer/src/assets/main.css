@@ -778,13 +778,20 @@ body.lock-screen-active > :not(#root):not(.lock-screen-overlay) {
   width: min(460px, 100%);
 }
 
-/* Initialization form: same field rhythm as the lock screen inputs. */
+/* Initialization dialog: same field rhythm as the lock screen inputs. */
 .vault-form {
   display: flex;
   flex-direction: column;
   gap: 8px;
   max-width: 460px;
   padding: 16px 18px;
+}
+
+.vault-form-intro {
+  margin: 0 0 14px;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--vault-text-2);
 }
 
 .vault-form-label {
@@ -801,7 +808,26 @@ body.lock-screen-active > :not(#root):not(.lock-screen-overlay) {
 }
 
 .vault-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   margin-top: 6px;
+}
+
+/* The one-time recovery code: selectable as a whole for a manual copy fallback. */
+.vault-recovery-code {
+  display: block;
+  padding: 10px 12px;
+  border: 1px solid var(--vault-hairline);
+  border-radius: 10px;
+  background: var(--vault-card-head);
+  color: var(--vault-text);
+  font-family: monospace;
+  font-size: 13px;
+  line-height: 1.6;
+  letter-spacing: 0.02em;
+  overflow-wrap: anywhere;
+  user-select: all;
 }
 
 .vault-panel-alert {

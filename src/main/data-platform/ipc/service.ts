@@ -90,6 +90,7 @@ import {
   isValidPrfCredentialId,
   isValidPrfOutput,
   openEscrowRecord,
+  parseEscrowRecord,
   type UnlockFactor,
   type VaultErrorCode,
   type VaultStatus
@@ -418,6 +419,14 @@ export function parseSyncScope(
 // ---------------------------------------------------------------------------------------------
 // Service
 // ---------------------------------------------------------------------------------------------
+
+/** Outcome of {@link DataPlatformService.ensureAccountKey} on a successful sign-in. */
+export interface EnsureAccountKeyResult {
+  /** This device created and uploaded the account's first escrow record. */
+  readonly created: boolean
+  /** This device had no key and adopted the account's key. */
+  readonly adopted: boolean
+}
 
 export interface DataPlatformServiceOptions {
   /** Directory that stores `vault.json` (production: `<userData>/vault`). */
@@ -991,11 +1000,24 @@ export class DataPlatformService {
     }
     try {
       const record = await read.call(transport)
-      const state = this.vault().status.state
+      let keyMatches: boolean | null = null
+      if (record !== null) {
+        try {
+          const keyId = parseEscrowRecord(record).keyId
+          const localKeyId = this.vault().keyId
+          keyMatches = keyId && localKeyId ? keyId === localKeyId : null
+        } catch {
+          // A malformed record is reported as existing; key identity is simply unknown here.
+          keyMatches = null
+        }
+      }
       return success({
         available: true,
         recordExists: record !== null,
-        restorable: record !== null && state === 'uninitialized'
+        // Restoring is only meaningful when this device has no key at all; a device-key profile
+        // already uses the account key and is unlocked.
+        restorable: record !== null && !this.vault().hasMasterKey,
+        keyMatches
       })
     } catch (error) {
       return escrowTransportFailure(error)
@@ -1003,23 +1025,28 @@ export class DataPlatformService {
   }
 
   /**
-   * Creates and uploads the account escrow record after a successful sign-in, when the vault is
-   * already unlocked and the account has no record yet.
+   * Makes the account's data key and the local one the same identity, at sign-in.
    *
-   * Deliberately **not** exposed through IPC: it consumes the account password (the login handler
-   * already has it) and the subtle create-once policy belongs in one place. An existing record is
-   * never overwritten — replacing an escrow needs an explicit re-escrow action, because a wrong
-   * replacement would make the account's encrypted data undecryptable on every other machine.
+   * This is the account-rooted half of key custody and it runs on **every** sign-in, not only the
+   * first:
+   *
+   * - no record yet: provision a local key if needed and upload the wrap under the account password,
+   *   closing the old "the vault was created after the last sign-in, so its key was never escrowed"
+   *   data-loss window;
+   * - a record exists and this device has no key (fresh machine, or a profile that never created a
+   *   vault): adopt the account key instead of generating a new one, so every device shares one
+   *   encryption identity;
+   * - a record exists and the local key differs: **stop**. `key-mismatch` is returned and the caller
+   *   must not start syncing, because pushing with a foreign key would silently make the account's
+   *   data unreadable on the other devices.
+   *
+   * The account password is used only to wrap/unwrap the record; it is never stored or logged.
    */
-  async publishVaultEscrow(
+  async ensureAccountKey(
     accountPassword: string
-  ): Promise<DataPlatformResult<{ created: boolean }>> {
+  ): Promise<DataPlatformResult<EnsureAccountKeyResult>> {
     if (typeof accountPassword !== 'string' || accountPassword.length === 0) {
       return failure('invalid-argument', 'A non-empty account password is required')
-    }
-    const vault = this.vault()
-    if (vault.status.state !== 'unlocked') {
-      return failure('vault-locked', 'The vault must be unlocked before its key can be escrowed')
     }
     let transport: VaultEscrowTransport | null
     try {
@@ -1035,25 +1062,92 @@ export class DataPlatformService {
     if (typeof read !== 'function' || typeof write !== 'function') {
       return failure('unsupported', 'The account transport does not support key records')
     }
+
+    const vault = this.vault()
+    let record: string | null
     try {
-      if ((await read.call(transport)) !== null) {
-        // An existing escrow wins: never silently overwrite the only copy of a key.
-        return success({ created: false })
-      }
-      const masterKey = vault.exportMasterKeyForEscrow()
-      let record: string
-      try {
-        record = await createEscrowRecord(masterKey, accountPassword)
-      } finally {
-        // The raw key exists only for the duration of the wrap; the service's live copy is untouched.
-        masterKey.fill(0)
-      }
-      await write.call(transport, record)
-      return success({ created: true })
+      record = await read.call(transport)
     } catch (error) {
-      if (isVaultError(error)) return vaultFailure(error)
       return escrowTransportFailure(error)
     }
+
+    if (record !== null) {
+      let parsed: ReturnType<typeof parseEscrowRecord>
+      try {
+        parsed = parseEscrowRecord(record)
+      } catch (error) {
+        return vaultFailure(error)
+      }
+      if (vault.hasMasterKey) {
+        const localKeyId = vault.keyId
+        if (parsed.keyId) {
+          if (localKeyId !== parsed.keyId) {
+            return failure(
+              'key-mismatch',
+              'The local data key differs from the account escrow record; sync is paused until the conflict is resolved'
+            )
+          }
+        } else {
+          // Legacy (version 1) record: the key id is not stored, so authenticate the wrap once.
+          let remoteKey: Buffer
+          try {
+            remoteKey = await openEscrowRecord(record, accountPassword)
+          } catch (error) {
+            return vaultFailure(error)
+          }
+          try {
+            if (!vault.matchesMasterKey(remoteKey)) {
+              return failure(
+                'key-mismatch',
+                'The local data key differs from the account escrow record; sync is paused until the conflict is resolved'
+              )
+            }
+          } finally {
+            remoteKey.fill(0)
+          }
+        }
+        return success({ created: false, adopted: false })
+      }
+      if (vault.status.initialized) {
+        // A vault exists but is locked (no device copy): its key can only be compared after a
+        // factor unlock. Sign-in stays successful; sync waits for that unlock.
+        return success({ created: false, adopted: false })
+      }
+      let remoteKey: Buffer
+      try {
+        remoteKey = await openEscrowRecord(record, accountPassword)
+      } catch (error) {
+        return vaultFailure(error)
+      }
+      try {
+        await vault.installDataKey(remoteKey)
+      } finally {
+        remoteKey.fill(0)
+      }
+      return success({ created: false, adopted: true })
+    }
+
+    if (!(await vault.ensureMasterKey())) {
+      return failure(
+        'vault-uninitialized',
+        'No data key could be provisioned in this profile; initialize a vault first'
+      )
+    }
+    const masterKey = vault.exportMasterKeyForEscrow()
+    let created: string
+    try {
+      created = await createEscrowRecord(masterKey, accountPassword, { now: this.now })
+    } catch (error) {
+      return vaultFailure(error)
+    } finally {
+      masterKey.fill(0)
+    }
+    try {
+      await write.call(transport, created)
+    } catch (error) {
+      return escrowTransportFailure(error)
+    }
+    return success({ created: true, adopted: false })
   }
 
   /**
@@ -1141,7 +1235,7 @@ export class DataPlatformService {
    * `registeredToAccount: null` and never fails the local catalog.
    */
   async listBackups(): Promise<DataPlatformResult<BackupListEntryDto[]>> {
-    const locked = this.lockedFailure('list backups')
+    const locked = await this.backupGate('list backups')
     if (locked) return locked
     try {
       const entries = await this.backupStore().list()
@@ -1216,7 +1310,7 @@ export class DataPlatformService {
         return failure('invalid-argument', 'datasetIds must not contain duplicates')
       }
     }
-    const locked = this.lockedFailure('create a backup')
+    const locked = await this.backupGate('create a backup')
     if (locked) return locked
     try {
       let cursor = 0
@@ -1277,7 +1371,7 @@ export class DataPlatformService {
     if (typeof replace !== 'boolean') {
       return failure('invalid-argument', 'replace must be a boolean')
     }
-    const locked = this.lockedFailure('restore a backup')
+    const locked = await this.backupGate('restore a backup')
     if (locked) return locked
     try {
       const restored = await this.backupStore().restore(id)
@@ -1326,7 +1420,7 @@ export class DataPlatformService {
     if (!isBackupId(id)) {
       return failure('invalid-argument', 'A backup id is required')
     }
-    const locked = this.lockedFailure('delete a backup')
+    const locked = await this.backupGate('delete a backup')
     if (locked) return locked
     try {
       await this.backupStore().delete(id)
@@ -1349,7 +1443,7 @@ export class DataPlatformService {
     if (typeof pinned !== 'boolean') {
       return failure('invalid-argument', 'pinned must be a boolean')
     }
-    const locked = this.lockedFailure('pin a backup')
+    const locked = await this.backupGate('pin a backup')
     if (locked) return locked
     try {
       await this.backupStore().pin(id, pinned)
@@ -1366,7 +1460,7 @@ export class DataPlatformService {
    * `totalStoredBytes` — counts a chunk once per backup that references it, so it overstates usage.
    */
   async getBackupStoreUsage(): Promise<DataPlatformResult<BackupStoreUsageDto>> {
-    const locked = this.lockedFailure('measure the backup store usage')
+    const locked = await this.backupGate('measure the backup store usage')
     if (locked) return locked
     try {
       return success(toBackupStoreUsageDto(await this.backupStore().getStoreUsage()))
@@ -1383,7 +1477,7 @@ export class DataPlatformService {
     if (!isBackupId(id)) {
       return failure('invalid-argument', 'A backup id is required')
     }
-    const locked = this.lockedFailure('measure the storage of a backup')
+    const locked = await this.backupGate('measure the storage of a backup')
     if (locked) return locked
     try {
       return success({ id, bytes: await this.backupStore().backupBytes(id) })
@@ -1428,7 +1522,7 @@ export class DataPlatformService {
    * key and may delete backups / reclaim chunks.
    */
   async runBackupMaintenance(): Promise<DataPlatformResult<BackupMaintenanceStateDto>> {
-    const locked = this.lockedFailure('run backup maintenance')
+    const locked = await this.backupGate('run backup maintenance')
     if (locked) return locked
     const port = this.backupMaintenance
     if (!port) {
@@ -1607,15 +1701,30 @@ export class DataPlatformService {
   }
 
   /**
-   * Vault gate for the backup surface.
+   * Key gate for the backup surface.
    *
-   * `create`/`restore`/`list` need the key in the core and would already raise `vault-locked`;
-   * delete and pin are metadata-only operations there (removing a directory / writing a cleartext
-   * pin marker). The IPC surface deliberately treats the vault as one hard gate for the whole Data
-   * Platform page, so every backup channel behaves identically while locked.
+   * Backups need a data key, not a user-created vault: a profile whose key lives in the OS keystore
+   * (zero-setup) or was adopted from the account can back up immediately. The gate therefore makes
+   * sure a key exists (`VaultService.ensureMasterKey`) before deciding, and only reports
+   * `vault-locked` when a real vault exists and is locked (for example while the lock screen is up).
+   * A profile with no key source at all reports `vault-uninitialized` instead of the old, misleading
+   * "unlock the vault" message.
    */
-  private lockedFailure(operation: string): DataPlatformFailure | null {
-    if (this.vault().status.state === 'unlocked') return null
+  private async backupGate(operation: string): Promise<DataPlatformFailure | null> {
+    try {
+      await this.vault().ensureMasterKey()
+    } catch (error) {
+      this.log.debug('[DataPlatform] Data key provisioning failed:', error)
+    }
+    const status = this.vault().status
+    if (status.state === 'unlocked') return null
+    if (!status.initialized) {
+      return {
+        ok: false,
+        code: 'vault-uninitialized',
+        message: `No data key is available in this profile; initialize a vault before trying to ${operation}`
+      }
+    }
     return {
       ok: false,
       code: 'vault-locked',
