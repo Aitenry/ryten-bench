@@ -64,6 +64,17 @@ export default defineConfig(
     }
   },
   {
+    // Edition seam modules (selected by the `@cloud` / `@cloud-ui` aliases) are swapped whole at
+    // build time and are never hot-reloaded, so the component-only export rule does not apply: the
+    // seam contract requires plain values (routes, i18n bundles, tool builders) next to the
+    // components, and the pristine seam is deliberately a set of no-ops.
+    files: ['src/main/cloud/**/*.ts', 'src/renderer/src/cloud/**/*.tsx'],
+    rules: {
+      'react-refresh/only-export-components': 'off',
+      '@typescript-eslint/no-empty-function': 'off'
+    }
+  },
+  {
     // Plain JS scripts run directly by node: scripts/ holds build helpers, test/ holds
     // offline verification scripts (verify-*.mjs / sim-render-cost.mjs etc., that directory is not tracked), examples/ holds
     // external plugin examples (built by the plugin authors themselves, not part of the app's TS build). They deliberately omit
