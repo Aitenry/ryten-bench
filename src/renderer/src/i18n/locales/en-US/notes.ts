@@ -382,6 +382,31 @@ export const notesEnUS: typeof notesZhCN = {
         'The model used for text vector embeddings; only providers tagged as embedding are listed',
       embeddingPlaceholder: 'No embedding model set',
       embeddingEmpty: 'No embedding model yet — add one in model settings first'
+    },
+    index: {
+      sectionTitle: 'Knowledge index',
+      description:
+        'Documents are split by heading and embedded, and graph entities are embedded from their names, aliases and descriptions. Without an embedding model, search stays keyword-only.',
+      modelLabel: 'Current model: {{model}}',
+      notConfigured:
+        'No embedding model is configured, so semantic recall is unavailable and search falls back to keywords.',
+      stats: '{{documents}} documents · {{chunks}} chunks · {{embedded}} embedded',
+      cacheStats: 'Content-addressed cache: {{cached}} vectors',
+      entityStats: 'Graph entities: {{indexed}}/{{entities}} embedded',
+      error: 'Index error: {{error}}',
+      rebuilding: 'Rebuilding the index in the background — you can keep using the app…',
+      busy: 'An index job is running…',
+      lastRun: 'Last indexed: {{time}}',
+      neverRun: 'No index has been built yet',
+      rebuild: 'Rebuild index',
+      rebuildConfirmTitle: 'Rebuild knowledge index',
+      rebuildConfirmContent:
+        'This clears the existing chunks and vectors and re-indexes every document. Embedding calls may cost money. Continue?',
+      rebuildStarted: 'Index rebuild started in the background',
+      rebuildNotConfigured: 'Configure an embedding model under Default models first',
+      rebuildAlreadyRunning: 'An index job is already running',
+      rebuildFailed: 'Rebuilding the index failed: {{reason}}',
+      refresh: 'Refresh status'
     }
   }
 }

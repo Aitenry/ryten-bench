@@ -58,6 +58,31 @@ export const documentIpcHandlers: IpcHandlerMap = {
     }
   },
 
+  'notes:doc-search-hybrid': async (
+    query: string,
+    page?: number,
+    pageSize?: number,
+    wikiId?: number
+  ) => {
+    try {
+      const { searchDocumentsHybrid } = await import('../../search/document-search')
+      return await searchDocumentsHybrid({ query, page, pageSize, wikiId })
+    } catch (error) {
+      logger.error('Error in notes:doc-search-hybrid:', error)
+      throw error
+    }
+  },
+
+  'notes:doc-list-in-wiki': async (wikiId: number) => {
+    try {
+      const { listDocumentTitlesInWiki } = await import('../../database/mapper/notes/search')
+      return await listDocumentTitlesInWiki(wikiId)
+    } catch (error) {
+      logger.error('Error in notes:doc-list-in-wiki:', error)
+      throw error
+    }
+  },
+
   'notes:doc-page-get': async (query: string, page?: number, pageSize?: number) => {
     try {
       return await getDocPage(query, page, pageSize)

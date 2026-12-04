@@ -65,6 +65,14 @@ async function getEntitiesByWikiId(
   })
 }
 
+/** Batch entity lookup used when merging lexical candidates with semantic hits. */
+async function getEntitiesByIds(ids: number[]): Promise<GraphEntity[]> {
+  if (ids.length === 0) return []
+  return withOrm('getEntitiesByIds', async (db) => {
+    return db.select().from(graph_entities).where(inArray(graph_entities.id, ids))
+  })
+}
+
 async function getEntityById(id: number): Promise<GraphEntity | null> {
   return withOrm('getEntityById', async (db) => {
     const rows = await db.select().from(graph_entities).where(eq(graph_entities.id, id)).limit(1)
@@ -94,6 +102,58 @@ async function searchEntities(wikiId: number, query: string): Promise<GraphEntit
         )
       )
       .orderBy(asc(graph_entities.name))
+  })
+}
+
+/**
+ * Cross-wiki entity search in one query.
+ *
+ * The tool used to loop over every wiki and run one query per wiki (plus one document-title query
+ * per entity). This returns the candidate set in a single statement; ranking and limiting happen
+ * in the caller, which also batches the source-document titles.
+ */
+async function searchEntitiesAcrossWikis(options: {
+  wikiIds?: number[]
+  query: string
+  type?: string
+  limit?: number
+}): Promise<GraphEntity[]> {
+  return withOrm('searchEntitiesAcrossWikis', async (db) => {
+    const conditions: SQL[] = []
+    if (options.wikiIds && options.wikiIds.length > 0) {
+      conditions.push(inArray(graph_entities.wiki_id, options.wikiIds))
+    }
+    // Keep the same "source document still belongs to the entity's wiki" guarantee as the per-wiki
+    // query, including when searching every wiki.
+    conditions.push(sql`
+      EXISTS (
+        SELECT 1 FROM jsonb_array_elements(${graph_entities.source_note_ids}::jsonb) src
+        WHERE (src)::int IN (
+          SELECT dd.doc_id FROM directory_documents dd
+          JOIN wiki_directories wd ON wd.id = dd.directory_id
+          WHERE wd.wiki_id = ${graph_entities.wiki_id}
+        )
+      )
+    `)
+    if (options.type) conditions.push(eq(graph_entities.type, options.type))
+    if (options.query) {
+      const escaped = options.query.replace(/[\\%_]/g, (match) => `\\${match}`)
+      const pattern = `%${escaped}%`
+      conditions.push(
+        or(
+          ilike(graph_entities.name, pattern),
+          ilike(graph_entities.aliases, pattern),
+          ilike(graph_entities.description, pattern)
+        )!
+      )
+    }
+
+    return db
+      .select()
+      .from(graph_entities)
+      .where(conditions.length > 0 ? and(...conditions) : undefined)
+      .orderBy(asc(graph_entities.name))
+      .limit(Math.min(2000, Math.max(1, options.limit ?? 1000)))
   })
 }
 
@@ -502,10 +562,7 @@ async function batchUpsertRelations(
         previous
           ? {
               ...next,
-              source_note_ids: mergeSourceNoteIds(
-                previous.source_note_ids,
-                next.source_note_ids
-              )
+              source_note_ids: mergeSourceNoteIds(previous.source_note_ids, next.source_note_ids)
             }
           : next
       )
@@ -724,7 +781,9 @@ async function persistEntityMerges(
 export {
   getEntitiesByWikiId,
   getEntityById,
+  getEntitiesByIds,
   searchEntities,
+  searchEntitiesAcrossWikis,
   upsertEntity,
   updateEntity,
   deleteEntity,

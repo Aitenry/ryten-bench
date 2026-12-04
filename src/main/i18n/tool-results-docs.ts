@@ -9,8 +9,13 @@ export const zhCNDocsToolTexts = {
   docs: {
     searchCount_one: '共 {{count}} 条',
     searchCount_other: '共 {{count}} 条',
-    searchHeader: '**搜索 "{{query}}"**（{{count}}）\n',
+    searchHeader: '**搜索 "{{query}}"**（{{count}} · {{mode}}）\n',
     searchEmpty: '没有找到匹配 "{{query}}" 的文档。',
+    searchSnippetLabel: '片段：{{snippet}}',
+    searchScoreLabel: '相关度 {{score}}',
+    searchMatchedLabel: '命中：{{fields}}',
+    searchSemanticNote: '语义检索未生效：{{note}}',
+    searchIndexEmpty: '语义索引为空，可在 设置 → 图谱 中重建索引。',
     listHeader: '**文档列表**（{{count}}）\n',
     listEmpty: '资料库里还没有文档。',
     searchPage: '第 {{page}}/{{pages}} 页（用 page 参数翻页）',
@@ -159,7 +164,8 @@ export const zhCNDocsToolTexts = {
     relationsHeader: '**关系**（共 {{count}} 条）',
     relationLine: '  {{arrow}} {{type}} {{peer}}{{description}}',
     relationDescription: '：{{description}}',
-    relationsTruncated: '（仅显示前 {{shown}} 条，共 {{total}} 条；可用 limit 调整）'
+    relationsTruncated: '（仅显示前 {{shown}} 条，共 {{total}} 条；可用 limit 调整）',
+    semanticNote: '语义检索未生效：{{note}}'
   }
 }
 
@@ -169,8 +175,13 @@ export const enUSDocsToolTexts: typeof zhCNDocsToolTexts = {
   docs: {
     searchCount_one: '{{count}} result',
     searchCount_other: '{{count}} results',
-    searchHeader: '**Search "{{query}}"** ({{count}})\n',
+    searchHeader: '**Search "{{query}}"** ({{count}} · {{mode}})\n',
     searchEmpty: 'No documents match "{{query}}".',
+    searchSnippetLabel: 'Snippet: {{snippet}}',
+    searchScoreLabel: 'relevance {{score}}',
+    searchMatchedLabel: 'matched: {{fields}}',
+    searchSemanticNote: 'Semantic recall unavailable: {{note}}',
+    searchIndexEmpty: 'The semantic index is empty; rebuild it in Settings → Graph.',
     listHeader: '**Documents** ({{count}})\n',
     listEmpty: 'No documents yet.',
     searchPage: 'Page {{page}}/{{pages}} (use the page parameter to paginate)',
@@ -323,7 +334,8 @@ export const enUSDocsToolTexts: typeof zhCNDocsToolTexts = {
     relationsHeader: '**Relations** ({{count}} total)',
     relationLine: '  {{arrow}} {{type}} {{peer}}{{description}}',
     relationDescription: ': {{description}}',
-    relationsTruncated: '(showing the first {{shown}} of {{total}}; adjust limit)'
+    relationsTruncated: '(showing the first {{shown}} of {{total}}; adjust limit)',
+    semanticNote: 'Semantic recall unavailable: {{note}}'
   }
 }
 

@@ -207,6 +207,10 @@ async function addDoc(
   return withOrm('addDoc', async (db) => {
     const docId = await addDocTx(db, changeRecorder, doc, { record: recordingEnabled })
     logger.info(`Inserted new doc with ID: ${docId}`)
+    // Retrieval index: the job is debounced and no-op when no embedding model is configured.
+    void import('../../../search/indexer')
+      .then(({ scheduleDocumentIndex }) => scheduleDocumentIndex(docId))
+      .catch((error) => logger.warn('[embedding-index] Failed to schedule new document:', error))
     return docId
   })
 }
@@ -230,6 +234,11 @@ async function updateDoc(
     }
     if (outcome === 'updated') {
       logger.info(`Updated doc with ID: ${id}`)
+      void import('../../../search/indexer')
+        .then(({ scheduleDocumentIndex }) => scheduleDocumentIndex(id))
+        .catch((error) =>
+          logger.warn('[embedding-index] Failed to schedule document update:', error)
+        )
       return true
     }
     logger.warn(`No rows updated for doc with ID: ${id}`)
@@ -242,6 +251,11 @@ async function deleteDoc(id: number): Promise<boolean> {
     const changes = await deleteDocTx(db, changeRecorder, id, { record: recordingEnabled })
     if (changes > 0) {
       logger.info(`Deleted doc with ID: ${id}, ${changes} row(s) affected.`)
+      void import('../../../search/indexer')
+        .then(({ removeDocumentFromIndex }) => removeDocumentFromIndex(id))
+        .catch((error) =>
+          logger.warn('[embedding-index] Failed to remove document from index:', error)
+        )
     } else {
       logger.warn(`No rows deleted for doc with ID: ${id}`)
     }
@@ -263,12 +277,14 @@ async function getDocIdsByTimeRange(startTime: string, endTime: string): Promise
 async function deleteDocsByTimeRange(startTime: string, endTime: string): Promise<number> {
   return withOrm('deleteDocsByTimeRange', async (db) => {
     let deleted = 0
+    let deletedIds: number[] = []
     await db.transaction(async (tx) => {
       const rows = await tx
         .select({ id: documents.id })
         .from(documents)
         .where(and(gte(documents.created_at, startTime), lte(documents.created_at, endTime)))
       const ids = rows.map((r) => r.id)
+      deletedIds = ids
       if (ids.length === 0) return
 
       await tx.delete(documents_content).where(inArray(documents_content.doc_id, ids))
@@ -284,6 +300,15 @@ async function deleteDocsByTimeRange(startTime: string, endTime: string): Promis
       await cleanGraphRefs(tx, ids)
     })
     logger.info(`Deleted ${deleted} docs in time range [${startTime}, ${endTime}]`)
+    if (deleted > 0) {
+      void import('../../../search/indexer')
+        .then(({ removeDocumentFromIndex }) =>
+          Promise.all(deletedIds.map((id) => removeDocumentFromIndex(id)))
+        )
+        .catch((error) =>
+          logger.warn('[embedding-index] Failed to remove deleted documents from index:', error)
+        )
+    }
     return deleted
   })
 }

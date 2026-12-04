@@ -383,6 +383,30 @@ export const notesZhCN = {
       embeddingDescription: '用于文本向量化嵌入的模型，仅显示标记为嵌入标签的供应商',
       embeddingPlaceholder: '未设置 Embedding 模型',
       embeddingEmpty: '暂无 Embedding 模型，请先在模型设置中添加'
+    },
+    index: {
+      sectionTitle: '知识索引',
+      description:
+        '文档会按标题分块并写入向量，图谱实体的名称/别名/描述也会向量化；未配置 Embedding 模型时仅使用关键词检索。',
+      modelLabel: '当前模型：{{model}}',
+      notConfigured: '未配置 Embedding 模型，语义检索不可用，搜索会退化为关键词匹配。',
+      stats: '{{documents}} 篇文档 · {{chunks}} 个分块 · {{embedded}} 个已向量化',
+      cacheStats: '内容寻址缓存：{{cached}} 条向量',
+      entityStats: '图谱实体：{{indexed}}/{{entities}} 已向量化',
+      error: '索引错误：{{error}}',
+      rebuilding: '正在重建索引（后台运行，可继续使用应用）…',
+      busy: '索引任务进行中…',
+      lastRun: '上次索引：{{time}}',
+      neverRun: '尚未建立索引',
+      rebuild: '重建索引',
+      rebuildConfirmTitle: '重建知识索引',
+      rebuildConfirmContent:
+        '将清空现有分块与向量并重新索引全部文档。Embedding 调用可能产生费用，确定继续？',
+      rebuildStarted: '索引重建已在后台开始',
+      rebuildNotConfigured: '请先在“默认模型”中配置 Embedding 模型',
+      rebuildAlreadyRunning: '索引任务已在运行',
+      rebuildFailed: '重建索引失败：{{reason}}',
+      refresh: '刷新状态'
     }
   }
 }

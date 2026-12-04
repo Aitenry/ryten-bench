@@ -82,6 +82,23 @@ export const notesApi = {
       >,
     getPage: (query: string, page?: number, pageSize?: number) =>
       invoke('notes:doc-page-get', query, page, pageSize) as Promise<PaginatedResult<DocListItem>>,
+    listInWiki: (wikiId: number) =>
+      invoke('notes:doc-list-in-wiki', wikiId) as Promise<Array<{ id: number; title: string }>>,
+    searchHybrid: (query: string, page?: number, pageSize?: number, wikiId?: number) =>
+      invoke('notes:doc-search-hybrid', query, page, pageSize, wikiId) as Promise<{
+        hits: Array<{
+          docId: number
+          title: string
+          summary: string | null
+          tags: string[]
+          updatedAt: string | null
+          snippet: string
+          score: number
+          matchedFields: string[]
+        }>
+        total: number
+        mode: string
+      }>,
     add: (
       doc: Omit<DocRow, 'id' | 'created_at' | 'updated_at'> & {
         image?: string | null
