@@ -54,12 +54,15 @@ from the hub or from a local package, and both paths end in the same host instal
 - **Document tree** — hierarchical documents and directories with in-tree search across documents,
   todos and knowledge bases; create, import, delete and archive documents.
 - **WYSIWYG Markdown editor** — built on TipTap v3 with bidirectional Markdown conversion:
-  a slash (`/`) block menu, tables, task lists, code blocks with syntax highlighting, KaTeX math
-  and Mermaid diagrams with pan/zoom controls. MDX constructs (`import` / `export` / JSX) survive
-  both editing and preview untouched. Pasted and dropped images are compressed on the fly
-  (screenshots stay PNG, other formats become JPEG q0.85, GIF is passed through). Debounced
-  auto-save plus `Ctrl+S`, a save-state indicator, a breadcrumb bar and an outline panel that
-  scrolls in sync with the document.
+  a slash (`/`) block menu, an insert menu for **images, video, audio and embedded pages**, image
+  width presets (auto/25/50/75/100%) and captions (`<figure>` round-trip), table controls
+  (add/remove rows and columns), find/replace (`Ctrl+F`), a raw Markdown source mode, task lists,
+  code blocks with syntax highlighting, KaTeX math and Mermaid diagrams with pan/zoom controls. MDX constructs (`import` / `export` /
+  JSX) survive both editing and preview untouched. Pasted and dropped images are compressed on the
+  fly (screenshots stay PNG, other formats become JPEG q0.85, GIF is passed through); small
+  audio/video files are inlined, larger ones should use a URL. The read-only preview accepts the
+  same media HTML, including inline data-URL images. Debounced auto-save plus `Ctrl+S`, a
+  save-state indicator, a breadcrumb bar and an outline panel that scrolls in sync with the document.
 - **Documents** — title, summary, tags and per-document properties; import from `txt` / `md` /
   `docx` / `html` (DOCX via mammoth, HTML article extraction via Readability, both converted to
   Markdown), export back to Markdown.
@@ -69,11 +72,21 @@ from the hub or from a local package, and both paths end in the same host instal
 - **Todos** — priority, status, category and Markdown body, with a dependency graph between tasks.
   The notes view has a dedicated todo pane next to the outline panel.
 - **Knowledge graph** — extracted from the documents of a knowledge base by the configured model:
-  heading-aware chunking, entity and relation extraction with cached LLM calls, cross-chunk entity
-  merging, an optional gleaning second pass, and incremental appends when new documents are added.
-  Rendered on an ECharts canvas with an entity detail panel and persisted node positions; build
-  progress streams into a floating progress overlay. Build parameters (concurrency, chunk size,
-  gleaning threshold) and the graph / embedding models are configured in Settings → Graph.
+  heading-aware chunking, entity and relation extraction with a persistent prompt cache (an
+  unchanged document is not re-extracted on rebuild), cross-chunk entity merging, an optional
+  gleaning second pass whose prompt only receives names present in the current chunk, and
+  incremental appends when new documents are added. Entity search runs across all knowledge bases
+  in one query, batches source-document titles, and (when an embedding model is configured) fuses
+  lexical ranking with entity vectors built from names, aliases and descriptions. Rendered on an ECharts canvas with an entity
+  detail panel and persisted node positions; build progress streams into a floating progress
+  overlay. Build parameters (concurrency, chunk size, gleaning threshold) and the graph / embedding
+  models are configured in Settings → Graph.
+- **Knowledge index & hybrid search** — when an embedding model is configured, documents are
+  split into heading-aware chunks and embedded incrementally (unchanged chunks are served from a
+  content-addressed cache). `materials_docs_search` fuses keyword ranking with semantic recall,
+  returns the matching snippet and match reason, and narrows by knowledge base. The Settings →
+  Graph page shows index coverage and offers a rebuild; without an embedding model search stays
+  lexical and the tool result says so.
 
 ### AI assistant — system feature
 
@@ -206,10 +219,13 @@ from the hub or from a local package, and both paths end in the same host instal
   enters the conversation it is downscaled / re-encoded to the context budget (long edge ≤ 2048 px,
   ≤ 1.5 MB) — the same rule applies to `read_image` results and to images pasted or uploaded into
   the composer, and the file on disk is never modified.
-- **Deliverables** — a `present` tool lets the model declare the finished files of a turn (1–4
-  workspace paths with one-line descriptions); the reply then shows a clickable file list that opens
-  each file in the workspace panel. Optional tool: pick it under the chat input (it is off until
-  selected there, like every other tool).
+- **Deliverables** — a `present` tool lets the model declare the finished work of a turn (1–4
+  workspace files and/or knowledge-base documents, with one-line descriptions); the reply then shows
+  a clickable list that opens each file in the workspace panel or each document in the library.
+  Entries are validated first (a file must exist inside the workspace, a document must still exist),
+  and the card is built from the validated list — a failed declaration shows no card instead of an
+  unopenable one. Optional tool: pick it under the chat input (it is off until selected there, like
+  every other tool).
 - **Conversation recall** — the sidebar search covers conversation titles and message bodies for
   humans; for the model, `session_search` searches every conversation of the workspace for a
   literal keyword and returns the newest hits (topic id/title, role, time, a snippet around the
