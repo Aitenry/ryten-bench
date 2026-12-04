@@ -8,16 +8,20 @@
  *    file, whole row clickable → opens that file in the workspace panel. The per-segment chip in
  *    AssistantMessage only says "N files changed"; this card is the answer to "which ones, and how
  *    big".
- * 2. **Deliverables** — the files the model declared with the `present` tool (its input is
- *    persisted with the conversation, so the cards survive a reload).
+ * 2. **Deliverables** — the files/knowledge-base documents the model declared with the `present`
+ *    tool. Rows come from the **validated** `card.deliverables` list (main-process projection), not
+ *    from the raw tool input, so a declaration that failed validation never becomes a card that
+ *    cannot be opened.
  *
  * Why it lives here instead of inside the tool cards: the tool cards sit inside the task fold and
  * unmount when folded; this summary stays outside, next to the answer.
  */
 import React, { useMemo, useState } from 'react'
 import { theme } from 'antd'
+import { useNavigate } from 'react-router-dom'
 import {
   RiArrowDownSLine,
+  RiBookOpenLine,
   RiCodeSSlashLine,
   RiFileImageLine,
   RiFileTextLine,
@@ -28,6 +32,8 @@ import {
   useWorkspaceBridge,
   type WorkspaceBridge
 } from '../../../contexts/harness/workspace-bridge'
+import { collectDeliverables, type DeliverableRow } from '../../../utils/harness/deliverables'
+import { requestOpenDocument } from '../../../utils/notes/open-doc-request'
 import OpenWithButton from '../OpenWithButton'
 import type { MessageBlock } from '../../../../../shared/harness/types'
 
@@ -46,11 +52,6 @@ interface ChangedFile {
   /** Line stats for this file; undefined for apply_patch rows (the patch only knows the aggregate) */
   added?: number
   removed?: number
-}
-
-interface Deliverable {
-  path: string
-  description?: string
 }
 
 /**
@@ -171,6 +172,7 @@ const MessageWorkSummary: React.FC<{ blocks: MessageBlock[]; isDarkMode: boolean
   const { t } = useTranslation()
   const { token } = theme.useToken()
   const bridge = useWorkspaceBridge()
+  const navigate = useNavigate()
   const [expanded, setExpanded] = useState(false)
 
   const changedFiles = useMemo<{
@@ -240,31 +242,7 @@ const MessageWorkSummary: React.FC<{ blocks: MessageBlock[]; isDarkMode: boolean
     return { rows: [...byPath.values()], aggregateAdded, aggregateRemoved }
   }, [blocks])
 
-  const deliverables = useMemo<Deliverable[]>(() => {
-    const out: Deliverable[] = []
-    const seen = new Set<string>()
-    for (const block of blocks) {
-      if (block.type !== 'tool') continue
-      const tool = block.tool
-      if (!tool || tool.name !== 'present') continue
-      const files = (tool.input as { files?: unknown } | undefined)?.files
-      if (!Array.isArray(files)) continue
-      for (const file of files as Array<{ path?: unknown; description?: unknown }>) {
-        if (typeof file?.path !== 'string' || !file.path.trim()) continue
-        const key = pathKey(file.path)
-        if (seen.has(key)) continue
-        seen.add(key)
-        out.push({
-          path: file.path,
-          description:
-            typeof file.description === 'string' && file.description.trim()
-              ? file.description.trim()
-              : undefined
-        })
-      }
-    }
-    return out
-  }, [blocks])
+  const deliverables = useMemo<DeliverableRow[]>(() => collectDeliverables(blocks), [blocks])
 
   const changedRows = changedFiles.rows
   if (changedRows.length === 0 && deliverables.length === 0) return null
@@ -294,6 +272,18 @@ const MessageWorkSummary: React.FC<{ blocks: MessageBlock[]; isDarkMode: boolean
   }
   const openChangedFile = (path: string): void => {
     openChangeOrFile(bridge, path)
+  }
+  /**
+   * Open one validated deliverable: workspace files go to the workspace panel, knowledge-base
+   * documents go to the library page (the notes view consumes the one-shot request on mount).
+   */
+  const openDeliverable = (file: DeliverableRow): void => {
+    if (file.documentId !== undefined) {
+      requestOpenDocument(file.documentId)
+      navigate('/notes')
+      return
+    }
+    if (file.path) openFile(file.path)
   }
 
   return (
@@ -443,72 +433,115 @@ const MessageWorkSummary: React.FC<{ blocks: MessageBlock[]; isDarkMode: boolean
             gap: 10
           }}
         >
-          {deliverables.map((file) => (
-            <div
-              key={file.path}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 10,
-                padding: '9px 10px',
-                border: `1px solid ${token.colorBorderSecondary}`,
-                borderRadius: 13,
-                background: token.colorFillQuaternary,
-                minWidth: 0
-              }}
-            >
+          {deliverables.map((file) => {
+            const isDocument = file.documentId !== undefined
+            const title = isDocument
+              ? (file.title ??
+                t('harness.assistantMessage.workDocumentWithId', {
+                  id: String(file.documentId)
+                }))
+              : (pathKey(file.path ?? '')
+                  .split('/')
+                  .filter(Boolean)
+                  .pop() ?? (file.path ?? ''))
+            const subtitle =
+              file.description ??
+              (isDocument
+                ? t('harness.assistantMessage.workLibraryDocument')
+                : pathKey(file.path ?? ''))
+            return (
               <div
+                key={file.key}
                 style={{
-                  width: 40,
-                  height: 40,
-                  borderRadius: 9,
-                  flex: '0 0 auto',
                   display: 'flex',
                   alignItems: 'center',
-                  justifyContent: 'center',
-                  color: token.colorPrimary,
-                  background: token.colorPrimaryBg,
-                  border: `1px solid ${token.colorPrimaryBorder}`
+                  gap: 10,
+                  padding: '9px 10px',
+                  border: `1px solid ${token.colorBorderSecondary}`,
+                  borderRadius: 13,
+                  background: token.colorFillQuaternary,
+                  minWidth: 0
                 }}
               >
-                <FileKindIcon path={file.path} size={18} />
-              </div>
-              <div style={{ minWidth: 0, flex: '1 1 auto' }}>
                 <div
                   style={{
-                    fontSize: 12.3,
-                    fontWeight: 600,
-                    color: token.colorText,
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap'
+                    width: 40,
+                    height: 40,
+                    borderRadius: 9,
+                    flex: '0 0 auto',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    color: token.colorPrimary,
+                    background: token.colorPrimaryBg,
+                    border: `1px solid ${token.colorPrimaryBorder}`
                   }}
-                  title={file.path}
                 >
-                  {pathKey(file.path).split('/').pop() ?? file.path}
+                  {isDocument ? (
+                    <RiBookOpenLine size={18} />
+                  ) : (
+                    <FileKindIcon path={file.path ?? ''} size={18} />
+                  )}
                 </div>
-                <div
-                  style={{
-                    marginTop: 3,
-                    fontSize: 10.8,
-                    color: token.colorTextTertiary,
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap'
-                  }}
-                  title={file.description ?? file.path}
-                >
-                  {file.description ?? pathKey(file.path)}
+                <div style={{ minWidth: 0, flex: '1 1 auto' }}>
+                  <div
+                    style={{
+                      fontSize: 12.3,
+                      fontWeight: 600,
+                      color: token.colorText,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap'
+                    }}
+                    title={isDocument ? title : file.path}
+                  >
+                    {title}
+                  </div>
+                  <div
+                    style={{
+                      marginTop: 3,
+                      fontSize: 10.8,
+                      color: token.colorTextTertiary,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap'
+                    }}
+                    title={subtitle}
+                  >
+                    {subtitle}
+                  </div>
                 </div>
+                {isDocument ? (
+                  <button
+                    type="button"
+                    onClick={() => openDeliverable(file)}
+                    style={{
+                      height: 24,
+                      padding: '0 9px',
+                      borderRadius: 7,
+                      border: `1px solid ${token.colorBorderSecondary}`,
+                      background: token.colorFillTertiary,
+                      color: token.colorTextSecondary,
+                      fontSize: 11,
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      flex: '0 0 auto'
+                    }}
+                  >
+                    {t('harness.assistantMessage.workOpen')}
+                  </button>
+                ) : (
+                  <OpenWithButton
+                    virtualPath={file.path ?? ''}
+                    label={t('harness.assistantMessage.workOpen')}
+                    onOpenInApp={bridge ? () => openDeliverable(file) : undefined}
+                    small
+                  />
+                )}
               </div>
-              <OpenWithButton
-                virtualPath={file.path}
-                label={t('harness.assistantMessage.workOpen')}
-                onOpenInApp={bridge ? () => openFile(file.path) : undefined}
-                small
-              />
-            </div>
-          ))}
+            )
+          })}
         </div>
       )}
     </div>

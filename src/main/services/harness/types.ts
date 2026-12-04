@@ -1,5 +1,5 @@
 import type { TurnFinal } from './answer-boundary'
-import type { ToolImageData } from '../../../shared/harness/types'
+import type { PresentedDeliverable, ToolImageData } from '../../../shared/harness/types'
 
 export interface HarnessOptions {
   images?: string[]
@@ -135,6 +135,8 @@ export interface ToolCard {
   background?: boolean
   /** This call has full result details; clicking the card opens them in the right-side panel */
   detail?: boolean
+  /** present: the validated deliverables of this turn (absent = nothing was declared) */
+  deliverables?: PresentedDeliverable[]
 }
 
 export interface ToolCallDetail {

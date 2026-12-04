@@ -4,7 +4,6 @@ import {
   RiArrowRightSLine,
   RiErrorWarningLine,
   RiFileEditLine,
-  RiFileTextLine,
   RiPencilLine,
   RiTerminalBoxLine
 } from '@remixicon/react'
@@ -801,101 +800,6 @@ export const ToolImageStrip: React.FC<{
           }}
         />
       ))}
-    </div>
-  )
-}
-
-/**
- * `present` card: the delivery file list declared by the model; clicking opens the file directly in
- * the right panel.
- *
- * The list comes from the tool **input** (not the output text): the input is persisted with the
- * conversation blocks, so the card can be restored after a historical reload; the output is only
- * the confirmation text for the model and does not participate in rendering.
- */
-/**
- * Action card (propose_action): clickable buttons below the answer.
- *
- * On click it hands the reply (defaulting to label) to the conversation send logic through the
- * `harness-propose-action` event — the same path as sending a message manually (queued if
- * generating). After clicking, the card is disabled in place and shows the selected text.
- */
-export const PresentedFilesCard: React.FC<{
-  tool: ToolCall
-  isNested?: boolean
-  style: ToolCardStyle
-}> = ({ tool, isNested = false, style }) => {
-  const { t } = useTranslation()
-  const bridge = useWorkspaceBridge()
-  const rawFiles = (tool.input as { files?: unknown } | undefined)?.files
-  const files = Array.isArray(rawFiles)
-    ? (rawFiles as Array<{ path?: unknown; description?: unknown }>).filter(
-        (file) => typeof file?.path === 'string' && file.path.length > 0
-      )
-    : []
-  if (files.length === 0) return null
-
-  return (
-    <div
-      style={{
-        margin: isNested ? '4px 0 6px 20px' : '6px 0 8px 22px',
-        border: `1px solid ${style.colorBorderSecondary}`,
-        borderRadius: 10,
-        background: style.colorFillAlter,
-        padding: '8px 10px'
-      }}
-    >
-      <div style={{ fontSize: 12, color: style.colorTextSecondary, marginBottom: 6 }}>
-        {t('harness.assistantMessage.deliveredFiles')}
-      </div>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-        {files.map((file, index) => (
-          <button
-            key={`${String(file.path)}-${index}`}
-            type="button"
-            onClick={() => bridge?.openFile(file.path as string)}
-            title={file.path as string}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              padding: '3px 4px',
-              background: 'transparent',
-              border: 'none',
-              cursor: bridge ? 'pointer' : 'default',
-              textAlign: 'left',
-              color: style.colorText,
-              fontSize: 13,
-              minWidth: 0
-            }}
-          >
-            <RiFileTextLine size={14} style={{ color: style.colorTextSecondary, flexShrink: 0 }} />
-            <span
-              style={{
-                fontFamily: MONO_FONT,
-                whiteSpace: 'nowrap',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis'
-              }}
-            >
-              {file.path as string}
-            </span>
-            {typeof file.description === 'string' && file.description ? (
-              <span
-                style={{
-                  color: style.colorTextTertiary,
-                  fontSize: 12,
-                  whiteSpace: 'nowrap',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis'
-                }}
-              >
-                — {file.description}
-              </span>
-            ) : null}
-          </button>
-        ))}
-      </div>
     </div>
   )
 }

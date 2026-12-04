@@ -141,8 +141,8 @@ const localToolInfos: ToolInfo[] = [
   },
   {
     name: 'present',
-    label: 'Present files',
-    description: 'Declare finished files as deliverables for the user',
+    label: 'Present deliverables',
+    description: 'Declare finished files or knowledge-base documents as deliverables',
     icon: 'RiFileEditLine',
     color: '#c98a2b'
   },

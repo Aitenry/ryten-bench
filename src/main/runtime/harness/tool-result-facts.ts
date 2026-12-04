@@ -13,6 +13,7 @@
  * by callId and compose the card. The table is in-process and bounded (prevents long-session
  * leaks); taking an entry deletes it, and a missing entry affects no behavior.
  */
+import type { PresentedDeliverable } from '../../../shared/harness/types'
 
 export interface ToolResultFacts {
   /**
@@ -52,6 +53,12 @@ export interface ToolResultFacts {
   height?: number
   /** apply_patch: number of files touched by this patch */
   files?: number
+  /**
+   * present: the deliverables that passed validation (workspace files and knowledge-base
+   * documents). The card is rendered from this list, not from the raw tool input, so a failed or
+   * partial declaration can never surface a card that does not open.
+   */
+  deliverables?: PresentedDeliverable[]
 }
 
 /**
