@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import logger from 'electron-log'
+import { activity, type ActivityHandle } from '../activity/index.ts'
 import { tryResolveEmbeddingConfig } from '../embedding/config'
 import { requestEmbeddings } from '../embedding/http'
 import {
@@ -40,6 +41,47 @@ let startupTimer: ReturnType<typeof setTimeout> | null = null
 let reconcileTimer: ReturnType<typeof setInterval> | null = null
 let lastError: string | null = null
 let lastRunAt: string | null = null
+
+/** Shell activity feed entry for the workspace indexer (one item while any work is queued). */
+let indexActivity: ActivityHandle | null = null
+/** Progress of the current backfill batch; `null` when no backfill is running. */
+let backfill: { done: number; total: number } | null = null
+
+/**
+ * Mirrors the indexer queue into the activity feed.
+ *
+ * The item exists only while there is real work (debounced writes, the drain loop, or a backfill
+ * batch); the stat switches from "N queued" to "step x/y" during a backfill and the bar only appears
+ * when a total is known.
+ */
+function syncIndexActivity(): void {
+  const queued = pending.size + timers.size
+  const backfilling = backfill !== null && backfill.done < backfill.total
+  if (queued === 0 && !draining && !backfilling) {
+    indexActivity?.done()
+    indexActivity = null
+    return
+  }
+  if (!indexActivity) {
+    indexActivity = activity.begin({
+      id: 'workspace:index',
+      kind: 'workspace',
+      titleKey: 'shell.activity.workspace.title',
+      target: { kind: 'workspace' }
+    })
+  }
+  indexActivity.update({
+    stat: backfill
+      ? {
+          key: 'shell.activity.stat.step',
+          params: { current: backfill.done, total: backfill.total }
+        }
+      : { key: 'shell.activity.stat.queue', params: { count: queued } },
+    ...(backfill
+      ? { progress: { current: backfill.done, total: backfill.total } }
+      : { progress: null })
+  })
+}
 
 function hashText(text: string): string {
   return createHash('md5').update(text).digest('hex')
@@ -280,15 +322,18 @@ export async function indexDocument(docId: number): Promise<void> {
 async function drain(): Promise<void> {
   if (draining) return
   draining = true
+  syncIndexActivity()
   try {
     while (pending.size > 0) {
       const next = pending.values().next().value
       if (next === undefined) break
       pending.delete(next)
       await indexDocument(next)
+      syncIndexActivity()
     }
   } finally {
     draining = false
+    syncIndexActivity()
   }
 }
 
@@ -307,6 +352,7 @@ export function scheduleDocumentIndex(docId: number, delayMs = AUTO_INDEX_DELAY_
   )
   timer.unref?.()
   timers.set(docId, timer)
+  syncIndexActivity()
 }
 
 /** Remove a deleted document from the index and the in-memory cache. */
@@ -317,6 +363,7 @@ export async function removeDocumentFromIndex(docId: number): Promise<void> {
     timers.delete(docId)
   }
   pending.delete(docId)
+  syncIndexActivity()
   removeCachedVector(docId)
   try {
     await deleteDocumentIndex(docId)
@@ -339,10 +386,20 @@ export async function runIndexBackfill(limit = STARTUP_BACKFILL_LIMIT): Promise<
     logger.warn('[embedding-index] Failed to list stale documents:', error)
     return 0
   }
-  for (const id of ids) {
-    await indexDocument(id)
+  if (ids.length === 0) return 0
+  backfill = { done: 0, total: ids.length }
+  syncIndexActivity()
+  try {
+    for (const id of ids) {
+      await indexDocument(id)
+      if (backfill) backfill.done += 1
+      syncIndexActivity()
+    }
+    return ids.length
+  } finally {
+    backfill = null
+    syncIndexActivity()
   }
-  return ids.length
 }
 
 /** Drop every chunk/state row and rebuild the index for all documents in bounded batches. */
@@ -439,4 +496,6 @@ export function stopEmbeddingIndexer(): void {
   for (const timer of timers.values()) clearTimeout(timer)
   timers.clear()
   pending.clear()
+  backfill = null
+  syncIndexActivity()
 }

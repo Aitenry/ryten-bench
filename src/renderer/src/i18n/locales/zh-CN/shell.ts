@@ -1,4 +1,4 @@
-/* Strings for the app shell (main window frame, route skeleton, build progress notifications).
+﻿/* Strings for the app shell (main window frame, route skeleton, build progress notifications).
    Note that errorBoundary.eyebrow and routing.loading are **decorative monospace, all-caps labels**.
    Per the project font rule (monospace is reserved for Latin and digits), they stay Latin uppercase
    in both languages and are never translated into Chinese: Chinese rendered in the monospace family
@@ -129,6 +129,43 @@ export const zhCNShell = {
     timeHoursAgo: '{{count}} 小时前',
     fromPlugin: '来自 {{name}}'
   },
+  activity: {
+    dock: {
+      multi: '{{count}} 项 · {{kind}}',
+      failed: '{{name}}失败',
+      view: '查看'
+    },
+    panel: {
+      title: '活动',
+      close: '关闭活动面板',
+      empty: '没有进行中的任务'
+    },
+    vault: {
+      title: '本机保险库',
+      uninitialized: '未加密',
+      locked: '已锁定',
+      unlocked: '已解锁',
+      keystore: '钥匙串'
+    },
+    kind: {
+      chat: '对话',
+      plugin: '插件',
+      evolution: '自我进化',
+      workspace: '工作区'
+    },
+    chat: { title: '对话进行中' },
+    plugin: {
+      install: '插件安装',
+      update: '插件更新',
+      uninstall: '插件卸载'
+    },
+    evolution: { title: '自我进化 · 后台学习' },
+    workspace: { title: '工作区索引' },
+    stat: {
+      queue: '队列 {{count}}',
+      step: '第 {{current}}/{{total}} 步'
+    }
+  },
   routing: {
     loading: 'LOADING'
   },
@@ -142,3 +179,4 @@ export const zhCNShell = {
     completedSummary_other: '{{entityCount}} 实体, {{relationCount}} 关系'
   }
 }
+

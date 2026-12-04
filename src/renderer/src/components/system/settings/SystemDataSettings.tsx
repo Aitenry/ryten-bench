@@ -1,5 +1,5 @@
 /**
- * "System data" settings section.
+ * "System data" settings section of the connected edition.
  *
  * The data platform used to be a top-level area with its own sidebar entry and `/data/**` routes.
  * The product decision is that it is not a separate menu: the same content now lives inside
@@ -9,6 +9,10 @@
  * shared `SettingsUI` primitives; this component only owns the section selection and the inline
  * backup detail state. The backup detail therefore replaces the list inside the panel instead of
  * navigating to a route.
+ *
+ * A pristine build does not reach this file: `sections.tsx` imports the edition-selected panel
+ * (`PristineSystemDataSettings.tsx` for pristine), so the backup/sync/overview module graph is never
+ * bundled into the local-only edition.
  */
 import React, { useCallback, useMemo, useState } from 'react'
 import { Segmented } from 'antd'
@@ -55,8 +59,10 @@ const SystemDataSettings: React.FC = () => {
   )
 
   /**
-   * Section switcher passed to every view as the leading control of its toolbar row: the switcher
-   * and the view's page actions must stay on one line (see `EmbeddedDataHeader`).
+   * Section switcher passed to the section views as the leading control of their toolbar row: the
+   * switcher and the view's page actions must stay on one line (see `EmbeddedDataHeader`). The
+   * backup detail is the exception: as a subpage of the catalog it hides the switcher and leads
+   * with its return action instead.
    *
    * The label styles are explicit because the segmented item label is a plain block by default: the
    * icon and the name must share one row, vertically centered, and must never wrap onto a second
@@ -86,9 +92,10 @@ const SystemDataSettings: React.FC = () => {
   let content: React.ReactNode
   if (section === 'backups') {
     content = backupId ? (
+      // The detail is a subpage of the catalog: it hides the section switcher and renders the
+      // "back to the backup list" action as the leading control instead.
       <BackupDetailView
         embedded
-        toolbar={sectionSwitcher}
         backupId={backupId}
         onBack={() => setBackupId(null)}
         onOpenSection={openSection}

@@ -4,6 +4,7 @@ import type { LockScreenSnapshot, LockUnlockResult, SystemSettings } from '../ma
 import type { PluginListEntry } from '../shared/plugin/types'
 import type { PluginInboxMessage } from '../shared/plugin/inbox'
 import type { AppUpdateState } from '../shared/update/types'
+import type { ActivitySnapshot } from '../shared/activity'
 import type {
   BackupBytesDto,
   BackupCreateRequest,
@@ -82,6 +83,12 @@ interface LocalPluginInstallResult {
  *   allowlist), with types provided by the plugin's own `shared/types.ts`.
  */
 interface Api {
+  /** Shell activity feed: snapshots of running work, pushed by the main process. */
+  activity: {
+    getSnapshot(): Promise<ActivitySnapshot>
+    acknowledgeFailures(): Promise<void>
+    onChanged(listener: (snapshot: ActivitySnapshot) => void): () => void
+  }
   file: {
     selectImageFile: (
       allowImages?: boolean

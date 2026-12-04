@@ -44,6 +44,7 @@
     "typecheck": "npm run typecheck:node && npm run typecheck:web",
     "start": "node native/dev.mjs start",
     "dev": "node native/dev.mjs dev",
+    "dev:pristine": "node native/dev.mjs dev --edition pristine",
     "test:ai": "node scripts/ai-selftest.mjs",
     "build:sandbox": "node native/build-sandbox.mjs",
     "build": "npm run typecheck && electron-vite build",

@@ -190,7 +190,10 @@ async function uninstallPlugin(id: string, purgeData: boolean): Promise<PluginLi
   if (isProfileSwitchInProgress() || !profileMatchesSession()) {
     throw new Error('账号数据空间正在切换，请稍候再卸载')
   }
-  return await withPluginOperation(id, '正在卸载', () => uninstallPluginInner(id, purgeData))
+  return await withPluginOperation(id, '正在卸载', () => uninstallPluginInner(id, purgeData), {
+    action: 'uninstall',
+    name: id
+  })
 }
 
 async function uninstallPluginInner(id: string, purgeData: boolean): Promise<PluginListEntry[]> {

@@ -2181,6 +2181,171 @@ button.shell-nav-item {
   display: flex;
   gap: 1px;
 }
+
+/* Activity dock: the shell footer summary shown in place of the account block. */
+.activity-dock-root {
+  flex: 1;
+  min-width: 0;
+}
+.activity-dock {
+  width: 100%;
+  height: 30px;
+  margin: 0 -6px;
+  padding: 0 6px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.activity-dock:hover {
+  background: var(--shell-hover, #26262a);
+}
+.activity-dock-icon {
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+.activity-dock-label {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--shell-text, #ededf0);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.activity-dock-meta {
+  flex: none;
+  font-size: 9.5px;
+  color: var(--shell-text-tertiary, #7b7b83);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.activity-dock-meta.is-failed {
+  color: var(--shell-error, #d0716f);
+}
+.activity-dock-chevron {
+  flex: none;
+  color: #5d5d64;
+}
+
+/* Activity detail panel: same placement/shadow as the notification panel. */
+.activity-panel {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: calc(100% + 8px);
+  z-index: 1190;
+  max-height: 240px;
+  overflow-y: auto;
+  border: 1px solid;
+  border-radius: 12px;
+}
+.activity-panel-head {
+  height: 30px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  font-weight: 600;
+}
+.activity-panel-close {
+  margin-left: auto;
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.activity-panel-close:hover {
+  background: rgba(128, 128, 128, 0.16);
+}
+.activity-panel-empty {
+  padding: 14px 12px;
+  font-size: 10.5px;
+}
+.activity-item {
+  width: 100%;
+  min-height: 38px;
+  padding: 6px 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: none;
+  border-top: 1px solid transparent;
+  background: transparent;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.activity-item:hover {
+  background: rgba(128, 128, 128, 0.08);
+}
+.activity-item-icon {
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+.activity-item-body {
+  flex: 1;
+  min-width: 0;
+  display: block;
+}
+.activity-item-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.activity-item-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.activity-item-stat {
+  flex: none;
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+}
+.activity-item-bar {
+  display: block;
+  margin-top: 4px;
+  height: 2px;
+  border-radius: 1px;
+  overflow: hidden;
+}
+.activity-item-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: 1px;
+}
+.activity-spin {
+  animation: activity-spin 900ms linear infinite;
+}
+@keyframes activity-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .activity-spin {
+    animation: none;
+  }
+}
+
 .shell-icon-btn {
   width: 26px;
   height: 26px;

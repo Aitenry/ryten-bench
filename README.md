@@ -485,8 +485,8 @@ from the hub or from a local package, and both paths end in the same host instal
   and `rytenbench.pristine.config.json` already contains that setting. `pnpm build:connected` and
   `pnpm build:pristine` run the matching `electron-vite build`, and
   `RYTENBENCH_EDITION_CONFIG=<file>` points a build at another config without editing the tracked
-  one. The edition is a compile-time constant: Vite aliases one `@cloud` module per process, so the
-  unused edition's module graph is never bundled.
+  one. The edition is a compile-time constant: Vite aliases one `@cloud` module per process (and
+  `@backup` for the backup subsystem), so the unused edition's module graph is never bundled.
 - **What a pristine build excludes** — the Lattice sign-in route, the account dock and account
   provider, the platform-backed part of the plugin repository (the local installed list, local
   install and the workshop stay available in both editions), the Lattice account/cloud-sync
@@ -494,10 +494,28 @@ from the hub or from a local package, and both paths end in the same host instal
   or report `registeredToAccount: null` in that build), the `window.api.lattice` preload surface and
   every `lattice:*` IPC channel. Plugin
   calls to `ctx.lattice` fail with an *unavailable capability* error instead of contacting a
-  server; the local features (notes, assistant, local plugin management, backups and the vault)
-  work in both editions. `pnpm verify:editions` builds both editions and scans `out/` for the
-  Lattice markers (`lattice:`, `/v1/hub`, `LatticeProvider`, `lattice-session`, `lattice-sync`):
-  the connected bundle must contain them and the pristine bundle must not.
+  server; the local features (notes, assistant, local plugin management and the vault) work in both
+  editions.
+- **No backup subsystem in a pristine build** — the backup store, the `data-platform:backup:*`
+  channels and the background backup maintenance job are connected-edition surfaces: a pristine
+  profile never creates `userData/backups`, registers no catalog/restore/delete/pin/usage/
+  maintenance channel and never arms the verify/retention/GC loop, so the service answers
+  `unsupported` for every backup call. The whole subsystem sits behind the `@backup` edition seam
+  (`src/main/backup/{connected,pristine}.ts`), so its modules, the PGlite exporter/importer and the
+  maintenance job are not part of a pristine main bundle either; the preload bridge omits the backup
+  methods and the renderer never imports the backup views. The connected edition keeps the encrypted
+  local catalog (payloads never leave the device either way). `pnpm verify:editions` builds both
+  editions and scans `out/` for the Lattice markers (`lattice:`, `/v1/hub`, `LatticeProvider`,
+  `lattice-session`, `lattice-sync`) **and** the backup markers (`[BackupMaintenance]`,
+  `[DataPlatformBackupMaintenance]`): the connected bundle must contain them and the pristine
+  bundle must not.
+- **Activity in the sidebar footer** — a pristine window has no account block; its footer slot shows
+  a one-line running-work summary (conversation turn, plugin operation, self-evolution review,
+  workspace indexing) pushed by the main process over `app-activity:*`. The popover lists every
+  running task with its statistic/progress and jumps to the matching page; failed work stays visible
+  (and is acknowledged when the popover closes), while an idle dock falls back to the local vault
+  status. The main process owns the feed (`src/main/activity/`), so producers never talk to the
+  renderer directly.
 - **Installers follow the same switch** — `pnpm package:pristine` and `pnpm package:connected`
   (`scripts/package-edition.mjs`, a wrapper around the tracked
   `.github/scripts/package-edition.mjs`) build the chosen edition and pack it into
@@ -531,7 +549,9 @@ from the hub or from a local package, and both paths end in the same host instal
   pruned rows) and **Vault** (keystore protection status, passphrase upgrade, one-time recovery
   code, WebAuthn PRF fingerprint enrolment/unlock, profile-sealing status, and — while no local key
   exists — restore from the account's key escrow). Old `/data/**` deep links open Settings on that
-  section.
+  section. The panel is edition-selected: `PristineSystemDataSettings.tsx` renders the **Vault**
+  alone (no segmented control, no refresh row) and never imports the overview, backup or sync views,
+  so those modules are not part of a pristine renderer build.
 - **Vault, backups and sync** — the profile's encryption identity is one random 32-byte **data
   key**, protected by default with the operating system keystore (`safeStorage`: DPAPI on Windows,
   Keychain on macOS, libsecret on Linux; only ciphertext is written to `userData/vault/device-key.json`).
@@ -961,6 +981,7 @@ an `https://` node outside local development.
 | Command              | What it does                                                           |
 | -------------------- | ---------------------------------------------------------------------- |
 | `pnpm dev`           | Build the sandbox assets, then start the app with hot reload           |
+| `pnpm dev:pristine`  | Same as `pnpm dev`, with the app running the pristine (local-only) edition |
 | `pnpm build:sandbox` | Build the sandbox assets into `resources/sandbox/`                     |
 | `pnpm build`         | Type-check and build the main, preload and renderer bundles            |
 | `pnpm typecheck`     | `tsc --noEmit` for the node and web projects                           |

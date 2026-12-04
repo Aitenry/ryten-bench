@@ -14,7 +14,12 @@ import MemorySettings from '@renderer/components/harness/settings/MemorySettings
 import McpSettings from '@renderer/components/harness/settings/McpSettings'
 import SearchSettings from '@renderer/components/harness/settings/SearchSettings'
 import GraphSettings from '@renderer/components/notes/settings/GraphSettings'
-import SystemDataSettings from './SystemDataSettings'
+/**
+ * Edition-selected System data panel: the connected component carries the four data views, the
+ * pristine one is the vault alone. Resolved by `electron.vite.config.ts`, so the connected build
+ * never reaches the pristine file and vice versa.
+ */
+import SystemDataSettings from '@system-data-settings'
 
 /**
  * Settings page registry (AI assistant / knowledge base / system data).

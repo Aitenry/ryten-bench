@@ -28,6 +28,9 @@
       ],
       "@cloud-ui": [
         "src/renderer/src/cloud/connected"
+      ],
+      "@system-data-settings": [
+        "src/renderer/src/components/system/settings/SystemDataSettings.tsx"
       ]
     }
   }
