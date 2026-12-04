@@ -46,7 +46,8 @@ export const PROJECTED_TOOLS = new Set([
   'ls',
   'glob',
   'grep',
-  'execute'
+  'execute',
+  'present'
 ])
 
 export interface ToolProjection {
@@ -403,6 +404,28 @@ export function buildToolProjection(params: {
         detail: true
       }
       return { input, output: '', card, detailText: output }
+    }
+
+    case 'present': {
+      // Build the card from the validated list recorded by the tool (facts.deliverables), never
+      // from the raw input: a declaration that failed validation must not become a clickable card.
+      // Without either an error or a validated list, stay card-less instead of guessing.
+      if (error) {
+        return {
+          input,
+          output: '',
+          card: { status: 'error', message: clampLine(error) }
+        }
+      }
+      const deliverables = facts?.deliverables ?? []
+      if (deliverables.length === 0) {
+        return { input, output: '', card: { status: 'error' } }
+      }
+      return {
+        input,
+        output: '',
+        card: { status: 'ok', deliverables }
+      }
     }
 
     default:

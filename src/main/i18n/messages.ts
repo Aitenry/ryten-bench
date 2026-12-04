@@ -158,7 +158,10 @@ export const zhCN = {
       label: '网页抓取与搜索',
       description: '抓取网页正文并联网搜索（合并为一个选择）'
     },
-    present: { label: '交付文件', description: '把已完成的文件声明为本次交付物' },
+    present: {
+      label: '交付物',
+      description: '把已完成的文件或资料库文档声明为本次交付物'
+    },
     schedule_create: { label: '创建定时任务', description: '按定点/周期/每日规则自动执行提示词' },
     schedule_list: { label: '定时任务列表', description: '查看全部定时任务' },
     schedule_view: { label: '定时任务详情', description: '查看单个定时任务' },
@@ -383,7 +386,10 @@ export const enUS: typeof zhCN = {
       label: 'Web fetch & search',
       description: 'Fetch a page and search the web (one selection)'
     },
-    present: { label: 'Present files', description: 'Declare finished files as deliverables' },
+    present: {
+      label: 'Present deliverables',
+      description: 'Declare finished files or knowledge-base documents as deliverables'
+    },
     schedule_create: {
       label: 'Create schedule',
       description: 'Run a prompt on a one-off or recurring schedule'

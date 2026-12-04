@@ -1,7 +1,10 @@
 /**
  * Pure path validation for `present` (no electron / i18n dependencies, so it can be tested offline).
  *
- * Rules (deliverables must be **existing workspace files**):
+ * This module only validates the **file** half of a deliverable; knowledge-base documents are
+ * validated against the documents table in `present.ts` (they have no workspace path).
+ *
+ * Rules (file deliverables must be **existing workspace files**):
  * - only workspace virtual paths (`/docs/a.pdf`) or workspace-relative paths (`docs/a.pdf`, with
  *   the leading `/` added automatically) are accepted;
  * - absolute disk paths are rejected (`C:\...` and `/home/...` would be treated as relative paths

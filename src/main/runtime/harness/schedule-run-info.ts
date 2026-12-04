@@ -8,7 +8,9 @@
  *   (`write_file` / `read_file` / `grep` …). Failed calls keep `status: 'error'` so the panel can
  *   show where it broke.
  * - **artifacts**: files written by `write_file` / `edit_file` / `apply_patch` (kind `file`) plus
- *   files declared with the `present` tool (kind `deliverable`, description kept).
+ *   **validated** files declared with the `present` tool (kind `deliverable`, description kept).
+ *   The deliverable list is read from the tool card, not the raw input, so a failed declaration
+ *   never shows up as an artifact.
  *
  * Reads and searches are steps, not artifacts: a run "produced" only what it wrote or declared.
  */
@@ -81,9 +83,13 @@ export function extractRunSteps(blocksJson: string | null | undefined): {
     const kind = name === 'present' ? 'deliverable' : WRITE_TOOLS.has(name) ? 'file' : null
     if (!kind) continue
     if (kind === 'deliverable') {
-      const files = (tool.input as { files?: unknown } | undefined)?.files
-      if (!Array.isArray(files)) continue
-      for (const file of files as Array<{ path?: unknown; description?: unknown }>) {
+      // Only the validated deliverable list counts: a `present` call that failed validation keeps
+      // its raw input, and that input must never surface as an artifact the run cannot open.
+      const card = tool.card as { status?: unknown; deliverables?: unknown } | undefined
+      if (card?.status === 'error') continue
+      const deliverables = Array.isArray(card?.deliverables) ? card.deliverables : []
+      for (const file of deliverables as Array<{ path?: unknown; description?: unknown }>) {
+        // Knowledge-base documents have no workspace path, so they are not file artifacts here
         const path = str(file?.path)
         if (!path) continue
         const previous = byPath.get(path)
