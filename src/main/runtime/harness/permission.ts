@@ -207,7 +207,9 @@ const READ_TOOLS = new Set([
   'mnemon_forget',
   'mnemon_memory_body_create',
   'mnemon_memory_body_update',
-  'mnemon_memory_body_merge'
+  'mnemon_memory_body_merge',
+  // Learning-loop inspection (read-only): counters, review history, hygiene report
+  'mnemon_evolution_status'
 ])
 
 /** Classifies a tool by name; unknown names fall into `external` (MCP/plugin tools take this path) */

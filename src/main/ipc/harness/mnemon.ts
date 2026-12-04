@@ -4,6 +4,7 @@ import { mainMessages } from '../../i18n'
 import { getActiveWorkspaceId } from '../../database/workspace-context'
 import { HarnessSettings } from '../../types/settings'
 import type { MnemonComponent } from '../../runtime/harness/mnemon'
+import { getEvolutionStateStore } from '../../runtime/harness/evolution/state'
 
 // Current memory directory (read from settings)
 function currentMemoryPath(): string | undefined {
@@ -55,7 +56,25 @@ export function mnemonIpcHandlers(): IpcHandlerMap {
       component.service.bodies(),
       Promise.resolve(component.documents.snapshot())
     ])
-    return { configured: true, runtime, bodies, documents }
+    const evolution = getEvolutionStateStore(component.service.storageRoot).snapshot()
+    return {
+      configured: true,
+      runtime,
+      bodies,
+      documents,
+      evolution: {
+        counters: {
+          turnsSinceMemoryReview: evolution.turnsSinceMemoryReview,
+          iterationsSinceSkillReview: evolution.iterationsSinceSkillReview,
+          lastReviewAt: evolution.lastReviewAt
+        },
+        stats: evolution.stats,
+        totalTurns: evolution.totalTurns,
+        totalToolCalls: evolution.totalToolCalls,
+        totalToolErrors: evolution.totalToolErrors,
+        reviews: evolution.reviews.slice(-10)
+      }
+    }
   })
 
   // Hot memory add/replace/remove (add / replace / remove)

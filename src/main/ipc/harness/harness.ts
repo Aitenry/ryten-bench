@@ -97,6 +97,8 @@ import type {
   SubagentPromptResult
 } from '../../runtime/harness/subagent-conversation'
 import { startMemoryAgent, type StartMemoryAgentResult } from '../../runtime/harness/memory-agent'
+import { runEvolutionAfterTurn } from '../../runtime/harness/evolution'
+import { normalizeEvolutionConfig } from '../../runtime/harness/evolution/types'
 import { resolveModelSpecProviderId } from '../../runtime/harness/subagent-model'
 import { questionService } from '../../runtime/harness/ask'
 import {
@@ -1028,7 +1030,8 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
       options?.turnMeta?.source === 'goal-round',
       supportsImageInput,
       // Scheduled runs are unattended: no ask/plan-approval tools, no approval suspension
-      options?.turnMeta?.source === 'schedule'
+      options?.turnMeta?.source === 'schedule',
+      normalizeEvolutionConfig(harnessSettings?.evolution)
     )
   } catch (err) {
     // HarnessService initialization (including sub-agent definition loading) failed: clean up this turn's resources and notify the frontend,
@@ -1313,9 +1316,7 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
             // then got persisted in that state). Preference order: exact call id, then the newest
             // open block by the cross-source matching rule, finally append a completed block.
             let matchIndex = chunk.tool.id
-              ? acc.blocks.findIndex(
-                  (b) => b.type === 'tool' && b.tool?.id === chunk.tool!.id
-                )
+              ? acc.blocks.findIndex((b) => b.type === 'tool' && b.tool?.id === chunk.tool!.id)
               : -1
             if (matchIndex < 0) {
               for (let i = acc.blocks.length - 1; i >= 0; i--) {
@@ -1732,6 +1733,27 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
       `${turnFinal.round != null ? `(round=${turnFinal.round}, closed=${turnFinal.goalClosed}, willContinue=${turnFinal.goalWillContinue})` : ''}` +
       `, answer=${turnFinal.answerBlocks} blocks (from ${turnFinal.answerFrom}), blocks=${acc.blocks.length}`
   )
+
+  // Learning loop (fire-and-forget): record the turn's signal and, when the nudge policy says so,
+  // fork a silent reviewer that curates memory and skills. Runs after persistence on purpose — the
+  // reviewer must see the same answer the user saw, and nothing here may delay the turn's close-out.
+  void runEvolutionAfterTurn({
+    topicId,
+    turnId: String(turnId),
+    workspaceId: turnWorkspaceId,
+    memoryScope: serializeMemoryScope(memoryScope),
+    memoryPath: harnessSettings?.memoryPath || undefined,
+    skillsPath: harnessSettings?.skillsPath || undefined,
+    providerId: options?.providerId,
+    question,
+    answer: acc.content,
+    blocks: acc.blocks,
+    settled: turnFinal.settled,
+    source: options?.turnMeta?.source,
+    config: normalizeEvolutionConfig(harnessSettings?.evolution)
+  }).catch((err) => {
+    logger.warn('[Harness] Evolution post-turn hook failed (turn unaffected):', err)
+  })
 
   // 5. Clean up and notify the renderer that streaming output is complete
   streamAbortControllers.delete(event.sender.id)
@@ -2211,7 +2233,8 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
         syncModelDescriptor,
         false,
         syncSupportsImageInput,
-        false
+        false,
+        normalizeEvolutionConfig(harnessSettings?.evolution)
       )
       return await harnessService.sendMessage(question, options)
     }
