@@ -10,6 +10,10 @@ import type { LockScreenSnapshot, LockUnlockResult } from '@renderer/types/setti
  * `unlockScreenWithVault()`, called after the vault was unlocked with a vault factor; `locked`
  * changes are pushed by the main process via `lock-screen-changed`, and `getState()` restores them
  * after a refresh.
+ *
+ * The initial value is seeded synchronously from preload (`getInitialState()`), so the first paint
+ * already knows whether the passphrase page is up; `ready` reports whether that first snapshot is
+ * known at all.
  */
 
 const FALLBACK_AUTO_LOCK_MINUTES = 5
@@ -20,8 +24,19 @@ const INITIAL: LockScreenSnapshot = {
   locked: false
 }
 
-let state: LockScreenSnapshot = INITIAL
-const listeners = new Set<() => void>()
+/**
+ * Renderer-side lock screen state: the main-process snapshot plus whether the first one is known.
+ *
+ * `ready` exists because the launch flow must choose its first surface from this snapshot: with the
+ * lock screen enabled the passphrase page is the first thing the user sees, and the startup loading
+ * page mounts only after the unlock (see `Root.tsx`). The synchronous preload seed
+ * (`window.api.lock.getInitialState()`) makes that choice correct on the very first frame; `ready`
+ * stays false only on an abnormal startup where the seed could not be read, and the async fetch
+ * fills the snapshot in on mount.
+ */
+export interface LockScreenUiState extends LockScreenSnapshot {
+  ready: boolean
+}
 
 /**
  * Collapse an unknown value coming over IPC into a snapshot; return null on a bad shape
@@ -40,13 +55,32 @@ function normalize(raw: unknown): LockScreenSnapshot | null {
   }
 }
 
-function same(a: LockScreenSnapshot, b: LockScreenSnapshot): boolean {
-  return a.enabled === b.enabled && a.autoLockMinutes === b.autoLockMinutes && a.locked === b.locked
+/** Synchronous seed captured in preload before any page script; null when it could not be read. */
+function readInitialSnapshot(): LockScreenSnapshot | null {
+  try {
+    return normalize(window.api.lock.getInitialState())
+  } catch {
+    return null
+  }
+}
+
+const seeded = readInitialSnapshot()
+let state: LockScreenUiState = seeded ? { ...seeded, ready: true } : { ...INITIAL, ready: false }
+const listeners = new Set<() => void>()
+
+function same(a: LockScreenUiState, b: LockScreenUiState): boolean {
+  return (
+    a.enabled === b.enabled &&
+    a.autoLockMinutes === b.autoLockMinutes &&
+    a.locked === b.locked &&
+    a.ready === b.ready
+  )
 }
 
 function publish(next: LockScreenSnapshot): void {
-  if (same(state, next)) return
-  state = next
+  const ui: LockScreenUiState = { ...next, ready: true }
+  if (same(state, ui)) return
+  state = ui
   for (const listener of [...listeners]) {
     try {
       listener()
@@ -56,7 +90,7 @@ function publish(next: LockScreenSnapshot): void {
   }
 }
 
-export function getLockScreenState(): LockScreenSnapshot {
+export function getLockScreenState(): LockScreenUiState {
   return state
 }
 
@@ -68,7 +102,7 @@ export function subscribeLockScreenState(onChange: () => void): () => void {
 }
 
 /** Read the lock screen snapshot in a component (re-renders only when it changes) */
-export function useLockScreenState(): LockScreenSnapshot {
+export function useLockScreenState(): LockScreenUiState {
   return useSyncExternalStore(subscribeLockScreenState, getLockScreenState)
 }
 

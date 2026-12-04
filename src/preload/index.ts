@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
 import type { LlmProviderInput, LlmProviderConfig } from '../main/database/mapper/provider'
-import type { SystemSettings } from '../main/types/settings'
+import type { LockScreenSnapshot, SystemSettings } from '../main/types/settings'
 import type { PluginListEntry } from '../shared/plugin/types'
 import { PLUGIN_CHANNEL_RE } from '../shared/plugin/protocol'
 import { normalizeThemeMode, resolveThemeMode, type EffectiveTheme } from '../shared/theme'
@@ -118,6 +118,25 @@ try {
   // Main process entry not registered yet (abnormal startup path): fall back to push-only mode
 }
 
+/**
+ * Lock-screen snapshot read synchronously before any page script.
+ *
+ * The first renderer frame decides which launch surface comes first: with the app lock screen
+ * enabled the passphrase page must be the only thing on screen, and the startup loading page is
+ * mounted only after the unlock (see `renderer/src/Root.tsx`). The async `lock-screen-state` invoke
+ * resolves after that first paint, so the loading page used to flash in front of the passphrase
+ * page; reading the authoritative snapshot here (same startup-race pattern as the channel sync
+ * above) makes the first frame already correct.
+ */
+let initialLockScreenState: LockScreenSnapshot | null = null
+try {
+  const raw: unknown = ipcRenderer.sendSync('lock-screen-state-sync')
+  if (raw && typeof raw === 'object') initialLockScreenState = raw as LockScreenSnapshot
+} catch {
+  // Main process entry not registered yet (abnormal startup path): the renderer bridge fetches the
+  // snapshot as soon as it mounts and starts from "not known yet" until then.
+}
+
 interface WeatherData {
   location: string
   current: {
@@ -160,6 +179,11 @@ const baseApi = {
     }
   },
   lock: {
+    /**
+     * Snapshot captured in preload before any page script (never a later state): lets the very
+     * first render choose between the lock screen and the startup loading page.
+     */
+    getInitialState: () => initialLockScreenState,
     /** Lock-screen snapshot held by the main process (no secret material at all) */
     getState: () => ipcRenderer.invoke('lock-screen-state'),
     /** Lock manually (Esc); the main process does not lock when disabled or no vault exists */
