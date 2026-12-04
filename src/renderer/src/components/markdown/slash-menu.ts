@@ -14,7 +14,11 @@ import {
   RiTable2,
   RiFunctionLine,
   RiFunctionAddLine,
-  RiFlowChart
+  RiFlowChart,
+  RiImageLine,
+  RiVideoLine,
+  RiMusic2Line,
+  RiGlobalLine
 } from '@remixicon/react'
 import { i18n } from '@renderer/i18n'
 import SlashMenuList from './SlashMenuList'
@@ -57,6 +61,10 @@ type SlashItemNameKey =
   | 'markdown.slash.mermaid'
   | 'markdown.slash.table'
   | 'markdown.slash.horizontalRule'
+  | 'markdown.slash.image'
+  | 'markdown.slash.video'
+  | 'markdown.slash.audio'
+  | 'markdown.slash.embed'
 
 type SlashItemDescKey =
   | 'markdown.slash.paragraphDescription'
@@ -73,6 +81,10 @@ type SlashItemDescKey =
   | 'markdown.slash.mermaidDescription'
   | 'markdown.slash.tableDescription'
   | 'markdown.slash.horizontalRuleDescription'
+  | 'markdown.slash.imageDescription'
+  | 'markdown.slash.videoDescription'
+  | 'markdown.slash.audioDescription'
+  | 'markdown.slash.embedDescription'
 
 type SlashItemKeywordKey =
   | 'markdown.slash.keywords.paragraph'
@@ -89,6 +101,10 @@ type SlashItemKeywordKey =
   | 'markdown.slash.keywords.mermaid'
   | 'markdown.slash.keywords.table'
   | 'markdown.slash.keywords.horizontalRule'
+  | 'markdown.slash.keywords.image'
+  | 'markdown.slash.keywords.video'
+  | 'markdown.slash.keywords.audio'
+  | 'markdown.slash.keywords.embed'
 
 export interface SlashMenuItemDef {
   key: string
@@ -108,6 +124,23 @@ export interface SlashMenuItemDef {
 /* ──────────── Menu item definitions ──────────── */
 /* Keywords also use translation keys: both Chinese and English keywords follow the UI
    language instead of being hardcoded */
+
+/**
+ * The slash menu has no access to the editor component's React state, so "insert media" entries
+ * dispatch a DOM event that the editor listens for and turns into its insert dialog.
+ */
+export const MEDIA_INSERT_EVENT = 'rbt:insert-media'
+
+export type MediaInsertRequest = 'image' | 'video' | 'audio' | 'embed'
+
+function requestMediaInsert(editor: Editor, kind: MediaInsertRequest): void {
+  editor.view.dom.dispatchEvent(
+    new CustomEvent<{ kind: MediaInsertRequest }>(MEDIA_INSERT_EVENT, {
+      detail: { kind },
+      bubbles: true
+    })
+  )
+}
 
 export const SLASH_ITEMS: SlashMenuItemDef[] = [
   {
@@ -213,6 +246,38 @@ export const SLASH_ITEMS: SlashMenuItemDef[] = [
           attrs: { code: i18n.t('markdown.slash.mermaidTemplate') }
         })
         .run()
+  },
+  {
+    key: 'image',
+    title: 'markdown.slash.image',
+    description: 'markdown.slash.imageDescription',
+    keywords: 'markdown.slash.keywords.image',
+    Icon: RiImageLine,
+    run: (editor) => requestMediaInsert(editor, 'image')
+  },
+  {
+    key: 'video',
+    title: 'markdown.slash.video',
+    description: 'markdown.slash.videoDescription',
+    keywords: 'markdown.slash.keywords.video',
+    Icon: RiVideoLine,
+    run: (editor) => requestMediaInsert(editor, 'video')
+  },
+  {
+    key: 'audio',
+    title: 'markdown.slash.audio',
+    description: 'markdown.slash.audioDescription',
+    keywords: 'markdown.slash.keywords.audio',
+    Icon: RiMusic2Line,
+    run: (editor) => requestMediaInsert(editor, 'audio')
+  },
+  {
+    key: 'embed',
+    title: 'markdown.slash.embed',
+    description: 'markdown.slash.embedDescription',
+    keywords: 'markdown.slash.keywords.embed',
+    Icon: RiGlobalLine,
+    run: (editor) => requestMediaInsert(editor, 'embed')
   },
   {
     key: 'table',

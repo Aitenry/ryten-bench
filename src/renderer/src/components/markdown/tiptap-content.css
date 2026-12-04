@@ -54,7 +54,9 @@
   background: transparent;
   color: var(--ed-text-secondary);
   cursor: pointer;
-  transition: background 0.15s, color 0.15s;
+  transition:
+    background 0.15s,
+    color 0.15s;
   font-size: 13px;
   white-space: nowrap;
 }
@@ -492,6 +494,8 @@
   border: 1px solid var(--ed-border);
   background: var(--ed-bubble-bg);
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
+  /* Body portal: must sit above the sticky toolbar and editor cards. */
+  z-index: 1000;
 }
 
 .tiptap-bubble-menu .tiptap-toolbar-btn {
@@ -571,7 +575,9 @@
   border-radius: 10px;
   border: 1px solid var(--slash-border);
   background: var(--slash-bg);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16), 0 2px 8px rgba(0, 0, 0, 0.08);
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.16),
+    0 2px 8px rgba(0, 0, 0, 0.08);
 }
 
 .slash-item {
@@ -759,7 +765,9 @@
   color: var(--ed-text-secondary);
   font-size: 12px;
   cursor: pointer;
-  transition: background 0.15s, color 0.15s;
+  transition:
+    background 0.15s,
+    color 0.15s;
 }
 
 .tiptap-mermaid-btn svg {
@@ -892,4 +900,149 @@
 
 .tiptap-editor [data-mdx-inline].ProseMirror-selectednode {
   outline: 1px solid var(--ed-accent);
+}
+
+/* ── Media block (video / audio / embed) ── */
+.tiptap-media {
+  margin: 1em 0;
+  border: 1px solid var(--ed-border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--ed-code-bg);
+}
+
+.tiptap-media.is-selected {
+  outline: 2px solid var(--ed-accent);
+  outline-offset: 2px;
+}
+
+.tiptap-media-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  font-size: 11px;
+  color: var(--ed-text-secondary);
+  border-bottom: 1px solid var(--ed-border);
+  background: var(--ed-toolbar-bg);
+}
+
+.tiptap-media-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  color: var(--ed-text-secondary);
+}
+
+.tiptap-media-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tiptap-media-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.tiptap-media-btn {
+  border: none;
+  background: transparent;
+  color: var(--ed-text-tertiary);
+  cursor: pointer;
+  padding: 3px;
+  border-radius: 4px;
+  display: inline-flex;
+}
+
+.tiptap-media-btn:hover {
+  background: var(--ed-hover-bg);
+  color: var(--ed-text);
+}
+
+.tiptap-media-frame {
+  padding: 8px;
+}
+
+.tiptap-media-frame video {
+  display: block;
+  width: 100%;
+  max-height: 520px;
+  border-radius: 6px;
+  background: #000;
+}
+
+.tiptap-media-frame audio {
+  display: block;
+  width: 100%;
+}
+
+.tiptap-media-frame iframe {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border: 0;
+  border-radius: 6px;
+  background: #fff;
+}
+
+/* ── Find/replace bar and Markdown source mode ── */
+.tiptap-find-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--ed-border);
+  flex-shrink: 0;
+}
+
+.tiptap-find-count {
+  font-size: 11px;
+  min-width: 46px;
+  text-align: center;
+}
+
+.tiptap-source-editor {
+  display: block;
+  width: 100%;
+  min-height: 60vh;
+  border: none;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--ed-text);
+  font-family: 'JetBrains Mono', 'Cascadia Code', Consolas, 'Courier New', monospace;
+  font-size: 13.5px;
+  line-height: 1.75;
+  tab-size: 2;
+  padding: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.tiptap-source-editor::placeholder {
+  color: var(--ed-text-tertiary);
+}
+
+/* ── Image caption (figure/figcaption) ── */
+.tiptap-editor figure {
+  margin: 1em auto;
+  text-align: center;
+}
+
+.tiptap-editor figure img {
+  margin: 0 auto 6px;
+}
+
+.tiptap-editor figcaption {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ed-text-tertiary);
+  padding: 0 8px;
 }

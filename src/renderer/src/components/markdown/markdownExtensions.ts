@@ -3,7 +3,6 @@ import Underline from '@tiptap/extension-underline'
 import Highlight from '@tiptap/extension-highlight'
 import TaskList from '@tiptap/extension-task-list'
 import TaskItem from '@tiptap/extension-task-item'
-import TiptapImage from '@tiptap/extension-image'
 import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight'
 import Placeholder from '@tiptap/extension-placeholder'
 import { Table, TableRow, TableCell, TableHeader } from '@tiptap/extension-table'
@@ -18,6 +17,8 @@ import { taskCheckboxPlugin } from './taskCheckboxPlugin'
 import { MathInline, MathBlock, mathPlugin } from './markdownMath'
 import { MdxBlock, MdxInline, setupMdxParse } from './mdx'
 import { Mermaid } from './mermaid'
+import { Media } from './media'
+import { MarkdownImage } from './image-extension'
 
 /* ────────────────────────────────────────────────────────────
    Underline / highlight have no standard Markdown syntax, so they serialize to
@@ -202,6 +203,7 @@ export function buildMarkdownEditorExtensions(placeholder: string): Extensions {
     MdxInline,
     MathInline,
     MathBlock,
+    Media,
     MarkdownContentExtras,
     StarterKit.configure({
       heading: { levels: [1, 2, 3, 4] },
@@ -224,7 +226,7 @@ export function buildMarkdownEditorExtensions(placeholder: string): Extensions {
     MarkdownTaskList,
     MarkdownTaskItemTyping,
     TaskItem.configure({ nested: true }),
-    TiptapImage.configure({ inline: false, allowBase64: true }),
+    MarkdownImage.configure({ inline: false, allowBase64: true }),
     CodeBlockLowlight.configure({ lowlight, defaultLanguage: null }),
     Table.configure({ resizable: true }),
     TableRow,

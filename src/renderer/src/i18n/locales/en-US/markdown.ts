@@ -29,10 +29,45 @@ export const enUSMarkdown: typeof zhCNMarkdown = {
     taskList: 'Task list',
     codeBlock: 'Code block',
     horizontalRule: 'Divider',
+    insert: 'Insert',
+    insertImage: 'Image',
+    insertVideo: 'Video',
+    insertAudio: 'Audio',
+    insertEmbed: 'Web page / embed',
+    tableAddRowBefore: 'Insert row above',
+    tableAddRowAfter: 'Insert row below',
+    tableDeleteRow: 'Delete row',
+    tableAddColumnBefore: 'Insert column left',
+    tableAddColumnAfter: 'Insert column right',
+    tableDeleteColumn: 'Delete column',
+    tableDelete: 'Delete table',
+    find: 'Find and replace Ctrl+F',
+    source: 'Markdown source',
+    sourceActive: 'Back to WYSIWYG',
     boldShort: 'Bold',
     italicShort: 'Italic',
     underlineShort: 'Underline',
     clearFormat: 'Clear formatting'
+  },
+  image: {
+    width: 'Width',
+    auto: 'Automatic width',
+    autoShort: 'Auto',
+    caption: 'Caption',
+    captionTitle: 'Image caption',
+    captionPlaceholder: 'Text shown below the image (leave empty to remove it)'
+  },
+  find: {
+    placeholder: 'Find',
+    replacePlaceholder: 'Replace with',
+    next: 'Next',
+    previous: 'Previous',
+    replace: 'Replace',
+    replaceAll: 'Replace all',
+    caseSensitive: 'Match case',
+    matchCount: '{{current}}/{{total}}',
+    noMatches: 'No matches',
+    close: 'Close'
   },
   toc: {
     title: 'Contents'
@@ -77,6 +112,14 @@ export const enUSMarkdown: typeof zhCNMarkdown = {
     tableDescription: '3×3 table (with header row)',
     horizontalRule: 'Divider',
     horizontalRuleDescription: '--- horizontal divider',
+    image: 'Image',
+    imageDescription: 'Upload an image or insert one from a URL',
+    video: 'Video',
+    videoDescription: 'Upload a video or insert one from a URL',
+    audio: 'Audio',
+    audioDescription: 'Upload audio or insert it from a URL',
+    embed: 'Embed web page',
+    embedDescription: 'Embed a web page / iframe',
     keywords: {
       paragraph: 'paragraph text plain',
       heading1: 'heading1 heading h1 title',
@@ -91,7 +134,39 @@ export const enUSMarkdown: typeof zhCNMarkdown = {
       blockMath: 'math latex katex formula equation block',
       mermaid: 'diagram flow chart sequence gantt',
       table: 'table grid cell',
-      horizontalRule: 'hr divider rule separator'
+      horizontalRule: 'hr divider rule separator',
+      image: 'image picture photo upload',
+      video: 'video movie upload media',
+      audio: 'audio sound music upload',
+      embed: 'embed iframe web url'
+    }
+  },
+  media: {
+    video: 'Video',
+    audio: 'Audio',
+    embed: 'Embedded page',
+    open: 'Open in a new window',
+    remove: 'Remove',
+    insert: {
+      image: 'Insert image',
+      video: 'Insert video',
+      audio: 'Insert audio',
+      embed: 'Embed a web page'
+    },
+    fromUrl: 'URL',
+    fromFile: 'Local file',
+    chooseFile: 'Choose a file',
+    fileTooLarge: 'The file is larger than {{limit}} MB. Use a URL or compress it first.',
+    fileReadFailed: 'Could not read the media file. Try again.',
+    insertConfirm: 'Insert',
+    titlePlaceholder: 'Title (optional)',
+    posterPlaceholder: 'Video poster URL (optional)',
+    hint: 'Local files are embedded into the document; prefer a URL for large files to keep the document small.',
+    urlPlaceholder: {
+      image: 'https://example.com/image.png',
+      video: 'https://example.com/video.mp4',
+      audio: 'https://example.com/audio.mp3',
+      embed: 'https://example.com/embed'
     }
   },
   mermaid: {

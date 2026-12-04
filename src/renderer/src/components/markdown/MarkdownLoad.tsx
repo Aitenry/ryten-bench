@@ -19,6 +19,7 @@ import { extractTextFromChildren } from '@renderer/utils/markdown'
 import { InlineCodeCopy } from '@renderer/components/markdown/MarkdownView'
 import { useTranslation } from '@renderer/i18n'
 import type { MarkdownViewProps } from '@renderer/types/components'
+import { rehypeMediaSrcGuard } from './media-safety'
 
 // Stable references — prevent ReactMarkdown from re-rendering the entire DOM tree
 const remarkPlugins = [remarkGfm, remarkMath, remarkMathBridge, remarkMdxSource]
@@ -28,11 +29,31 @@ const remarkPlugins = [remarkGfm, remarkMath, remarkMathBridge, remarkMdxSource]
 // (rehype-katex relies on them for matching)
 const sanitizeSchema = {
   ...defaultSchema,
+  // Media blocks are serialized as HTML (video/audio/iframe); allow the same set as MarkdownView so
+  // loading a document through this path renders them too.
+  tagNames: [
+    ...(defaultSchema.tagNames ?? []),
+    'video',
+    'audio',
+    'iframe',
+    'source',
+    'figure',
+    'figcaption'
+  ],
+  protocols: {
+    ...(defaultSchema.protocols ?? {}),
+    src: [...(defaultSchema.protocols?.src ?? []), 'data']
+  },
   attributes: {
     ...(defaultSchema.attributes ?? {}),
     code: [...(defaultSchema.attributes?.code ?? []), ['className', /^math/]],
     div: [...(defaultSchema.attributes?.div ?? []), ['className', /^math/]],
-    span: [...(defaultSchema.attributes?.span ?? []), ['className', /^math/]]
+    span: [...(defaultSchema.attributes?.span ?? []), ['className', /^math/]],
+    img: [...(defaultSchema.attributes?.img ?? []), 'alt', 'title', 'width', 'height'],
+    video: ['src', 'controls', 'poster', 'width', 'height', 'title', 'preload', 'data-media-type'],
+    audio: ['src', 'controls', 'title', 'preload'],
+    iframe: ['src', 'title', 'allow', 'allowfullscreen', 'loading', 'width', 'height'],
+    source: ['src', 'type']
   }
 }
 
@@ -76,7 +97,9 @@ function rehypeSkipHugeHighlight(): (tree: unknown) => void {
     // render tree is then caught by ErrorBoundary and the UI goes blank. Exit early here,
     // degrading to "no downgrade".
     if (!tree || typeof tree !== 'object') {
-      console.warn('[MarkdownLoad] rehypeSkipHugeHighlight must be passed as an attacher (no parentheses)')
+      console.warn(
+        '[MarkdownLoad] rehypeSkipHugeHighlight must be passed as an attacher (no parentheses)'
+      )
       return
     }
     visit(tree as never, 'element', (node: never, _index: never, parent: never) => {
@@ -102,6 +125,7 @@ function rehypeSkipHugeHighlight(): (tree: unknown) => void {
 const rehypePlugins: PluggableList = [
   rehypeRaw,
   [rehypeSanitize, sanitizeSchema] as unknown as Pluggable,
+  rehypeMediaSrcGuard,
   // Pass the attacher itself: **do not write rehypeSkipHugeHighlight()**.
   // With parentheses you get a transformer, which unified sees as an attacher, calls without
   // arguments during the freeze phase (tree === undefined) and throws, taking down the whole

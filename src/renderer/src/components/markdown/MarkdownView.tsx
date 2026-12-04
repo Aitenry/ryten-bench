@@ -20,6 +20,7 @@ import type { Pluggable, PluggableList } from 'unified'
 import remarkMdxSource from './remarkMdxSource'
 import remarkMathBridge from './remarkMathBridge'
 import MermaidDiagram from './MermaidDiagram'
+import { rehypeMediaSrcGuard } from './media-safety'
 import 'katex/dist/katex.min.css'
 import {
   RiCheckLine,
@@ -48,16 +49,39 @@ const remarkPlugins = [remarkGfm, remarkMath, remarkMathBridge, remarkMdxSource]
 // the allowlist must pass .math class names from remarkMathBridge, which rehype-katex matches on
 const sanitizeSchema = {
   ...defaultSchema,
+  // The editor serializes video/audio/embed blocks to these HTML elements; the default allowlist
+  // does not include them, so without this the preview silently dropped every media block.
+  tagNames: [
+    ...(defaultSchema.tagNames ?? []),
+    'video',
+    'audio',
+    'iframe',
+    'source',
+    'figure',
+    'figcaption'
+  ],
+  // Pasted images (and small audio/video files) are data URLs. The guard below removes data
+  // iframes, which are the dangerous case.
+  protocols: {
+    ...(defaultSchema.protocols ?? {}),
+    src: [...(defaultSchema.protocols?.src ?? []), 'data']
+  },
   attributes: {
     ...(defaultSchema.attributes ?? {}),
     code: [...(defaultSchema.attributes?.code ?? []), ['className', /^math/]],
     div: [...(defaultSchema.attributes?.div ?? []), ['className', /^math/]],
-    span: [...(defaultSchema.attributes?.span ?? []), ['className', /^math/]]
+    span: [...(defaultSchema.attributes?.span ?? []), ['className', /^math/]],
+    img: [...(defaultSchema.attributes?.img ?? []), 'alt', 'title', 'width', 'height'],
+    video: ['src', 'controls', 'poster', 'width', 'height', 'title', 'preload', 'data-media-type'],
+    audio: ['src', 'controls', 'title', 'preload'],
+    iframe: ['src', 'title', 'allow', 'allowfullscreen', 'loading', 'width', 'height'],
+    source: ['src', 'type']
   }
 }
 const rehypePlugins: PluggableList = [
   rehypeRaw,
   [rehypeSanitize, sanitizeSchema] as unknown as Pluggable,
+  rehypeMediaSrcGuard,
   rehypeHighlight,
   // strict:'ignore' (same as MarkdownLoad): avoid warning spam when Chinese text hits math mode
   [rehypeKatex, { strict: 'ignore' }]
