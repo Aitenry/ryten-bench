@@ -25,6 +25,8 @@
  *   for itself);
  * - a `package.json` version newer than the last stable tag means someone is setting it manually
  *   (e.g. 0.2.x → 1.0.0): release it as-is, without automatic bump;
+ * - a `package.json` version **older** than the last stable tag fails the run: that is a rolled-back
+ *   release, and continuing would publish the newer tag's next patch instead of the intended version;
  * - a computed version that already has a tag of the same name (workflow rerun) →
  *   `should_release=false`, no duplicate release;
  * - manual `REPUBLISH=true` reuses the latest stable tag and forces a build so the release assets
@@ -153,6 +155,14 @@ function main() {
     // Manually set version is newer than the last tag: release it as-is, without stacking an automatic bump
     version = format(pkgParts)
     kind = 'manual'
+  } else if (compare(pkgParts, latest.parts) < 0) {
+    // A version older than the last tag means a release/tag was rolled back by hand. Releasing here
+    // would silently publish the next patch of the *newer* tag (e.g. 0.2.7 after 0.3.0 → 0.3.1),
+    // so fail loudly and let a human remove the unwanted tag first.
+    throw new Error(
+      `package.json version ${pkgVersion} is older than the latest stable tag ${latest.tag}; ` +
+        'delete that tag and its release before releasing a lower version'
+    )
   } else {
     const commits = readCommits(`${latest.tag}..HEAD`)
     kind = detectBump(commits)

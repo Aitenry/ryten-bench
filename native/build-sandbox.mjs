@@ -150,15 +150,13 @@ function describeRun(result) {
   return `${describeExit(result.status)}${output ? ` out=${JSON.stringify(output.slice(-300))}` : ' out=(空)'}`
 }
 
-/** Find packaged-artifact roots (the level containing resources/sandbox); supports --dir artifacts and macOS .app */
-function packagedRoots(explicit) {
-  if (explicit) return [resolve(explicit)]
-  const dist = join(repoRoot, 'dist')
-  if (!existsSync(dist)) return []
+/** Packaged app roots inside one distribution directory (`…-unpacked`, or a macOS `.app` bundle). */
+function rootsIn(dir) {
   const roots = []
-  for (const entry of readdirSync(dist, { withFileTypes: true })) {
+  if (!existsSync(dir)) return roots
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue
-    const base = join(dist, entry.name)
+    const base = join(dir, entry.name)
     if (entry.name.endsWith('-unpacked')) roots.push(base)
     else if (entry.name.startsWith('mac')) {
       for (const inner of readdirSync(base, { withFileTypes: true })) {
@@ -167,6 +165,21 @@ function packagedRoots(explicit) {
         }
       }
     }
+  }
+  return roots
+}
+
+/** Find packaged-artifact roots (the level containing resources/sandbox); supports --dir artifacts and macOS .app */
+function packagedRoots(explicit) {
+  if (explicit) return [resolve(explicit)]
+  const dist = join(repoRoot, 'dist')
+  if (!existsSync(dist)) return []
+  const roots = rootsIn(dist)
+  // The release pipeline packs each edition into `dist/<edition>/`, so look one level down as well
+  // (and check both editions instead of only whichever happened to be packed last).
+  for (const entry of readdirSync(dist, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.name.startsWith('.')) continue
+    roots.push(...rootsIn(join(dist, entry.name)))
   }
   return roots
 }

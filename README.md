@@ -499,15 +499,20 @@ from the hub or from a local package, and both paths end in the same host instal
   Lattice markers (`lattice:`, `/v1/hub`, `LatticeProvider`, `lattice-session`, `lattice-sync`):
   the connected bundle must contain them and the pristine bundle must not.
 - **Installers follow the same switch** — `pnpm package:pristine` and `pnpm package:connected`
-  (`scripts/package-edition.mjs`) build the chosen edition and pack it into
-  `dist/<edition>/RytenBench-<version>-<edition>-setup.exe` (+ `latest.yml`); `--dir` stops after
-  the unpacked app for a quick smoke check. The edition chooses the config file
-  (`rytenbench.config.json` / `rytenbench.pristine.config.json`), the builder config is generated
-  per edition (never overwriting the tracked `electron-builder.yml`), and the `nsis.artifactName`
-  carries the edition suffix so both installers can be published for one version. The Electron
-  distribution is staged once under `dist/.electron-dist` without `default_app.asar` to avoid a
-  Windows unlink race. `dist/` and `scripts/` are gitignored, so the installers are local release
-  artifacts. Packaged-edition proof recorded on `0.2.6` artifacts: the extracted pristine
+  (`scripts/package-edition.mjs`, a wrapper around the tracked
+  `.github/scripts/package-edition.mjs`) build the chosen edition and pack it into
+  `dist/<edition>/RytenBench-<version>-<edition>-setup.exe` together with that edition's update
+  metadata: `latest.yml` for the connected build, `pristine.yml` for the local-only one (plus the
+  `-mac` / `-linux` variants). `--dir` stops after the unpacked app for a quick smoke check. The
+  packaging pass is an electron-builder config override (`directories.output`, `publish.channel`,
+  edition-suffixed artifact names, `electronDist`), so `electron-builder.yml` stays the single
+  source of truth and is never rewritten. After packing, the metadata is stamped with the edition
+  and the packaged `app.asar` SHA-256 — that is what keeps an install on its own edition (see
+  [App updates](#app-updates)). A release publishes **both** editions of the same version: two
+  installers per platform and both manifests under one tag. The Electron distribution is staged
+  once under `dist/.electron-dist` without `default_app.asar` to avoid a Windows unlink race, and
+  the edition build writes `out/` with the Lattice seams swapped out (pristine) or kept in
+  (connected). Packaged-edition proof recorded on `0.2.6` artifacts: the extracted pristine
   `app.asar` contains exactly **7** occurrences of the five bundle markers — all 7 inside the
   workshop-template `?raw` documentation regions, **0 executable** — while the connected
   `app.asar` contains **120** (7 documentation + 113 executable); a packaged pristine app starts,
@@ -953,7 +958,7 @@ an `https://` node outside local development.
 | `pnpm build:mac`     | Sandbox assets + app bundles + macOS DMG and ZIP (not notarized)       |
 | `pnpm build:linux`   | Sandbox assets + app bundles + Linux AppImage and DEB                  |
 | `pnpm build:unpack`  | Unpacked directory build, useful for quick smoke tests                 |
-| `pnpm package:pristine` | Build the pristine edition and pack it into `dist/pristine/RytenBench-<version>-pristine-setup.exe` (+ `latest.yml`) |
+| `pnpm package:pristine` | Build the pristine edition and pack it into `dist/pristine/RytenBench-<version>-pristine-setup.exe` (+ `pristine.yml`) |
 | `pnpm package:connected` | Build the connected edition and pack it into `dist/connected/RytenBench-<version>-connected-setup.exe` (+ `latest.yml`) |
 | `pnpm verify:editions` | Build both editions and scan the bundles for Lattice markers        |
 
@@ -1010,36 +1015,51 @@ commit messages:
 takes the version already in `package.json`. Development happens on a branch named after the version
 (`0.1.0`, `0.2.0`, …), so release tags carry a `v` prefix (`v0.1.0`, `v0.1.1`): when a branch and a
 tag share a name, git resolves the bare name to the tag, so `git merge 0.2.0` would silently merge
-nothing. The build stamps the resolved version in before packaging, so installer file names and
-`app.getVersion()` report it, and a release is published only when every platform artifact is
-present and the sandbox inside the packaged app has passed its self-check. After a successful
-publish the version is committed back to `main` as `chore(release): <version> [skip ci]`, which
-never counts as a change; rerunning a workflow for an already published commit is a no-op.
+nothing. A `package.json` version older than the last stable tag fails the run instead of releasing
+the newer tag's next patch: remove the unwanted tag and release first.
+
+The build stamps the resolved version in before packaging, so installer file names and
+`app.getVersion()` report it. Each platform job then packs **both editions** of that version and a
+release is published only when all six installer sets (two editions × three platforms) are present,
+each edition's update metadata is stamped with its own `edition` + `contentSha256`, and the sandbox
+inside both packaged apps has passed its self-check. After a successful publish the version is
+committed back to `main` as `chore(release): <version> [skip ci]`, which never counts as a change;
+rerunning a workflow for an already published commit is a no-op.
 
 ### App updates
 
 The app checks GitHub Releases in the background (shortly after startup, then every six hours) and
 shows an update entry in the sidebar brand row when the latest release is newer. Downloading is
-explicit; when it finishes the app offers a restart. Packaging writes `latest.yml` /
-`latest-mac.yml` / `latest-linux.yml`, and the release workflow uploads those files next to the
-installers — electron-updater reads them, verifies the installer checksum, and performs the
-platform-specific install on restart.
+explicit; when it finishes the app offers a restart. Packaging writes one manifest per edition —
+`latest.yml` / `latest-mac.yml` / `latest-linux.yml` for the connected build and `pristine.yml` /
+`pristine-mac.yml` / `pristine-linux.yml` for the local-only one — and the release workflow uploads
+both sets next to their installers. electron-updater reads the manifest of the running edition,
+verifies the installer checksum, and performs the platform-specific install on restart.
+
+**Editions never cross-update.** Both editions share the app id, the install directory and the
+release tag, so the update channel is what separates them: the app sets
+`autoUpdater.channel` from `UPDATE_CHANNEL_BY_EDITION` (`src/main/update/sources.ts`), which selects
+`latest*.yml` for a connected build and `pristine*.yml` for a pristine one. Each manifest also
+carries an `edition` field, and `src/main/update/service.ts` refuses an update whose manifest is for
+the other edition (or carries no edition at all). A pristine install therefore never turns into a
+connected one through an update, and vice versa; switching editions means installing the other
+installer on purpose — the data directory is shared, so user data survives the switch.
 
 **Same-version content updates.** Some fixes are not worth a version bump. Each manifest also gets
 a `contentSha256` (SHA-256 of the packaged `app.asar`, written by
-`.github/scripts/stamp-update-content-hash.mjs`). The app computes the same hash from its installed
-`app.asar`; when the version is equal but the hash differs, it treats that as a content update
-(labelled `内容更新` / `Content update`) and offers the normal download/restart flow. If the hash
-matches, nothing is shown. The release workflow exposes a manual **Run workflow → republish**
-switch that rebuilds the current stable version and overwrites that release's assets, so clients on
-the same version pick up the new content without a tag bump.
+`.github/scripts/package-edition.mjs` through `.github/scripts/stamp-update-content-hash.mjs`). The
+app computes the same hash from its installed `app.asar`; when the version is equal but the hash
+differs, it treats that as a content update (labelled `内容更新` / `Content update`) and offers the
+normal download/restart flow. If the hash matches, nothing is shown. The release workflow exposes a
+manual **Run workflow → republish** switch that rebuilds the current stable version and overwrites
+that release's assets, so clients on the same version pick up the new content without a tag bump.
 
 Update **sources** are abstracted in `src/main/update/sources.ts` (`UpdateSource`):
 `GitHubUpdateSource` is the production source today; `LatticeUpdateSource` implements the same
 contract for a generic update feed and can be selected for staging with
-`RYTENBENCH_UPDATE_SOURCE=lattice` + `RYTENBENCH_LATTICE_UPDATE_URL`. A Lattice feed must include
-`contentSha256` in its manifests to participate in same-version updates. Moving to Lattice therefore
-does not touch the update state machine, IPC, or renderer UI.
+`RYTENBENCH_UPDATE_SOURCE=lattice` + `RYTENBENCH_LATTICE_UPDATE_URL`. A Lattice feed must serve the
+same per-edition manifests (`latest*` / `pristine*`) with `edition` and `contentSha256`. Moving to
+Lattice therefore does not touch the update state machine, IPC, or renderer UI.
 
 ---
 

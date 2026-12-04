@@ -3,6 +3,11 @@ name: Release
 # Stable releases (policy 2026-10: "everything from now on is a real version").
 #
 # - Only main produces builds; every push to main is one stable release.
+# - Every release ships **both editions** of the same version: the connected build (Lattice
+#   account / cloud) and the pristine build (local data only). They share the app id, the install
+#   directory and the release tag, and are told apart by their installer names and by the update
+#   metadata they carry (`latest*.yml` vs `pristine*.yml`, each stamped with `edition` + the
+#   app.asar content hash). The app only accepts the manifest of its own edition.
 # - Manual workflow_dispatch with republish=true rebuilds the current stable version and overwrites
 #   its release assets (a same-version content update; clients detect it via contentSha256).
 # - Version numbers are no longer assembled from "commit counts" (the old 0.1.0-alpha.<commit-count>.<retry> was fake);
@@ -70,37 +75,53 @@ jobs:
         run: node .github/scripts/resolve-version.mjs
 
   build:
-    name: Build ${{ matrix.platform }}
+    name: Build ${{ matrix.platform }} (connected + pristine)
     needs: version
     if: needs.version.outputs.should_release == 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
+    # No code-signing identity is configured: keep electron-builder from trying to discover one
+    # (macOS would otherwise fail the pack on a runner without a certificate).
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     strategy:
       fail-fast: false
       matrix:
         include:
+          # `*_pattern` lists the files uploaded as one release artifact; element names are
+          # edition-suffixed so the publisher can merge them into one release.
           - platform: windows
             os: windows-latest
-            script: build:win
-            artifact_pattern: |
-              dist/*.exe
-              dist/latest.yml
-              dist/*.blockmap
+            connected_pattern: |
+              dist/connected/*.exe
+              dist/connected/*.blockmap
+              dist/connected/latest.yml
+            pristine_pattern: |
+              dist/pristine/*.exe
+              dist/pristine/*.blockmap
+              dist/pristine/pristine.yml
           - platform: macos
             os: macos-latest
-            script: build:mac
-            artifact_pattern: |
-              dist/*.dmg
-              dist/*.zip
-              dist/latest-mac.yml
-              dist/*.blockmap
+            connected_pattern: |
+              dist/connected/*.dmg
+              dist/connected/*.zip
+              dist/connected/*.blockmap
+              dist/connected/latest-mac.yml
+            pristine_pattern: |
+              dist/pristine/*.dmg
+              dist/pristine/*.zip
+              dist/pristine/*.blockmap
+              dist/pristine/pristine-mac.yml
           - platform: linux
             os: ubuntu-latest
-            script: build:linux
-            artifact_pattern: |
-              dist/*.AppImage
-              dist/*.deb
-              dist/latest-linux.yml
+            connected_pattern: |
+              dist/connected/*.AppImage
+              dist/connected/*.deb
+              dist/connected/latest-linux.yml
+            pristine_pattern: |
+              dist/pristine/*.AppImage
+              dist/pristine/*.deb
+              dist/pristine/pristine-linux.yml
 
     steps:
       - name: Checkout
@@ -147,20 +168,52 @@ jobs:
       - name: Lint (errors only)
         run: pnpm lint:errors
 
-      # Sandbox assets (resources/sandbox) are produced by build:sandbox, which is the first step of build:win/mac/linux;
-      # the next two steps verify "assets built successfully" and "packed into the artifact" respectively, and any failure stops the release
-      # — otherwise "works right out of the box" breaks: a missing backend → commands are disabled and rejected outright.
-      - name: Build installer
-        run: pnpm ${{ matrix.script }}
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      # Sandbox assets (resources/sandbox) are produced by build:sandbox, which the packaging
+      # script does not run itself: build them once per job and let both editions pack them.
+      - name: Build sandbox assets
+        run: pnpm build:sandbox
 
-      # Same-version content updates: latest*.yml gets the SHA-256 of the packaged app.asar so the
-      # app can detect a rebuilt package even when the semantic version did not change. This must
-      # run before the metadata is uploaded.
-      - name: Stamp update content hash
-        run: node .github/scripts/stamp-update-content-hash.mjs
+      # Each edition is a compile-time constant, so both are built and packed from the same commit.
+      # The script also stamps the edition + content hash into that edition's update metadata.
+      - name: Package the connected edition
+        run: node .github/scripts/package-edition.mjs connected --platform ${{ matrix.platform }}
 
+      - name: Package the pristine edition
+        run: node .github/scripts/package-edition.mjs pristine --platform ${{ matrix.platform }}
+
+      # A release is only valid when each edition has its own manifest with its own edition stamp:
+      # publishing a connected manifest under the pristine channel would silently swap editions.
+      - name: Verify both editions produced their own update metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          node -e "
+            const fs = require('node:fs')
+            const path = require('node:path')
+            const expected = { 'dist/connected': 'connected', 'dist/pristine': 'pristine' }
+            for (const [dir, edition] of Object.entries(expected)) {
+              const manifests = fs
+                .readdirSync(dir)
+                .filter((name) => /^(?:latest|pristine)(?:-mac|-linux)?\.yml$/.test(name))
+              if (manifests.length === 0) throw new Error('no update metadata in ' + dir)
+              for (const name of manifests) {
+                const text = fs.readFileSync(path.join(dir, name), 'utf8')
+                const match = /^edition:\s*(\S+)\s*$/m.exec(text)
+                if (!match || match[1] !== edition) {
+                  throw new Error(name + ' in ' + dir + ' is not stamped for ' + edition)
+                }
+                if (!/^contentSha256: '[a-f0-9]{64}'$/m.test(text)) {
+                  throw new Error(name + ' in ' + dir + ' has no contentSha256')
+                }
+              }
+              console.log(dir + ': ' + manifests.join(', '))
+            }
+          "
+
+      # Sandbox assets (resources/sandbox) are produced by build:sandbox, which the first packaging
+      # step used to run; the next two steps verify "assets built successfully" and "packed into the
+      # artifact" respectively, and any failure stops the release — otherwise "works right out of the
+      # box" breaks: a missing backend → commands are disabled and rejected outright.
       - name: Verify sandbox assets were built
         shell: bash
         run: |
@@ -184,14 +237,23 @@ jobs:
       # The real gate: run an on-device self-check with the sandbox from the **packaged artifact** (on Windows run the runner with the
       # Electron binary from the artifact, on Linux run the custom launcher), including "writes outside the workspace must be rejected" and "the control group can write".
       # This step used to be missing, so problems that only surface after packaging ("the runner crashes inside Electron") went uncaught.
-      - name: Verify the packaged app carries a working sandbox
+      # Both edition outputs are checked; the step fails if either packaged app is missing.
+      - name: Verify the packaged apps carry a working sandbox
         run: node native/build-sandbox.mjs --selfcheck
 
-      - name: Upload installer
+      - name: Upload connected installer
         uses: actions/upload-artifact@v4
         with:
-          name: installer-${{ matrix.platform }}
-          path: ${{ matrix.artifact_pattern }}
+          name: installer-${{ matrix.platform }}-connected
+          path: ${{ matrix.connected_pattern }}
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload pristine installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ matrix.platform }}-pristine
+          path: ${{ matrix.pristine_pattern }}
           if-no-files-found: error
           retention-days: 14
 
@@ -211,23 +273,28 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
-      - name: Download Windows installer
+      # One download per platform: both edition artifacts merge into one directory (installer names
+      # carry the edition, manifests have distinct file names, so nothing collides).
+      - name: Download Windows installers
         uses: actions/download-artifact@v4
         with:
-          name: installer-windows
+          pattern: installer-windows-*
           path: release/windows
+          merge-multiple: true
 
-      - name: Download macOS installer
+      - name: Download macOS installers
         uses: actions/download-artifact@v4
         with:
-          name: installer-macos
+          pattern: installer-macos-*
           path: release/macos
+          merge-multiple: true
 
-      - name: Download Linux installer
+      - name: Download Linux installers
         uses: actions/download-artifact@v4
         with:
-          name: installer-linux
+          pattern: installer-linux-*
           path: release/linux
+          merge-multiple: true
 
       - name: Compose release notes
         env:
@@ -256,6 +323,8 @@ jobs:
             echo "- Bump: ${BUMP}"
             echo "- Commit: ${SHA}"
             echo '- Platforms: Windows (NSIS), macOS (DMG/ZIP), Linux (AppImage/DEB)'
+            echo '- Editions: connected (`latest*.yml`) and pristine (`pristine*.yml`), one installer each'
+            echo '- Update channels: connected installs follow `latest*.yml`, pristine installs follow `pristine*.yml`'
           } > release-body.md
 
       - name: Publish release
@@ -268,21 +337,24 @@ jobs:
           files: |
             release/windows/*.exe
             release/windows/latest.yml
+            release/windows/pristine.yml
             release/windows/*.blockmap
             release/macos/*.dmg
             release/macos/*.zip
             release/macos/latest-mac.yml
+            release/macos/pristine-mac.yml
             release/macos/*.blockmap
             release/linux/*.AppImage
             release/linux/*.deb
             release/linux/latest-linux.yml
+            release/linux/pristine-linux.yml
           # Linux targets (AppImage/deb) produce no `.blockmap`, so demanding one here would fail
           # `fail_on_unmatched_files` even though every installable asset is present. Windows (NSIS)
           # and macOS (zip) do emit blockmaps and keep them alongside their manifests.
           # Don't publish if any platform's artifact is missing: better to fail this run than ship a stable release with only half the files
           fail_on_unmatched_files: true
           # Same-version republish replaces the existing assets in place; the content hash in
-          # latest*.yml is what tells clients that the payload changed.
+          # the manifests is what tells clients that the payload changed.
           overwrite_files: true
           prerelease: false
           make_latest: true

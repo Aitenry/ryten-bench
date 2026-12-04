@@ -13,6 +13,34 @@
  * its `UpdateFeed` here — the service and the UI stay unchanged.
  */
 
+import { BUILD_EDITION, type EditionName } from '../../shared/edition'
+
+/**
+ * Update manifest channel per edition.
+ *
+ * electron-builder names a release's update metadata after its publish channel: the default
+ * channel writes `latest*.yml`, any other channel writes `<channel>*.yml`. Both manifests are
+ * attached to the same GitHub release (same tag, same version) next to their own installer, so:
+ *
+ * - the connected edition keeps the historical `latest` channel, which also keeps installers
+ *   released before the edition split on a working update path;
+ * - the pristine edition reads `pristine*.yml`, so a pure build can never be replaced by a
+ *   connected one (and vice versa) even though both share the app id and the install directory.
+ *
+ * The manifest also carries an `edition` field (written by `.github/scripts/package-edition.mjs`)
+ * which the service checks on every check, so a mis-published feed fails closed instead of
+ * silently swapping the edition.
+ */
+export const UPDATE_CHANNEL_BY_EDITION: Readonly<Record<EditionName, string>> = {
+  connected: 'latest',
+  pristine: 'pristine'
+}
+
+/** Manifest channel of the running edition. */
+export function getUpdateChannel(edition: EditionName = BUILD_EDITION): string {
+  return UPDATE_CHANNEL_BY_EDITION[edition]
+}
+
 export type UpdateFeed =
   | {
       provider: 'github'
@@ -34,6 +62,8 @@ export interface UpdateSource {
   readonly id: string
   /** Human-readable name (logs only; renderer copy is translated independently). */
   readonly label: string
+  /** Update channel this edition reads its manifest from (see {@link UPDATE_CHANNEL_BY_EDITION}). */
+  readonly channel: string
   readonly allowPrerelease?: boolean
   resolveFeed(): Promise<UpdateFeed>
 }
@@ -48,6 +78,7 @@ export interface UpdateSource {
 export class GitHubUpdateSource implements UpdateSource {
   readonly id = 'github'
   readonly label = 'GitHub Releases'
+  readonly channel = getUpdateChannel()
   readonly allowPrerelease = false
 
   constructor(
@@ -74,6 +105,7 @@ export class GitHubUpdateSource implements UpdateSource {
 export class LatticeUpdateSource implements UpdateSource {
   readonly id = 'lattice'
   readonly label = 'Lattice'
+  readonly channel = getUpdateChannel()
   readonly allowPrerelease = false
 
   constructor(
