@@ -3,6 +3,8 @@ import { join } from 'path'
 import * as fs from 'fs'
 import logger from 'electron-log'
 import { isSenderAlive, safeSend } from '../../safe-send'
+import { getMainWindow } from '../../windows/window-manager'
+import { pickUiWindow } from '../../windows/ui-window'
 import { activity } from '../../activity/index.ts'
 import { mainFormat, mainMessages } from '../../i18n'
 import { getScheduleToolTexts } from '../../i18n/tool-results-schedule'
@@ -205,16 +207,23 @@ export const HARNESS_EVENTS = {
  * user turns and queue-continuation turns share the same `HarnessSenderEvent` pipeline.
  *
  * Note: `registerIpc` only passes the arguments through to the handler (no IpcMainInvokeEvent), so the sender is resolved by
- * `primarySender()` — the app has a single window that actually runs the UI (the loading window does not run the harness), so
- * taking the first live window is equivalent to the original `event.sender`.
+ * `primarySender()` — the window that actually runs the UI is the main window, which owns the harness page.
  */
 interface HarnessSenderEvent {
   sender: Electron.WebContents
 }
 
-/** Target renderer frame: the first live window (same trade-off as the notes graph channel broadcasting to all live windows) */
+/**
+ * Target renderer frame for turn events: the **main window** (see windows/ui-window.ts).
+ *
+ * This must not be "the first live window": `getAllWindows()` lists the newest window first, and
+ * since the desktop pet (plus its bubble) became separate windows, the first entry is the pet.
+ * Stream chunks and done/error events were then delivered to a renderer that has no harness
+ * listeners: the chat stayed at "generating…" for the whole turn and only filled in from the
+ * database once the turn ended, so the answer appeared in one piece (production 2026-12-07).
+ */
 function primarySender(): Electron.WebContents | null {
-  const win = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed())
+  const win = pickUiWindow(getMainWindow(), BrowserWindow.getAllWindows())
   return win ? win.webContents : null
 }
 

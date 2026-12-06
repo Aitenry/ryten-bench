@@ -9,6 +9,8 @@ import { isDatabaseReady } from '../../database/instance'
 import { activeWorkspace, syncWorkspaceWatcher } from '../../workspace'
 import { isReallyInsideRoot, workspacePathKey } from '../../workspace/selected-roots'
 import { chatWorkspaceRoot } from '../../services/harness/chat/workspace'
+import { getMainWindow } from '../../windows/window-manager'
+import { pickUiWindow } from '../../windows/ui-window'
 import { visibleChatRootEntries } from '../../services/harness/chat/listing'
 import { openFileWithTarget, listFileOpenTargets } from '../../services/harness/file-open'
 import {
@@ -222,9 +224,10 @@ export function workspaceIpcHandlers(): IpcHandlerMap {
           ? [{ name: messages.filterPrograms, extensions: ['exe', 'com', 'bat', 'cmd'] }]
           : undefined
     }
-    // Parent the dialog to the app window so it does not open behind the main window
-    const win =
-      BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows().find((w) => !w.isDestroyed())
+    // Parent the dialog to the app window so it does not open behind the main window.
+    // Use the main window (see windows/ui-window.ts): "focused or first" can resolve to the
+    // desktop-pet window, which is created after the main window and can take focus.
+    const win = pickUiWindow(getMainWindow(), BrowserWindow.getAllWindows())
     const result = win
       ? await dialog.showOpenDialog(win, options)
       : await dialog.showOpenDialog(options)

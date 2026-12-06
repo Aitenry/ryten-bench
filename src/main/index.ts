@@ -14,6 +14,8 @@ import { registerStartupIpc, runStartupInitialization } from './windows/startup'
 import { initPet, restorePetOnStartup } from './pet'
 import { initPetInteractionHub } from './pet/interaction-hub'
 import { createMainWindow } from './windows/main-window'
+import { getMainWindow } from './windows/window-manager'
+import { pickUiWindow } from './windows/ui-window'
 import { registerMermaidPreviewIpc } from './windows/mermaid-preview'
 import { createTray } from './tray'
 import { setupWeather } from './weather'
@@ -67,8 +69,10 @@ if (!gotTheLock) {
   app.exit(0)
 } else {
   app.on('second-instance', () => {
-    // On a second launch, restore the main window (including when hidden in the system tray)
-    const win = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed())
+    // On a second launch, restore the main window (including when hidden in the system tray).
+    // The main window, not "the newest window": the desktop pet (0.3.1) is created after it and
+    // `getAllWindows()` lists the newest first, so a second launch used to restore the pet instead.
+    const win = pickUiWindow(getMainWindow(), BrowserWindow.getAllWindows())
     if (win) {
       if (win.isMinimized()) win.restore()
       if (!win.isVisible()) win.show()
