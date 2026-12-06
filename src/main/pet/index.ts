@@ -21,11 +21,13 @@ import {
   PET_EXIT_ANIMATION_MS,
   PET_EXPRESSION_ORDER,
   PET_IPC,
+  isPointInPetRegion,
   normalizePetScale,
   petWindowSizeForScale,
   type PetAction,
   type PetCommand,
   type PetExpression,
+  type PetHitRegion,
   type PetModelLoadResult,
   type PetModelsSnapshot,
   type PetSettings,
@@ -279,6 +281,98 @@ function endDrag(): void {
   patchPetSettings({ x: clamped.x, y: clamped.y, size: petWindowSize.width })
 }
 
+/* ---------------- Click-through hit region ---------------- */
+
+/**
+ * The window is click-through outside the model silhouette.
+ *
+ * Electron can forward mouse moves to an ignoring window (`setIgnoreMouseEvents(true, { forward:
+ * true })`) so the renderer can turn click-through off on hover. That path delivered **no events at
+ * all** on the production machine (measured 2026-12-07: a real cursor moving across the pet page
+ * produced 0 mousemove/pointermove calls), so the window stayed click-through forever and the pet
+ * could not be hovered, clicked, dragged or right-clicked.
+ *
+ * Instead the main process polls the real cursor (the same source the drag loop already uses) and
+ * toggles click-through against the region the renderer measured from the model it rendered. The
+ * region arrives asynchronously; until it does, the whole window is interactive, so a slow or
+ * failed measurement can never leave the pet unreachable.
+ */
+const CURSOR_HIT_POLL_MS = 40
+let cursorHitTimer: NodeJS.Timeout | null = null
+let hitRegion: PetHitRegion | null = null
+let ignoringMouse = true
+
+/** Apply click-through only when it changes (each call reaches the OS). */
+function applyIgnoreMouse(ignore: boolean): void {
+  if (!petWindow || petWindow.isDestroyed()) return
+  if (ignore === ignoringMouse) return
+  ignoringMouse = ignore
+  petWindow.setIgnoreMouseEvents(ignore, { forward: true })
+}
+
+/** One poll tick: interactive while the cursor is inside the measured silhouette. */
+function updateCursorHit(): void {
+  const win = petWindow
+  if (!win || win.isDestroyed() || !win.isVisible()) return
+  // A drag must never be interrupted by the transparent edge: stay interactive until it ends.
+  if (dragTimer) {
+    applyIgnoreMouse(false)
+    return
+  }
+  const cursor = screen.getCursorScreenPoint()
+  const bounds = win.getBounds()
+  const inside = isPointInPetRegion(hitRegion, cursor.x - bounds.x, cursor.y - bounds.y, {
+    width: bounds.width,
+    height: bounds.height
+  })
+  applyIgnoreMouse(!inside)
+}
+
+function startCursorHitPolling(): void {
+  if (cursorHitTimer) return
+  cursorHitTimer = setInterval(updateCursorHit, CURSOR_HIT_POLL_MS)
+  cursorHitTimer.unref?.()
+  updateCursorHit()
+}
+
+function stopCursorHitPolling(): void {
+  if (cursorHitTimer) {
+    clearInterval(cursorHitTimer)
+    cursorHitTimer = null
+  }
+}
+
+/** Sanitize a region reported by the pet renderer (window-local CSS px). */
+function normalizeHitRegion(value: unknown): PetHitRegion | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const source = value as Record<string, unknown>
+  const [x, y, width, height] = ['x', 'y', 'width', 'height'].map((key) => source[key])
+  if (
+    typeof x !== 'number' ||
+    typeof y !== 'number' ||
+    typeof width !== 'number' ||
+    typeof height !== 'number' ||
+    !Number.isFinite(x) ||
+    !Number.isFinite(y) ||
+    !Number.isFinite(width) ||
+    !Number.isFinite(height) ||
+    width <= 0 ||
+    height <= 0
+  ) {
+    return null
+  }
+  const maxWidth = petWindowSize.width
+  const maxHeight = petWindowSize.height
+  const left = Math.max(0, Math.min(x, maxWidth))
+  const top = Math.max(0, Math.min(y, maxHeight))
+  return {
+    x: left,
+    y: top,
+    width: Math.min(width, maxWidth - left),
+    height: Math.min(height, maxHeight - top)
+  }
+}
+
 /* ---------------- Window lifecycle ---------------- */
 
 /** Merge a partial interaction-preferences patch and persist the validated result. */
@@ -405,8 +499,9 @@ function buildActionSubmenu(): MenuItemConstructorOptions[] {
 function openPetMenu(): void {
   if (!petWindow || petWindow.isDestroyed()) return
   const m = mainMessages()
-  // The pet is usually click-through; make sure the menu can anchor to an interactive window first.
-  petWindow.setIgnoreMouseEvents(false)
+  // The menu is anchored to the window: make sure it is interactive while it is open (the cursor
+  // poll restores click-through as soon as the pointer leaves the model).
+  applyIgnoreMouse(false)
   const template: MenuItemConstructorOptions[] = [
     { label: m.pet.play, click: () => sendPetCommand({ type: 'action', action: randomAction() }) },
     { label: m.pet.expressions, submenu: buildExpressionSubmenu() },
@@ -499,11 +594,17 @@ export function createPetWindow(): BrowserWindow | null {
 
   win.once('ready-to-show', () => {
     if (!win.isDestroyed()) win.showInactive()
+    // Click-through is driven by the cursor poll from here on (see "Click-through hit region");
+    // `forward: true` above stays as a best-effort hover path for platforms where it still works.
+    startCursorHitPolling()
   })
 
   win.webContents.on('render-process-gone', (_event, details) => {
     logger.warn(`[Pet] Renderer exited reason=${details.reason} exitCode=${details.exitCode}`)
     stopDragPolling()
+    // The reloaded page has not measured its model yet: use the whole window until it reports a
+    // region again, otherwise the pet would stay click-through after a crash.
+    hitRegion = null
     // Recover a dead renderer in place: a frozen transparent window would otherwise stay on the
     // desktop until the app restarts.
     if (details.reason !== 'clean-exit' && details.reason !== 'killed') {
@@ -516,6 +617,9 @@ export function createPetWindow(): BrowserWindow | null {
   win.on('closed', () => {
     stopDragPolling()
     stopCornerMove()
+    stopCursorHitPolling()
+    hitRegion = null
+    ignoringMouse = true
     farewellStartedAt = 0
     if (petWindow === win) petWindow = null
     showcaseEnabled = false
@@ -599,7 +703,7 @@ function startPetFarewellAnimation(): void {
   if (!petWindow || petWindow.isDestroyed() || !petWindow.isVisible()) return
   if (petWindow.webContents.isDestroyed()) return
   farewellStartedAt = Date.now()
-  petWindow.setIgnoreMouseEvents(true, { forward: true })
+  applyIgnoreMouse(true)
   sendPetCommand({ type: 'exit' })
 }
 
@@ -735,7 +839,14 @@ export function initPet(): void {
   ipcMain.on(PET_IPC.setIgnoreMouse, (event, ignore: unknown) => {
     if (!isPetSender(event) || typeof ignore !== 'boolean') return
     if (!petWindow || petWindow.isDestroyed()) return
+    // Keep the change-detection state in sync; the cursor poll takes over on the next tick.
+    ignoringMouse = ignore
     petWindow.setIgnoreMouseEvents(ignore, { forward: true })
+  })
+  ipcMain.on(PET_IPC.setHitRegion, (event, region: unknown) => {
+    if (!isPetSender(event)) return
+    hitRegion = normalizeHitRegion(region)
+    updateCursorHit()
   })
   ipcMain.handle(PET_IPC.moveToCorner, async (event) => {
     if (!isPetSender(event)) return

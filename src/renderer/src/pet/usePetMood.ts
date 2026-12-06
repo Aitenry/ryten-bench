@@ -29,7 +29,16 @@ const ACTION_DURATION: Record<PetAction, number> = {
   dash: 900
 }
 
-const IDLE_SLEEP_MS = 10_000
+/**
+ * Idle time before the pet falls asleep.
+ *
+ * Host signals (chat activity, reminders) do not wake a sleeping pet by default, so a short timer
+ * silently mutes every reaction: 10 s made the pet sleep before a user could even finish reading a
+ * reply (production report 2026-12-07 — no feedback for running or finished tasks). Five minutes
+ * keeps it awake while someone is working; a running turn also holds it awake through the
+ * activity keep-alive.
+ */
+const IDLE_SLEEP_MS = 5 * 60_000
 
 const BLINKABLE: ReadonlySet<PetExpression> = new Set([
   'neutral',

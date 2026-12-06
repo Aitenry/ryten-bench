@@ -175,14 +175,17 @@ function notificationSignal(event: NotificationRequestEvent): PetSignal {
     case 'turn-complete':
       source = 'assistant'
       priority = 'normal'
-      expression = 'happy'
-      action = 'bounce'
+      // Completion is a celebration: the sparkle face reads as "done" far more clearly than the
+      // neutral happy face. No action on purpose — model actions carry their own expression beats
+      // (the nono package's `bounce` forces `happy`), which would hide the face the user asked for.
+      expression = 'sparkle'
+      action = undefined
       break
     case 'schedule-complete':
       source = 'schedule'
       priority = 'normal'
-      expression = 'happy'
-      action = 'jump'
+      expression = 'sparkle'
+      action = undefined
       // Always land on the scheduled-task page rather than a chat session: the pet alert is about
       // the task run, and the page is where pause/rerun lives.
       target = { kind: 'schedule' }
@@ -254,6 +257,10 @@ function sendKeepAlive(): void {
     expression: 'curious',
     animate: true,
     keepAwake: true,
+    // A turn is running, so the pet should be awake and showing it: without this a pet that fell
+    // asleep stays asleep for the whole turn and the user sees no reaction at all (production
+    // report 2026-12-07). Stop-wake preferences only govern alerts; this is the user's own work.
+    wake: true,
     createdAt: Date.now(),
     dedupeKey: 'activity-keepalive'
   } satisfies PetSignal)

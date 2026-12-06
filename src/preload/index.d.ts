@@ -5,7 +5,7 @@ import type { PluginListEntry } from '../shared/plugin/types'
 import type { PluginInboxMessage } from '../shared/plugin/inbox'
 import type { AppUpdateState } from '../shared/update/types'
 import type { ActivitySnapshot } from '../shared/activity'
-import type { PetCommand, PetStateSnapshot } from '../shared/pet'
+import type { PetCommand, PetHitRegion, PetStateSnapshot } from '../shared/pet'
 import type {
   PetBubblePayload,
   PetIntent,
@@ -289,6 +289,8 @@ interface Api {
     endDrag: () => void
     /** Click-through for the transparent area around the robot (`setIgnoreMouseEvents`). */
     setIgnoreMouse: (ignore: boolean) => void
+    /** Publish the measured clickable area so the main process can toggle click-through. */
+    setHitRegion: (region: PetHitRegion | null) => void
     /** Slide the pet window to the bottom-right corner before the idle sleep animation. */
     moveToCorner: () => Promise<void>
     /** Persisted model/window scale (0.3–1.0); resolves with the clamped value. */

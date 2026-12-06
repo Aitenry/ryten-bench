@@ -68,8 +68,45 @@ export const PET_IPC = {
   openMenu: 'pet-open-menu',
   openMainWindow: 'pet-open-main-window',
   setAlwaysOnTop: 'pet-set-always-on-top',
+  /** Renderer → main: clickable area measured from the rendered model (window-local CSS px). */
+  setHitRegion: 'pet-set-hit-region',
   command: 'pet-command'
 } as const
+
+/**
+ * Clickable area of the pet window, in window-local CSS pixels.
+ *
+ * The window is click-through outside this rectangle. It has to come from the renderer because the
+ * visible shape belongs to the imported model package — the previous hardcoded robot outline does
+ * not match other models (a user-imported round robot was only clickable in the old body ellipse).
+ */
+export interface PetHitRegion {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/**
+ * Whether a cursor position (window-local CSS px) is inside the clickable region.
+ *
+ * Null means "the renderer has not measured the model yet": the whole window is interactive then,
+ * so a slow/failed measurement can never leave the pet permanently unclickable.
+ */
+export function isPointInPetRegion(
+  region: PetHitRegion | null,
+  x: number,
+  y: number,
+  windowSize: { width: number; height: number }
+): boolean {
+  if (!region) return x >= 0 && y >= 0 && x <= windowSize.width && y <= windowSize.height
+  return (
+    x >= region.x &&
+    y >= region.y &&
+    x <= region.x + region.width &&
+    y <= region.y + region.height
+  )
+}
 
 /** Every face the robot can make. */
 export type PetExpression =

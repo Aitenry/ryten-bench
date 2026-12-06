@@ -16,9 +16,10 @@ model through the `PetModelAdapter` contract.
 | Tray → Desktop pet | Show/hide the pet                                                 |
 | Settings → General | Enable, size, model import, host-interaction sources, quiet hours |
 
-After about 10 seconds without user interaction or host activity the robot moves to the bottom-right
+After about five minutes without user interaction or host activity the robot moves to the bottom-right
 corner and falls asleep (`Zzz`). It stays asleep until the user interacts, or until a host alert is
-explicitly allowed to wake it in settings. These behaviours only apply once a model is imported.
+explicitly allowed to wake it in settings. A running assistant turn keeps it awake through the
+activity keep-alive. These behaviours only apply once a model is imported.
 
 ## Quitting
 
@@ -34,6 +35,8 @@ unresponsive pet cannot delay the exit; OS shutdown/logoff skips the effect enti
 
 - assistant activity (`ActivityCenter`): running state keeps the pet awake; failures raise an alert;
 - notification requests: permissions/questions/plan reviews, turn completion, schedules, plugins;
+  a completed turn or schedule plays the `sparkle` face (no action: model actions carry their own
+  expression beats and would hide the requested face);
 - power resume/suspend events.
 
 Signals are normalised and filtered by the pure `PetInteractionPolicy` (priority, foreground

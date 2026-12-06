@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import {
   PET_DEFAULT_SCALE,
   PET_EXPRESSION_ORDER,
@@ -35,45 +35,16 @@ interface DragSession {
 
 const DRAG_THRESHOLD_PX = 6
 const DOUBLE_CLICK_MS = 320
-const VIEW = 150
-
-/** Point-in-rotated-ellipse test, in 360×360 view units. */
-function inEllipse(
-  x: number,
-  y: number,
-  cx: number,
-  cy: number,
-  rx: number,
-  ry: number,
-  rotation = 0
-): boolean {
-  const dx = x - cx
-  const dy = y - cy
-  const cos = Math.cos(rotation)
-  const sin = Math.sin(rotation)
-  const localX = dx * cos + dy * sin
-  const localY = -dx * sin + dy * cos
-  return (localX * localX) / (rx * rx) + (localY * localY) / (ry * ry) <= 1
-}
 
 /**
- * Whether a window-relative point is over the robot silhouette.
+ * Click-through ownership.
  *
- * The numbers approximate the 3D pet projection inside the 360×360 window: the shell body is
- * centred slightly above the middle and the four detached thruster pods sit on the diagonals.
- * The pods are part of the clickable silhouette so a click near the shell still reaches the pet.
+ * The main process decides which parts of the window are interactive: it polls the real cursor
+ * against the region measured from the rendered model (see Pet3D) and toggles
+ * `setIgnoreMouseEvents`. A hardcoded silhouette in the renderer was wrong for imported models — a
+ * user-imported round robot was only clickable inside the old robot's body ellipse.
  */
-function hitsPet(clientX: number, clientY: number): boolean {
-  if (window.innerWidth <= 0 || window.innerHeight <= 0) return false
-  const x = (clientX / window.innerWidth) * VIEW
-  const y = (clientY / window.innerHeight) * VIEW
 
-  if (inEllipse(x, y, 42, 65, 14, 9, -0.62)) return true
-  if (inEllipse(x, y, 108, 65, 14, 9, 0.62)) return true
-  if (inEllipse(x, y, 43, 115, 12, 8, -0.785)) return true
-  if (inEllipse(x, y, 107, 115, 12, 8, 0.785)) return true
-  return inEllipse(x, y, 75, 79, 24, 23)
-}
 
 /** Debug/preview mode: stable faces for the visual smoke test, no idle random actions. */
 const PREVIEW_MODE =
@@ -107,7 +78,6 @@ const PetApp: React.FC = () => {
   usePetSignals({ sleeping, setExpression, triggerAction, wake, noteActivity })
 
   const dragRef = useRef<DragSession | null>(null)
-  const ignoreRef = useRef(true)
   const lastClickRef = useRef(0)
   const draggingRef = useRef(false)
 
@@ -149,18 +119,6 @@ const PetApp: React.FC = () => {
       cancelled = true
     }
   }, [sleeping])
-
-  /** Keep the main-process click-through flag in sync (and avoid redundant IPC). */
-  const applyIgnore = useCallback((ignore: boolean) => {
-    if (ignoreRef.current === ignore) return
-    ignoreRef.current = ignore
-    window.api.pet.setIgnoreMouse(ignore)
-  }, [])
-
-  // Start click-through: the transparent corners must never block desktop clicks.
-  useEffect(() => {
-    window.api.pet.setIgnoreMouse(true)
-  }, [])
 
   // A small "hello" on launch makes it immediately clear the pet is interactive.
   useEffect(() => {
@@ -214,7 +172,7 @@ const PetApp: React.FC = () => {
     const unsubscribe = window.api.pet.onCommand((command: PetCommand) => {
       if (command.type === 'exit') {
         // Do not wake or reset the mood: the pet is leaving, so keep the farewell non-interactive.
-        applyIgnore(true)
+        // The main process already made the window click-through for the farewell.
         setHovering(false)
         setExpression('wink', 0)
         setExiting(true)
@@ -240,15 +198,12 @@ const PetApp: React.FC = () => {
       }
     })
     return unsubscribe
-  }, [applyIgnore, interact, setExpression, setShowcase, triggerAction, wake])
+  }, [interact, setExpression, setShowcase, triggerAction, wake])
 
   const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>): void => {
-    const overPet = hitsPet(event.clientX, event.clientY)
-    const isDragging = Boolean(dragRef.current?.moved)
-    if (!draggingRef.current && !isDragging) {
-      applyIgnore(!overPet)
-      setHovering(overPet)
-    }
+    // The window only receives pointer events while the cursor is inside the region measured from
+    // the model (the main process keeps it click-through elsewhere), so a move means "hovering".
+    if (!draggingRef.current) setHovering(true)
 
     const session = dragRef.current
     if (!session || session.moved) return
@@ -264,14 +219,7 @@ const PetApp: React.FC = () => {
 
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>): void => {
     if (event.button !== 0) return
-    if (!hitsPet(event.clientX, event.clientY)) {
-      // Defensive: the transparent corner should already be click-through, but a stale hover
-      // state must never start a drag from empty space.
-      applyIgnore(true)
-      return
-    }
     event.preventDefault()
-    applyIgnore(false)
     interact()
     dragRef.current = { startX: event.screenX, startY: event.screenY, moved: false }
     try {
@@ -326,16 +274,10 @@ const PetApp: React.FC = () => {
   const handlePointerLeave = (): void => {
     if (draggingRef.current) return
     setHovering(false)
-    applyIgnore(true)
-  }
-
-  const hideToPointer = (clientX: number, clientY: number): void => {
-    applyIgnore(!hitsPet(clientX, clientY))
   }
 
   const handleContextMenu = (event: React.MouseEvent<HTMLDivElement>): void => {
     event.preventDefault()
-    hideToPointer(event.clientX, event.clientY)
     interact()
     window.api.pet.openMenu()
   }

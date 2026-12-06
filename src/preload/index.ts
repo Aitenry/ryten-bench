@@ -11,7 +11,7 @@ import { createCloudPreloadApi } from '@cloud-preload'
 import { APP_UPDATE_CHANNELS, type AppUpdateState } from '../shared/update/types'
 import type { PluginInboxMessage } from '../shared/plugin/inbox'
 import { PLUGIN_INBOX_IPC } from '../shared/plugin/inbox'
-import type { PetCommand, PetStateSnapshot } from '../shared/pet'
+import type { PetCommand, PetHitRegion, PetStateSnapshot } from '../shared/pet'
 import { PET_IPC } from '../shared/pet'
 import type {
   PetBubblePayload,
@@ -430,6 +430,12 @@ const baseApi = {
     startDrag: () => ipcRenderer.send(PET_IPC.dragStart),
     endDrag: () => ipcRenderer.send(PET_IPC.dragEnd),
     setIgnoreMouse: (ignore: boolean) => ipcRenderer.send(PET_IPC.setIgnoreMouse, ignore),
+    /**
+     * Publish the measured clickable area (window-local CSS px) so the main process can toggle
+     * click-through from the real cursor position; null means "not measured, use the window".
+     */
+    setHitRegion: (region: PetHitRegion | null) =>
+      ipcRenderer.send(PET_IPC.setHitRegion, region),
     moveToCorner: () => ipcRenderer.invoke(PET_IPC.moveToCorner) as Promise<void>,
     setScale: (scale: number) => ipcRenderer.invoke(PET_IPC.setScale, scale) as Promise<number>,
     setInteractions: (patch: Partial<PetInteractionPreferences>) =>
