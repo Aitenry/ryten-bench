@@ -3,6 +3,7 @@ import { theme, Empty } from 'antd'
 import { RiListCheck2, RiInformationLine } from '@remixicon/react'
 import { useEditorState, type Editor } from '@tiptap/react'
 import { useTranslation } from '@renderer/i18n'
+import { resolveActiveHeadingIndex } from '@renderer/utils/notes/outlineActive'
 import dayjs from 'dayjs'
 
 export interface OutlineHeading {
@@ -60,34 +61,43 @@ const OutlinePanel: React.FC<OutlinePanelProps> = ({ editor, scrollRef, meta, wi
     /* Note: at a node's start boundary (offset 0) domAtPos falls back to the contentDOM instead of
        the heading element, so every heading gets the same container rect and the highlight always
        ends up on the last one; use coordsAtPos for viewport coordinates instead */
-    const headingTop = (pos: number): number | null => {
-      if (!editor) return null
+    const topAt = (pos: number): number | null => {
+      if (!editor || editor.isDestroyed) return null
       const coords = editor.view.coordsAtPos(pos)
       return coords ? coords.top : null
     }
     const compute = (): void => {
       rafRef.current = 0
-      const containerTop = container.getBoundingClientRect().top + 96
-      let current: number | null = null
-      for (const h of headings) {
-        const top = headingTop(h.pos)
-        if (top == null) continue
-        if (top <= containerTop) {
-          current = h.pos
-        } else {
-          break
-        }
-      }
-      setActivePos(current)
+      if (!editor || editor.isDestroyed) return
+      const index = resolveActiveHeadingIndex({
+        headingCount: headings.length,
+        headingTopAt: (i) => topAt(headings[i].pos),
+        viewportTop: container.getBoundingClientRect().top,
+        scrollTop: container.scrollTop,
+        clientHeight: container.clientHeight,
+        scrollHeight: container.scrollHeight
+      })
+      setActivePos(index == null ? null : headings[index].pos)
     }
-    const onScroll = (): void => {
+    const schedule = (): void => {
       if (!rafRef.current) rafRef.current = requestAnimationFrame(compute)
     }
+    /* Editing, late-loading media and window/panel resizes move headings without a scroll event, so
+       watch the sizes as well — otherwise the highlight keeps pointing at a section that is no
+       longer in view after the layout changed under it */
+    const observer = new ResizeObserver(schedule)
+    observer.observe(container)
+    const body = container.firstElementChild
+    if (body) observer.observe(body)
     compute()
-    container.addEventListener('scroll', onScroll)
+    container.addEventListener('scroll', schedule)
     return () => {
-      container.removeEventListener('scroll', onScroll)
-      if (rafRef.current) cancelAnimationFrame(rafRef.current)
+      container.removeEventListener('scroll', schedule)
+      observer.disconnect()
+      if (rafRef.current) {
+        cancelAnimationFrame(rafRef.current)
+        rafRef.current = 0
+      }
     }
   }, [headings, scrollRef, editor])
 
