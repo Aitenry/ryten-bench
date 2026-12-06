@@ -171,6 +171,18 @@
   margin: 0.5em 0;
 }
 
+/* Tailwind's preflight resets `ul, ol, menu { list-style: none }`, so without an explicit type a
+   list keeps only its indentation and loses its bullets/numbers (reported 2026-12-05: "the list has
+   no style, only indentation"). Restore the same marker progression as the read-only markdown view
+   (markdown-body.css); task lists keep `list-style: none` from the more specific rule below. */
+.tiptap-editor ul {
+  list-style-type: disc;
+}
+
+.tiptap-editor ol {
+  list-style-type: decimal;
+}
+
 .tiptap-editor li {
   margin: 0.22em 0;
 }
@@ -220,6 +232,24 @@
 .tiptap-editor ul ol,
 .tiptap-editor ol ul {
   margin: 0.15em 0;
+}
+
+/* Deeper levels change marker shape (same progression as the read-only view), so nesting stays
+   readable now that the markers are visible again */
+.tiptap-editor ul ul {
+  list-style-type: circle;
+}
+
+.tiptap-editor ul ul ul {
+  list-style-type: square;
+}
+
+.tiptap-editor ol ol {
+  list-style-type: lower-alpha;
+}
+
+.tiptap-editor ol ol ol {
+  list-style-type: lower-roman;
 }
 
 /* ── Blockquote ── */
