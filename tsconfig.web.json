@@ -17,6 +17,8 @@
   "compilerOptions": {
     "composite": true,
     "allowImportingTsExtensions": true,
+    "allowJs": true,
+    "checkJs": false,
     "jsx": "react-jsx",
     "baseUrl": ".",
     "paths": {

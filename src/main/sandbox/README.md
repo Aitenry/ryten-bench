@@ -52,7 +52,7 @@
 > `FATAL ERROR: Error::New napi_get_last_error_info` **崩掉整个进程**——原生 abort，
 > `try/catch` 拦不住；而 `decode` / `address` / `encode` 与所有 Win32 调用在该运行时下都正常。
 > 读原生内存一律走「逐字节 `koffi.decode`」（`readBytes`），ACL 遍历改用
-> `GetAclInformation` + `GetAce`。回归防线有两道：`test/verify-sandbox-service.mjs` 里的静态断言
+> `GetAclInformation` + `GetAce`。回归防线有两道：`tests/manual/verify-sandbox-service.mjs` 里的静态断言
 > （源码不得出现 `koffi.view(`），以及 `node native/build-sandbox.mjs --selfcheck`
 > （用打包出来的 Electron 真跑一遍）。
 
@@ -170,7 +170,7 @@ CI（`.github/workflows/release-0.1.0.yml`）里有三道闸门：类型检查�
 ### 本机（Windows）真机 + 三平台 argv 契约
 
 ```bash
-node test/verify-sandbox-service.mjs
+node tests/manual/verify-sandbox-service.mjs
 ```
 
 - ① 各后端 argv 契约（离线，三平台都能跑）；
@@ -188,7 +188,7 @@ pnpm verify:sandbox-docker          # linux/amd64 + linux/arm64 都跑
 node docker/verify-sandbox.mjs --arch amd64
 ```
 
-> 按仓库 `.gitignore` 约定，`docker/` 与 `test/` 同为**不入库的本地工装**。也就是说 clone
+> 按仓库 `.gitignore` 约定，`docker/` 与 `tests/` 同为**不入库的本地工装**。也就是说 clone
 > 下来没有这两个目录；要复现跨平台验证，需按本节描述自建——脚本本身
 > 很短（驱动 ~200 行 + 容器内验证器 ~200 行 + 一个 Dockerfile），逻辑已在本节说明清楚。
 
@@ -200,7 +200,7 @@ node docker/verify-sandbox.mjs --arch amd64
 | linux/amd64 | `linux-bwrap`（`--privileged`）    | **OK**（8 项，full）                                                                                                                                          |
 | linux/arm64 | 两条腿                             | **DEGRADED**：QEMU 用户态模拟没实现 Landlock 系统调用（`ENOSYS`）、也建不起 namespace，只能验证「产物可用 + 故障关闭」；**强制能力需真机/原生 arm64 CI 复验** |
 
-容器里的 `docker/verify-linux.mjs` 是进版本库的自包含验证器（`test/` 被忽略，不能依赖它）；
+容器里的 `docker/verify-linux.mjs` 是进版本库的自包含验证器（`tests/` 被忽略，不能依赖它）；
 它先探测两条腿是否真的可用，不可用时进入**降级模式**并如实打印原因，而不是假装通过。
 `--security-opt seccomp=unconfined` 是必需的：部分 Docker 版本的默认 seccomp 白名单不含
 `landlock_*` 三个系统调用。

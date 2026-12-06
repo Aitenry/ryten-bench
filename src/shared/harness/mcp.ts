@@ -379,7 +379,7 @@ export function expandMcpServerGroups(
  * The list lives in this shared module rather than a new file: both the main process (tool
  * registration/assembly) and the renderer (cleaning legacy leftovers on the settings page) need
  * it, and this module is a **pure module with zero relative imports** —
- * `test/verify-mcp-tools.mjs` loads it directly with `node --experimental-strip-types` for
+ * `tests/manual/verify-mcp-tools.mjs` loads it directly with `node --experimental-strip-types` for
  * offline assertions, and one more relative import would break that path.
  */
 export const PLUGIN_MODE_TOOL_NAMES = [

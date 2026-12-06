@@ -157,7 +157,7 @@ export const HOST_UI: Record<string, HostUiEntry> = {
     // ShinyText must provide both named and default: in the harness plugin it is
     // `import { ShinyText, ShinyIcon }`; with only default the bridge has no `ShinyText` binding
     // → undefined at runtime → JSX throws "Element type is invalid"
-    // (test/verify-plugin-host-ui-exports.mjs guards exactly this case).
+    // (tests/manual/verify-plugin-host-ui-exports.mjs guards exactly this case).
     { default: ShinyText, ShinyText, ShinyIcon },
     ['ShinyText', 'ShinyIcon']
   ),

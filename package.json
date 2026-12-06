@@ -156,6 +156,7 @@
     "@electron-toolkit/eslint-config-prettier": "^3.0.0",
     "@electron-toolkit/eslint-config-ts": "^3.1.0",
     "@electron-toolkit/tsconfig": "^2.0.0",
+    "@tailwindcss/vite": "^4.1.14",
     "@types/katex": "^0.16.8",
     "@types/node": "^24.10.0",
     "@types/react": "^19.1.13",
@@ -173,8 +174,7 @@
     "react": "^19.1.1",
     "react-dom": "^19.1.1",
     "typescript": "^5.9.2",
-    "vite": "^8.2.1",
-    "@tailwindcss/vite": "^4.1.14"
+    "vite": "^8.2.1"
   },
   "engines": {
     "node": ">=22.12",

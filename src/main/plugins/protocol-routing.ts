@@ -6,7 +6,7 @@
  * gets which status code" - the security boundary (path traversal), enabled state, host reserved
  * id, missing optional resources all live in these branches, and previously it could only be
  * verified by booting the whole Electron app. As a dependency-free pure function,
- * `test/verify-plugin-protocol-404.mjs` runs the real code directly with
+ * `tests/manual/verify-plugin-protocol-404.mjs` runs the real code directly with
  * `node --experimental-strip-types` (the protocol handler only keeps "fetch the file per the
  * decision").
  */
@@ -64,7 +64,7 @@ const PLUGIN_ID_RE = /^[A-Za-z0-9._-]+$/
  *
  * It is the **same value** as `HOST_UI_BRIDGE_PATH` in `host-ui-bridge.ts`, deliberately
  * duplicated instead of imported: this module must have zero imports (see the file header).
- * Drift is caught by tooling - `test/verify-plugin-protocol-404.mjs` asserts that both constants
+ * Drift is caught by tooling - `tests/manual/verify-plugin-protocol-404.mjs` asserts that both constants
  * equal `ui.js`.
  */
 export const PLUGIN_BRIDGE_PATH = 'ui.js'

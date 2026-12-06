@@ -217,7 +217,7 @@ export function discoverStorageLayoutOptions(): StorageLayoutOptions {
     execPath: process.execPath,
     appImagePath: process.env.APPIMAGE,
     userDataDir: app.getPath('userData'),
-    // Automation (test/probe-*.mjs) isolates itself with `--user-data-dir=...`; such processes must not
+    // Automation (tests/manual/probe-*.mjs) isolates itself with `--user-data-dir=...`; such processes must not
     // touch the install directory, otherwise a single tooling run could move the dev machine's
     // repository data/ into a temp directory (the check is shared with environment).
     useInstallDirectory: !hasUserDataDirOverride(process.argv, app.commandLine)

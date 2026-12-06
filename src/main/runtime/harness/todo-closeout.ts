@@ -54,7 +54,7 @@ export type CloseOutDecision =
 
 /**
  * Close-out decision (pure logic + two async queries, no side effects; the fixture
- * test/verify-todo-closeout.mjs runs the real code directly).
+ * tests/manual/verify-todo-closeout.mjs runs the real code directly).
  *
  * Pending question takes priority: while the model has a question open, no close-out happens on any
  * round — it is waiting for the user's answer, so the task is genuinely unfinished.

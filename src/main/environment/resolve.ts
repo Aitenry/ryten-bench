@@ -66,7 +66,7 @@ export interface CommandLineLike {
 }
 
 /**
- * Automation (`test/probe-*.mjs`, CI smoke) uses `--user-data-dir=...` to carve out a temporary directory for itself.
+ * Automation (`tests/manual/probe-*.mjs`, CI smoke) uses `--user-data-dir=...` to carve out a temporary directory for itself.
  *
  * Such processes must not be overridden again by the environment defaults: otherwise one test run would write into the
  * real data directory (`storage/layout.ts` also relies on this check to decide "do not move the data/ next to the install

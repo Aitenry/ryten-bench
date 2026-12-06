@@ -91,7 +91,7 @@ const HISTORY_RENDER_CAP = 60
  *
  * Why a separate, smaller limit is needed: **the cost of each commit is proportional to the number
  * of on-screen messages**, not to the single message that changed. A simulation with the real
- * components (test/sim-renderer-memory.mjs: node count and content unchanged, only streaming chunks
+ * components (tests/manual/sim-renderer-memory.mjs: node count and content unchanged, only streaming chunks
  * appended in batches, forcing GC after each batch and then measuring the heap) measured:
  *   mounting 60 rows → 1,112 KB net resident per batch | 24 rows → 445 KB | 12 rows → 272 KB (-76%)
  * Streaming runs at ~30 commits/s, so 60 rows on screen means ~33 MB/s of resident pressure (long

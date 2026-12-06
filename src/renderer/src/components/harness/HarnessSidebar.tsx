@@ -3468,7 +3468,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
   return (
     <div
       /* Stable hook: this panel has no class name (its width is an inline style, user-resizable),
-         and the test harness (test/probe-plugin-workshop-live.mjs) locates the sidebar by it */
+         and the test harness (tests/manual/probe-plugin-workshop-live.mjs) locates the sidebar by it */
       data-harness-sidebar="1"
       className="flex flex-col overflow-hidden h-full"
       style={{

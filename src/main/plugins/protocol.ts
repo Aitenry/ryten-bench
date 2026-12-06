@@ -22,7 +22,7 @@ import { resolvePluginRequest } from './protocol-routing'
  * when absent"; only a real read failure is a 5xx.
  *
  * All decision logic lives in the pure function `./protocol-routing.ts` (offline tooling
- * `test/verify-plugin-protocol-404.mjs` runs it directly); this file only handles "fetch the file
+ * `tests/manual/verify-plugin-protocol-404.mjs` runs it directly); this file only handles "fetch the file
  * per the decision / generate the host UI bridge ESM".
  */
 

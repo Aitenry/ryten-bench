@@ -140,7 +140,7 @@ export class GoalStore {
    * "in progress" item (this is exactly how the user-reported bug of 2026-09-23 — "everything is
    * done but the last item still shows as unfinished" — happened), and getting this decision wrong
    * leaves the frontend spinning forever, so there must be only one place for it. The
-   * test/verify-todo-closeout.mjs harness calls this method directly.
+   * tests/manual/verify-todo-closeout.mjs harness calls this method directly.
    */
   async willContinue(topicId: number): Promise<boolean> {
     const goal = await this.load(topicId)

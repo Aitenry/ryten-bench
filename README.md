@@ -1162,7 +1162,8 @@ RytenBench/
 │   └── landlock-launcher/            # Linux Landlock launcher (C, kernel ≥ 5.13)
 ├── resources/                        # Icons, tray assets, models-profile.json
 │   └── sandbox/                      # Generated sandbox assets (not committed)
-├── tests/                            # Offline regression tests (local tooling, git-ignored)
+├── deliverables/                     # 3D model production: scenes, GLB exports, renders, reports
+├── tests/                            # Regression suite, live drivers, tests/manual probes (local, git-ignored)
 ├── scripts/                          # Test runners, self-tests and local tooling (git-ignored)
 ├── drizzle/                          # Generated migrations and snapshots
 ├── build/                            # electron-builder resources (macOS entitlements)

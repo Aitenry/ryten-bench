@@ -44,3 +44,25 @@ translating it?** If not, rewrite it in English.
 > under `data/plugins/**` have been converted to English, and the two workshop documents
 > (`src/main/workshop/README.md`, `src/main/workshop/template-files/_shared/WORKSHOP.md`)
 > are fully translated. Don't reintroduce Chinese text in code-facing strings or docs.
+
+## Directory conventions
+
+### Tests live in `tests/`
+
+Every test file, fixture, harness and generated test artifact belongs under `tests/`:
+
+- `tests/*.test.mts` — offline regression suite (one process per file)
+- `tests/integration/`, `tests/support/` — integration tests and shared stubs
+- `tests/live/` — GUI drivers that launch the built app
+- `tests/manual/` — ad-hoc probes, verifiers, harnesses, fixtures, promo recorder
+
+Do not create a top-level `test/` directory (it is retired) and do not scatter new test
+scripts, screenshots, logs or temporary profiles at the repository root or in `scripts/`.
+Test output is disposable and stays next to the test that produces it under `tests/`.
+
+### 3D model production lives in `deliverables/`
+
+All 3D asset work belongs under `deliverables/`: source scenes and scripts, exported
+`.glb` files, renders, contact sheets, preview pages, reports and metrics. Do not use
+`.tmp/` or the repository root as a delivery location for model assets; `.tmp/` is
+disposable runtime cache only.

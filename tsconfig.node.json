@@ -5,7 +5,7 @@
     "src/main/**/*",
     "src/preload/**/*",
     "src/shared/**/*",
-    "test/ai/**/*"
+    "tests/manual/ai/**/*"
   ],
   "exclude": [
     "node_modules",

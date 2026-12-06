@@ -19,7 +19,7 @@
  *    a backstop for the extreme case where "the result keeps changing but the call spins in place".
  *
  * Pure logic, zero dependencies, so an offline harness can import it directly (see
- * `test/verify-repeat-guard.mjs`).
+ * `tests/manual/verify-repeat-guard.mjs`).
  */
 
 /** Block reason (selects the message shown to the model) */

@@ -6,7 +6,7 @@ import * as path from 'path'
  *
  * Why a separate file: this ordering carries a constraint that has **been hit twice on real
  * hardware**, and importing `wiring.ts` pulls in electron plus the whole IPC chain, which
- * offline tooling cannot test. Split out, `test/verify-plugin-workshop.mjs` can assert the
+ * offline tooling cannot test. Split out, `tests/manual/verify-plugin-workshop.mjs` can assert the
  * order directly without an actual package.
  *
  * ## Constraint: `app.asar.unpacked` must come before `app.asar`

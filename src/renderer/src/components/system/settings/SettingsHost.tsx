@@ -14,7 +14,7 @@ import {
  * rebuilds the **entire shell subtree** beneath it — including `CustomFrame` and the antd Modal it
  * hosts. Unmounting and remounting the modal replays its fade/zoom animation, which looks like the
  * modal closing and reopening with a flicker whenever a plugin switch is toggled (measured with
- * test/probe-plugin-toggle-remount.mjs: `.ant-modal` really was remounted).
+ * tests/manual/probe-plugin-toggle-remount.mjs: `.ant-modal` really was remounted).
  *
  * Mounted here (as a **sibling** of `PluginProvidersShell`, outside the plugin Provider chain):
  * - plugin enable/disable no longer rebuilds the modal, so the animation does not replay;

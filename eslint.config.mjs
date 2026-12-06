@@ -75,13 +75,13 @@ export default defineConfig(
     }
   },
   {
-    // Plain JS scripts run directly by node: scripts/ holds build helpers, test/ holds
+    // Plain JS scripts run directly by node: scripts/ holds build helpers, tests/manual/ holds
     // offline verification scripts (verify-*.mjs / sim-render-cost.mjs etc., that directory is not tracked), examples/ holds
     // external plugin examples (built by the plugin authors themselves, not part of the app's TS build). They deliberately omit
     // TS type annotations and intentionally leave implementations empty (jsdom stubs' observe/disconnect etc.). Applying TS rules
     // would only make `pnpm lint` fail year-round and lose its signal value (verify-text-window.mjs etc. already did).
-    // Only relax the JS extensions: *.ts verification sources under test/ are still checked with TS rules.
-    files: ['scripts/**/*.{js,mjs,cjs}', 'test/**/*.{js,mjs,cjs}', 'examples/**/*.{js,mjs,cjs}'],
+    // Only relax the JS extensions: *.ts verification sources under tests/manual/ are still checked with TS rules.
+    files: ['scripts/**/*.{js,mjs,cjs}', 'tests/manual/**/*.{js,mjs,cjs}', 'examples/**/*.{js,mjs,cjs}'],
     rules: {
       '@typescript-eslint/explicit-function-return-type': 'off',
       '@typescript-eslint/no-empty-function': 'off',
