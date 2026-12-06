@@ -9,8 +9,10 @@ import { electronApp, optimizer } from '@electron-toolkit/utils'
 import logger from 'electron-log'
 import { initPluginHost, pushPluginChannels } from './plugins/host'
 import { registerPluginScheme, registerPluginProtocolHandler } from './plugins/protocol'
-import { registerLifecycleHooks } from './lifecycle'
+import { registerLifecycleHooks, isQuittingNow } from './lifecycle'
 import { registerStartupIpc, runStartupInitialization } from './windows/startup'
+import { initPet, restorePetOnStartup } from './pet'
+import { initPetInteractionHub } from './pet/interaction-hub'
 import { createMainWindow } from './windows/main-window'
 import { registerMermaidPreviewIpc } from './windows/mermaid-preview'
 import { createTray } from './tray'
@@ -223,6 +225,10 @@ app
     ipcMain.handle('app-version', () => app.getVersion())
     // Mermaid preview window (the HTML template lives at ./resource/mermaid-preview.html)
     registerMermaidPreviewIpc()
+    // Desktop pet IPC (the transparent pet window is created after the main window has painted)
+    initPet()
+    // Host-event adapters + intent execution for the pet; subscription-only until the window exists.
+    initPetInteractionHub()
 
     // Startup page (per the 2026-11-20 requirement): there is no separate loading window.
     // Create the main window and show it immediately (StartupSplash is overlaid in the renderer),
@@ -231,6 +237,11 @@ app
     registerStartupIpc()
     createMainWindow()
     void runStartupInitialization()
+    // Desktop pet: show it shortly after the main window so the splash does not compete with the
+    // pet renderer for the first paint. A user who hid the pet keeps it hidden (persisted).
+    setTimeout(() => {
+      if (!isQuittingNow()) restorePetOnStartup()
+    }, 1500)
     // Update service: idle until the window exists; checks in the background after startup and
     // then every few hours. All network/installer work stays in the main process.
     void updateService.start()

@@ -1,4 +1,4 @@
-﻿import { BrowserWindow, app, dialog } from 'electron'
+import { BrowserWindow, app, dialog } from 'electron'
 import { join } from 'path'
 import * as fs from 'fs'
 import logger from 'electron-log'
@@ -2286,6 +2286,7 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
         p.finally(() => activeHarnessStreams.delete(p))
         return p
       }
+      let chatActivityFailed = false
       const streamPromise = launchTurn(event, question, options, trackTurn)
         .then(async ({ topicId, cancelled }) => {
           if (options?.turnMeta?.source === 'goal-round') return
@@ -2309,11 +2310,15 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
           // Handle the queue only after all goal continuation ends: send queued messages one by one as new turns
           await drainPendingQueue(event, topicId, options, trackTurn)
         })
-        .catch((err) => logger.error('[Harness] Error executing turn:', err))
+        .catch((err) => {
+          chatActivityFailed = true
+          logger.error('[Harness] Error executing turn:', err)
+        })
       activeHarnessStreams.add(streamPromise)
       streamPromise.finally(() => {
         activeHarnessStreams.delete(streamPromise)
-        chatActivity.done()
+        if (chatActivityFailed) chatActivity.fail()
+        else chatActivity.done()
       })
       return { started: true }
     }

@@ -5,6 +5,16 @@ import type { PluginListEntry } from '../shared/plugin/types'
 import type { PluginInboxMessage } from '../shared/plugin/inbox'
 import type { AppUpdateState } from '../shared/update/types'
 import type { ActivitySnapshot } from '../shared/activity'
+import type { PetCommand, PetStateSnapshot } from '../shared/pet'
+import type {
+  PetBubblePayload,
+  PetIntent,
+  PetInteractionPreferences,
+  PetOpenTarget,
+  PetRuntimeState,
+  PetSignal
+} from '../shared/pet-interactions'
+import type { PetModelLoadResult, PetModelsSnapshot } from '../shared/pet'
 import type {
   BackupBytesDto,
   BackupCreateRequest,
@@ -266,6 +276,52 @@ interface Api {
     quit: () => void
     /** Edit commands (title bar "Edit" menu): delegated to the main process to invoke native webContents edit actions */
     edit: (command: 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'selectAll') => void
+  }
+  /** Desktop pet window: visibility, drag, click-through and native pet-menu commands. */
+  pet: {
+    show: () => void
+    hide: () => void
+    toggle: () => void
+    isVisible: () => Promise<boolean>
+    getState: () => Promise<PetStateSnapshot>
+    /** Begin/end the main-process drag loop (the renderer calls these once the pointer moves enough). */
+    startDrag: () => void
+    endDrag: () => void
+    /** Click-through for the transparent area around the robot (`setIgnoreMouseEvents`). */
+    setIgnoreMouse: (ignore: boolean) => void
+    /** Slide the pet window to the bottom-right corner before the idle sleep animation. */
+    moveToCorner: () => Promise<void>
+    /** Persisted model/window scale (0.3–1.0); resolves with the clamped value. */
+    setScale: (scale: number) => Promise<number>
+    /** Merge interaction preferences (sources/mode/wake/quiet hours/bubble duration). */
+    setInteractions: (patch: Partial<PetInteractionPreferences>) => Promise<PetInteractionPreferences>
+    /** Restore the default bottom-right position. */
+    resetPosition: () => Promise<void>
+    /** Read the active package descriptor plus its Three.js ES module source. */
+    loadModel: () => Promise<PetModelLoadResult | null>
+    listModels: () => Promise<PetModelsSnapshot>
+    /** Opens a native `.zip` model-package picker; resolves null on cancel. */
+    importModel: () => Promise<PetModelsSnapshot | null>
+    selectModel: (id: string | null) => Promise<PetModelsSnapshot>
+    deleteModel: (id: string) => Promise<PetModelsSnapshot>
+    /** Subscribe to scale changes made from the settings window. */
+    onScale: (callback: (scale: number) => void) => () => void
+    /** Host interaction signals (assistant/notifications/schedules/plugins/system). */
+    onSignal: (callback: (signal: PetSignal) => void) => () => void
+    /** Allow-listed action sent back to the main-process interaction hub. */
+    sendIntent: (intent: PetIntent) => void
+    /** Report sleep state so the hub can apply the no-auto-wake policy. */
+    reportState: (state: PetRuntimeState) => void
+    /** Bubble window payload. */
+    onBubble: (callback: (payload: PetBubblePayload) => void) => () => void
+    /** Pet-requested navigation target (schedule page / pet settings). */
+    onOpenTarget: (callback: (target: PetOpenTarget) => void) => () => void
+    /** Open the native context menu at the current cursor position. */
+    openMenu: () => void
+    openMainWindow: () => void
+    setAlwaysOnTop: (value: boolean) => void
+    /** Commands from the native pet menu (expression/action/showcase). Returns an unsubscribe function. */
+    onCommand: (callback: (command: PetCommand) => void) => () => void
   }
   /** Current platform (win32 / darwin / linux), same value as the main process's `process.platform` */
   platform: NodeJS.Platform

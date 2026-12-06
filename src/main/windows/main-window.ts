@@ -514,7 +514,8 @@ export function createMainWindow(): void {
   // event, not an app event). With tray residency the window never closes, and if it is not
   // allowed through, Windows can only force-kill the process, potentially losing unsaved data.
   win.on('session-end', () => {
-    markQuitting()
+    // OS shutdown/logoff must not wait for cosmetic work such as the pet's farewell animation.
+    markQuitting({ skipQuitAnimation: true })
     app.quit()
   })
 

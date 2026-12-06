@@ -15,7 +15,60 @@ export const zhCN = {
     hideWindow: '隐藏窗口',
     showWindow: '显示主窗口',
     closeToTray: '关闭到系统托盘',
+    pet: '桌面宠物',
     quit: '退出 RytenBench'
+  },
+  pet: {
+    play: '逗一逗',
+    expressions: '表情',
+    actions: '动作',
+    showcase: '表情轮播',
+    alwaysOnTop: '总在最前',
+    openApp: '打开 RytenBench',
+    hide: '隐藏桌面宠物',
+    expression: {
+      neutral: '待机',
+      happy: '开心',
+      laugh: '大笑',
+      wink: '眨眼',
+      angry: '生气',
+      surprised: '惊讶',
+      love: '喜欢',
+      dizzy: '晕乎乎',
+      sleepy: '困了',
+      shy: '害羞',
+      sad: '难过',
+      cry: '大哭',
+      curious: '好奇',
+      sparkle: '闪亮'
+    },
+    action: {
+      jump: '跳跃',
+      spin: '转圈',
+      bounce: '弹跳',
+      shake: '摇头',
+      flare: '喷射',
+      dash: '冲刺',
+      hug: '爱心'
+    },
+    interaction: {
+      open: '打开',
+      dismiss: '知道了',
+      snooze: '稍后提醒',
+      failedTitle: '助手任务失败',
+      failedBody: '本轮任务执行失败，点击进入会话查看详情。',
+      scheduleTitle: '定时任务',
+      scheduleBody: '定时任务状态有更新，点击查看。'
+    },
+    models: {
+      importTitle: '导入桌面宠物模型包',
+      packageFilter: '宠物模型包 (.zip)',
+      codeWarningTitle: '模型包会执行代码',
+      codeWarningDetail:
+        '宠物模型包包含可执行的 Three.js 代码，导入后会在宠物窗口内运行。请只导入你信任的模型包。',
+      codeWarningImport: '继续导入',
+      codeWarningCancel: '取消'
+    }
   },
   dialog: {
     unsupportedFileTypeTitle: '不支持的文件类型',
@@ -282,7 +335,60 @@ export const enUS: typeof zhCN = {
     hideWindow: 'Hide window',
     showWindow: 'Show main window',
     closeToTray: 'Close to system tray',
+    pet: 'Desktop pet',
     quit: 'Quit RytenBench'
+  },
+  pet: {
+    play: 'Play with it',
+    expressions: 'Expression',
+    actions: 'Action',
+    showcase: 'Cycle expressions',
+    alwaysOnTop: 'Always on top',
+    openApp: 'Open RytenBench',
+    hide: 'Hide desktop pet',
+    expression: {
+      neutral: 'Idle',
+      happy: 'Happy',
+      laugh: 'Laugh',
+      wink: 'Wink',
+      angry: 'Angry',
+      surprised: 'Surprised',
+      love: 'Love',
+      dizzy: 'Dizzy',
+      sleepy: 'Sleepy',
+      shy: 'Shy',
+      sad: 'Sad',
+      cry: 'Cry',
+      curious: 'Curious',
+      sparkle: 'Sparkle'
+    },
+    action: {
+      jump: 'Jump',
+      spin: 'Spin',
+      bounce: 'Bounce',
+      shake: 'Shake',
+      flare: 'Thruster flare',
+      dash: 'Dash',
+      hug: 'Heart'
+    },
+    interaction: {
+      open: 'Open',
+      dismiss: 'Got it',
+      snooze: 'Later',
+      failedTitle: 'Assistant task failed',
+      failedBody: 'This turn failed. Open the session to inspect the details.',
+      scheduleTitle: 'Scheduled task',
+      scheduleBody: 'A scheduled task was updated. Open it for details.'
+    },
+    models: {
+      importTitle: 'Import desktop pet model package',
+      packageFilter: 'Pet model package (.zip)',
+      codeWarningTitle: 'Model packages execute code',
+      codeWarningDetail:
+        'A pet model package contains executable Three.js code that runs inside the pet window. Only import packages you trust.',
+      codeWarningImport: 'Import anyway',
+      codeWarningCancel: 'Cancel'
+    }
   },
   dialog: {
     unsupportedFileTypeTitle: 'Unsupported file type',

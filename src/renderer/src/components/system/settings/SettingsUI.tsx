@@ -1,5 +1,6 @@
 import React from 'react'
-import { theme } from 'antd'
+import { theme, Tooltip } from 'antd'
+import { QuestionCircleOutlined } from '@ant-design/icons'
 
 /* Unified settings page visuals: page header + section cards (title bar + row items
    separated by hairlines). */
@@ -148,14 +149,16 @@ export const SettingsSection: React.FC<{
   )
 }
 
-/** Row item: title + description on the left, control on the right */
+/** Row item: title + optional hover-only help + description on the left, control on the right */
 export const SettingRow: React.FC<{
   title: string
   description?: string
+  /** Hover-only explanation shown behind a question-mark icon next to the title */
+  help?: string
   control: React.ReactNode
   /** Non-row content (such as an input area / chart) is placed directly */
   children?: React.ReactNode
-}> = ({ title, description, control, children }) => {
+}> = ({ title, description, help, control, children }) => {
   const { token } = theme.useToken()
   return (
     <div
@@ -170,7 +173,26 @@ export const SettingRow: React.FC<{
       }}
     >
       <div style={{ minWidth: 0, flex: 1 }}>
-        <div style={{ fontSize: 13.5, color: token.colorText, lineHeight: '20px' }}>{title}</div>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+            fontSize: 13.5,
+            color: token.colorText,
+            lineHeight: '20px'
+          }}
+        >
+          <span>{title}</span>
+          {help && (
+            <Tooltip title={help}>
+              <QuestionCircleOutlined
+                aria-label={help}
+                style={{ color: token.colorTextTertiary, cursor: 'help', fontSize: 13 }}
+              />
+            </Tooltip>
+          )}
+        </div>
         {description && (
           <div
             style={{

@@ -1,4 +1,5 @@
 import type { EvolutionConfig } from '../../shared/harness/evolution'
+import type { PetSettings } from '../../shared/pet'
 
 /**
  * Lock screen settings (persisted form).
@@ -186,6 +187,8 @@ export interface SystemSettings {
   language?: AppLanguage
   /** System tray settings */
   tray?: TraySettings
+  /** Desktop pet window: visibility, position and stacking preferences */
+  pet?: PetSettings
   /** OS notifications (permission/question/plan/complete/plugin) */
   notifications?: NotificationSettings
   /** Vault / local-profile sealing preferences */

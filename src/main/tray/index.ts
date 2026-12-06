@@ -6,6 +6,7 @@ import tray32Icon from '../../../resources/tray-32.png?asset'
 import trayMenuHtml from '../resource/tray-menu.html?asset'
 import { settingsStore } from '../context'
 import { getMainWindow } from '../windows/window-manager'
+import { isPetVisible, togglePet } from '../pet'
 import { safeSend } from '../safe-send'
 import { mainMessages } from '../i18n'
 import { ThemeMode, TraySettings } from '../types/settings'
@@ -27,7 +28,7 @@ let menuFlip: 'up' | 'down' = 'up' // most recent popup direction (kept when dat
 
 // Menu body size; window = menu body + 2×MENU_PAD (padding for the CSS shadow so it is not clipped)
 const MENU_W = 280
-const MENU_H = 202
+const MENU_H = 238
 const MENU_PAD = 16
 const MENU_GAP = 10 // gap between the menu and the tray icon
 const MENU_ANIMATE_GAP = 300 // reopened within this many ms after hiding: skip the entry animation
@@ -94,6 +95,12 @@ function buildMenuItems(): MenuItem[] {
       id: 'toggle-tray',
       label: m.tray.closeToTray,
       checked: isCloseToTrayEnabled()
+    },
+    {
+      type: 'checkbox',
+      id: 'toggle-pet',
+      label: m.tray.pet,
+      checked: isPetVisible()
     },
     { type: 'separator' },
     { type: 'action', id: 'quit', label: m.tray.quit, danger: true, icon: 'power' }
@@ -256,6 +263,10 @@ function handleMenuClick(id: string): void {
     case 'toggle-tray':
       // Checkbox item: keep the menu open after toggling and refresh the check state
       setCloseToTray(!isCloseToTrayEnabled())
+      sendMenuData()
+      break
+    case 'toggle-pet':
+      togglePet()
       sendMenuData()
       break
     case 'quit':

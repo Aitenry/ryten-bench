@@ -66,12 +66,49 @@ interface LiveToast {
   toast: NotificationToast
 }
 
+export interface NotificationRequestEvent {
+  request: NotificationRequest
+  /** True when a toast was actually presented; false when policy/dedupe suppressed it. */
+  delivered: boolean
+  /** Coalescing key used by the center (available even when the toast was suppressed). */
+  dedupeKey: string
+}
+
+export type NotificationRequestListener = (event: NotificationRequestEvent) => void
+
 export class NotificationCenter {
   private deps: NotificationCenterDeps
   private readonly live = new Map<string, LiveToast>()
+  private readonly requestListeners = new Set<NotificationRequestListener>()
 
   constructor(deps: NotificationCenterDeps) {
     this.deps = deps
+  }
+
+  /**
+   * Observe every notification request, delivered or suppressed.
+   *
+   * The desktop pet uses this to mirror attention events without duplicating the notification
+   * policy. Returns an unsubscribe function.
+   */
+  onRequest(listener: NotificationRequestListener): () => void {
+    this.requestListeners.add(listener)
+    return () => this.requestListeners.delete(listener)
+  }
+
+  private emitRequest(
+    request: NotificationRequest,
+    delivered: boolean,
+    dedupeKey: string
+  ): void {
+    for (const listener of this.requestListeners) {
+      try {
+        listener({ request, delivered, dedupeKey })
+      } catch (err) {
+        // A pet/UI listener must never break the notification that the host operation needs.
+        console.warn('[notifications] Request listener failed:', err)
+      }
+    }
   }
 
   /** Replace the injected dependencies (used once at startup when the window exists) */
@@ -86,14 +123,15 @@ export class NotificationCenter {
    */
   notify(request: NotificationRequest): boolean {
     try {
-      if (!this.deps.shouldNotify(this.deps.activity(), this.deps.preferences(), request.kind)) {
-        return false
-      }
       const now = this.deps.now?.() ?? Date.now()
       const windowMs = this.deps.dedupeWindowMs ?? 8000
       const key =
         request.dedupeKey ??
         `${request.kind}:${request.target?.kind === 'harness-topic' ? request.target.topicId : ''}:${request.title}:${request.body}`
+      if (!this.deps.shouldNotify(this.deps.activity(), this.deps.preferences(), request.kind)) {
+        this.emitRequest(request, false, key)
+        return false
+      }
       // Prune stale entries: a closed toast must not be closed twice, and an old key must not
       // suppress a genuinely new event.
       for (const [entryKey, entry] of [...this.live]) {
@@ -122,6 +160,7 @@ export class NotificationCenter {
         }
       })
       this.live.set(key, { at: now, toast })
+      this.emitRequest(request, true, key)
       return true
     } catch (err) {
       console.warn('[notifications] Failed to present notification (ignored):', err)

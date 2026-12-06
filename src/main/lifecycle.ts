@@ -24,15 +24,43 @@ let cleanupDone = false
 let hardExitTimer: ReturnType<typeof setTimeout> | null = null
 /** Upper bound for waiting on aborted streams to be persisted (5 s). */
 const STREAM_ABORT_WAIT_MS = 5_000
+/** Upper bound for the optional quit animation settle step; it must never delay the quit for long. */
+const QUIT_ANIMATION_TIMEOUT_MS = 1_000
+
+/**
+ * Optional visual goodbye played while the quit teardown runs (currently the desktop pet).
+ *
+ * `start` fires as soon as quitting begins, so the animation overlaps the real cleanup; `settle`
+ * is awaited only after the bounded teardown and must resolve within a few hundred milliseconds.
+ * Neither callback is allowed to reject or keep the process from exiting.
+ */
+export interface QuitAnimation {
+  start: () => void
+  settle: () => Promise<void>
+}
+
+let quitAnimation: QuitAnimation | null = null
+let skipQuitAnimation = false
+
+/** Register the single quit animation shown by the app (called once during startup). */
+export function registerQuitAnimation(animation: QuitAnimation | null): void {
+  quitAnimation = animation
+}
 
 /** Whether the app is quitting (used by the tray's "close window → hide" interceptor: let real quits through) */
 export function isQuittingNow(): boolean {
   return isQuitting
 }
 
-/** Marks the app as quitting (lets the close interceptor through early, e.g. on system shutdown) */
-export function markQuitting(): void {
+/**
+ * Marks the app as quitting (lets the close interceptor through early, e.g. on system shutdown).
+ *
+ * `skipQuitAnimation` is for exits that must not wait for any cosmetic work: OS shutdown/logoff
+ * and other host-initiated exits.
+ */
+export function markQuitting(options: { skipQuitAnimation?: boolean } = {}): void {
   isQuitting = true
+  if (options.skipQuitAnimation) skipQuitAnimation = true
 }
 
 /** Exit immediately (the quit path is already stuck or its bound expired). */
@@ -200,6 +228,15 @@ export function registerLifecycleHooks(): void {
     event.preventDefault()
     armHardExitWatchdog()
 
+    // Start the goodbye in parallel with the teardown: it must never sit in front of the real work.
+    if (!skipQuitAnimation && quitAnimation) {
+      try {
+        quitAnimation.start()
+      } catch (error) {
+        logger.warn('[Lifecycle] Quit animation failed to start:', error)
+      }
+    }
+
     void (async () => {
       // The whole teardown is bounded: a slow final snapshot, a plugin hook that never resolves or a
       // stream that ignores its abort must never keep the user's quit hanging forever.
@@ -211,6 +248,20 @@ export function registerLifecycleHooks(): void {
       if (outcome === 'timeout') {
         forceExit('[Lifecycle] Quit teardown exceeded its bound; forcing exit')
         return
+      }
+      // Only the remaining part of the animation is awaited, and even that has its own bound. On a
+      // normal quit the teardown already takes longer than the animation, so this costs nothing.
+      if (!skipQuitAnimation && quitAnimation) {
+        try {
+          const settled = await raceWithTimeout(quitAnimation.settle(), QUIT_ANIMATION_TIMEOUT_MS)
+          if (settled.status === 'timeout') {
+            logger.warn(
+              `[Lifecycle] Quit animation did not settle within ${QUIT_ANIMATION_TIMEOUT_MS} ms; quitting anyway`
+            )
+          }
+        } catch (error) {
+          logger.warn('[Lifecycle] Quit animation failed while settling:', error)
+        }
       }
       cleanupDone = true
       app.quit()

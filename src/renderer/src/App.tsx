@@ -16,6 +16,7 @@ import { HarnessProvider } from '@renderer/contexts/harness/HarnessContext'
 import BuildProgressProvider from '@renderer/providers/notes/BuildProgressProvider'
 import SystemEffects from '@renderer/components/system/SystemEffects'
 import { NotificationOpenTargetBridge } from '@renderer/components/system/NotificationOpenTargetBridge'
+import { PetOpenTargetBridge } from '@renderer/components/system/PetOpenTargetBridge'
 import { registerCloudResources } from '@renderer/i18n'
 import { CloudProvider, cloudI18n } from '@cloud-ui'
 
@@ -247,6 +248,7 @@ const App: React.FC = () => {
                   <SystemEffects />
                   {/* OS-notification click → open the session (works from any page) */}
                   <NotificationOpenTargetBridge />
+                  <PetOpenTargetBridge />
                   <AppContent />
                   {/* The settings dialog sits outside the plugin provider chain: enabling/disabling plugins does not rebuild it (see SettingsHost.tsx) */}
                   <SettingsHost />

@@ -7,7 +7,8 @@ import {
   NOTIFICATION_OPEN_TARGET_CHANNEL,
   resolveNotificationPreferences,
   shouldNotify,
-  type NotificationActivity
+  type NotificationActivity,
+  type NotificationTarget
 } from '../../shared/notifications'
 import { NotificationCenter, type NotificationPresenter, type NotificationRequest } from './center'
 
@@ -54,14 +55,17 @@ export function notificationActivity(): NotificationActivity {
 
 /** Click handler: restore + focus the window, then ask the renderer to open the target */
 function activateNotification(request: NotificationRequest): void {
+  if (request.target) activateNotificationTarget(request.target)
+}
+
+/** Focus the app and route an allow-listed notification target into the renderer. */
+export function activateNotificationTarget(target: NotificationTarget): void {
   const win = getMainWindow()
   if (!win || win.isDestroyed()) return
   if (win.isMinimized()) win.restore()
   if (!win.isVisible()) win.show()
   win.focus()
-  if (request.target) {
-    safeSend(win.webContents, OPEN_NOTIFICATION_TARGET_CHANNEL, { target: request.target })
-  }
+  safeSend(win.webContents, OPEN_NOTIFICATION_TARGET_CHANNEL, { target })
 }
 
 /** Process-wide notification center (host events + plugin API share it) */

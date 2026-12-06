@@ -11,6 +11,20 @@ import { createCloudPreloadApi } from '@cloud-preload'
 import { APP_UPDATE_CHANNELS, type AppUpdateState } from '../shared/update/types'
 import type { PluginInboxMessage } from '../shared/plugin/inbox'
 import { PLUGIN_INBOX_IPC } from '../shared/plugin/inbox'
+import type { PetCommand, PetStateSnapshot } from '../shared/pet'
+import { PET_IPC } from '../shared/pet'
+import type {
+  PetBubblePayload,
+  PetIntent,
+  PetInteractionPreferences,
+  PetOpenTarget,
+  PetRuntimeState,
+  PetSignal
+} from '../shared/pet-interactions'
+import type {
+  PetModelLoadResult,
+  PetModelsSnapshot
+} from '../shared/pet'
 import {
   DATA_PLATFORM_IPC,
   type DataPlatformResult,
@@ -399,6 +413,72 @@ const baseApi = {
     /** Edit commands (title bar "Edit" menu): delegated to the main process to invoke native webContents edit actions */
     edit: (command: 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'selectAll') => {
       ipcRenderer.send('window-edit-command', command)
+    }
+  },
+  /**
+   * Desktop pet window bridge.
+   *
+   * Only the pet renderer uses this in practice, but the main window may toggle the pet too. The
+   * main process validates that drag/click-through messages originate from the pet window.
+   */
+  pet: {
+    show: () => ipcRenderer.send(PET_IPC.show),
+    hide: () => ipcRenderer.send(PET_IPC.hide),
+    toggle: () => ipcRenderer.send(PET_IPC.toggle),
+    isVisible: () => ipcRenderer.invoke(PET_IPC.isVisible) as Promise<boolean>,
+    getState: () => ipcRenderer.invoke(PET_IPC.getState) as Promise<PetStateSnapshot>,
+    startDrag: () => ipcRenderer.send(PET_IPC.dragStart),
+    endDrag: () => ipcRenderer.send(PET_IPC.dragEnd),
+    setIgnoreMouse: (ignore: boolean) => ipcRenderer.send(PET_IPC.setIgnoreMouse, ignore),
+    moveToCorner: () => ipcRenderer.invoke(PET_IPC.moveToCorner) as Promise<void>,
+    setScale: (scale: number) => ipcRenderer.invoke(PET_IPC.setScale, scale) as Promise<number>,
+    setInteractions: (patch: Partial<PetInteractionPreferences>) =>
+      ipcRenderer.invoke(PET_IPC.setInteractions, patch) as Promise<PetInteractionPreferences>,
+    resetPosition: () => ipcRenderer.invoke(PET_IPC.resetPosition) as Promise<void>,
+    listModels: () => ipcRenderer.invoke(PET_IPC.modelsList) as Promise<PetModelsSnapshot>,
+    importModel: () =>
+      ipcRenderer.invoke(PET_IPC.modelImport) as Promise<PetModelsSnapshot | null>,
+    selectModel: (id: string | null) =>
+      ipcRenderer.invoke(PET_IPC.modelSelect, id) as Promise<PetModelsSnapshot>,
+    deleteModel: (id: string) =>
+      ipcRenderer.invoke(PET_IPC.modelDelete, id) as Promise<PetModelsSnapshot>,
+    loadModel: () =>
+      ipcRenderer.invoke(PET_IPC.modelLoad) as Promise<PetModelLoadResult | null>,
+    onScale: (callback: (scale: number) => void): (() => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, scale: number): void => callback(scale)
+      ipcRenderer.on(PET_IPC.scaleChanged, handler)
+      return () => ipcRenderer.off(PET_IPC.scaleChanged, handler)
+    },
+    onSignal: (callback: (signal: PetSignal) => void): (() => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, signal: PetSignal): void =>
+        callback(signal)
+      ipcRenderer.on(PET_IPC.signal, handler)
+      return () => ipcRenderer.off(PET_IPC.signal, handler)
+    },
+    sendIntent: (intent: PetIntent) => ipcRenderer.send(PET_IPC.intent, intent),
+    reportState: (state: PetRuntimeState) => ipcRenderer.send(PET_IPC.state, state),
+    onBubble: (callback: (payload: PetBubblePayload) => void): (() => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, payload: PetBubblePayload): void =>
+        callback(payload)
+      ipcRenderer.on(PET_IPC.bubble, handler)
+      return () => ipcRenderer.off(PET_IPC.bubble, handler)
+    },
+    onOpenTarget: (callback: (target: PetOpenTarget) => void): (() => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, target: PetOpenTarget): void =>
+        callback(target)
+      ipcRenderer.on(PET_IPC.openTarget, handler)
+      return () => ipcRenderer.off(PET_IPC.openTarget, handler)
+    },
+    openMenu: () => ipcRenderer.send(PET_IPC.openMenu),
+    openMainWindow: () => ipcRenderer.send(PET_IPC.openMainWindow),
+    setAlwaysOnTop: (value: boolean) => ipcRenderer.send(PET_IPC.setAlwaysOnTop, value),
+    onCommand: (callback: (command: PetCommand) => void): (() => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, command: PetCommand): void =>
+        callback(command)
+      ipcRenderer.on(PET_IPC.command, handler)
+      return () => {
+        ipcRenderer.off(PET_IPC.command, handler)
+      }
     }
   },
   /** Current platform (the renderer uses it to decide whether to draw the custom title bar and whether to leave room for the macOS traffic lights) */
