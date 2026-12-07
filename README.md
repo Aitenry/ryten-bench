@@ -303,7 +303,8 @@ from the hub or from a local package, and both paths end in the same host instal
   black boxes: Word (`.docx`) plain text, Excel (`.xlsx`) every sheet as tab-separated rows,
   PowerPoint (`.pptx`) text per slide, plus plain-text formats (`csv`/`tsv`/`md`/`txt`/`json`/`yaml`).
   Output is capped at 20k characters by default and PDF is not supported yet.
-- **Workspace files** — file explorer and CodeMirror 6 editor (with a Markdown rich/source toggle,
+- **Workspace files** — a file explorer pinned as the leading tab of the workspace panel, alongside
+  the open-file tabs, and a CodeMirror 6 editor (with a Markdown rich/source toggle,
   language modes, search, folding, word wrap and caret/selection status) inside the assistant view,
   live-reacting to on-disk changes and warning when a file changed on disk while unsaved edits
   exist. Images, video, audio, PDFs and binary documents open with the system default app instead of

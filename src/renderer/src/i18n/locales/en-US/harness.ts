@@ -756,6 +756,10 @@ export const harnessEnUS: typeof harnessZhCN = {
     },
     fileExplorer: {
       title: 'Resource editor',
+      /** Pinned leading tab of the workspace panel (the explorer is no longer a separate pane) */
+      tabTitle: 'Explorer',
+      /** Close button of the explorer tab (only offered when no file tab is open) */
+      closeTabTip: 'Close Explorer',
       refresh: 'Refresh',
       loading: 'Loading...',
       empty: 'Empty folder',

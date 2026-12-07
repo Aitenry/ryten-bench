@@ -7,6 +7,7 @@ import {
   RiCheckLine,
   RiContrastLine,
   RiFileWarningLine,
+  RiFolderOpenLine,
   RiMarkdownLine,
   RiTextWrap,
   RiCodeSSlashLine
@@ -43,6 +44,22 @@ export interface OpenFile {
 interface FileEditorProps {
   openFiles: OpenFile[]
   activeFilePath: string | null
+  /**
+   * Pinned leading tab (the workspace file explorer), rendered before every file tab.
+   *
+   * The explorer is no longer a separate pane beside the editor: it shares the tab strip, stays
+   * leftmost, and its close button is only offered when no file tab is left
+   * (see `canCloseExplorerTab` in utils/harness/workspaceTabs.ts).
+   */
+  explorerTab?: {
+    label: string
+    active: boolean
+    closable: boolean
+    onSelect: () => void
+    onClose: () => void
+  }
+  /** Body shown while the explorer tab is active (kept mounted so its tree/scroll state survives tab switches) */
+  explorerContent?: React.ReactNode
   isDarkMode: boolean
   colorBgContainer: string
   colorText: string
@@ -80,6 +97,8 @@ const MORE_BTN_WIDTH = 38
 const FileEditor: React.FC<FileEditorProps> = ({
   openFiles,
   activeFilePath,
+  explorerTab,
+  explorerContent,
   isDarkMode,
   colorBgContainer,
   colorText,
@@ -273,6 +292,7 @@ const FileEditor: React.FC<FileEditorProps> = ({
 
   // --- Tab overflow management ---
   const tabBarRef = useRef<HTMLDivElement>(null)
+  const explorerTabRef = useRef<HTMLDivElement>(null)
   const tabElemsRef = useRef<Map<string, HTMLDivElement>>(new Map())
   const [visibleCount, setVisibleCount] = useState(openFiles.length)
 
@@ -281,7 +301,11 @@ const FileEditor: React.FC<FileEditorProps> = ({
     if (!el) return
 
     const calc = (): void => {
-      const containerWidth = el.clientWidth
+      // The pinned explorer tab never yields, so file tabs only get the remaining width.
+      const containerWidth = Math.max(
+        0,
+        el.clientWidth - (explorerTabRef.current?.offsetWidth ?? 0)
+      )
       const map = tabElemsRef.current
 
       // Pass 1: without "more" button, how many tabs fit?
@@ -318,7 +342,7 @@ const FileEditor: React.FC<FileEditorProps> = ({
     const ro = new ResizeObserver(calc)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [openFiles])
+  }, [openFiles, explorerTab?.closable])
 
   const visibleFiles = openFiles.slice(0, visibleCount)
   const overflowFiles = openFiles.slice(visibleCount)
@@ -363,8 +387,8 @@ const FileEditor: React.FC<FileEditorProps> = ({
     cursor: 'pointer'
   }
 
-  // No files open → render nothing
-  if (openFiles.length === 0) return null
+  // No file tabs and no pinned explorer tab → nothing to render
+  if (openFiles.length === 0 && !explorerTab) return null
 
   const dropdownItems = overflowFiles.map((f) => {
     const isActive = f.path === activeFilePath
@@ -488,6 +512,52 @@ const FileEditor: React.FC<FileEditorProps> = ({
           borderBottom: `1px solid ${isDarkMode ? '#1e1e1e' : '#e4e4e4'}`
         }}
       >
+        {/* Pinned explorer tab: always leftmost, and the only tab whose close button is
+            conditional (shown once every file tab is closed) */}
+        {explorerTab ? (
+          <div
+            ref={explorerTabRef}
+            data-workspace-explorer-tab="1"
+            data-tab-active={explorerTab.active ? '1' : '0'}
+            className="file-tab flex items-center gap-1.5 cursor-pointer select-none shrink-0 text-[13px] relative"
+            style={{
+              ...tabBaseStyle(explorerTab.active),
+              maxWidth: 200,
+              paddingRight: explorerTab.closable ? 24 : 10
+            }}
+            onClick={explorerTab.onSelect}
+            title={explorerTab.label}
+          >
+            <RiFolderOpenLine size={14} style={{ color: '#dcb67a', flexShrink: 0 }} />
+            <span className="truncate flex-1 min-w-0">{explorerTab.label}</span>
+            {explorerTab.closable ? (
+              <button
+                className="file-tab-close"
+                data-workspace-explorer-close="1"
+                style={{ ...closeBtnStyle, opacity: 1 }}
+                title={t('harness.fileExplorer.closeTabTip')}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  explorerTab.onClose()
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.background = isDarkMode
+                    ? 'rgba(255,255,255,0.15)'
+                    : 'rgba(0,0,0,0.1)'
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.background = 'transparent'
+                }}
+              >
+                <RiCloseLine
+                  size={15}
+                  style={{ color: isDarkMode ? 'rgba(255,255,255,0.5)' : 'rgba(0,0,0,0.4)' }}
+                />
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+
         {visibleFiles.map((file) => {
           const isActive = file.path === activeFilePath
           const pendingCount =
@@ -682,79 +752,91 @@ const FileEditor: React.FC<FileEditorProps> = ({
         </div>
       )}
 
-      {/* Tool result details tab (ls / glob / grep / execute): doesn't use the editor, renders in place by tool semantics */}
-      {activeFile?.tool ? (
-        <div className="flex-1 min-h-0">
-          <ToolDetailView
-            tab={activeFile.tool}
-            style={{ isDarkMode, colorText, colorTextSecondary, colorTextTertiary }}
-          />
+      {/* Explorer tab body: kept mounted while a file tab is active so the tree and its scroll
+          position do not reload on every switch */}
+      {explorerContent ? (
+        <div
+          className="flex-1 min-h-0 flex flex-col"
+          style={{ display: explorerTab?.active ? 'flex' : 'none' }}
+        >
+          {explorerContent}
         </div>
-      ) : activeFile && viewMode === 'diff' ? (
-        <div className="flex-1 min-h-0">
-          {/* Frozen FileDiffView contract: the view resolves the displayed change from changeId +
+      ) : null}
+
+      {/* Tool result details tab (ls / glob / grep / execute): doesn't use the editor, renders in place by tool semantics */}
+      {!explorerTab?.active &&
+        (activeFile?.tool ? (
+          <div className="flex-1 min-h-0">
+            <ToolDetailView
+              tab={activeFile.tool}
+              style={{ isDarkMode, colorText, colorTextSecondary, colorTextTertiary }}
+            />
+          </div>
+        ) : activeFile && viewMode === 'diff' ? (
+          <div className="flex-1 min-h-0">
+            {/* Frozen FileDiffView contract: the view resolves the displayed change from changeId +
               pending itself, loads missing snapshots (deleted files) from the record, and reports
               the caret of its own editor so the status bar is honest (audit U03). */}
-          <FileDiffView
-            filePath={activeFile.path}
-            changeId={activeFile.changeId ?? null}
-            pending={pendingByPath.get(activeFile.path) ?? []}
-            value={activeFile.content}
-            isDarkMode={isDarkMode}
-            palette={palette}
-            colorText={colorText}
-            colorTextSecondary={colorTextSecondary}
-            colorTextTertiary={colorTextTertiary}
-            colorBorderSecondary={colorBorderSecondary}
-            isDirty={activeFile.isDirty}
-            wrap={wrap}
-            onChange={(content) => onContentChange(activeFile.path, content)}
-            onApplyReview={(content, changeIds) =>
-              onApplyReview(activeFile.path, content, changeIds)
-            }
-            onKeep={onKeepChanges}
-            onRevert={onRevertChange}
-            onSelectChange={(id) => onSelectChange(activeFile.path, id)}
-            onCaret={setCaret}
-          />
-        </div>
-      ) : activeFile && markdownPreview ? (
-        /* Markdown WYSIWYG: reuses the home page's document editor (TipTap v3 + tiptap-markdown);
-           the toolbar adapts to the panel width. The diff view still uses source (a diff must compare the raw text) */
-        <div className="flex-1 min-h-0 workspace-md-editor">
-          <TipTapMarkdownEditor
-            key={activeFile.path}
-            value={activeFile.content}
-            onChange={(markdown) => onContentChange(activeFile.path, markdown)}
-            onSave={(markdown) => {
-              onContentChange(activeFile.path, markdown)
-              onSaveFile(activeFile.path)
-            }}
-            placeholder={t('harness.fileEditor.mdPlaceholder')}
-            showToolbar
-          />
-        </div>
-      ) : (
-        <div className="flex-1 min-h-0">
-          {activeFile && (
-            <CodeEditor
-              key={activeFile.path}
+            <FileDiffView
               filePath={activeFile.path}
+              changeId={activeFile.changeId ?? null}
+              pending={pendingByPath.get(activeFile.path) ?? []}
               value={activeFile.content}
+              isDarkMode={isDarkMode}
               palette={palette}
-              readOnly={activeReadOnly}
+              colorText={colorText}
+              colorTextSecondary={colorTextSecondary}
+              colorTextTertiary={colorTextTertiary}
+              colorBorderSecondary={colorBorderSecondary}
+              isDirty={activeFile.isDirty}
               wrap={wrap}
-              onChange={(value) => {
-                if (!activeReadOnly) onContentChange(activeFile.path, value)
-              }}
-              onSave={() => onSaveFile(activeFile.path)}
+              onChange={(content) => onContentChange(activeFile.path, content)}
+              onApplyReview={(content, changeIds) =>
+                onApplyReview(activeFile.path, content, changeIds)
+              }
+              onKeep={onKeepChanges}
+              onRevert={onRevertChange}
+              onSelectChange={(id) => onSelectChange(activeFile.path, id)}
               onCaret={setCaret}
-              restore={restoreRef.current.get(activeFile.path) ?? null}
-              onPersist={(state) => restoreRef.current.set(activeFile.path, state)}
             />
-          )}
-        </div>
-      )}
+          </div>
+        ) : activeFile && markdownPreview ? (
+          /* Markdown WYSIWYG: reuses the home page's document editor (TipTap v3 + tiptap-markdown);
+           the toolbar adapts to the panel width. The diff view still uses source (a diff must compare the raw text) */
+          <div className="flex-1 min-h-0 workspace-md-editor">
+            <TipTapMarkdownEditor
+              key={activeFile.path}
+              value={activeFile.content}
+              onChange={(markdown) => onContentChange(activeFile.path, markdown)}
+              onSave={(markdown) => {
+                onContentChange(activeFile.path, markdown)
+                onSaveFile(activeFile.path)
+              }}
+              placeholder={t('harness.fileEditor.mdPlaceholder')}
+              showToolbar
+            />
+          </div>
+        ) : (
+          <div className="flex-1 min-h-0">
+            {activeFile && (
+              <CodeEditor
+                key={activeFile.path}
+                filePath={activeFile.path}
+                value={activeFile.content}
+                palette={palette}
+                readOnly={activeReadOnly}
+                wrap={wrap}
+                onChange={(value) => {
+                  if (!activeReadOnly) onContentChange(activeFile.path, value)
+                }}
+                onSave={() => onSaveFile(activeFile.path)}
+                onCaret={setCaret}
+                restore={restoreRef.current.get(activeFile.path) ?? null}
+                onPersist={(state) => restoreRef.current.set(activeFile.path, state)}
+              />
+            )}
+          </div>
+        ))}
 
       {/* Status bar: line/column / line count / language / save state (matching the information density an editor should have) */}
       {activeFile && !activeFile.tool && (

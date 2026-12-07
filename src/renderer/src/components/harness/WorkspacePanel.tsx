@@ -22,6 +22,11 @@ import {
   normalizeWorkspacePathKey,
   type WorkspaceChangesApi
 } from '../../hooks/harness/useWorkspaceChanges'
+import {
+  WORKSPACE_EXPLORER_TAB,
+  activeTabAfterClose,
+  canCloseExplorerTab
+} from '../../utils/harness/workspaceTabs'
 
 interface WorkspacePanelProps {
   workspacePath: string
@@ -34,6 +39,8 @@ interface WorkspacePanelProps {
   colorTextSecondary: string
   colorTextTertiary: string
   onHasOpenFilesChange?: (hasOpen: boolean) => void
+  /** Hide the whole panel (the explorer tab's close button, offered once every file tab is closed) */
+  onClosePanel: () => void
 }
 
 /** Public capabilities of the right-hand panel (invoked from chat-area tool cards via WorkspaceBridge) */
@@ -67,7 +74,11 @@ function baseName(filePath: string): string {
 }
 
 /**
- * Right-hand workspace panel: file explorer + file editor (edit / diff review).
+ * Right-hand workspace panel: one tab strip owns the explorer and every open file tab.
+ *
+ * The explorer is the pinned leading tab (it used to be a separate always-visible pane beside the
+ * editor); selecting a file tab swaps the body to that file. Closing the last file returns to the
+ * explorer tab, whose close button only appears at that point (workspaceTabs.ts).
  *
  * Data flow (all pending-review data now comes from the page-level `changes` hook):
  * - `changes.pendingByPath` / `pendingCountByPath` drive tab and explorer badges;
@@ -91,7 +102,8 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
       colorText,
       colorTextSecondary,
       colorTextTertiary,
-      onHasOpenFilesChange
+      onHasOpenFilesChange,
+      onClosePanel
     },
     ref
   ) => {
@@ -99,7 +111,14 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
     const { viewMessage } = useMessage()
     const [modal, modalContextHolder] = Modal.useModal()
     const [openFiles, setOpenFiles] = useState<OpenFile[]>([])
-    const [activeFilePath, setActiveFilePath] = useState<string | null>(null)
+    /**
+     * Active tab key: the pinned explorer tab or a file path.
+     *
+     * The explorer is no longer a separate pane beside the editor; it is the pinned leading tab
+     * (see utils/harness/workspaceTabs.ts). When it is active, `activeFilePath` is null.
+     */
+    const [activeTab, setActiveTab] = useState<string>(WORKSPACE_EXPLORER_TAB)
+    const activeFilePath = activeTab === WORKSPACE_EXPLORER_TAB ? null : activeTab
     /** File whose "choose an app" dialog is open (no default app for its extension) */
     const [openWithPath, setOpenWithPath] = useState<string | null>(null)
     /** Directory the explorer was asked to reveal (real path + incrementing nonce; a new nonce re-expands it) */
@@ -108,8 +127,6 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
     /** Disk change event (forwarded to the explorer to refresh affected directories) */
     const [fsEvent, setFsEvent] = useState<{ nonce: number; paths: string[] } | null>(null)
     const fsNonceRef = useRef(0)
-    const [explorerWidth, setExplorerWidth] = useState(220)
-    const draggingRef = useRef(false)
 
     const hasOpenFiles = openFiles.length > 0
     /** Live snapshot of tab state: event callbacks need the latest value and cannot rely on closure capture */
@@ -157,21 +174,21 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
     /** Open a tab (switch only if already open, avoiding a redundant file read) */
     const addTab = useCallback((tab: OpenFile) => {
       setOpenFiles((prev) => (prev.some((f) => f.path === tab.path) ? prev : [...prev, tab]))
-      setActiveFilePath(tab.path)
+      setActiveTab(tab.path)
     }, [])
 
-    /** Close a tab without asking (internal transitions: a revert deleted the file) */
+    /**
+     * Close a tab without asking (internal transitions: a revert deleted the file).
+     *
+     * Closing the active file activates the tab that takes its slot, and closing the last file
+     * returns to the pinned explorer tab instead of leaving an empty editor.
+     */
     const closeTab = useCallback((filePath: string) => {
-      setOpenFiles((prev) => {
-        const idx = prev.findIndex((f) => f.path === filePath)
-        const next = prev.filter((f) => f.path !== filePath)
-        setActiveFilePath((current) => {
-          if (current !== filePath) return current
-          if (next.length === 0) return null
-          return next[Math.min(idx, next.length - 1)].path
-        })
-        return next
-      })
+      const openPaths = openFilesRef.current.map((file) => file.path)
+      setOpenFiles((prev) => prev.filter((file) => file.path !== filePath))
+      setActiveTab((current) =>
+        activeTabAfterClose({ openPaths, closedPath: filePath, activeKey: current })
+      )
     }, [])
 
     /** Modal confirm promise wrapper (antd imperative confirm; resolves to the user's choice) */
@@ -235,10 +252,12 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
       (realPath: string, changeId: number | null) => {
         const existing = openFilesRef.current.find((f) => f.path === realPath)
         if (existing) {
-          setActiveFilePath(realPath)
+          setActiveTab(realPath)
           setOpenFiles((prev) =>
             prev.map((f) =>
-              f.path === realPath ? { ...f, view: 'diff', changeId: changeId ?? f.changeId ?? null } : f
+              f.path === realPath
+                ? { ...f, view: 'diff', changeId: changeId ?? f.changeId ?? null }
+                : f
             )
           )
           return
@@ -266,7 +285,7 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
         }
         const existing = openFilesRef.current.find((f) => f.path === filePath)
         if (existing) {
-          setActiveFilePath(filePath)
+          setActiveTab(filePath)
           // Opening a file that has an unreviewed change shows the diff (requirement); dirty
           // content is never replaced, the view switch only changes which pane is displayed
           const newest = newestPendingForPath(filePath)
@@ -337,7 +356,7 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
         }
         const existing = openFilesRef.current.find((f) => f.path === key)
         if (existing) {
-          setActiveFilePath(key)
+          setActiveTab(key)
           if (realPath) {
             const newest = newestPendingForPath(realPath)
             if (newest) {
@@ -380,14 +399,7 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
           viewMessage('workspace-open-file', 'error', t('harness.fileExplorer.openFailed'))
         }
       },
-      [
-        addTab,
-        viewMessage,
-        t,
-        openExternally,
-        newestPendingForPath,
-        openChangeSnapshot
-      ]
+      [addTab, viewMessage, t, openExternally, newestPendingForPath, openChangeSnapshot]
     )
 
     /**
@@ -402,10 +414,12 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
       async (realPath: string, changeId: number | null) => {
         const existing = openFilesRef.current.find((f) => f.path === realPath)
         if (existing) {
-          setActiveFilePath(realPath)
+          setActiveTab(realPath)
           setOpenFiles((prev) =>
             prev.map((f) =>
-              f.path === realPath ? { ...f, view: 'diff', changeId: changeId ?? f.changeId ?? null } : f
+              f.path === realPath
+                ? { ...f, view: 'diff', changeId: changeId ?? f.changeId ?? null }
+                : f
             )
           )
           return
@@ -453,7 +467,7 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
         const key = `tool:${tab.topicId}:${tab.callId}`
         const existing = openFilesRef.current.find((f) => f.path === key)
         if (existing) {
-          setActiveFilePath(key)
+          setActiveTab(key)
           return
         }
         // Tab name: take the last segment for paths ('src'), the first 20 chars of the first line for commands/patterns (a whole command is too long and crowds out other tabs)
@@ -482,6 +496,9 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
           void handleOpenChange(realPath, changeId)
         },
         revealPath: (realPath) => {
+          // Reveal needs the explorer tab: without activating it the expansion would happen in a
+          // hidden tab while the user looks at an editor
+          setActiveTab(WORKSPACE_EXPLORER_TAB)
           revealNonceRef.current += 1
           setRevealRequest({ path: realPath, nonce: revealNonceRef.current })
         },
@@ -533,7 +550,7 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
     )
 
     const handleSelectFile = useCallback((filePath: string) => {
-      setActiveFilePath(filePath)
+      setActiveTab(filePath)
     }, [])
 
     const handleContentChange = useCallback((filePath: string, content: string) => {
@@ -665,12 +682,7 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
                 'error',
                 forced.message ?? t('harness.fileDiff.revertFailed')
               )
-            else
-              viewMessage(
-                'workspace-revert-change',
-                'error',
-                t('harness.fileDiff.revertFailed')
-              )
+            else viewMessage('workspace-revert-change', 'error', t('harness.fileDiff.revertFailed'))
             return
           }
           case 'no-snapshot':
@@ -855,7 +867,7 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
       const dirty = openFilesRef.current.filter((file) => file.isDirty && !file.readOnly)
       if (dirty.length === 0) {
         setOpenFiles([])
-        setActiveFilePath(null)
+        setActiveTab(WORKSPACE_EXPLORER_TAB)
         return
       }
       void confirmAction({
@@ -868,12 +880,14 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
       }).then((confirmed) => {
         if (confirmed) {
           setOpenFiles([])
-          setActiveFilePath(null)
+          setActiveTab(WORKSPACE_EXPLORER_TAB)
           return
         }
         // Keep the content around for copying, but it belongs to the previous workspace: saving it
         // would target a path outside the new root, so the tabs become read-only
-        setOpenFiles((prev) => prev.map((file) => (file.isDirty ? { ...file, readOnly: true } : file)))
+        setOpenFiles((prev) =>
+          prev.map((file) => (file.isDirty ? { ...file, readOnly: true } : file))
+        )
       })
     }, [workspacePath, confirmAction, t])
 
@@ -894,127 +908,64 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
       await handleKeepChanges(ids)
     }, [changes, confirmAction, handleKeepChanges, t])
 
-    const handleResizerMouseDown = useCallback(
-      (e: React.MouseEvent) => {
-        e.preventDefault()
-        draggingRef.current = true
-        const startX = e.clientX
-        const startWidth = explorerWidth
-
-        const handleMouseMove = (ev: MouseEvent): void => {
-          if (!draggingRef.current) return
-          const newWidth = Math.min(300, Math.max(220, startWidth - (ev.clientX - startX)))
-          setExplorerWidth(newWidth)
-        }
-
-        const handleMouseUp = (): void => {
-          draggingRef.current = false
-          document.removeEventListener('mousemove', handleMouseMove)
-          document.removeEventListener('mouseup', handleMouseUp)
-          document.body.style.cursor = ''
-          document.body.style.userSelect = ''
-        }
-
-        document.body.style.cursor = 'col-resize'
-        document.body.style.userSelect = 'none'
-        document.addEventListener('mousemove', handleMouseMove)
-        document.addEventListener('mouseup', handleMouseUp)
-      },
-      [explorerWidth]
-    )
-
     return (
       <div
         data-workspace-panel="1"
-        className="flex h-full overflow-hidden"
+        className="h-full overflow-hidden"
         style={{
           background: colorBgContainer,
           borderRadius: borderRadiusLG
         }}
       >
         {modalContextHolder}
-        <style>{`
-        .workspace-resizer {
-          width: 6px;
-          cursor: col-resize;
-          flex-shrink: 0;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          background: transparent;
-        }
-        .workspace-resizer-dragger {
-          width: 2px;
-          height: calc(100% - 16px);
-          border-radius: 1px;
-          background: ${isDarkMode ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.12)'};
-          transition: background 0.15s;
-        }
-        .workspace-resizer:hover .workspace-resizer-dragger {
-          background: ${isDarkMode ? 'rgba(255,255,255,0.25)' : 'rgba(0,0,0,0.25)'};
-        }
-        /* Editor host: let CodeMirror fill the container (the outer div from @uiw/react-codemirror) */
-        .cm-file-editor-host { height: 100%; }
-        .cm-file-editor-host .cm-editor { height: 100%; }
-      `}</style>
-        {/* When files are open → editor (flex-1) + resizer + explorer (fixed width) */}
-        {/* When no files open → explorer takes full width, editor hidden */}
-        {hasOpenFiles && (
-          <>
-            <div className="flex-1 min-w-0 overflow-hidden">
-              <FileEditor
-                openFiles={openFiles}
-                activeFilePath={activeFilePath}
-                isDarkMode={isDarkMode}
-                colorBgContainer={colorBgContainer}
-                colorText={colorText}
-                colorTextSecondary={colorTextSecondary}
-                colorTextTertiary={colorTextTertiary}
-                pendingByPath={changes.pendingByPath}
-                onCloseFile={handleCloseFile}
-                onSelectFile={handleSelectFile}
-                onContentChange={handleContentChange}
-                onSaveFile={handleSaveFile}
-                onChangeView={handleChangeView}
-                onSelectChange={handleSelectChange}
-                onKeepChanges={handleKeepChanges}
-                onRevertChange={handleRevertChange}
-                onApplyReview={handleApplyReview}
-                onReloadFile={handleReloadFile}
-                onSetMarkdownSource={handleSetMarkdownSource}
-              />
-            </div>
-
-            <div className="workspace-resizer" onMouseDown={handleResizerMouseDown}>
-              <div className="workspace-resizer-dragger" />
-            </div>
-          </>
-        )}
-
-        <div
-          style={{
-            width: hasOpenFiles ? explorerWidth : '100%',
-            flexShrink: 0
+        {/* One tab strip owns the whole panel: the pinned explorer tab first, then the file tabs.
+            The explorer is rendered as the tab body instead of a separate side pane. */}
+        <FileEditor
+          openFiles={openFiles}
+          activeFilePath={activeFilePath}
+          explorerTab={{
+            label: t('harness.fileExplorer.tabTitle'),
+            active: activeFilePath === null,
+            closable: canCloseExplorerTab(openFiles.length),
+            onSelect: () => setActiveTab(WORKSPACE_EXPLORER_TAB),
+            onClose: onClosePanel
           }}
-        >
-          <FileExplorer
-            workspacePath={workspacePath}
-            isDarkMode={isDarkMode}
-            colorBgContainer={colorBgContainer}
-            colorText={colorText}
-            colorTextSecondary={colorTextSecondary}
-            colorTextTertiary={colorTextTertiary}
-            onOpenFile={handleOpenFile}
-            activeFilePath={activeFilePath}
-            revealRequest={revealRequest}
-            pendingByPath={changes.pendingCountByPath}
-            pendingTotal={changes.pendingTotal}
-            /* File count is the primary metric: pendingTotal counts "change records", which accumulates when one file changes repeatedly */
-            pendingFiles={changes.pendingFiles}
-            onKeepAllPending={() => void handleKeepAllPending()}
-            fsEvent={fsEvent}
-          />
-        </div>
+          explorerContent={
+            <FileExplorer
+              workspacePath={workspacePath}
+              isDarkMode={isDarkMode}
+              colorBgContainer={colorBgContainer}
+              colorText={colorText}
+              colorTextTertiary={colorTextTertiary}
+              onOpenFile={handleOpenFile}
+              activeFilePath={activeFilePath}
+              revealRequest={revealRequest}
+              pendingByPath={changes.pendingCountByPath}
+              pendingTotal={changes.pendingTotal}
+              /* File count is the primary metric: pendingTotal counts "change records", which accumulates when one file changes repeatedly */
+              pendingFiles={changes.pendingFiles}
+              onKeepAllPending={() => void handleKeepAllPending()}
+              fsEvent={fsEvent}
+            />
+          }
+          isDarkMode={isDarkMode}
+          colorBgContainer={colorBgContainer}
+          colorText={colorText}
+          colorTextSecondary={colorTextSecondary}
+          colorTextTertiary={colorTextTertiary}
+          pendingByPath={changes.pendingByPath}
+          onCloseFile={handleCloseFile}
+          onSelectFile={handleSelectFile}
+          onContentChange={handleContentChange}
+          onSaveFile={handleSaveFile}
+          onChangeView={handleChangeView}
+          onSelectChange={handleSelectChange}
+          onKeepChanges={handleKeepChanges}
+          onRevertChange={handleRevertChange}
+          onApplyReview={handleApplyReview}
+          onReloadFile={handleReloadFile}
+          onSetMarkdownSource={handleSetMarkdownSource}
+        />
 
         {/* "No default app" chooser, opened from openExternally */}
         <OpenWithModal

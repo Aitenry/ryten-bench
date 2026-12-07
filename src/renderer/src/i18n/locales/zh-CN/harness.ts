@@ -776,6 +776,10 @@ export const harnessZhCN = {
     },
     fileExplorer: {
       title: '资源编辑器',
+      /** Pinned leading tab of the workspace panel (the explorer is no longer a separate pane) */
+      tabTitle: '资源管理器',
+      /** Close button of the explorer tab (only offered when no file tab is open) */
+      closeTabTip: '关闭资源管理器',
       refresh: '刷新',
       loading: '加载中...',
       empty: '空文件夹',

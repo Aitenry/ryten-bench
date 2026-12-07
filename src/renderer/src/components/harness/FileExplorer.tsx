@@ -21,7 +21,6 @@ interface FileExplorerProps {
   isDarkMode: boolean
   colorBgContainer: string
   colorText: string
-  colorTextSecondary: string
   colorTextTertiary: string
   onOpenFile: (filePath: string, fileName: string) => void
   activeFilePath?: string | null
@@ -82,7 +81,6 @@ const FileExplorer: React.FC<FileExplorerProps> = ({
   isDarkMode,
   colorBgContainer,
   colorText,
-  colorTextSecondary,
   colorTextTertiary,
   onOpenFile,
   activeFilePath,
@@ -391,6 +389,8 @@ const FileExplorer: React.FC<FileExplorerProps> = ({
   const titleBarBorder = isDarkMode ? '#1e1e1e' : '#e4e4e4'
   const hoverBg = isDarkMode ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.04)'
   const activeBg = isDarkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)'
+  /** Folder name shown in the explorer toolbar (the tab itself reads "Explorer") */
+  const workspaceName = workspacePath.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || workspacePath
 
   const getRelativePath = (absPath: string): string => {
     const normalizedWs = workspacePath.replace(/\\/g, '/').replace(/\/$/, '')
@@ -521,22 +521,24 @@ const FileExplorer: React.FC<FileExplorerProps> = ({
 
   return (
     <div className="flex flex-col h-full overflow-hidden" style={{ background: colorBgContainer }}>
-      {/* Title bar */}
+      {/* Toolbar: the pinned tab already names the view, so this row shows which folder is open
+          plus the review entry and the refresh action */}
       <div
-        className="flex items-center justify-between px-3 shrink-0"
+        className="flex items-center gap-2 px-2 shrink-0"
         style={{
-          height: 33,
+          height: 28,
           background: titleBarBg,
           borderBottom: `1px solid ${titleBarBorder}`
         }}
       >
         <span
-          className="text-xs font-medium truncate min-w-0"
-          style={{ color: colorTextSecondary, letterSpacing: '0.3px' }}
+          className="text-[11px] truncate min-w-0"
+          style={{ color: colorTextTertiary }}
+          title={workspacePath}
         >
-          {t('harness.fileExplorer.title')}
+          {workspaceName}
         </span>
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-1 shrink-0 ml-auto">
           {/* Global pending-changes entry: confirm everything at once without opening the files
               (clears all badges; disk content is untouched).
               Label wording: **file count first, change count second** — the same file edited

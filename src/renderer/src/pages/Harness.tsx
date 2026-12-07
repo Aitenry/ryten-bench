@@ -1562,6 +1562,7 @@ const Harness: React.FC = () => {
                       colorTextSecondary={colorTextSecondary}
                       colorTextTertiary={colorTextTertiary}
                       onHasOpenFilesChange={setPanelHasEditor}
+                      onClosePanel={collapseRightPanels}
                     />
                   )}
                 </div>
