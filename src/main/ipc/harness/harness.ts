@@ -824,10 +824,11 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
   //     racing before the turn starts is blocked by the busy check); a new topic is created here, so register it now.
   const turnId = params.turnId || (topicId ? harnessQueue.beginTurn(topicId) : 0)
 
-  // A new user/queue/schedule turn starts with an empty task card: the previous turn's checklist
-  // must not stay above the composer once the user has asked the next question. The list is only
-  // hidden, not deleted (read_todos and compaction still see it), and goal continuation rounds are
-  // exempt because they carry the same task forward.
+  // A new user/queue/schedule turn yields the previous task card: a fully completed checklist must
+  // not stay above the composer once the user has asked the next question, while an unfinished list
+  // stays visible (it is still outstanding work) and is replaced by the model's next write_todos.
+  // The list itself is never deleted: read_todos and compaction still see it. Goal continuation
+  // rounds are exempt because they carry the same task forward.
   if (topicId && options?.turnMeta?.source !== 'goal-round') {
     todoStore.beginTurn(topicId)
   }
@@ -1630,6 +1631,18 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
       }
       rememberSettledTurnRows(options?.messageId, failedRows)
       rememberSettledTurnRows(options?.userMessageId, failedRows)
+      // This early return skips the normal close-out step below: pause any item the interrupted
+      // stream left "in progress" so the card does not keep a spinner nothing is driving.
+      try {
+        const paused = closeOutInProgress(todoStore, topicId, 'pause')
+        if (paused) {
+          logger.info(
+            `[Harness] Stream failed: paused ${paused.closed} in-progress todo items -> ${paused.completed}/${paused.total} completed`
+          )
+        }
+      } catch (err) {
+        logger.warn('[Harness] Failed to pause the todo list after a stream failure:', err)
+      }
       return { topicId, cancelled: false, turnId }
     }
   } finally {
@@ -1689,7 +1702,7 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
     })
   }
 
-  // 4.5 Close out the task list: when no one will take this list over after the turn ends, mark items still in_progress as completed.
+  // 4.5 Close out the task list: when no one will take this list over after the turn ends, settle items still in_progress.
   //
   // Why this fallback exists: the list is written by the model and its close-out writing is unreliable — 2026-09-18 instance:
   // all six items were done and the answer delivered, but the last write_todos still left one item in_progress, so the card sat
@@ -1697,13 +1710,22 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
   // the page still shows one task incomplete); the root cause was that this code **skipped goal auto-continue turns entirely**:
   // after the goal completed in its final turn there was no next turn to close out, so that item kept spinning forever.
   //
-  // The decision rule (see decideCloseOutOnTurnEnd in runtime/todo-closeout.ts) is single:
-  // "will another turn take over after this one ends?" — if yes (goal active + armed and under the round limit), leave it;
-  // if no, close out. So user stop, stream failure, goal completed/blocked/disarmed/round limit also close out:
-  // nothing is running then, and leaving in-progress is a false state (the frontend would read it back from the store after restart).
+  // The decision rule (see decideCloseOutOnTurnEnd in runtime/todo-closeout.ts) is "will another turn take over after this one ends?":
+  // - an interrupted turn (user stop, stream failure, model failure) is closed out regardless: the goal is disarmed by the caller and
+  //   a pending question is settled by the interruption, so no round is coming;
+  // - otherwise a pending question keeps the list (the model is genuinely waiting for the user) and an armed goal round keeps it
+  //   for the next round;
+  // - everything else (normal end, goal completed/blocked/disarmed/round limit) closes out.
   // "Will it continue?" always asks goalStore.willContinue (same source of truth as the driver dispatch gate, avoiding drift).
+  // How it closes out depends on why the turn ended: a normal end marks in_progress completed (the long-standing fallback for a
+  // forgotten final write_todos); an interrupted end returns them to pending, because the work is not known to be done.
   try {
+    // A stopped / failed turn never had a say in its own last write_todos: pause its in-progress
+    // items (back to pending) instead of claiming they are done. A normal end keeps the old
+    // completion fallback for the model's forgotten final status.
+    const interrupted = abortController.signal.aborted || acc.failed
     const decision = await decideCloseOutOnTurnEnd({
+      interrupted,
       isGoalRound: options?.turnMeta?.source === 'goal-round',
       goalWillContinue: () => goalStore.willContinue(topicId),
       hasPendingQuestion: () => questionService.getPending(topicId) != null
@@ -1715,10 +1737,11 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
       goalRoundClosed = (await goalStore.load(topicId))?.phase === 'complete'
     }
     if (decision.close) {
-      const closed = closeOutInProgress(todoStore, topicId)
+      const mode = interrupted ? 'pause' : 'complete'
+      const closed = closeOutInProgress(todoStore, topicId, mode)
       if (closed) {
         logger.info(
-          `[Harness] Closing out this turn: closed ${closed.closed} in-progress items -> ${closed.completed}/${closed.total} completed`
+          `[Harness] Closing out this turn (${mode}): handled ${closed.closed} in-progress items -> ${closed.completed}/${closed.total} completed`
         )
       }
     } else {

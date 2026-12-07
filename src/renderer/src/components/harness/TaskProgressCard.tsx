@@ -16,10 +16,11 @@ const MONO_FONT = "'JetBrains Mono', 'Cascadia Code', Consolas, 'Courier New', m
  * singleton in the main process, isolated by topicId); each write broadcasts a
  * harness-todos-updated event, which this component listens to live.
  * - Only the visible list of the current conversation (matching topicId) is shown. Visibility is
- *   turn-scoped in the main process: starting a new turn hides the previous turn's list (and
- *   broadcasts an empty one), so a finished checklist cannot linger above the composer after the
- *   user asks the next question. Remounting (question/approval branch) therefore reads the same
- *   turn-scoped view instead of the old list;
+ *   turn-scoped in the main process: a **fully completed** previous list is hidden when the next
+ *   turn starts (and an empty one is broadcast), so a finished checklist cannot linger above the
+ *   composer after the user asks the next question. An unfinished list stays visible across the
+ *   turn boundary and is replaced by the model's next write_todos. Remounting (question/approval
+ *   branch) reads the same turn-scoped view instead of the old list;
  * - The card **stays visible after the turn ends** (6/6 completed) until the next turn starts;
  * - The header can be clicked to collapse/expand; completed tasks are grayed out (kept in the list
  *   for counting).
@@ -73,12 +74,10 @@ const TaskProgressCard: React.FC<{ currentTopicId: number | null }> = ({ current
     return unsubscribe
   }, [currentTopicId])
 
-  // New round (user sends a new message): clear the list and wait for the model to re-plan
-  useEffect(() => {
-    const onSendStarted = (): void => setTodos([])
-    window.addEventListener('harness-send-started', onSendStarted)
-    return () => window.removeEventListener('harness-send-started', onSendStarted)
-  }, [])
+  // New rounds are cleared by the main process (`beginTurn` broadcasts an empty list when a
+  // finished previous checklist yields). The renderer must not clear on its own send event: an
+  // unfinished list stays visible across the turn boundary by design, and the main process already
+  // broadcasts the resulting visible list to every mounted card.
 
   // Show the card whenever a list exists (including the all-completed state)
   const completedCount = todos.filter((t) => t.status === 'completed').length

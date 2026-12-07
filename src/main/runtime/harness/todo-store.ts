@@ -10,8 +10,9 @@
  * - Isolated by topicId: each conversation topic has its own list, with no cross-talk;
  * - A write triggers onChange immediately (the main process broadcasts it and drives live updates
  *   of the task card above the composer);
- * - Visibility is turn-scoped: `beginTurn` hides the previous turn's list from the card without
- *   discarding it, and a new write makes it visible again.
+ * - Visibility is turn-scoped for **finished** work: `beginTurn` hides a fully completed previous
+ *   checklist from the card without discarding it, and a new write makes it visible again. A list
+ *   with pending / in-progress items stays visible because it is still outstanding work.
  */
 
 export interface TodoItem {
@@ -70,13 +71,18 @@ export class TodoStore {
     return this.itemsByTopic.get(topicId) ?? []
   }
 
-  /** List the task card may show: empty while the previous turn's list waits for a rewrite */
+  /** List the task card may show: empty while a fully completed previous list waits for a rewrite */
   getVisible(topicId: number): TodoItem[] {
     return this.staleTopics.has(topicId) ? [] : this.get(topicId)
   }
 
   /**
-   * Start a new turn: hide the previous turn's list from the card without discarding it.
+   * Start a new turn: let a **completed** previous checklist yield to the new turn without
+   * discarding it.
+   *
+   * An unfinished list is deliberately left visible: it is still the user's outstanding work, and
+   * hiding it would make the next question look like the work disappeared. The model's next
+   * `write_todos` replaces it; until then the card keeps showing the pending items.
    *
    * Broadcasts an empty list when something was actually hidden, so every mounted card (including
    * one remounted after a question/approval) clears immediately instead of re-reading the old list.
@@ -86,6 +92,9 @@ export class TodoStore {
     const todos = this.itemsByTopic.get(topicId)
     if (!todos || todos.length === 0) return false
     if (this.staleTopics.has(topicId)) return false
+    // Unfinished work must survive the turn boundary: only a list whose items are all completed is
+    // stale. (The turn-end close-out normally leaves only pending items here, never a spinner.)
+    if (todos.some((todo) => todo.status !== 'completed')) return false
     this.staleTopics.add(topicId)
     this.onChange?.(topicId, [])
     return true
