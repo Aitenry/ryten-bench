@@ -92,11 +92,6 @@ export const zhCNSettings = {
     pluginSettings: '插件设置',
     pluginSettingsDescription: '该插件自己的配置项',
     noPluginSettings: '该插件没有提供设置页',
-    /** Pristine (no cloud hub) plugin repository: local install / workshop / per-plugin settings only */
-    localOnlyBadge: '本地插件',
-    localPageDescription:
-      '本版本不包含云端插件中心：从本地安装并管理插件，插件数据只保存在这台机器上。',
-    localInstallHint: '支持插件目录、其中的 plugin.json 或 .zip 安装包；安装后会自动启用。',
     noPlugins: '还没有安装任何插件',
     noMatch: '没有匹配的插件',
     workshopTitle: '插件工坊'

@@ -90,9 +90,7 @@ const ActivityPanel: React.FC<{
               style={{ borderTopColor: token.colorBorderSecondary }}
             >
               <span
-                className={
-                  failed ? 'activity-item-icon is-failed' : 'activity-item-icon activity-spin'
-                }
+                className={failed ? 'activity-item-icon is-failed' : 'activity-item-icon'}
                 style={{ color: failed ? token.colorError : token.colorTextTertiary }}
               >
                 <Icon size={14} />

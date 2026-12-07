@@ -2415,19 +2415,6 @@ button.shell-nav-item {
   height: 100%;
   border-radius: 1px;
 }
-.activity-spin {
-  animation: activity-spin 900ms linear infinite;
-}
-@keyframes activity-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .activity-spin {
-    animation: none;
-  }
-}
 
 .shell-icon-btn {
   width: 26px;

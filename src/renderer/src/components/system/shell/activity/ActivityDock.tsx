@@ -2,23 +2,28 @@
  * Shell footer activity dock (pristine edition occupies the former account slot).
  *
  * - idle: falls back to the local vault identity and opens Settings → System data;
- * - one item: `title` + its statistic; several items: `N 项 · <primary kind>` + the primary stat;
+ * - one item: `title` + its statistic, clicking it opens the exact work location;
+ * - several items: `N 项 · <primary kind>` + the primary stat, clicking opens the panel whose rows
+ *   navigate to the same places;
  * - failed: an error icon and "view", the panel dismisses the failure once closed.
  *
- * The dock never grows: one 30px row inside the 48px footer, text ellipsis only.
+ * The status glyph is deliberately **static**: a spinning loader suggested an unbounded wait and
+ * was rejected by the user (2026-12-07). The dock never grows: one 30px row inside the 48px footer,
+ * text ellipsis only.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { theme } from 'antd'
 import {
   RiArrowRightSLine,
   RiErrorWarningLine,
-  RiLoader4Line,
+  RiPulseLine,
   RiShieldKeyholeLine
 } from '@remixicon/react'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from '@renderer/i18n'
 import { openSettingsModal } from '@renderer/components/system/settings/settings-modal-state'
-import type { ActivityItem, ActivityTarget } from '@shared/activity'
+import { useOpenHarnessTopic } from '@renderer/notifications/openTarget'
+import type { ActivityItem, ActivityKind, ActivityTarget } from '@shared/activity'
 import ActivityPanel from './ActivityPanel'
 import { formatElapsed, pickPrimaryActivity, progressPercent } from './summary'
 import { useActivityFeed } from './useActivityFeed'
@@ -29,17 +34,35 @@ type VaultLabelKey =
   | 'shell.activity.vault.unlocked'
   | 'shell.activity.vault.keystore'
 
-/** Maps an activity target to the route that shows its work. */
-function targetPath(target: ActivityTarget): string | null {
+const MEMORY_PATH = '/more/memory'
+
+/**
+ * Page that owns a kind of work when the item has no precise target.
+ *
+ * A brand-new conversation starts without a topic id (main creates the row while the turn is
+ * already running), so the chat fallback is the harness page that paints the live turn.
+ */
+const KIND_FALLBACK_PATH: Readonly<Record<ActivityKind, string>> = {
+  chat: '/harness',
+  plugin: '/plugins',
+  workspace: '/notes',
+  evolution: MEMORY_PATH
+}
+
+/**
+ * Route for target kinds that need no database lookup.
+ *
+ * `topic` returns `null` on purpose: the conversation is opened by the assistant sidebar (mode tab
+ * + workspace switch), see `useOpenHarnessTopic`.
+ */
+function activityTargetPath(target: ActivityTarget): string | null {
   switch (target.kind) {
     case 'plugin':
-      return target.id ? `/plugins/${encodeURIComponent(target.id)}` : '/plugins'
+      return target.id ? `/plugins/${encodeURIComponent(target.id)}` : KIND_FALLBACK_PATH.plugin
     case 'workspace':
-      return '/notes'
+      return KIND_FALLBACK_PATH.workspace
     case 'memory':
-      return '/more/memory'
-    case 'topic':
-      return '/harness'
+      return MEMORY_PATH
     default:
       return null
   }
@@ -60,6 +83,7 @@ const ActivityDock: React.FC = () => {
   const { t } = useTranslation()
   const { token } = theme.useToken()
   const navigate = useNavigate()
+  const openHarnessTopic = useOpenHarnessTopic()
   const { snapshot, acknowledgeFailures } = useActivityFeed()
   const [open, setOpen] = useState(false)
   const [vaultLabel, setVaultLabel] = useState<VaultLabelKey>('shell.activity.vault.uninitialized')
@@ -136,24 +160,61 @@ const ActivityDock: React.FC = () => {
     [now, translate]
   )
 
+  /**
+   * Navigate to the place the activity belongs to.
+   *
+   * Conversations go through the assistant sidebar (mode tab + workspace switch), exactly like a
+   * notification click; the other kinds map to their page. An item without a usable target — a new
+   * chat whose row does not exist yet, a plugin removed mid-operation — lands on the page that owns
+   * that kind of work instead of doing nothing.
+   */
+  const openActivity = useCallback(
+    async (item: ActivityItem): Promise<void> => {
+      const target = item.target
+      if (target?.kind === 'topic') {
+        const topicId = Number(target.id)
+        if (!Number.isInteger(topicId) || topicId <= 0) {
+          navigate(KIND_FALLBACK_PATH.chat)
+          return
+        }
+        // The conversation may have been deleted while it was running: still land on the harness.
+        if (!(await openHarnessTopic(topicId))) navigate(KIND_FALLBACK_PATH.chat)
+        return
+      }
+      const path = target ? activityTargetPath(target) : null
+      navigate(path ?? KIND_FALLBACK_PATH[item.kind])
+    },
+    [navigate, openHarnessTopic]
+  )
+
   const handleDockClick = useCallback((): void => {
     if (items.length === 0) {
       openSettingsModal('systemData')
       return
     }
-    if (open) closePanel()
-    else setOpen(true)
-  }, [closePanel, items.length, open])
+    if (open) {
+      closePanel()
+      return
+    }
+    // One running item: the dock itself is the link to its work. Several: open the picker.
+    if (primary && items.length === 1) {
+      closePanel()
+      void openActivity(primary).catch((err) => {
+        console.error('[activity] Failed to open the activity target:', err)
+      })
+      return
+    }
+    setOpen(true)
+  }, [closePanel, items.length, open, openActivity, primary])
 
   const handleSelect = useCallback(
     (item: ActivityItem): void => {
-      if (item.target) {
-        const path = targetPath(item.target)
-        if (path) navigate(path)
-      }
       closePanel()
+      void openActivity(item).catch((err) => {
+        console.error('[activity] Failed to open the activity target:', err)
+      })
     },
-    [closePanel, navigate]
+    [closePanel, openActivity]
   )
 
   const idle = items.length === 0
@@ -194,16 +255,13 @@ const ActivityDock: React.FC = () => {
         aria-label={`${label}, ${meta}`}
         onClick={handleDockClick}
       >
-        <span
-          className={idle || failed ? 'activity-dock-icon' : 'activity-dock-icon activity-spin'}
-          style={{ color: iconColor }}
-        >
+        <span className="activity-dock-icon" style={{ color: iconColor }}>
           {idle ? (
             <RiShieldKeyholeLine size={14} />
           ) : failed ? (
             <RiErrorWarningLine size={14} />
           ) : (
-            <RiLoader4Line size={14} />
+            <RiPulseLine size={14} />
           )}
         </span>
         <span className="activity-dock-label">{label}</span>

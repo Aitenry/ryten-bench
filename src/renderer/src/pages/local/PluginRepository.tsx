@@ -172,9 +172,6 @@ const LocalPluginRepository: React.FC = () => {
           <div style={{ fontSize: 19, fontWeight: 650, color: token.colorText }}>
             {t('shell.nav.pluginRepo')}
           </div>
-          <div style={{ marginTop: 5, fontSize: 12.5, color: token.colorTextSecondary }}>
-            {t('settings.plugins.localPageDescription')}
-          </div>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <Button icon={<RiHammerLine size={14} />} onClick={() => setWorkshopOpen(true)}>
@@ -196,11 +193,7 @@ const LocalPluginRepository: React.FC = () => {
         </div>
       </div>
 
-      <div style={{ marginTop: 6, fontSize: 11.5, color: token.colorTextTertiary }}>
-        {t('settings.plugins.localInstallHint')}
-      </div>
-
-      <div style={{ marginTop: 18, maxWidth: 380 }}>
+      <div style={{ marginTop: 16, maxWidth: 380 }}>
         <Input
           allowClear
           value={query}
@@ -261,21 +254,6 @@ const LocalPluginRepository: React.FC = () => {
                         }}
                       >
                         {entry.name}
-                      </span>
-                      <span
-                        style={{
-                          flexShrink: 0,
-                          padding: '0 7px',
-                          height: 20,
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          borderRadius: 999,
-                          background: token.colorFillSecondary,
-                          color: token.colorTextTertiary,
-                          fontSize: 10
-                        }}
-                      >
-                        {t('settings.plugins.localOnlyBadge')}
                       </span>
                     </div>
                     <div
