@@ -74,6 +74,14 @@ export interface HarnessMessage {
 /** Tool card semantic category: decides the frontend icon, metadata and "what opens on click" */
 export type ToolCardKind = 'file' | 'dir' | 'search' | 'command'
 
+/** Per-file line stats of one multi-file `apply_patch` card (kept in sync with shared/harness/types.ts) */
+export interface ToolCardPathStat {
+  path: string
+  added: number
+  removed: number
+  exact?: boolean
+}
+
 /**
  * Custom tool card data (for built-in file/command tools).
  *
@@ -121,6 +129,8 @@ export interface ToolCard {
   exact?: boolean
   /** apply_patch: virtual paths the patch wrote, in order (the first one opens from the card) */
   paths?: string[]
+  /** apply_patch: per-file line stats for those paths (absent on older cards) */
+  pathStats?: ToolCardPathStat[]
   /** ls: subdirectory count */
   dirs?: number
   /** ls / glob: file count */

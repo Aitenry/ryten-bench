@@ -1124,7 +1124,15 @@ export function buildFsTools(options: FsBackendOptions): StructuredToolInterface
           removed,
           exact,
           files: planned.length,
-          paths: planned.map((change) => change.path)
+          paths: planned.map((change) => change.path),
+          // Per-file stats: the card's aggregate stays for the header total, this list lets every
+          // row of the under-reply work summary show its own "+N −M".
+          pathStats: planned.map((change) => ({
+            path: change.path,
+            added: change.stats.added,
+            removed: change.stats.removed,
+            exact: change.stats.exact
+          }))
         })
         return mainFormat(tr.applyPatch.applied, {
           files: planned.length,

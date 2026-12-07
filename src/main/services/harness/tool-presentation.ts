@@ -255,10 +255,12 @@ export function buildToolProjection(params: {
       // On success the output is "patch applied (N files)" plus a per-file summary: one-line card summary + diff size.
       // `paths` lets the card open the first changed file and lets the chat summary list every file.
       const paths = Array.isArray(facts?.paths) ? facts.paths : []
+      const pathStats = Array.isArray(facts?.pathStats) ? facts.pathStats : undefined
       const card: ToolCard = {
         kind: 'file',
         path: paths[0],
         paths,
+        pathStats,
         status: error ? 'error' : 'ok',
         message: error ? clampLine(error) : clampLine(output),
         files: facts?.files,

@@ -4,10 +4,10 @@
  * Two blocks (each hidden when empty, so plain Q&A never grows an extra card):
  *
  * 1. **Edited files** — aggregated from this message's `write_file` / `edit_file` / `apply_patch`
- *    tool cards (`card.path` + `card.added/removed`, produced by the main process). One row per
- *    file, whole row clickable → opens that file in the workspace panel. The per-segment chip in
- *    AssistantMessage only says "N files changed"; this card is the answer to "which ones, and how
- *    big".
+ *    tool cards (`card.path` + `card.added/removed`, plus `card.pathStats` for multi-file patches;
+ *    all produced by the main process). One row per file, whole row clickable → opens that file in
+ *    the workspace panel. The per-segment chip in AssistantMessage only says "N files changed";
+ *    this card is the answer to "which ones, and how big".
  * 2. **Deliverables** — the files/knowledge-base documents the model declared with the `present`
  *    tool. Rows come from the **validated** `card.deliverables` list (main-process projection), not
  *    from the raw tool input, so a declaration that failed validation never becomes a card that
@@ -33,26 +33,13 @@ import {
   type WorkspaceBridge
 } from '../../../contexts/harness/workspace-bridge'
 import { collectDeliverables, type DeliverableRow } from '../../../utils/harness/deliverables'
+import { collectChangedFiles, pathKey } from '../../../utils/harness/workSummary'
 import { requestOpenDocument } from '../../../utils/notes/open-doc-request'
 import OpenWithButton from '../OpenWithButton'
 import type { MessageBlock } from '../../../../../shared/harness/types'
 
-/**
- * File-writing tools whose cards carry a path (and usually line stats).
- * `str_replace_editor` create / str_replace / insert write the file too (its `view` command only
- * reads it and is excluded by the extraction below).
- */
-const EDIT_TOOLS = new Set(['write_file', 'edit_file', 'apply_patch', 'str_replace_editor'])
-
 /** Rows shown before the list folds ("show all") */
 const COLLAPSED_ROWS = 4
-
-interface ChangedFile {
-  path: string
-  /** Line stats for this file; undefined for apply_patch rows (the patch only knows the aggregate) */
-  added?: number
-  removed?: number
-}
 
 /**
  * Open the pending-change review for a path — the unified "open a diff" entry.
@@ -67,11 +54,6 @@ function openChangeOrFile(bridge: WorkspaceBridge | null, virtualPath: string): 
     .openChange
   if (typeof openChange === 'function') openChange(virtualPath)
   else bridge.openFile(virtualPath)
-}
-
-/** Path → store format (separators normalized, no trailing slash) for de-duplication */
-function pathKey(raw: string): string {
-  return raw.replace(/\\/g, '/').replace(/\/+$/, '')
 }
 
 /** Code-ish extension? Drives the row icon (code vs document vs image) */
@@ -175,80 +157,16 @@ const MessageWorkSummary: React.FC<{ blocks: MessageBlock[]; isDarkMode: boolean
   const navigate = useNavigate()
   const [expanded, setExpanded] = useState(false)
 
-  const changedFiles = useMemo<{
-    rows: ChangedFile[]
-    /** Aggregate +/- of multi-file patch cards: belong to the header total, not to a single row */
-    aggregateAdded: number
-    aggregateRemoved: number
-  }>(() => {
-    const byPath = new Map<string, ChangedFile>()
-    let aggregateAdded = 0
-    let aggregateRemoved = 0
-    /**
-     * Add one changed file. Stats are accumulated per normalized path (editing the same file several
-     * times in one turn yields several cards and one row). A row keeps `undefined` stats when the
-     * card knows only the aggregate (apply_patch with several files).
-     */
-    const addRow = (rawPath: string, added?: number, removed?: number): void => {
-      const key = pathKey(rawPath)
-      const prev = byPath.get(key)
-      if (!prev) {
-        byPath.set(key, { path: rawPath, added, removed })
-        return
-      }
-      if (added !== undefined || removed !== undefined) {
-        prev.added = (prev.added ?? 0) + (added ?? 0)
-        prev.removed = (prev.removed ?? 0) + (removed ?? 0)
-      }
-    }
-    for (const block of blocks) {
-      if (block.type !== 'tool') continue
-      const tool = block.tool
-      if (!tool || !EDIT_TOOLS.has(tool.name)) continue
-      const card = tool.card
-      // Failed calls changed nothing
-      if (card?.status === 'error') continue
-      const input = (tool.input ?? {}) as Record<string, unknown>
-      // str_replace_editor 'view' only reads the file; it is not a change
-      if (tool.name === 'str_replace_editor' && input.command === 'view') continue
-      const cardAdded = typeof card?.added === 'number' ? card.added : undefined
-      const cardRemoved = typeof card?.removed === 'number' ? card.removed : undefined
-      if (tool.name === 'apply_patch') {
-        // One patch can write several files. The projection only carries the aggregate +/- numbers
-        // (per-file stats would need a second diff pass), so the rows list the paths while the
-        // header total keeps the aggregate.
-        const paths = Array.isArray(card?.paths)
-          ? card.paths.filter((path): path is string => typeof path === 'string')
-          : []
-        if (paths.length > 0) {
-          for (const path of paths) addRow(path)
-          aggregateAdded += cardAdded ?? 0
-          aggregateRemoved += cardRemoved ?? 0
-          continue
-        }
-        // Older cards only carry the first path: fall through to the single-file extraction
-      }
-      const fallbackInputPath =
-        tool.name === 'str_replace_editor' ? input.path : input.file_path
-      const rawPath =
-        typeof card?.path === 'string' && card.path
-          ? card.path
-          : typeof fallbackInputPath === 'string'
-            ? fallbackInputPath
-            : ''
-      if (!rawPath.trim()) continue
-      addRow(rawPath, cardAdded, cardRemoved)
-    }
-    return { rows: [...byPath.values()], aggregateAdded, aggregateRemoved }
-  }, [blocks])
+  const changedFiles = useMemo(() => collectChangedFiles(blocks), [blocks])
 
   const deliverables = useMemo<DeliverableRow[]>(() => collectDeliverables(blocks), [blocks])
 
   const changedRows = changedFiles.rows
   if (changedRows.length === 0 && deliverables.length === 0) return null
 
-  // Rows carry per-file stats where the cards know them; multi-file patch cards only contribute to
-  // the header aggregate, so the header total is "row stats + patch aggregate".
+  // Rows carry per-file stats where the cards know them (new apply_patch cards include pathStats);
+  // the remaining patch aggregate only covers files without per-file numbers, so adding it cannot
+  // double-count a row.
   const totalAdded =
     changedRows.reduce((sum, file) => sum + (file.added ?? 0), 0) + changedFiles.aggregateAdded
   const totalRemoved =
@@ -391,8 +309,8 @@ const MessageWorkSummary: React.FC<{ blocks: MessageBlock[]; isDarkMode: boolean
               <span className="ryt-work-row__path" style={{ color: token.colorTextSecondary }}>
                 {shortPath(file.path)}
               </span>
-              {/* A multi-file patch card only knows the aggregate +/-: its rows carry no per-file
-                  numbers instead of showing a misleading "+0 −0" */}
+              {/* Rows with no per-file numbers (older patch cards, aggregate-only patches) omit
+                  the stats instead of showing a misleading "+0 −0" */}
               {file.added !== undefined || file.removed !== undefined ? (
                 <span className="ryt-work-row__stat">
                   <span style={{ color: addColor }}>+{file.added ?? 0}</span>

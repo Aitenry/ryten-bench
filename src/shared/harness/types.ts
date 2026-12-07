@@ -323,6 +323,20 @@ export interface PresentedDeliverable {
 }
 
 /**
+ * Per-file line stats carried by one multi-file `apply_patch` card.
+ *
+ * `path` is the virtual path exactly as it appeared in the patch (the same value as `card.paths`),
+ * so the renderer can match it after normalizing separators.
+ */
+export interface ToolCardPathStat {
+  path: string
+  added: number
+  removed: number
+  /** false = rough estimate for a large rewrite (same meaning as the card's `exact`) */
+  exact?: boolean
+}
+
+/**
  * Customized tool card data (for built-in file/command tools only).
  *
  * Results of these tools are no longer streamed/persisted with the stream (see
@@ -357,6 +371,14 @@ export interface ToolCard {
   exact?: boolean
   /** apply_patch: virtual paths the patch wrote, in order (the first one opens from the card) */
   paths?: string[]
+  /**
+   * apply_patch: per-file line stats for the paths above.
+   *
+   * The card's aggregate `added` / `removed` stay on the card for the header total; this list lets
+   * the under-reply work summary show "+N −M" on every row instead of leaving multi-file patch
+   * rows blank. Absent on older persisted cards.
+   */
+  pathStats?: ToolCardPathStat[]
   /** ls: number of subdirectories */
   dirs?: number
   /** ls / glob: number of files */

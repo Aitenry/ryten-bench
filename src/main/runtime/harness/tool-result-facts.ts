@@ -13,7 +13,7 @@
  * by callId and compose the card. The table is in-process and bounded (prevents long-session
  * leaks); taking an entry deletes it, and a missing entry affects no behavior.
  */
-import type { PresentedDeliverable } from '../../../shared/harness/types'
+import type { PresentedDeliverable, ToolCardPathStat } from '../../../shared/harness/types'
 
 export interface ToolResultFacts {
   /**
@@ -39,6 +39,8 @@ export interface ToolResultFacts {
   exact?: boolean
   /** apply_patch: virtual paths the patch wrote, in order */
   paths?: string[]
+  /** apply_patch: per-file line stats (parallel to `paths`; same order) */
+  pathStats?: ToolCardPathStat[]
   /** read_file: total number of file lines */
   lines?: number
   /** read_file: whether the output was truncated by the inline limit */
