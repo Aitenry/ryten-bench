@@ -7,10 +7,7 @@ import type { AppUpdateState } from '../shared/update/types'
 import type { ActivitySnapshot } from '../shared/activity'
 import type { PetCommand, PetHitRegion, PetStateSnapshot } from '../shared/pet'
 import type {
-  PetBubblePayload,
-  PetIntent,
   PetInteractionPreferences,
-  PetOpenTarget,
   PetRuntimeState,
   PetSignal
 } from '../shared/pet-interactions'
@@ -310,14 +307,8 @@ interface Api {
     onScale: (callback: (scale: number) => void) => () => void
     /** Host interaction signals (assistant/notifications/schedules/plugins/system). */
     onSignal: (callback: (signal: PetSignal) => void) => () => void
-    /** Allow-listed action sent back to the main-process interaction hub. */
-    sendIntent: (intent: PetIntent) => void
     /** Report sleep state so the hub can apply the no-auto-wake policy. */
     reportState: (state: PetRuntimeState) => void
-    /** Bubble window payload. */
-    onBubble: (callback: (payload: PetBubblePayload) => void) => () => void
-    /** Pet-requested navigation target (schedule page / pet settings). */
-    onOpenTarget: (callback: (target: PetOpenTarget) => void) => () => void
     /** Open the native context menu at the current cursor position. */
     openMenu: () => void
     openMainWindow: () => void

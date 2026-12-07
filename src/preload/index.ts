@@ -14,10 +14,7 @@ import { PLUGIN_INBOX_IPC } from '../shared/plugin/inbox'
 import type { PetCommand, PetHitRegion, PetStateSnapshot } from '../shared/pet'
 import { PET_IPC } from '../shared/pet'
 import type {
-  PetBubblePayload,
-  PetIntent,
   PetInteractionPreferences,
-  PetOpenTarget,
   PetRuntimeState,
   PetSignal
 } from '../shared/pet-interactions'
@@ -461,20 +458,7 @@ const baseApi = {
       ipcRenderer.on(PET_IPC.signal, handler)
       return () => ipcRenderer.off(PET_IPC.signal, handler)
     },
-    sendIntent: (intent: PetIntent) => ipcRenderer.send(PET_IPC.intent, intent),
     reportState: (state: PetRuntimeState) => ipcRenderer.send(PET_IPC.state, state),
-    onBubble: (callback: (payload: PetBubblePayload) => void): (() => void) => {
-      const handler = (_event: Electron.IpcRendererEvent, payload: PetBubblePayload): void =>
-        callback(payload)
-      ipcRenderer.on(PET_IPC.bubble, handler)
-      return () => ipcRenderer.off(PET_IPC.bubble, handler)
-    },
-    onOpenTarget: (callback: (target: PetOpenTarget) => void): (() => void) => {
-      const handler = (_event: Electron.IpcRendererEvent, target: PetOpenTarget): void =>
-        callback(target)
-      ipcRenderer.on(PET_IPC.openTarget, handler)
-      return () => ipcRenderer.off(PET_IPC.openTarget, handler)
-    },
     openMenu: () => ipcRenderer.send(PET_IPC.openMenu),
     openMainWindow: () => ipcRenderer.send(PET_IPC.openMainWindow),
     setAlwaysOnTop: (value: boolean) => ipcRenderer.send(PET_IPC.setAlwaysOnTop, value),

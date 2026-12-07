@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import type { ReactElement } from 'react'
 import type { PetAction, PetExpression, PetHitRegion } from '@shared/pet'
 import { createPetModelAdapter, type PetModelAdapter } from './models'
+import { nextExpressionSync } from './expression-sync'
 
 /** Fraction of the sampled canvas pixels that must be opaque for a frame to count as "drawn". */
 const HIT_SAMPLE_SIZE = 64
@@ -9,6 +10,21 @@ const HIT_ALPHA_THRESHOLD = 16
 const HIT_MIN_PIXELS = 8
 /** Extra pixels around the measured silhouette so the edges stay easy to grab. */
 const HIT_PADDING_PX = 6
+
+/**
+ * Expression reconciliation.
+ *
+ * Model actions are allowed to change the face while they play and restore "the expression that was
+ * active when the action started" when they finish (the package contract). That captured value can
+ * be older than the host's current one: an idle action that started during the 2.4 s completion
+ * `sparkle` restores `sparkle` *after* the host has already gone back to `neutral`, so the face
+ * stays sparkly until the next expression change (user report 2026-12-07: "sparkle appears once and
+ * never ends until I click the pet"). Re-assert the host's expression once the adapter has
+ * disagreed for a while and no host action is running; the short tolerance lets a live action's
+ * beats finish without fighting them.
+ */
+const EXPRESSION_RECONCILE_MS = 400
+const EXPRESSION_MISMATCH_TOLERANCE_MS = 800
 
 /**
  * Measure the visible model silhouette into a clickable rectangle (window-local CSS px).
@@ -104,8 +120,32 @@ const Pet3D = ({ expression, action, sleeping, scale }: Pet3DProps): ReactElemen
   const containerRef = useRef<HTMLDivElement | null>(null)
   const adapterRef = useRef<PetModelAdapter | null>(null)
   const latestRef = useRef<LatestState>({ expression, action, sleeping, scale })
+  /** When the adapter's expression was first seen disagreeing with the host's (0 = in sync). */
+  const mismatchSinceRef = useRef(0)
 
   latestRef.current = { expression, action, sleeping, scale }
+
+  // Keep the model's face in sync with the host state (see expression-sync.ts): a finished action
+  // restores the expression it captured on start, which may already be stale.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const adapter = adapterRef.current
+      if (!adapter) return
+      const host = latestRef.current
+      const current = typeof adapter.expression === 'string' ? adapter.expression : null
+      const next = nextExpressionSync(
+        host.expression,
+        current,
+        host.action !== null,
+        mismatchSinceRef.current,
+        Date.now(),
+        EXPRESSION_MISMATCH_TOLERANCE_MS
+      )
+      mismatchSinceRef.current = next.mismatchSince
+      if (next.reassert) adapter.setExpression(host.expression)
+    }, EXPRESSION_RECONCILE_MS)
+    return () => window.clearInterval(timer)
+  }, [])
 
   useEffect(() => {
     const container = containerRef.current

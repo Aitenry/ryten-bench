@@ -2,18 +2,15 @@
  * Desktop pet interaction hub.
  *
  * Single main-process consumer of host events (activity feed, OS-notification requests, power
- * events). It normalises them into `PetSignal`s, applies the pure delivery policy, forwards the
- * reaction to the pet renderer, owns the separate bubble window, and executes allow-listed
- * `PetIntent`s coming back from the pet/bubble.
+ * events). It normalises them into `PetSignal`s, applies the pure delivery policy and forwards the
+ * reaction to the pet renderer. The pet only animates: notification text stays in the OS
+ * notification, so the pet never shows a duplicate card on screen.
  */
-import { ipcMain, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
-import { getMainWindow } from '../windows/window-manager'
+import { ipcMain, type IpcMainEvent } from 'electron'
 import { activity } from '../activity'
-import type { ActivityItem, ActivitySnapshot } from '../../shared/activity'
+import type { ActivitySnapshot } from '../../shared/activity'
 import { notificationCenter } from '../notifications'
 import type { NotificationRequestEvent } from '../notifications/center'
-import { activateNotificationTarget } from '../notifications'
-import { mainMessages } from '../i18n'
 import { onAppEvent } from '../plugins/app-events'
 import {
   APP_EVENT_POWER_RESUME,
@@ -22,28 +19,17 @@ import {
 import { safeSend } from '../safe-send'
 import { PET_IPC } from '../../shared/pet'
 import {
-  sanitizePetIntent,
   resolvePetInteractionPreferences,
-  type PetBubble,
-  type PetIntent,
-  type PetOpenTarget,
   type PetSignal,
   type PetSignalPriority,
   type PetSignalSource
 } from '../../shared/pet-interactions'
 import { getPetWindow, isPetVisible, readPetSettings } from './index'
-import {
-  hidePetBubble,
-  isPetBubbleSender,
-  showPetBubble
-} from './bubble-window'
 import { PetInteractionPolicy } from './policy'
 
 let initialized = false
 let signalSequence = 0
 let petSleeping = false
-let activeBubblePriority: PetSignalPriority | undefined
-let activeBubbleTimer: NodeJS.Timeout | null = null
 const policy = new PetInteractionPolicy()
 
 function nextSignalId(): string {
@@ -55,63 +41,18 @@ function preferences(): ReturnType<typeof resolvePetInteractionPreferences> {
   return resolvePetInteractionPreferences(readPetSettings().interactions)
 }
 
-function mainWindowFocused(): boolean {
-  const win = getMainWindow()
-  return Boolean(win && !win.isDestroyed() && win.isVisible() && win.isFocused())
-}
-
-function truncate(text: string, max = 220): string {
-  const oneLine = text.replace(/\s+/g, ' ').trim()
-  return oneLine.length <= max ? oneLine : `${oneLine.slice(0, max - 1)}…`
-}
-
-function toPetTarget(target: NotificationRequestEvent['request']['target']): PetOpenTarget | undefined {
-  if (!target) return undefined
-  if (target.kind === 'harness-topic') return { kind: 'harness-topic', topicId: target.topicId }
-  return { kind: 'plugin-route', pluginId: target.pluginId, path: target.path }
-}
-
-function bubbleActions(target: PetOpenTarget | undefined): NonNullable<PetBubble['actions']> {
-  const copy = mainMessages().pet.interaction
-  const actions: NonNullable<PetBubble['actions']> = []
-  if (target) actions.push({ label: copy.open, intent: { type: 'open', target } })
-  actions.push({ label: copy.dismiss, intent: { type: 'dismiss', signalId: '' } })
-  return actions
-}
-
-function makeBubble(
-  title: string | undefined,
-  text: string,
-  target: PetOpenTarget | undefined,
-  ttlMs: number
-): PetBubble {
-  const actions = bubbleActions(target)
-  return { ...(title ? { title } : {}), text: truncate(text), ttlMs, actions }
-}
-
-function clearActiveBubble(): void {
-  if (activeBubbleTimer) {
-    clearTimeout(activeBubbleTimer)
-    activeBubbleTimer = null
-  }
-  activeBubblePriority = undefined
-}
-
 function deliver(signal: PetSignal): void {
   const pet = getPetWindow()
   if (!pet || !isPetVisible()) return
 
-  const prefs = preferences()
   const now = Date.now()
   const decision = policy.decide(signal, {
     now,
     petVisible: true,
     petSleeping,
-    mainWindowFocused: mainWindowFocused(),
-    preferences: prefs,
-    ...(activeBubblePriority ? { activeBubblePriority } : {})
+    preferences: preferences()
   })
-  if (!decision.animate && !decision.bubble && !decision.wake) return
+  if (!decision.animate && !decision.wake) return
 
   const rendererSignal: PetSignal = {
     ...signal,
@@ -120,43 +61,18 @@ function deliver(signal: PetSignal): void {
   }
   safeSend(pet.webContents, PET_IPC.signal, rendererSignal)
 
-  if (decision.bubble && signal.bubble) {
-    const target = signal.target
-    const actions = bubbleActions(target).map((action) =>
-      action.intent.type === 'dismiss'
-        ? { label: action.label, intent: { type: 'dismiss', signalId: signal.id } as PetIntent }
-        : action
-    )
-    showPetBubble({
-      signalId: signal.id,
-      ...(signal.bubble.title ? { title: signal.bubble.title } : {}),
-      text: signal.bubble.text,
-      ttlMs: signal.bubble.ttlMs ?? prefs.bubbleDurationMs,
-      actions
-    })
-    activeBubblePriority = signal.priority
-    if (activeBubbleTimer) clearTimeout(activeBubbleTimer)
-    activeBubbleTimer = setTimeout(
-      () => clearActiveBubble(),
-      signal.bubble.ttlMs ?? prefs.bubbleDurationMs
-    )
-  }
-
   policy.markDelivered(signal, now)
 }
 
 /* ---------------- Notification adapter ---------------- */
 
 function notificationSignal(event: NotificationRequestEvent): PetSignal {
-  const { request, delivered, dedupeKey } = event
+  const { request, dedupeKey } = event
   const kind = request.kind
   let source: PetSignalSource = 'notification'
   let priority: PetSignalPriority = 'normal'
   let expression: PetSignal['expression'] = 'curious'
   let action: PetSignal['action'] = 'bounce'
-  let target = toPetTarget(request.target)
-  let bubbleTitle = request.title
-  let bubbleText = request.body
 
   switch (kind) {
     case 'permission':
@@ -186,27 +102,18 @@ function notificationSignal(event: NotificationRequestEvent): PetSignal {
       priority = 'normal'
       expression = 'sparkle'
       action = undefined
-      // Always land on the scheduled-task page rather than a chat session: the pet alert is about
-      // the task run, and the page is where pause/rerun lives.
-      target = { kind: 'schedule' }
       break
-    case 'plugin': {
+    case 'plugin':
       source = 'plugin'
       priority = 'normal'
       expression = 'curious'
       action = 'bounce'
-      target = target ?? { kind: 'activity' }
       break
-    }
     default:
       break
   }
 
-  const copy = mainMessages().pet.interaction
-  if (!bubbleTitle) bubbleTitle = copy.scheduleTitle
-  if (!bubbleText) bubbleText = copy.scheduleBody
-
-  const signal: PetSignal = {
+  return {
     id: nextSignalId(),
     source,
     kind: `notification-${kind}`,
@@ -223,15 +130,8 @@ function notificationSignal(event: NotificationRequestEvent): PetSignal {
           : kind === 'turn-complete'
             ? 15_000
             : 8_000,
-    ...(priority === 'critical' ? { wake: true } : {}),
-    ...(target ? { target } : {}),
-    bubble: makeBubble(bubbleTitle, bubbleText, target, preferences().bubbleDurationMs)
+    ...(priority === 'critical' ? { wake: true } : {})
   }
-
-  // A notification suppressed because the app is in the foreground is still useful for a subtle
-  // pet reaction; the policy will remove the bubble in that case.
-  void delivered
-  return signal
 }
 
 /* ---------------- Activity adapter ---------------- */
@@ -245,7 +145,20 @@ const seenActivities = new Map<string, SeenActivity>()
 const runningChats = new Set<string>()
 let keepAliveTimer: NodeJS.Timeout | null = null
 
+/**
+ * Keep the running chat activity items fresh.
+ *
+ * `ActivityCenter` drops a running item that has not been updated for 30 minutes, and a chat item
+ * receives no updates between `begin` and `done`. A turn can run longer than that (long tool loops
+ * included); without this refresh its item is swept, the hub loses the only evidence that the model
+ * is still writing, the keep-alives stop and the pet may fall asleep mid-output.
+ */
+function refreshRunningChats(): void {
+  for (const id of runningChats) activity.update(id, {})
+}
+
 function sendKeepAlive(): void {
+  refreshRunningChats()
   if (!preferences().assistant) return
   const pet = getPetWindow()
   if (!pet || !isPetVisible()) return
@@ -280,27 +193,17 @@ function syncKeepAlive(): void {
   }
 }
 
-function activityTarget(item: ActivityItem): PetOpenTarget | undefined {
-  if (item.target?.kind === 'topic') {
-    const topicId = Number(item.target.id)
-    return Number.isFinite(topicId) ? { kind: 'harness-topic', topicId } : undefined
-  }
-  return undefined
-}
-
 function handleActivitySnapshot(snapshot: ActivitySnapshot): void {
   const present = new Set<string>()
   for (const item of snapshot.items) {
     if (item.kind !== 'chat') continue
     present.add(item.id)
     const prior = seenActivities.get(item.id)
-    const target = activityTarget(item)
 
     if (item.state === 'failed') {
       runningChats.delete(item.id)
       if (prior?.failed) continue
       seenActivities.set(item.id, { startedAt: item.startedAt, failed: true })
-      const copy = mainMessages().pet.interaction
       deliver({
         id: nextSignalId(),
         source: 'assistant',
@@ -309,16 +212,9 @@ function handleActivitySnapshot(snapshot: ActivitySnapshot): void {
         expression: 'dizzy',
         action: 'shake',
         createdAt: Date.now(),
-        ...(target ? { target } : {}),
         ...(priorityWakeAllowed() ? { wake: true } : {}),
         dedupeKey: `assistant-failed:${item.id}:${item.startedAt}`,
-        cooldownMs: 30_000,
-        bubble: makeBubble(
-          copy.failedTitle,
-          copy.failedBody,
-          target,
-          preferences().bubbleDurationMs
-        )
+        cooldownMs: 30_000
       })
       continue
     }
@@ -333,7 +229,6 @@ function handleActivitySnapshot(snapshot: ActivitySnapshot): void {
       priority: 'ambient',
       expression: 'curious',
       createdAt: Date.now(),
-      ...(target ? { target } : {}),
       dedupeKey: `assistant-working:${item.id}:${item.startedAt}`,
       cooldownMs: 60_000
     })
@@ -382,43 +277,13 @@ function handlePowerSuspend(): void {
   })
 }
 
-/* ---------------- Intent execution ---------------- */
-
-function focusMainWindow(): void {
-  const win = getMainWindow()
-  if (!win || win.isDestroyed()) return
-  if (win.isMinimized()) win.restore()
-  if (!win.isVisible()) win.show()
-  win.focus()
-}
-
-function executeIntent(intent: PetIntent): void {
-  if (intent.type === 'open') {
-    hidePetBubble()
-    clearActiveBubble()
-    focusMainWindow()
-    if (intent.target.kind === 'harness-topic' || intent.target.kind === 'plugin-route') {
-      activateNotificationTarget(intent.target)
-      return
-    }
-    const win = getMainWindow()
-    if (win) safeSend(win.webContents, PET_IPC.openTarget, intent.target)
-    return
-  }
-  if (intent.type === 'dismiss' || intent.type === 'ack' || intent.type === 'snooze') {
-    hidePetBubble()
-    clearActiveBubble()
-  }
-}
-
-function isTrustedPetSender(event: IpcMainEvent | IpcMainInvokeEvent): boolean {
-  const pet = getPetWindow()
-  return Boolean(
-    (pet && event.sender === pet.webContents) || isPetBubbleSender(event)
-  )
-}
-
 /* ---------------- Lifecycle ---------------- */
+
+/** Reports the pet renderer's sleep state; only the pet window may send it. */
+function isTrustedPetSender(event: IpcMainEvent): boolean {
+  const pet = getPetWindow()
+  return Boolean(pet && event.sender === pet.webContents)
+}
 
 /** Register subscriptions and IPC once; called after `initPet()` and before the main window. */
 export function initPetInteractionHub(): void {
@@ -445,37 +310,11 @@ export function initPetInteractionHub(): void {
       state && typeof state === 'object' ? (state as { sleeping?: unknown }).sleeping : undefined
     if (typeof sleeping === 'boolean') petSleeping = sleeping
   })
-
-  ipcMain.on(PET_IPC.intent, (event, raw: unknown) => {
-    if (!isTrustedPetSender(event)) return
-    const intent = sanitizePetIntent(raw)
-    if (!intent) {
-      console.warn('[PetInteractions] Rejected invalid pet intent')
-      return
-    }
-    try {
-      executeIntent(intent)
-    } catch (err) {
-      console.warn('[PetInteractions] Intent execution failed:', err)
-    }
-  })
-}
-
-/** Hide any bubble when the pet window is hidden. Called from the pet module. */
-export function hidePetInteractionBubble(): void {
-  hidePetBubble()
-  clearActiveBubble()
 }
 
 /** Diagnostics used by runtime verification / tests. */
-export function getPetInteractionDebugState(): {
-  sleeping: boolean
-  activeBubblePriority?: PetSignalPriority
-} {
-  return {
-    sleeping: petSleeping,
-    ...(activeBubblePriority ? { activeBubblePriority } : {})
-  }
+export function getPetInteractionDebugState(): { sleeping: boolean } {
+  return { sleeping: petSleeping }
 }
 
 /**
@@ -494,7 +333,7 @@ if (process.env['RYTENBENCH_PET_TEST'] === '1') {
           id: string,
           topicId?: number
         ) => { done: () => void; fail: () => void }
-        state: () => { sleeping: boolean; activeBubblePriority?: PetSignalPriority }
+        state: () => { sleeping: boolean }
       }
     }
   ).__petTest = {

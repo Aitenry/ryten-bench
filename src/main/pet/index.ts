@@ -101,6 +101,22 @@ function defaultPetPosition(): { x: number; y: number } {
 /** Keep a couple of pixels between the pet and the screen edge; flush windows jitter on Windows. */
 const EDGE_GAP = 2
 
+/**
+ * Pull the pet back into a work area when the display layout changes.
+ *
+ * The pet has no taskbar entry and is click-through outside its silhouette, so a window left on a
+ * monitor that was just unplugged (or outside a lowered resolution) cannot be reached at all. The
+ * startup path already validates the saved position; this covers changes while the app is running.
+ */
+function clampPetToDisplays(): void {
+  if (!petWindow || petWindow.isDestroyed()) return
+  const [x, y] = petWindow.getPosition()
+  const clamped = clampPetPosition(x, y)
+  if (clamped.x === x && clamped.y === y) return
+  petWindow.setPosition(clamped.x, clamped.y)
+  patchPetSettings({ x: clamped.x, y: clamped.y, size: petWindowSize.width })
+}
+
 /** Keep the whole window inside the work area of the display nearest to it. */
 function clampPetPosition(x: number, y: number): { x: number; y: number } {
   const cx = Math.round(x + petWindowSize.width / 2)
@@ -791,6 +807,13 @@ export function restorePetOnStartup(): void {
 export function initPet(): void {
   if (petIpcRegistered) return
   petIpcRegistered = true
+
+  // Display layout changes (monitor unplugged, resolution lowered) must never leave the pet
+  // outside every work area: it is click-through and has no taskbar entry, so it cannot be rescued
+  // by the user otherwise.
+  screen.on('display-added', clampPetToDisplays)
+  screen.on('display-removed', clampPetToDisplays)
+  screen.on('display-metrics-changed', clampPetToDisplays)
 
   // The lifecycle runs the animation alongside the bounded teardown; it never owns the quit path.
   registerQuitAnimation({

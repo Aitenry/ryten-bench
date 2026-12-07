@@ -161,6 +161,12 @@ export function usePetMood(preview = false): PetMood {
   /** Host activity keeps the pet awake without any user interaction or wake-up animation. */
   const noteActivity = useCallback(() => {
     lastInteractionRef.current = Date.now()
+    // Host work (a running assistant turn) must never leave the pet in the sleeping pose. Wake
+    // silently: the startle animation is for a user click, not for every keep-alive.
+    if (!sleepingRef.current) return
+    sleepingRef.current = false
+    setSleeping(false)
+    setExpressionState('neutral')
   }, [])
 
   const poke = useCallback(() => {
@@ -275,7 +281,12 @@ export function usePetMood(preview = false): PetMood {
         () => {
           if (!alive) return
           if (!sleepingRef.current && !showcaseRef.current) {
-            if (Date.now() - lastInteractionRef.current > 2600) {
+            // Do not stomp a one-shot expression while its hold is still running: host signals
+            // (the completion sparkle) used to be replaced by idle randomness within a second.
+            if (
+              Date.now() - lastInteractionRef.current > 2600 &&
+              expressionTimerRef.current === null
+            ) {
               if (Math.random() < 0.55) {
                 const next = PET_ACTION_ORDER[Math.floor(Math.random() * PET_ACTION_ORDER.length)]
                 // Idle should stay subtle: no wild jump/dash at rest.

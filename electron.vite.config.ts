@@ -104,9 +104,7 @@ export default defineConfig({
           // Define multiple entry points
           main: resolve(__dirname, 'src/renderer/resource/index.html'),
           // Desktop pet: a separate transparent window (drawn procedurally, no sprite assets)
-          pet: resolve(__dirname, 'src/renderer/resource/pet.html'),
-          // Pet interaction bubble: separate tight window anchored above the pet
-          petBubble: resolve(__dirname, 'src/renderer/resource/pet-bubble.html')
+          pet: resolve(__dirname, 'src/renderer/resource/pet.html')
         }
       }
     }

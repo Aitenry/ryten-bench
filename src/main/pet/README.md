@@ -19,7 +19,8 @@ model through the `PetModelAdapter` contract.
 After about five minutes without user interaction or host activity the robot moves to the bottom-right
 corner and falls asleep (`Zzz`). It stays asleep until the user interacts, or until a host alert is
 explicitly allowed to wake it in settings. A running assistant turn keeps it awake through the
-activity keep-alive. These behaviours only apply once a model is imported.
+activity keep-alive, and host activity wakes it silently if it had already fallen asleep. These
+behaviours only apply once a model is imported.
 
 ## Quitting
 
@@ -39,11 +40,11 @@ unresponsive pet cannot delay the exit; OS shutdown/logoff skips the effect enti
   expression beats and would hide the requested face);
 - power resume/suspend events.
 
-Signals are normalised and filtered by the pure `PetInteractionPolicy` (priority, foreground
-suppression, dedupe, cooldowns, bubble rate limit, quiet hours, sleep/wake policy). The renderer
-only animates them. Bubbles use a separate transparent window (`pet-bubble.html`) so the pet window
-stays tight; bubble buttons send allow-listed `PetIntent`s back to the main process, which validates
-targets and opens the session, scheduled-task page or plugin route.
+Signals are normalised and filtered by the pure `PetInteractionPolicy` (priority, dedupe,
+cooldowns, quiet hours, sleep/wake policy). The renderer only animates them: **the pet shows no
+notification cards**, because the OS notification already carries the message text. There is no
+bubble window, no text duplication and no pet-side action button; opening a session or the
+scheduled-task page stays the OS notification's job.
 
 Preferences are stored in `settings.json` under the `pet` key (`visible`, `alwaysOnTop`, `x`, `y`,
 `size`, `scale`, `interactions`, `modelId`).
@@ -71,18 +72,15 @@ from trusted sources.
 | Path                                    | Responsibility                                              |
 | --------------------------------------- | ----------------------------------------------------------- |
 | `src/shared/pet.ts`                     | Window scale, IPC channels, expression/action ids, settings |
-| `src/shared/pet-interactions.ts`        | Signal/intent protocol, preference validation, sanitizers   |
+| `src/shared/pet-interactions.ts`        | Signal protocol and preference validation                   |
 | `src/main/pet/index.ts`                 | Window lifecycle, drag, click-through, menu, scale/settings |
 | `src/main/pet/models.ts`                | ZIP model package validation, install, select and delete    |
-| `src/main/pet/interaction-hub.ts`       | Host-event adapters, delivery, bubble and intent execution  |
+| `src/main/pet/interaction-hub.ts`       | Host-event adapters and signal delivery                     |
 | `src/main/pet/policy.ts`                | Pure delivery policy, covered by unit tests                 |
-| `src/main/pet/bubble-window.ts`         | Reusable anchored interaction bubble window                 |
 | `src/renderer/resource/pet.html`        | Transparent pet window entry                                |
-| `src/renderer/resource/pet-bubble.html` | Transparent bubble entry                                    |
 | `src/renderer/src/pet/PetApp.tsx`       | Interaction, hit-testing, drag, native-menu commands        |
 | `src/renderer/src/pet/Pet3D.tsx`        | React host for the imported model package scene             |
 | `src/renderer/src/pet/PetExitBurst.tsx` | Quit dissolve: frame sampling, light particles, vortex      |
 | `src/renderer/src/pet/models/`          | Package loader (blob module) and `PetModelAdapter` contract |
 | `src/renderer/src/pet/usePetMood.ts`    | Idle loop, sleep, blink, showcase and action state machine  |
 | `src/renderer/src/pet/usePetSignals.ts` | Host-signal reaction queue and sleep-state reporting        |
-| `src/renderer/src/pet-bubble/`          | Bubble renderer                                             |

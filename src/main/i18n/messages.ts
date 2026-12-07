@@ -51,15 +51,6 @@ export const zhCN = {
       dash: '冲刺',
       hug: '爱心'
     },
-    interaction: {
-      open: '打开',
-      dismiss: '知道了',
-      snooze: '稍后提醒',
-      failedTitle: '助手任务失败',
-      failedBody: '本轮任务执行失败，点击进入会话查看详情。',
-      scheduleTitle: '定时任务',
-      scheduleBody: '定时任务状态有更新，点击查看。'
-    },
     models: {
       importTitle: '导入桌面宠物模型包',
       packageFilter: '宠物模型包 (.zip)',
@@ -370,15 +361,6 @@ export const enUS: typeof zhCN = {
       flare: 'Thruster flare',
       dash: 'Dash',
       hug: 'Heart'
-    },
-    interaction: {
-      open: 'Open',
-      dismiss: 'Got it',
-      snooze: 'Later',
-      failedTitle: 'Assistant task failed',
-      failedBody: 'This turn failed. Open the session to inspect the details.',
-      scheduleTitle: 'Scheduled task',
-      scheduleBody: 'A scheduled task was updated. Open it for details.'
     },
     models: {
       importTitle: 'Import desktop pet model package',

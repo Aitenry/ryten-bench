@@ -427,27 +427,6 @@ const GeneralSettings: React.FC = () => {
           }
         />
         <SettingRow
-          title={t('settings.general.pet.modeTitle')}
-          description={t('settings.general.pet.modeDescription')}
-          control={
-            <Segmented
-              value={petInteractions.mode}
-              onChange={(value) =>
-                updatePetInteractions({
-                  mode: value === 'animation' ? 'animation' : 'bubble'
-                })
-              }
-              options={[
-                {
-                  label: t('settings.general.pet.modeAnimation'),
-                  value: 'animation'
-                },
-                { label: t('settings.general.pet.modeBubble'), value: 'bubble' }
-              ]}
-            />
-          }
-        />
-        <SettingRow
           title={t('settings.general.pet.wakeTitle')}
           description={t('settings.general.pet.wakeDescription')}
           control={
@@ -496,21 +475,6 @@ const GeneralSettings: React.FC = () => {
                 }
               />
             </div>
-          }
-        />
-        <SettingRow
-          title={t('settings.general.pet.bubbleDurationTitle')}
-          description={t('settings.general.pet.bubbleDurationDescription')}
-          control={
-            <Select
-              style={{ width: 110 }}
-              value={petInteractions.bubbleDurationMs}
-              options={[3000, 5000, 6500, 8000, 12000].map((ms) => ({
-                value: ms,
-                label: t('settings.general.pet.seconds', { count: Math.round(ms / 1000) })
-              }))}
-              onChange={(bubbleDurationMs) => updatePetInteractions({ bubbleDurationMs })}
-            />
           }
         />
         <SettingRow
