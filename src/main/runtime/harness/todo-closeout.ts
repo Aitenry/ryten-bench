@@ -1,4 +1,4 @@
-import type { TodoItem, TodoStore } from './todo'
+import type { TodoItem, TodoStore } from './todo-store'
 
 /**
  * Close-out convergence for the conversation todo list (write_todos) — the fallback for
@@ -82,7 +82,9 @@ export interface CloseOutResult {
  * broadcast is produced).
  *
  * Writes go through store.set, so onChange fires as usual → the harness-todos-updated broadcast,
- * and the task card above the composer switches from "1 in progress" to "all done".
+ * and the task card above the composer switches from "1 in progress" to "all done". The write
+ * never reveals a list that a new turn already hid: in that case it updates the stored list
+ * silently, and only the next `write_todos` puts the card back.
  */
 export function closeOutInProgress(store: TodoStore, topicId: number): CloseOutResult | null {
   const todos = store.get(topicId)
@@ -91,7 +93,7 @@ export function closeOutInProgress(store: TodoStore, topicId: number): CloseOutR
   const closed: TodoItem[] = todos.map((t) =>
     t.status === 'in_progress' ? { ...t, status: 'completed' as const, activeForm: undefined } : t
   )
-  store.set(topicId, closed)
+  store.set(topicId, closed, { reveal: false })
   return {
     closed: running.length,
     completed: closed.filter((t) => t.status === 'completed').length,

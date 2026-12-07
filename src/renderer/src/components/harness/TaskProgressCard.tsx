@@ -15,9 +15,12 @@ const MONO_FONT = "'JetBrains Mono', 'Cascadia Code', Consolas, 'Courier New', m
  * Data source: the conversation todo list written by the write_todos tool (a process-level
  * singleton in the main process, isolated by topicId); each write broadcasts a
  * harness-todos-updated event, which this component listens to live.
- * - Only the list of the current conversation (matching topicId) is shown; once all tasks are done
- *   the card **stays visible** (6/6 completed) and disappears only when the user starts a new
- *   round (sends a new message / switches topic / starts a new conversation);
+ * - Only the visible list of the current conversation (matching topicId) is shown. Visibility is
+ *   turn-scoped in the main process: starting a new turn hides the previous turn's list (and
+ *   broadcasts an empty one), so a finished checklist cannot linger above the composer after the
+ *   user asks the next question. Remounting (question/approval branch) therefore reads the same
+ *   turn-scoped view instead of the old list;
+ * - The card **stays visible after the turn ends** (6/6 completed) until the next turn starts;
  * - The header can be clicked to collapse/expand; completed tasks are grayed out (kept in the list
  *   for counting).
  */

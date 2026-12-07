@@ -824,6 +824,14 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
   //     racing before the turn starts is blocked by the busy check); a new topic is created here, so register it now.
   const turnId = params.turnId || (topicId ? harnessQueue.beginTurn(topicId) : 0)
 
+  // A new user/queue/schedule turn starts with an empty task card: the previous turn's checklist
+  // must not stay above the composer once the user has asked the next question. The list is only
+  // hidden, not deleted (read_todos and compaction still see it), and goal continuation rounds are
+  // exempt because they carry the same task forward.
+  if (topicId && options?.turnMeta?.source !== 'goal-round') {
+    todoStore.beginTurn(topicId)
+  }
+
   /** Push one chunk to the renderer: always carries topic and turn ids (the renderer drops stale events by turn id) */
   const sendChunk = (payload: Record<string, unknown>): boolean =>
     safeSend(event.sender, HARNESS_EVENTS.streamChunk, {
@@ -2970,8 +2978,9 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
   })
 
   // Read the current topic's plan list: the card actively fetches it every time it remounts (page/topic switch);
-  // relying on write broadcasts alone would leave the card empty after switching away and back until the model writes the list again
-  handle('harness-todos-get', async (topicId: number) => todoStore.get(topicId))
+  // relying on write broadcasts alone would leave the card empty after switching away and back until the model writes the list again.
+  // Visible-only: a new turn hides the previous turn's list until the model writes a fresh one.
+  handle('harness-todos-get', async (topicId: number) => todoStore.getVisible(topicId))
 
   // Choose the memory storage directory
   handle('harness-select-memory-directory', async () => {

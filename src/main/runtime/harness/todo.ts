@@ -1,5 +1,6 @@
 import { tool, type StructuredToolInterface } from '../../ai/tools'
 import { z } from 'zod'
+import { type TodoItem, type TodoStore } from './todo-store'
 
 /**
  * Todo tool set — the task plan the model draws up during a conversation (write_todos / read_todos)
@@ -7,65 +8,17 @@ import { z } from 'zod'
  * The schema stays consistent with the frontend rendering contract:
  *   { todos: [{ content, status: "pending"|"in_progress"|"completed", activeForm }] }
  *
- * Lifecycle (2026-08-20 refactor):
- * - Process-level singleton (survives requests and turns): the model keeps maintaining the plan
- *   with write_todos across turns, and later turns can still read it via read_todos (the original
- *   implementation created one instance per request and cleared it when the run ended, so the plan
- *   could not span turns);
- * - Isolated by topicId: each conversation topic has its own list, with no cross-talk;
- * - A write triggers onChange immediately (injected by the main process, which broadcasts the
- *   harness-todos-updated event and drives live updates of the in-progress task card above the
- *   composer);
- * - End-of-turn close-out (so no item stays "in progress") is not here, see todo-closeout.ts: that
- *   is a turn-scheduling decision, while the tool layer only reads and writes the list itself.
+ * The list itself lives in todo-store.ts (process-level singleton, isolated by topicId, visibility
+ * scoped to the current turn). This module only builds the two tools that read and write it.
+ *
+ * End-of-turn close-out (so no item stays "in progress") is not here either, see
+ * todo-closeout.ts: that is a turn-scheduling decision, while the tool layer only reads and writes
+ * the list itself.
  */
 
-export interface TodoItem {
-  content: string
-  status: 'pending' | 'in_progress' | 'completed'
-  activeForm?: string
-}
-
-export type TodoUpdateListener = (topicId: number, todos: TodoItem[]) => void
-
-/** Conversation todo store (process-level singleton, isolated by topicId) */
-export class TodoStore {
-  private readonly itemsByTopic = new Map<number, TodoItem[]>()
-
-  /** Change callback (injected by the main process to broadcast to the renderer) */
-  onChange?: TodoUpdateListener
-
-  set(topicId: number, todos: TodoItem[]): TodoItem[] {
-    this.itemsByTopic.set(topicId, todos)
-    this.onChange?.(topicId, todos)
-    return todos
-  }
-
-  get(topicId: number): TodoItem[] {
-    return this.itemsByTopic.get(topicId) ?? []
-  }
-
-  /** Clear the corresponding list when a topic is deleted */
-  clear(topicId: number): void {
-    this.itemsByTopic.delete(topicId)
-  }
-
-  /**
-   * Discard every list (used when the account data space switches).
-   *
-   * topicId auto-increments separately in each account's database, so after switching databases
-   * the same id may point at a different topic; without clearing, the previous account's plan
-   * would be shown on the new account's conversation.
-   */
-  reset(): void {
-    this.itemsByTopic.clear()
-  }
-}
-
-/**
- * Process-level singleton: shared across requests, used by the Runtime and main-process broadcasts
- */
-export const todoStore = new TodoStore()
+// Re-exported so existing imports (`todoStore`, `TodoItem`) keep one public entry point.
+export { TodoStore, todoStore } from './todo-store'
+export type { TodoItem } from './todo-store'
 
 /**
  * Build the todo tool set (the closure binds topicId so the list belongs to the current
@@ -88,7 +41,7 @@ export function buildTodoTools(store: TodoStore, topicId: number): StructuredToo
   return [
     tool(
       async ({ todos }) => {
-        const normalized = todos.map((t) => ({
+        const normalized: TodoItem[] = todos.map((t) => ({
           content: t.content,
           status: t.status ?? 'pending',
           activeForm: t.activeForm
