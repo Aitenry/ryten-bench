@@ -807,6 +807,19 @@ export const harnessZhCN = {
       pendingFilesTip: '有未审查模型改动的文件',
       keepAllTip: '全部保留：清掉待审查标记，磁盘内容保持不变'
     },
+    /** Browser-style workspace tab strip */
+    fileTabs: {
+      label: '工作区文件',
+      all: '全部标签页',
+      allTip: '查看全部已打开的文件',
+      close: '关闭',
+      closeTab: '关闭「{{name}}」',
+      closeOthers: '关闭其他标签页',
+      closeRight: '关闭右侧标签页',
+      closeAll: '关闭全部标签页',
+      pinned: '已固定',
+      dragHint: '拖动可调整标签页顺序'
+    },
     fileEditor: {
       loading: '正在加载编辑器...',
       modeEdit: '编辑',

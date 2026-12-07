@@ -779,6 +779,19 @@ export const harnessEnUS: typeof harnessZhCN = {
       pendingFilesTip: 'Files with unreviewed model changes',
       keepAllTip: 'Keep all: clear the review flags without touching the files on disk'
     },
+    /** Browser-style workspace tab strip */
+    fileTabs: {
+      label: 'Workspace files',
+      all: 'All tabs',
+      allTip: 'Show every open file',
+      close: 'Close',
+      closeTab: 'Close "{{name}}"',
+      closeOthers: 'Close other tabs',
+      closeRight: 'Close tabs to the right',
+      closeAll: 'Close all tabs',
+      pinned: 'Pinned',
+      dragHint: 'Drag to reorder tabs'
+    },
     fileEditor: {
       loading: 'Loading editor...',
       modeEdit: 'Edit',

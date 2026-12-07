@@ -1,13 +1,10 @@
 import React, { useMemo, useCallback, useState, useRef, useLayoutEffect, useEffect } from 'react'
-import { Dropdown, Tooltip, theme as antdTheme } from 'antd'
+import { Tooltip, theme as antdTheme } from 'antd'
 import {
-  RiCloseLine,
-  RiArrowDownSLine,
   RiArrowGoBackLine,
   RiCheckLine,
   RiContrastLine,
   RiFileWarningLine,
-  RiFolderOpenLine,
   RiMarkdownLine,
   RiTextWrap,
   RiCodeSSlashLine
@@ -16,8 +13,8 @@ import CodeEditor, { type EditorCaret, type EditorRestoreState } from './CodeEdi
 import FileDiffView from './FileDiffView'
 import ToolDetailView, { type ToolDetailTab } from './ToolDetailView'
 import TipTapMarkdownEditor from '@renderer/components/markdown/TipTapMarkdownEditor'
+import WorkspaceTabBar from './WorkspaceTabBar'
 import { getLanguageLabel, getLanguageId } from '../../utils/harness/fileLang'
-import { getFileIcon } from '../../utils/harness/fileIcons'
 import type { EditorPaletteInput } from '../../utils/harness/cmTheme'
 import type { FileChangeView } from '../../types/harness/file-change'
 import { useTranslation } from '@renderer/i18n'
@@ -84,15 +81,21 @@ interface FileEditorProps {
   onReloadFile: (filePath: string) => void
   /** Toggle the Markdown tab between WYSIWYG / source */
   onSetMarkdownSource: (filePath: string, source: boolean) => void
+  /** Close every tab except this one (browser tab context menu) */
+  onCloseOtherFiles?: (keepPath: string) => void
+  /** Close every tab to the right of this one */
+  onCloseFilesToRight?: (filePath: string) => void
+  /** Close every file tab (the explorer tab stays) */
+  onCloseAllFiles?: () => void
+  /** Drag-reorder: move `fromPath` before `beforePath` (null = to the end) */
+  onReorderFiles?: (fromPath: string, beforePath: string | null) => void
 }
 
-/** Width reserved for the "more" dropdown button. */
-const MORE_BTN_WIDTH = 38
-
 /**
- * File editor: tab bar + toolbar + editor/diff view + status bar.
+ * File editor: browser-style tab bar + toolbar + editor/diff view + status bar.
  *
  * The editor core is CodeMirror 6 (see CodeEditor); the diff view uses @codemirror/merge.
+ * The tab strip itself lives in WorkspaceTabBar and is hand-built (no component-library tabs).
  */
 const FileEditor: React.FC<FileEditorProps> = ({
   openFiles,
@@ -115,7 +118,11 @@ const FileEditor: React.FC<FileEditorProps> = ({
   onRevertChange,
   onApplyReview,
   onReloadFile,
-  onSetMarkdownSource
+  onSetMarkdownSource,
+  onCloseOtherFiles,
+  onCloseFilesToRight,
+  onCloseAllFiles,
+  onReorderFiles
 }) => {
   const { t } = useTranslation()
   const { token } = antdTheme.useToken()
@@ -290,155 +297,13 @@ const FileEditor: React.FC<FileEditorProps> = ({
     })
   }, [])
 
-  // --- Tab overflow management ---
-  const tabBarRef = useRef<HTMLDivElement>(null)
-  const explorerTabRef = useRef<HTMLDivElement>(null)
-  const tabElemsRef = useRef<Map<string, HTMLDivElement>>(new Map())
-  const [visibleCount, setVisibleCount] = useState(openFiles.length)
-
-  useLayoutEffect(() => {
-    const el = tabBarRef.current
-    if (!el) return
-
-    const calc = (): void => {
-      // The pinned explorer tab never yields, so file tabs only get the remaining width.
-      const containerWidth = Math.max(
-        0,
-        el.clientWidth - (explorerTabRef.current?.offsetWidth ?? 0)
-      )
-      const map = tabElemsRef.current
-
-      // Pass 1: without "more" button, how many tabs fit?
-      // Use cumulative offsetWidth instead of offsetLeft for reliable measurement
-      let used = 0
-      let count = openFiles.length
-      for (let i = 0; i < openFiles.length; i++) {
-        const tab = map.get(openFiles[i].path)
-        used += tab ? tab.offsetWidth : 180
-        if (used > containerWidth) {
-          count = Math.max(1, i)
-          break
-        }
-      }
-
-      // Pass 2: if overflow, the "more" button takes space, recalc
-      if (count < openFiles.length) {
-        used = MORE_BTN_WIDTH
-        for (let i = 0; i < openFiles.length; i++) {
-          const tab = map.get(openFiles[i].path)
-          used += tab ? tab.offsetWidth : 180
-          if (used > containerWidth) {
-            count = Math.max(1, i)
-            break
-          }
-          count = i + 1
-        }
-      }
-
-      setVisibleCount(count)
-    }
-
-    calc()
-    const ro = new ResizeObserver(calc)
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [openFiles, explorerTab?.closable, explorerTab?.label])
-
-  const visibleFiles = openFiles.slice(0, visibleCount)
-  const overflowFiles = openFiles.slice(visibleCount)
-
   // Clear caret state when switching tabs (the new file's first update fills it back in)
   useEffect(() => {
     setCaret(null)
   }, [activeFilePath, viewMode])
 
-  /**
-   * Tab styling follows the VS Code Dark+ tab strip:
-   * - strip background `#252526`, inactive tabs `#2d2d2d`, active tab shares the editor background `#1e1e1e`;
-   * - a 2px accent line on top of the active tab (the most visible "current file" marker);
-   * - square corners, a hairline divider between tabs; the close button appears only on active/hover (styles in the style block below).
-   */
-  const tabStripBg = isDarkMode ? '#252526' : '#f3f3f3'
-  const tabInactiveBg = isDarkMode ? '#2d2d2d' : '#ececec'
-  const tabDivider = isDarkMode ? '#252526' : '#e0e0e0'
-
-  const tabBaseStyle = (isActive: boolean): React.CSSProperties => ({
-    height: 33,
-    maxWidth: 180,
-    paddingLeft: 10,
-    paddingRight: 24,
-    color: isActive ? colorText : colorTextSecondary,
-    background: isActive ? colorBgContainer : tabInactiveBg,
-    borderTop: isActive ? `2px solid ${token.colorPrimary}` : '2px solid transparent',
-    borderRight: `1px solid ${isActive ? tabStripBg : tabDivider}`,
-    borderLeft: 'none',
-    borderRadius: 0
-  })
-
-  const closeBtnStyle: React.CSSProperties = {
-    position: 'absolute',
-    right: 6,
-    top: '50%',
-    transform: 'translateY(-50%)',
-    padding: '2px',
-    borderRadius: 3,
-    background: 'transparent',
-    border: 'none',
-    cursor: 'pointer'
-  }
-
   // No file tabs and no pinned explorer tab → nothing to render
   if (openFiles.length === 0 && !explorerTab) return null
-
-  const dropdownItems = overflowFiles.map((f) => {
-    const isActive = f.path === activeFilePath
-    const count = pendingByPath.get(f.path)?.filter((c) => c.status === 'pending').length ?? 0
-    return {
-      key: f.path,
-      className: isActive ? 'dropdown-file-item-active' : '',
-      style: isActive
-        ? {
-            background: isDarkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)'
-          }
-        : undefined,
-      label: (
-        <div className="flex items-center justify-between gap-2" style={{ minWidth: 160 }}>
-          <span
-            className="truncate text-xs"
-            style={{
-              maxWidth: 130,
-              color: isActive ? colorText : colorTextSecondary,
-              fontWeight: isActive ? 500 : 400
-            }}
-          >
-            {f.name}
-            {count > 0 && <span style={{ color: '#4a8f5b', marginLeft: 4 }}>+{count}</span>}
-            {f.isDirty && (
-              <span
-                style={{
-                  display: 'inline-block',
-                  width: 6,
-                  height: 6,
-                  borderRadius: '50%',
-                  background: isDarkMode ? '#fcc419' : '#e67700',
-                  marginLeft: 4,
-                  verticalAlign: 'middle'
-                }}
-              />
-            )}
-          </span>
-          <RiCloseLine
-            size={14}
-            style={{ color: colorTextTertiary, cursor: 'pointer', flexShrink: 0 }}
-            onClick={(e) => {
-              e.stopPropagation()
-              onCloseFile(f.path)
-            }}
-          />
-        </div>
-      )
-    }
-  })
 
   const toolbarBtn = (active = false): React.CSSProperties => ({
     display: 'inline-flex',
@@ -466,13 +331,6 @@ const FileEditor: React.FC<FileEditorProps> = ({
   return (
     <div className="flex flex-col h-full overflow-hidden" style={{ background: colorBgContainer }}>
       <style>{`
-        .file-overflow-dropdown .ant-dropdown-menu {
-          display: grid;
-          gap: 4px;
-        }
-        .file-overflow-dropdown .ant-dropdown-menu-item {
-          border-radius: 4px;
-        }
         /* Markdown WYSIWYG: the panel is much narrower than the home page, so drop the document
            editor's centered padding and let the toolbar wrap (otherwise buttons get pushed out in narrow panels) */
         .workspace-md-editor .tiptap-editor-body {
@@ -483,15 +341,6 @@ const FileEditor: React.FC<FileEditorProps> = ({
           flex-wrap: wrap;
           row-gap: 2px;
         }
-        /* Tab close button: hidden on inactive tabs by default, shown on hover or when active (VS Code's approach) */
-        .file-tab .file-tab-close {
-          opacity: 0;
-          transition: opacity 0.12s;
-        }
-        .file-tab:hover .file-tab-close,
-        .file-tab[data-tab-active='1'] .file-tab-close {
-          opacity: 1;
-        }
         /* Editor area: the scrollbars belong to the editor itself; neither the host nor the panel scrolls */
         .cm-file-editor-host {
           height: 100%;
@@ -501,164 +350,26 @@ const FileEditor: React.FC<FileEditorProps> = ({
           height: 100%;
         }
       `}</style>
-      {/* Tab bar */}
-      <div
-        ref={tabBarRef}
-        data-testid="file-tabbar"
-        className="flex items-stretch shrink-0 overflow-hidden relative"
-        style={{
-          height: 33,
-          background: tabStripBg,
-          borderBottom: `1px solid ${isDarkMode ? '#1e1e1e' : '#e4e4e4'}`
-        }}
-      >
-        {/* Pinned explorer tab: always leftmost, and the only tab whose close button is
-            conditional (shown once every file tab is closed) */}
-        {explorerTab ? (
-          <div
-            ref={explorerTabRef}
-            data-workspace-explorer-tab="1"
-            data-tab-active={explorerTab.active ? '1' : '0'}
-            className="file-tab flex items-center gap-1.5 cursor-pointer select-none shrink-0 text-[13px] relative"
-            style={{
-              ...tabBaseStyle(explorerTab.active),
-              maxWidth: 200,
-              paddingRight: explorerTab.closable ? 24 : 10
-            }}
-            onClick={explorerTab.onSelect}
-            title={explorerTab.label}
-          >
-            <RiFolderOpenLine size={14} style={{ color: '#dcb67a', flexShrink: 0 }} />
-            <span className="truncate flex-1 min-w-0">{explorerTab.label}</span>
-            {explorerTab.closable ? (
-              <button
-                className="file-tab-close"
-                data-workspace-explorer-close="1"
-                style={{ ...closeBtnStyle, opacity: 1 }}
-                title={t('harness.fileExplorer.closeTabTip')}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  explorerTab.onClose()
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.background = isDarkMode
-                    ? 'rgba(255,255,255,0.15)'
-                    : 'rgba(0,0,0,0.1)'
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.background = 'transparent'
-                }}
-              >
-                <RiCloseLine
-                  size={15}
-                  style={{ color: isDarkMode ? 'rgba(255,255,255,0.5)' : 'rgba(0,0,0,0.4)' }}
-                />
-              </button>
-            ) : null}
-          </div>
-        ) : null}
 
-        {visibleFiles.map((file) => {
-          const isActive = file.path === activeFilePath
-          const pendingCount =
-            pendingByPath.get(file.path)?.filter((c) => c.status === 'pending').length ?? 0
-          return (
-            <div
-              key={file.path}
-              ref={(el) => {
-                if (el) tabElemsRef.current.set(file.path, el)
-                else tabElemsRef.current.delete(file.path)
-              }}
-              data-tab-active={isActive ? '1' : '0'}
-              className="file-tab flex items-center gap-1.5 cursor-pointer select-none shrink-0 text-[13px] relative"
-              style={tabBaseStyle(isActive)}
-              onClick={() => onSelectFile(file.path)}
-              title={file.path}
-            >
-              {(() => {
-                const { Icon, color } = getFileIcon(file.path, isDarkMode)
-                return <Icon size={14} style={{ color, flexShrink: 0 }} />
-              })()}
-              <span className="truncate flex-1 min-w-0">{file.name}</span>
-              {/* Pending-change badge: opening this tab goes straight to the diff view */}
-              {pendingCount > 0 && (
-                <span
-                  className="shrink-0 tabular-nums"
-                  style={{
-                    fontSize: 10,
-                    lineHeight: '14px',
-                    padding: '0 4px',
-                    borderRadius: 7,
-                    color: isDarkMode ? '#9ecf8a' : '#2f6b4f',
-                    background: isDarkMode ? 'rgba(120,190,140,0.16)' : 'rgba(70,150,100,0.14)'
-                  }}
-                >
-                  {pendingCount}
-                </span>
-              )}
-              {file.isDirty && (
-                <span
-                  className="shrink-0"
-                  style={{
-                    width: 7,
-                    height: 7,
-                    borderRadius: '50%',
-                    background: isDarkMode ? '#fcc419' : '#e67700'
-                  }}
-                />
-              )}
-              <button
-                className="file-tab-close"
-                style={closeBtnStyle}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  onCloseFile(file.path)
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.background = isDarkMode
-                    ? 'rgba(255,255,255,0.15)'
-                    : 'rgba(0,0,0,0.1)'
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.background = 'transparent'
-                }}
-              >
-                <RiCloseLine
-                  size={15}
-                  style={{ color: isDarkMode ? 'rgba(255,255,255,0.5)' : 'rgba(0,0,0,0.4)' }}
-                />
-              </button>
-            </div>
-          )
-        })}
-
-        {overflowFiles.length > 0 && (
-          <Dropdown
-            menu={{
-              items: dropdownItems,
-              onClick: ({ key }) => {
-                const file = overflowFiles.find((f) => f.path === key)
-                if (file) onSelectFile(file.path)
-              }
-            }}
-            trigger={['click']}
-            placement="bottomRight"
-            classNames={{ root: 'file-overflow-dropdown' }}
-          >
-            <div
-              className="flex items-center justify-center shrink-0 cursor-pointer"
-              style={{
-                width: MORE_BTN_WIDTH,
-                height: 34,
-                color: colorTextSecondary,
-                borderLeft: `1px solid ${isDarkMode ? '#1e1e1e' : '#e4e4e4'}`
-              }}
-            >
-              <RiArrowDownSLine size={16} />
-            </div>
-          </Dropdown>
-        )}
-      </div>
+      <WorkspaceTabBar
+        files={openFiles}
+        activeFilePath={activeFilePath}
+        explorerTab={explorerTab}
+        pendingByPath={pendingByPath}
+        isDarkMode={isDarkMode}
+        colorBgContainer={colorBgContainer}
+        colorText={colorText}
+        colorTextSecondary={colorTextSecondary}
+        colorTextTertiary={colorTextTertiary}
+        colorBorderSecondary={token.colorBorderSecondary}
+        colorPrimary={token.colorPrimary}
+        onSelectFile={onSelectFile}
+        onCloseFile={onCloseFile}
+        onCloseOtherFiles={onCloseOtherFiles}
+        onCloseFilesToRight={onCloseFilesToRight}
+        onCloseAllFiles={onCloseAllFiles}
+        onReorderFiles={onReorderFiles}
+      />
 
       {/* Toolbar: path + view switch + wrap + reload.
           This row of buttons sits right under the tab bar, so tooltips all open **downward**

@@ -27,6 +27,7 @@ import {
   activeTabAfterClose,
   canCloseExplorerTab
 } from '../../utils/harness/workspaceTabs'
+import { moveTabBefore } from '../../utils/harness/workspaceTabLayout'
 
 interface WorkspacePanelProps {
   workspacePath: string
@@ -553,6 +554,77 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
       setActiveTab(filePath)
     }, [])
 
+    /**
+     * Browser tab context-menu groups: confirm once when any closing tab has unsaved edits, then
+     * apply the whole group (per-tab confirmations would ask the user several times in a row).
+     */
+    const confirmCloseTargets = useCallback(
+      (targets: OpenFile[], commit: () => void): void => {
+        if (targets.length === 0) return
+        const dirty = targets.filter((file) => file.isDirty)
+        if (dirty.length === 0) {
+          commit()
+          return
+        }
+        void confirmAction({
+          title: t('harness.fileEditor.closeDirtyTitle'),
+          content: t('harness.fileEditor.closeDirtyBody', {
+            count: dirty.length,
+            files: dirty.map((file) => file.name).join(', ')
+          }),
+          danger: true
+        }).then((confirmed) => {
+          if (confirmed) commit()
+        })
+      },
+      [confirmAction, t]
+    )
+
+    const handleCloseOtherFiles = useCallback(
+      (keepPath: string): void => {
+        const keep = openFilesRef.current.find((file) => file.path === keepPath)
+        if (!keep) return
+        const targets = openFilesRef.current.filter((file) => file.path !== keepPath)
+        confirmCloseTargets(targets, () => {
+          setOpenFiles([keep])
+          setActiveTab(keepPath)
+        })
+      },
+      [confirmCloseTargets]
+    )
+
+    const handleCloseFilesToRight = useCallback(
+      (filePath: string): void => {
+        const all = openFilesRef.current
+        const index = all.findIndex((file) => file.path === filePath)
+        if (index < 0) return
+        const targets = all.slice(index + 1)
+        if (targets.length === 0) return
+        confirmCloseTargets(targets, () => {
+          const remaining = all.slice(0, index + 1)
+          setOpenFiles(remaining)
+          const closing = new Set(targets.map((file) => file.path))
+          setActiveTab((current) => (closing.has(current) ? filePath : current))
+        })
+      },
+      [confirmCloseTargets]
+    )
+
+    const handleCloseAllFiles = useCallback((): void => {
+      const targets = openFilesRef.current
+      confirmCloseTargets(targets, () => {
+        setOpenFiles([])
+        setActiveTab(WORKSPACE_EXPLORER_TAB)
+      })
+    }, [confirmCloseTargets])
+
+    const handleReorderFiles = useCallback(
+      (fromPath: string, beforePath: string | null): void => {
+        setOpenFiles((prev) => moveTabBefore(prev, fromPath, beforePath))
+      },
+      []
+    )
+
     const handleContentChange = useCallback((filePath: string, content: string) => {
       setOpenFiles((prev) =>
         prev.map((f) => (f.path === filePath ? { ...f, content, isDirty: true } : f))
@@ -965,6 +1037,10 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
           onApplyReview={handleApplyReview}
           onReloadFile={handleReloadFile}
           onSetMarkdownSource={handleSetMarkdownSource}
+          onCloseOtherFiles={handleCloseOtherFiles}
+          onCloseFilesToRight={handleCloseFilesToRight}
+          onCloseAllFiles={handleCloseAllFiles}
+          onReorderFiles={handleReorderFiles}
         />
 
         {/* "No default app" chooser, opened from openExternally */}
