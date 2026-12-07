@@ -102,8 +102,9 @@ jobs:
               dist/pristine/pristine.yml
           - platform: macos
             # macos-latest currently resolves to macos-26-arm64, whose jobs stay queued and are
-            # cancelled after 15 minutes; macos-14 is still arm64 and has capacity.
-            os: macos-14
+            # cancelled after 15 minutes. macos-15 is the previous GA arm64 image and still
+            # supported (macos-14 has been retired, which cancels its jobs immediately).
+            os: macos-15
             connected_pattern: |
               dist/connected/*.dmg
               dist/connected/*.zip
