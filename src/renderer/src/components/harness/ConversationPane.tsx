@@ -50,6 +50,12 @@ interface ConversationPaneProps {
   jumpToDialogueId?: number | null
   /** Jump target consumed (the parent clears the pending target) */
   onJumpToDialogueConsumed?: () => void
+  /** suggestion chip currently reflected in the composer (owned by the page) */
+  prefilledActionKey?: string | null
+  /** Message that owns `prefilledActionKey`; only that row re-renders when a chip is picked */
+  prefilledActionMessageId?: string | null
+  /** suggestion chip click: insert its text into the composer (never sends) */
+  onPrefillProposal?: (actionKey: string, text: string, messageId: string) => void
   /**
    * Placeholder when there are no messages (subagent sessions: loading / empty / missing conversation).
    * Non-empty main conversations never reach this; empty conversations are still handled by the Harness page's welcome layout.
@@ -86,6 +92,9 @@ const ConversationPane: React.FC<ConversationPaneProps> = ({
   onOpenChangedFile,
   jumpToDialogueId,
   onJumpToDialogueConsumed,
+  prefilledActionKey = null,
+  prefilledActionMessageId = null,
+  onPrefillProposal,
   empty,
   footer
 }) => {
@@ -123,6 +132,9 @@ const ConversationPane: React.FC<ConversationPaneProps> = ({
           onOpenChangedFile={onOpenChangedFile}
           jumpToDialogueId={jumpToDialogueId}
           onJumpToDialogueConsumed={onJumpToDialogueConsumed}
+          prefilledActionKey={prefilledActionKey}
+          prefilledActionMessageId={prefilledActionMessageId}
+          onPrefillProposal={onPrefillProposal}
         />
       )}
       {footer}

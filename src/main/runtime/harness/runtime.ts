@@ -26,7 +26,7 @@ import { buildSessionSearchTools } from './session-search'
 import { buildTerminalTools } from './terminal-tools'
 import { buildRunCodeTool } from './run-code-tool'
 import { buildModelRoutesTool } from './model-routes'
-import { buildProposeActionTool } from './propose-action'
+import { buildSuggestActionsTool } from './suggest-actions'
 import {
   buildSubAgentTools as buildSubAgentToolsFromRegistry,
   listAvailableTools
@@ -106,7 +106,7 @@ export interface AgentRuntimeOptions {
   /**
    * Unattended turn (scheduled task): no human is present to answer or approve anything.
    *
-   * Suppresses the interactive tools (`ask_user_question`, plan approval, action cards) and makes
+   * Suppresses the interactive tools (`ask_user_question`, plan approval, suggestion chips) and makes
    * the permission gate deny approval-required calls immediately instead of suspending the turn
    * forever. A scheduled run must always reach a reply on its own.
    */
@@ -333,9 +333,9 @@ export class Runtime {
       ...(this.opts.tools.some((tool) => tool.name === LIST_CAPABILITIES_TOOL_NAME)
         ? []
         : [buildListCapabilitiesTool(listAvailableTools())]),
-      // Action cards: renders clickable actions under the reply; clicking sends one message back
+      // Suggestions: optional next-step chips under the reply; clicking only fills the composer
       // (no side effects, always mounted). Unattended turns have nobody to click them.
-      ...(!this.opts.nonInteractive ? [buildProposeActionTool()] : [])
+      ...(!this.opts.nonInteractive ? [buildSuggestActionsTool()] : [])
     ]
     // PTC (run_code) must be built **after all tools are assembled**: it bridges read-only tools
     // to model code and must see the final list (excluding itself). Mounted only with a workspace,

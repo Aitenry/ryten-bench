@@ -16,13 +16,11 @@ import InlineGoalCard from '../components/harness/InlineGoalCard'
 import InlinePlanTray from '../components/harness/InlinePlanTray'
 import PermissionApprovalPanel from '../components/harness/PermissionApprovalPanel'
 import AskQuestionPanel from '../components/harness/AskQuestionPanel'
-import ProposalPrefillBar from '../components/harness/ProposalPrefillBar'
 import { useTopicPending } from '../hooks/harness/useTopicPending'
 import {
   normalizeWorkspacePathKey,
   useWorkspaceChanges
 } from '../hooks/harness/useWorkspaceChanges'
-import { findPendingProposal } from '../utils/harness/proposal'
 import { consumePendingFile } from '../utils/harness/pending-file'
 import { resolveReviewPath } from '../utils/harness/reviewPath'
 import WelcomeIntro from '../components/harness/WelcomeIntro'
@@ -187,28 +185,50 @@ const Harness: React.FC = () => {
   composerInputValueRef.current = inputValue
 
   /**
-   * Pending propose_action (used by the input-area prefill bar; user request 2026-11-27).
+   * suggestion chips (user decision 2026-12-07).
    *
-   * Only a propose_action in the latest assistant message after the last user message counts;
-   * no cards are rendered in the message stream anymore. Dismissing with ✕ records the key in
-   * dismissedProposalKey so the same proposal does not pop up again.
+   * Clicking a chip **fills the composer** and focuses it; sending stays a separate user action.
+   * The page owns the picked key/text so only one chip is marked "filled", and the mark clears as
+   * soon as the composer no longer holds exactly that text (edit / send / topic switch).
    */
-  const pendingProposal = useMemo(() => findPendingProposal(messages), [messages])
-  const [dismissedProposalKey, setDismissedProposalKey] = useState<string | null>(null)
-  const visibleProposal =
-    pendingProposal && pendingProposal.key !== dismissedProposalKey ? pendingProposal : null
-
+  const [prefilledActionKey, setPrefilledActionKey] = useState<string | null>(null)
+  const [prefilledActionText, setPrefilledActionText] = useState('')
   /**
-   * Prefill bar › / Enter: same pipeline as a manual send (queued while generating), and the bar
-   * collapses immediately
+   * Message that owns the picked chip. The message area forwards the key only to this row, so a
+   * click does not re-render every mounted reply (long chats carry heavy markdown).
    */
-  const handleSendProposalText = useCallback(
-    (text: string): void => {
-      if (pendingProposal) setDismissedProposalKey(pendingProposal.key)
-      window.dispatchEvent(new CustomEvent('harness-propose-action', { detail: { text } }))
+  const [prefilledActionMessageId, setPrefilledActionMessageId] = useState<string | null>(null)
+  const [prefillFocusToken, setPrefillFocusToken] = useState(0)
+
+  const handlePrefillProposal = useCallback(
+    (actionKey: string, text: string, messageId: string): void => {
+      const next = text.trim()
+      if (!next) return
+      setInputValue(next)
+      setPrefilledActionKey(actionKey)
+      setPrefilledActionText(next)
+      setPrefilledActionMessageId(messageId)
+      setPrefillFocusToken((value) => value + 1)
     },
-    [pendingProposal]
+    [setInputValue]
   )
+
+  // Editing, sending, or restoring a draft breaks the "this chip is in the composer" state. The
+  // handler above sets inputValue and the key in the same batch, so this only fires when the two
+  // really diverge.
+  useEffect(() => {
+    if (prefilledActionKey === null) return
+    if (inputValue === prefilledActionText) return
+    setPrefilledActionKey(null)
+    setPrefilledActionText('')
+    setPrefilledActionMessageId(null)
+  }, [inputValue, prefilledActionKey, prefilledActionText])
+
+  useEffect(() => {
+    setPrefilledActionKey(null)
+    setPrefilledActionText('')
+    setPrefilledActionMessageId(null)
+  }, [currentTopicId])
 
   /**
    * Permission approval: while a pending approval exists, the input area yields entirely to the
@@ -248,7 +268,8 @@ const Harness: React.FC = () => {
 
   /**
    * Questions (ask_user_question): inline panel in the input area (no more popup).
-   * Sort priority: permission approval > question > propose_action prefill bar > regular input.
+   * Sort priority: permission approval > question > regular input. Suggestions no longer
+   * occupy the input area: their chips live under the reply.
    * "Switch model and continue" and "plan review" are still handled by their own dedicated
    * popups and are filtered out here.
    */
@@ -954,19 +975,6 @@ const Harness: React.FC = () => {
         onCancel={handleCancelQuestion}
       />
     </ConversationFooter>
-  ) : visibleProposal ? (
-    /* propose_action prefill bar: replaces the input box, leaving no trace in the message stream */
-    <ConversationFooter
-      welcome={false}
-      colorBgContainer={colorBgContainer}
-      colorBorderSecondary={colorBorderSecondary}
-    >
-      <ProposalPrefillBar
-        proposal={visibleProposal}
-        onSend={handleSendProposalText}
-        onDismiss={() => setDismissedProposalKey(visibleProposal.key)}
-      />
-    </ConversationFooter>
   ) : (
     <ConversationFooter
       welcome={isWelcomeMode}
@@ -1015,6 +1023,10 @@ const Harness: React.FC = () => {
         inputValue={inputValue}
         onInputChange={setInputValue}
         focusInputToken={focusInputToken}
+        prefillFocusToken={prefillFocusToken}
+        prefillNotice={
+          prefilledActionKey ? t('harness.suggestions.prefillNotice') : null
+        }
         textareaRef={textareaRef}
         inputHistoryRef={inputHistoryRef}
         attachments={attachments}
@@ -1508,6 +1520,9 @@ const Harness: React.FC = () => {
                       }}
                       jumpToDialogueId={pendingJumpDialogueId}
                       onJumpToDialogueConsumed={clearPendingJumpDialogueId}
+                      prefilledActionKey={prefilledActionKey}
+                      prefilledActionMessageId={prefilledActionMessageId}
+                      onPrefillProposal={handlePrefillProposal}
                       footer={currentTopicArchived ? null : inputArea}
                     />
                   )}

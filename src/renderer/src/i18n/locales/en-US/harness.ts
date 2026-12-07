@@ -673,10 +673,11 @@ export const harnessEnUS: typeof harnessZhCN = {
       cancelHint: 'Cancelling continues the turn without waiting',
       required: 'Answer this question first'
     },
-    proposalBar: {
-      ariaLabel: 'AI recommended action, editable before sending',
-      send: 'Send',
-      dismiss: 'Dismiss'
+    suggestions: {
+      groupLabel: 'Suggested next steps',
+      ariaLabel: 'Insert "{{label}}" into the input',
+      picked: 'Filled',
+      prefillNotice: 'Added to the input · Send it when you are ready'
     },
     modelRecovery: {
       title: 'Model request failed',

@@ -229,7 +229,9 @@ export const zhCN = {
       description: '列出已启用的 provider:model 路由与能力'
     },
     conversation_list: { label: '会话列表', description: '列出当前工作区的最近会话' },
-    propose_action: { label: '动作选项', description: '在回答下方给出可点选的动作按钮' },
+    suggest_actions: { label: '下一步建议', description: '在回答下方给出可选的下一步建议按钮' },
+    // Legacy name: old persisted tool blocks still get a readable label.
+    propose_action: { label: '动作选项（旧版）', description: '旧版建议按钮工具' },
     'materials-tools': {
       label: '资料整理',
       description: '文档、待办、知识库与图谱（合并为一个选择）'
@@ -528,9 +530,14 @@ export const enUS: typeof zhCN = {
       label: 'List conversations',
       description: 'List the recent conversations of this workspace'
     },
+    suggest_actions: {
+      label: 'Suggest next steps',
+      description: 'Offer optional next-step suggestion buttons under the reply'
+    },
+    // Legacy name: old persisted tool blocks still get a readable label.
     propose_action: {
-      label: 'Propose actions',
-      description: 'Offer clickable action buttons under the reply'
+      label: 'Propose actions (legacy)',
+      description: 'Legacy suggestion button tool'
     },
     'materials-tools': {
       label: 'Materials',

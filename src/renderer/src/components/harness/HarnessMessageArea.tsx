@@ -68,6 +68,12 @@ interface HarnessMessageAreaProps {
   jumpToDialogueId?: number | null
   /** Notify the parent to clear the pending target after locating it (or confirming it isn't in the current list) */
   onJumpToDialogueConsumed?: () => void
+  /** Proposal action currently in the composer (`proposal.key#index`); marks that chip as filled */
+  prefilledActionKey?: string | null
+  /** Message that owns `prefilledActionKey`; only that row receives the key */
+  prefilledActionMessageId?: string | null
+  /** suggestion chip click: insert its text into the composer (never sends) */
+  onPrefillProposal?: (actionKey: string, text: string, messageId: string) => void
 }
 
 /** Closer to the bottom than this counts as "at the bottom" */
@@ -133,7 +139,10 @@ const HarnessMessageArea: React.FC<HarnessMessageAreaProps> = ({
   pendingByPath,
   onOpenChangedFile,
   jumpToDialogueId,
-  onJumpToDialogueConsumed
+  onJumpToDialogueConsumed,
+  prefilledActionKey = null,
+  prefilledActionMessageId = null,
+  onPrefillProposal
 }) => {
   const { t } = useTranslation()
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -679,6 +688,12 @@ const HarnessMessageArea: React.FC<HarnessMessageAreaProps> = ({
                         onDelete={onDelete}
                         pendingByPath={pendingByPath}
                         onOpenChangedFile={onOpenChangedFile}
+                        prefilledActionKey={
+                          prefilledActionMessageId === visibleMessages[round.index].id
+                            ? prefilledActionKey
+                            : null
+                        }
+                        onPrefillProposal={onPrefillProposal}
                       />
                     </div>
                   )
@@ -724,6 +739,10 @@ const HarnessMessageArea: React.FC<HarnessMessageAreaProps> = ({
                         onDelete={onDelete}
                         pendingByPath={pendingByPath}
                         onOpenChangedFile={onOpenChangedFile}
+                        prefilledActionKey={
+                          prefilledActionMessageId === message.id ? prefilledActionKey : null
+                        }
+                        onPrefillProposal={onPrefillProposal}
                       />
                     )}
                   </div>

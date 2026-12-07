@@ -31,7 +31,8 @@ interface BlockLike {
 
 const WRITE_TOOLS = new Set(['write_file', 'edit_file', 'apply_patch'])
 /** Bookkeeping tools: they show up as artifacts / UI affordances, not as process steps */
-const NON_STEP_TOOLS = new Set(['present', 'propose_action'])
+// propose_action is the legacy name, kept so old scheduled-run records still count correctly.
+const NON_STEP_TOOLS = new Set(['present', 'suggest_actions', 'propose_action'])
 
 function str(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value : null

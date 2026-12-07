@@ -1543,6 +1543,89 @@ body.home-resizing * {
 .task-segment-collapse .ant-collapse-header { padding-block: 7px !important; }
 
 /**
+ * Suggestion chips under an assistant reply (`suggest_actions`; legacy `propose_action`).
+ *
+ * One row per reply, after the copy / feedback action bar. Multiple actions wrap instead of
+ * overflowing; the chip is a real button with a hover and a picked state, because clicking it only
+ * fills the composer (the user still presses send). Colors come from theme tokens passed as CSS
+ * variables by ProposalActions.tsx, so both themes follow antd without duplicating the palette.
+ */
+.harness-proposal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.harness-proposal-chip {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--proposal-border);
+  border-radius: 10px;
+  background: var(--proposal-bg);
+  color: var(--proposal-text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+.harness-proposal-chip:hover {
+  border-color: var(--proposal-hover-border);
+  background: var(--proposal-hover-bg);
+}
+.harness-proposal-chip:focus-visible {
+  outline: 2px solid var(--proposal-hover-border);
+  outline-offset: 2px;
+}
+.harness-proposal-chip:active {
+  transform: scale(0.985);
+}
+.harness-proposal-chip.is-picked {
+  border-color: var(--proposal-hover-border);
+  background: var(--proposal-hover-bg);
+}
+.harness-proposal-chip > svg {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+  color: var(--proposal-spark);
+}
+.harness-proposal-chip.is-picked > svg {
+  color: var(--proposal-picked-text);
+}
+.harness-proposal-chip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.harness-proposal-chip-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 1px;
+  padding-left: 7px;
+  border-left: 1px solid var(--proposal-divider);
+  font-size: 10.5px;
+  line-height: 1;
+  color: var(--proposal-picked-text);
+}
+.harness-proposal-chip-state svg {
+  width: 12px;
+  height: 12px;
+  color: var(--proposal-picked-text);
+}
+
+/**
  * Plugin detail page's "back to plugin repository": merged into the header card's row.
  *
  * It is a muted text button at rest, with a background only on hover — so it never looks heavier

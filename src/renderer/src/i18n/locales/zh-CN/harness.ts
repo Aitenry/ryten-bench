@@ -668,10 +668,11 @@ export const harnessZhCN = {
       cancelHint: '取消后模型会继续执行，不等待',
       required: '请先完成这道题'
     },
-    proposalBar: {
-      ariaLabel: 'AI 推荐操作，可修改后发送',
-      send: '发送',
-      dismiss: '取消'
+    suggestions: {
+      groupLabel: 'AI 建议的下一步',
+      ariaLabel: '把「{{label}}」填入输入框',
+      picked: '已填入',
+      prefillNotice: '已填入输入框 · 点发送后才会发出'
     },
     modelRecovery: {
       title: '模型请求失败',

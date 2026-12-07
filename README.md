@@ -187,11 +187,12 @@ from the hub or from a local package, and both paths end in the same host instal
   are captured (capped at 20k/50k characters), synchronous work is limited to 5 s, the whole call to
   120 s with at most 200 tool calls. `node:vm` is not a security boundary, so like the terminal it
   only works in the **full access** permission mode.
-- **Next-step prefill** — `propose_action` offers 1–4 next actions without leaving anything in the
-  transcript: while the proposal is pending the composer is replaced by a single editable input
-  bar pre-filled with the first action's `reply` (falling back to its label). Enter / `›` sends
-  the text through the normal send path (queued when a turn is already running); `✕` dismisses it
-  without sending. The message flow renders no card, so history only shows what was actually sent.
+- **Next-step suggestions** — `suggest_actions` offers 1–4 optional chips under every assistant
+  reply (the legacy `propose_action` name is still rendered for old conversations). These are not
+  questions: clicking a chip only inserts its `reply` (falling back to its label) into the composer
+  and focuses it at the end; the user may edit it and send with the normal button / Enter, or ignore
+  the suggestions and reply freely. A click never sends by itself. Every historical reply keeps its
+  own chip row; read-only views (archived conversations, subagent sessions) render none.
 - **Inline questions** — `ask_user_question` pauses the turn and opens a panel **inside the
   composer area instead of a separate window**: single/multi choice with a fixed "Other" free-text
   option, free-form questions, and several questions walked one at a time (Previous / Next /

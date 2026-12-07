@@ -1,6 +1,7 @@
 import React, { useRef, useEffect, useCallback, useState, useMemo } from 'react'
 import { Collapse, Dropdown, theme } from 'antd'
 import MessageActions from './MessageActions'
+import ProposalActions from './ProposalActions'
 
 import {
   RiRefreshLine,
@@ -30,6 +31,7 @@ import {
 } from './ToolResultCard'
 import { toolIconFor } from '../../../utils/harness/toolIcons'
 import { isEmptyAssistantCard } from '../../../utils/harness/stream-target'
+import { findMessageProposal, isSuggestionToolName } from '../../../utils/harness/proposal'
 import { MONO_FONT, TruncatedTooltipText } from './TruncatedTooltipText'
 import { useSubagentViewBridge } from '../../../contexts/harness/subagent-view-bridge'
 
@@ -130,6 +132,15 @@ interface AssistantMessageProps {
   pendingByPath?: Map<string, number>
   /** Segment-header change badge click: open that file's diff view in the right panel */
   onOpenChangedFile?: (path: string) => void
+  /**
+   * Key of the proposal action currently sitting in the composer (`proposal.key#index`).
+   *
+   * Owned by the page: clicking a chip fills the composer, and editing the composer clears the key,
+   * so only one chip is marked "filled" at a time. Undefined/null = no chip is marked.
+   */
+  prefilledActionKey?: string | null
+  /** Chip click: insert the action text into the composer (never sends) */
+  onPrefillProposal?: (actionKey: string, text: string, messageId: string) => void
 }
 
 /**
@@ -213,7 +224,9 @@ const AssistantMessage: React.FC<AssistantMessageProps> = React.memo(
     onCopy,
     onDelete,
     pendingByPath,
-    onOpenChangedFile
+    onOpenChangedFile,
+    prefilledActionKey = null,
+    onPrefillProposal
   }) => {
     const { t, i18n } = useTranslation()
     const { token } = theme.useToken()
@@ -337,6 +350,16 @@ const AssistantMessage: React.FC<AssistantMessageProps> = React.memo(
       }
       return out
     }, [message.blocks])
+
+    /**
+     * Suggestion chips for this reply: the message owns only its **last** completed group. A newer
+     * user message does not expire them — every historical reply keeps its own chips so the user
+     * can still pick one and edit it before sending.
+     */
+    const proposal = useMemo(
+      () => findMessageProposal(message.id, mergedBlocks),
+      [message.id, mergedBlocks]
+    )
 
     // Streaming silence hint: while a reasoning model generates large tool arguments the stream may
     // carry no events for a long time (not even a tool name) — the already-emitted content then
@@ -1449,9 +1472,9 @@ const AssistantMessage: React.FC<AssistantMessageProps> = React.memo(
           if (toolName === 'present') {
             return null
           }
-          // propose_action leaves no trace in the message stream (user decision, 2026-11-27):
-          // confirmation only appears in the input prefill bar
-          if (toolName === 'propose_action') {
+          // Suggestion tool calls are not step cards: the chips under the reply represent them
+          // (ProposalActions), so the block itself stays out of the message body
+          if (isSuggestionToolName(toolName)) {
             return null
           }
           // System tools: in-progress and completed share the same card (the gloss sweeps only
@@ -1726,8 +1749,10 @@ const AssistantMessage: React.FC<AssistantMessageProps> = React.memo(
                 if (toolName === 'present') {
                   return null
                 }
-                // propose_action (nested): likewise leaves no trace in the message stream
-                if (toolName === 'propose_action') {
+                // A nested subagent suggestion stays inside the subagent fold; the parent message's
+                // chip row only represents the parent's own suggestion group, so do not draw a
+                // second row here
+                if (isSuggestionToolName(toolName)) {
                   return null
                 }
                 // System tools (nested): in-progress and completed share the same card (the gloss
@@ -2752,21 +2777,31 @@ const AssistantMessage: React.FC<AssistantMessageProps> = React.memo(
               </ShinyText>
             </div>
           ) : null}
-          {/* Hide the action bar while content is streaming */}
+          {/* Hide the action bar and proposal chips while content is streaming */}
           {!message.loading && (
-            <MessageActions
-              message={message}
-              index={index}
-              turnStartedAt={turnStartedAt}
-              topicId={topicId}
-              usage={usage}
-              readOnly={readOnly}
-              onBranch={onBranch}
-              getCopyText={getCopyText}
-              isCopied={isCopied}
-              onCopy={onCopy}
-              onDelete={onDelete}
-            />
+            <>
+              <MessageActions
+                message={message}
+                index={index}
+                turnStartedAt={turnStartedAt}
+                topicId={topicId}
+                usage={usage}
+                readOnly={readOnly}
+                onBranch={onBranch}
+                getCopyText={getCopyText}
+                isCopied={isCopied}
+                onCopy={onCopy}
+                onDelete={onDelete}
+              />
+              {/* Archived conversations have no composer: do not render dead chips there */}
+              {proposal && onPrefillProposal && !readOnly ? (
+                <ProposalActions
+                  proposal={proposal}
+                  activeActionKey={prefilledActionKey}
+                  onPick={(actionKey, text) => onPrefillProposal(actionKey, text, message.id)}
+                />
+              ) : null}
+            </>
           )}
         </div>
       </div>

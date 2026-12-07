@@ -2187,55 +2187,6 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
     [startTurn, t]
   )
 
-  /**
-   * Action card (propose_action) click: send the option text as a user message.
-   *
-   * Goes through the same path as a manual send: queue it while generating (without interrupting
-   * the current turn), otherwise start a new turn. Cards hand the text here via the
-   * `harness-propose-action` window event.
-   */
-  const handleProposeAction = useCallback(
-    async (text: string): Promise<void> => {
-      const content = text.trim()
-      if (!content || currentTopicArchivedRef.current) return
-      window.dispatchEvent(new CustomEvent('harness-send-started'))
-      const userMessage: Message = {
-        id: Date.now().toString(),
-        role: 'user',
-        content,
-        blocks: [{ type: 'text', text: content }],
-        timestamp: Date.now()
-      }
-      const topicId = currentTopicIdRef.current
-      if (topicId != null) {
-        const turnState = await harnessApi.harness.getTurnState(topicId).catch(() => null)
-        if (turnState?.active) {
-          try {
-            const { queued } = await harnessApi.harness.enqueueMessage({
-              topicId,
-              text: content,
-              attachments: { images: [], documents: [] }
-            })
-            if (queued) return
-          } catch (err) {
-            console.error('Failed to enqueue proposed action:', err)
-          }
-        }
-      }
-      await startTurn({ userMessage, attachments: [] })
-    },
-    [startTurn]
-  )
-
-  useEffect(() => {
-    const listener = (event: Event): void => {
-      const detail = (event as CustomEvent<{ text?: unknown }>).detail
-      if (typeof detail?.text === 'string') void handleProposeAction(detail.text)
-    }
-    window.addEventListener('harness-propose-action', listener)
-    return () => window.removeEventListener('harness-propose-action', listener)
-  }, [handleProposeAction])
-
   /** Delete one queued message (the main process is the source of truth; the broadcast re-syncs) */
   const handleRemoveQueued = useCallback(async (itemId: string): Promise<void> => {
     const topicId = currentTopicIdRef.current

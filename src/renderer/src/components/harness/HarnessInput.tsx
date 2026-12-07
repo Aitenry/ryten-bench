@@ -198,6 +198,16 @@ interface HarnessInputProps {
    * decision: do not display anything for the plugin "…" item).
    */
   focusInputToken?: number
+  /**
+   * Counter for "a proposal chip filled the composer": focus the editor and put the caret at the
+   * end **after** the inputValue sync effect has written the text, so the user can edit right away.
+   */
+  prefillFocusToken?: number
+  /**
+   * Inline confirmation above the composer ("added to the input, send it yourself"). The page owns
+   * the value and clears it when the composer no longer matches the inserted text.
+   */
+  prefillNotice?: string | null
   textareaRef: React.RefObject<HTMLDivElement | null>
   /** Global input history (browse with ↑/↓, recorded by handleSend, persisted to localStorage) */
   inputHistoryRef: { current: string[] }
@@ -309,6 +319,8 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
   inputValue,
   onInputChange,
   focusInputToken = 0,
+  prefillFocusToken = 0,
+  prefillNotice = null,
   textareaRef,
   inputHistoryRef,
   attachments,
@@ -1748,6 +1760,20 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
     updateCaret()
   }, [focusInputToken, updateCaret])
 
+  /**
+   * Proposal chip click: the page has already written the new value; the sync effect above mirrors
+   * it into the editor. This effect runs after that one (declaration order), so focusing here lands
+   * the caret at the end of the freshly inserted text — the user can edit and send it themselves.
+   */
+  useEffect(() => {
+    if (!prefillFocusToken) return
+    const ed = editorRef.current
+    if (!ed || ed.isDestroyed) return
+    ed.commands.focus('end')
+    historyIndexRef.current = -1
+    updateCaret()
+  }, [prefillFocusToken, updateCaret])
+
   // Update the caret position when the selection or window size changes
   useEffect(() => {
     const onSelectionChange = (): void => updateCaret()
@@ -2533,6 +2559,37 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
           />
         </div>
       )}
+      {/* Transient confirmation for a suggestion chip: it sits above the composer (absolutely,
+          so showing it never shifts the input) and disappears as soon as the text is edited/sent. */}
+      {prefillNotice ? (
+        <div
+          data-prefill-notice="1"
+          role="status"
+          aria-live="polite"
+          style={{
+            position: 'absolute',
+            left: 10,
+            bottom: 'calc(100% + 4px)',
+            zIndex: 3,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+            maxWidth: '100%',
+            padding: '1px 4px',
+            borderRadius: 6,
+            fontSize: 11.5,
+            lineHeight: '18px',
+            color: token.colorPrimaryText,
+            background: colorBgLayout,
+            boxShadow: `0 0 0 3px ${colorBgLayout}`,
+            pointerEvents: 'none',
+            whiteSpace: 'nowrap'
+          }}
+        >
+          <RiCheckLine size={12} style={{ flex: '0 0 auto' }} aria-hidden="true" />
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{prefillNotice}</span>
+        </div>
+      ) : null}
       <div
         className="harness-composer-card rounded-2xl input-scrollbar"
         style={{

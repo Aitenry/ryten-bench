@@ -149,8 +149,8 @@ const READ_TOOLS = new Set([
   'list_subagent_models',
   // Capability catalog (read-only): lists tools / skills / MCP servers for built-in forms
   'list_capabilities',
-  // Action cards (read-only: show the options to the user)
-  'propose_action',
+  // Suggestion chips (read-only: show optional next steps to the user)
+  'suggest_actions',
   // Local tools
   'get_time',
   'get_weather',
