@@ -2025,6 +2025,10 @@ async function drainPendingQueue(
         `[HarnessQueue] Turn ended, continuing with queued message: ${item.text.slice(0, 40)}`
       ),
     runTurn: async (item) => {
+      // The queued message now becomes a new user turn: yield a finished previous checklist before
+      // the turn pipeline starts (same rule and same timing as an idle send). An unfinished list
+      // stays visible until the model rewrites it.
+      todoStore.beginTurn(topicId)
       const outcome = await launchTurn(
         event,
         item.text,
@@ -2305,6 +2309,12 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
           attachments: { images: options?.images, documents: options?.documents }
         })
         return { started: false, queued: true }
+      }
+      // The send is starting now: let a finished previous checklist yield before the turn pipeline
+      // does its slower setup (images / settings / tools), so the card cannot linger above the
+      // composer during the new turn. An unfinished list deliberately stays visible.
+      if (requestedTopicId != null && options?.turnMeta?.source !== 'goal-round') {
+        todoStore.beginTurn(requestedTopicId)
       }
       // Track running streams: abort all of them uniformly on app quit and wait for data to be saved.
       // After a user turn completes, trigger the goal-round driver (auto-continue turns are scheduled recursively inside the driver)

@@ -45,12 +45,21 @@ const TaskProgressCard: React.FC<{ currentTopicId: number | null }> = ({ current
   // Hold the current topicId in a ref so changes do not resubscribe
   const currentTopicIdRef = useRef(currentTopicId)
   currentTopicIdRef.current = currentTopicId
+  /**
+   * Sequence of live visibility updates for the current topic.
+   *
+   * A remount fetch and a `harness-todos-updated` broadcast can race: the fetch may have been
+   * served from the old visible list just before `beginTurn` broadcast an empty one, and its late
+   * response would then resurrect the card. Any broadcast received after the request started wins.
+   */
+  const updateSeqRef = useRef(0)
 
   useEffect(() => {
     // Topic switch: clear the old list and wait for the new topic's write events
     setTodos([])
     const unsubscribe = harnessApi.harness.onHarnessTodosUpdated((data) => {
       if (data.topicId === currentTopicIdRef.current) {
+        updateSeqRef.current += 1
         setTodos(data.todos)
       }
     })
@@ -59,11 +68,19 @@ const TaskProgressCard: React.FC<{ currentTopicId: number | null }> = ({ current
     // write_todos (the card would appear to vanish)
     if (currentTopicId !== null) {
       let cancelled = false
+      const requestSeq = updateSeqRef.current
       void harnessApi.harness
         .getHarnessTodos(currentTopicId)
         .then((todos) => {
-          // Discard if the topic changed meanwhile (the latest topic's list wins)
-          if (!cancelled && currentTopicIdRef.current === currentTopicId) setTodos(todos)
+          // Discard if the topic changed meanwhile (the latest topic's list wins), or if a live
+          // broadcast landed after this request was issued (older fetched state must not win)
+          if (
+            !cancelled &&
+            currentTopicIdRef.current === currentTopicId &&
+            updateSeqRef.current === requestSeq
+          ) {
+            setTodos(todos)
+          }
         })
         .catch((error) => console.error('Failed to load harness todos:', error))
       return () => {
