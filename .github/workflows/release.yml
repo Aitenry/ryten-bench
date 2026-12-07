@@ -101,7 +101,9 @@ jobs:
               dist/pristine/*.blockmap
               dist/pristine/pristine.yml
           - platform: macos
-            os: macos-latest
+            # macos-latest currently resolves to macos-26-arm64, whose jobs stay queued and are
+            # cancelled after 15 minutes; macos-14 is still arm64 and has capacity.
+            os: macos-14
             connected_pattern: |
               dist/connected/*.dmg
               dist/connected/*.zip
