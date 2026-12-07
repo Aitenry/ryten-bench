@@ -296,15 +296,15 @@ async function recordWorkspaceWrite(args: {
    * definition itself lives in workspace/line-diff.ts).
    */
   stats: { added: number; removed: number }
-}): Promise<void> {
+}): Promise<boolean> {
   const root = args.options.workspacePath
   const workspaceId = args.options.workspaceId
-  if (!root || !workspaceId) return
+  if (!root || !workspaceId) return false
   const relative = path.relative(root, args.realPath)
-  if (relative.startsWith('..') || path.isAbsolute(relative)) return
+  if (relative.startsWith('..') || path.isAbsolute(relative)) return false
   const { callId, topicId } = runContextOf(args.config)
   try {
-    await recordFileChange({
+    const recorded = await recordFileChange({
       workspaceId,
       workspaceRoot: root,
       realPath: args.realPath,
@@ -315,8 +315,11 @@ async function recordWorkspaceWrite(args: {
       callId,
       stats: args.stats
     })
+    // null = unchanged content, or a delete that cancelled an unreviewed create
+    return recorded !== null
   } catch (err) {
     logger.warn('[FsBackend] Failed to record file change:', err)
+    return false
   }
 }
 
@@ -1105,19 +1108,23 @@ export function buildFsTools(options: FsBackendOptions): StructuredToolInterface
         let added = 0
         let removed = 0
         let exact = true
+        /** Whether each planned change produced a reviewable change record (false = net-zero delete) */
+        const recorded: boolean[] = []
         for (const change of planned) {
           added += change.stats.added
           removed += change.stats.removed
           exact = exact && change.stats.exact
-          await recordWorkspaceWrite({
-            options,
-            config,
-            realPath: change.realPath,
-            before: change.before,
-            after: change.after,
-            source: change.source,
-            stats: change.stats
-          })
+          recorded.push(
+            await recordWorkspaceWrite({
+              options,
+              config,
+              realPath: change.realPath,
+              before: change.before,
+              after: change.after,
+              source: change.source,
+              stats: change.stats
+            })
+          )
         }
         recordToolFacts(callId, {
           added,
@@ -1126,12 +1133,14 @@ export function buildFsTools(options: FsBackendOptions): StructuredToolInterface
           files: planned.length,
           paths: planned.map((change) => change.path),
           // Per-file stats: the card's aggregate stays for the header total, this list lets every
-          // row of the under-reply work summary show its own "+N −M".
-          pathStats: planned.map((change) => ({
+          // row of the under-reply work summary show its own "+N −M". A delete that cancelled an
+          // unreviewed create is net zero and must not become a row at all.
+          pathStats: planned.map((change, index) => ({
             path: change.path,
             added: change.stats.added,
             removed: change.stats.removed,
-            exact: change.stats.exact
+            exact: change.stats.exact,
+            netZero: change.after === null && recorded[index] === false
           }))
         })
         return mainFormat(tr.applyPatch.applied, {

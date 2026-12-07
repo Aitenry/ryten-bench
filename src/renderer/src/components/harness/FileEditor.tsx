@@ -342,7 +342,7 @@ const FileEditor: React.FC<FileEditorProps> = ({
     const ro = new ResizeObserver(calc)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [openFiles, explorerTab?.closable])
+  }, [openFiles, explorerTab?.closable, explorerTab?.label])
 
   const visibleFiles = openFiles.slice(0, visibleCount)
   const overflowFiles = openFiles.slice(visibleCount)

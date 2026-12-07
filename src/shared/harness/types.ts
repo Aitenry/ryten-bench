@@ -334,6 +334,11 @@ export interface ToolCardPathStat {
   removed: number
   /** false = rough estimate for a large rewrite (same meaning as the card's `exact`) */
   exact?: boolean
+  /**
+   * The delete did not produce a reviewable change: the file was created earlier and deleted
+   * before the user ever kept it. The reply summary must not count this file (net zero).
+   */
+  netZero?: boolean
 }
 
 /**

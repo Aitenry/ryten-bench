@@ -80,6 +80,8 @@ export interface ToolCardPathStat {
   added: number
   removed: number
   exact?: boolean
+  /** The delete cancelled an unreviewed create: rows must not count this file */
+  netZero?: boolean
 }
 
 /**

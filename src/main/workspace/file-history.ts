@@ -387,14 +387,32 @@ async function supersedeUnreviewedCreateOnDelete(
   workspaceId: number,
   realPath: string
 ): Promise<boolean> {
-  const pending = (await listPendingChangesOfFile(realPath)).filter(
-    (row) => row.workspace_id === workspaceId
+  const exactPending = await listPendingChangesOfFile(realPath)
+  // Windows: the model may delete `/src/App.tsx` while the create was recorded as `/src/app.tsx`
+  // (or vice versa). realpath() cannot recover the on-disk casing of a file that is already gone,
+  // so fall back to the case-insensitive history index.
+  const fallbackPending =
+    process.platform === 'win32'
+      ? (await listFileChangesByPathKey(realPath)).filter(
+          (row) => row.workspace_id === workspaceId && row.status === 'pending'
+        )
+      : []
+  const pendingById = new Map(
+    [...exactPending, ...fallbackPending].map((row) => [row.id, row] as const)
   )
+  const pending = [...pendingById.values()]
+    .filter((row) => row.workspace_id === workspaceId)
+    .sort((a, b) => a.id - b.id)
   const first = pending[0]
   if (!first || first.kind !== 'create') return false
-  const history = (await listFileChanges(realPath)).filter(
-    (row) => row.workspace_id === workspaceId
+
+  const exactHistory = await listFileChanges(realPath)
+  const fallbackHistory =
+    process.platform === 'win32' ? await listFileChangesByPathKey(realPath) : []
+  const historyById = new Map(
+    [...exactHistory, ...fallbackHistory].map((row) => [row.id, row] as const)
   )
+  const history = [...historyById.values()].filter((row) => row.workspace_id === workspaceId)
   if (history.some((row) => row.id >= first.id && row.status === 'kept')) return false
 
   const ids = pending.map((row) => row.id)

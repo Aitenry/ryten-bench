@@ -77,7 +77,10 @@ export function collectChangedFiles(blocks: MessageBlock[]): ChangedFilesSummary
       const pathStats = Array.isArray(card?.pathStats)
         ? card.pathStats.filter(
             (stat): stat is ToolCardPathStat =>
-              Boolean(stat) && typeof stat.path === 'string' && typeof stat.added === 'number'
+              Boolean(stat) &&
+              typeof stat.path === 'string' &&
+              typeof stat.added === 'number' &&
+              typeof stat.removed === 'number'
           )
         : []
       if (paths.length > 0 || pathStats.length > 0) {
@@ -92,9 +95,15 @@ export function collectChangedFiles(blocks: MessageBlock[]): ChangedFilesSummary
           handled.add(key)
           const stat = statsByKey.get(key)
           if (stat) {
-            addRow(path, stat.added, stat.removed, stat.exact)
             coveredAdded += stat.added
             coveredRemoved += stat.removed
+            if (stat.netZero) {
+              // The delete cancelled an unreviewed create: the file never entered the workspace.
+              // Drop any row the creation card added earlier in this same reply.
+              byPath.delete(key)
+              return
+            }
+            addRow(path, stat.added, stat.removed, stat.exact)
           } else {
             addRow(path)
           }
