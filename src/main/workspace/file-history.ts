@@ -10,6 +10,7 @@ import {
   listFileChanges,
   listFileChangesByPathKey,
   listPendingChanges,
+  listPendingChangesOfFile,
   listProtectedSnapshotIds,
   markChangesStatus,
   markFileChangeSnapshot,
@@ -370,9 +371,58 @@ export interface RecordFileChangeInput {
 }
 
 /**
+ * Deleting a file the model created and the user never reviewed has no net effect on the
+ * workspace.
+ *
+ * The user report: four temporary test scripts were created for a check, then deleted. The
+ * deletion was recorded as another pending change on top of the creation, so the file rows showed
+ * "2x", the review queue kept growing, and the deleted files stayed "pending review" instead of
+ * being cleaned up.
+ *
+ * Supersede the whole unreviewed create chain and record nothing: the file did not exist before
+ * it, and it does not exist after. Once the user has **kept** any state of the file it is part of
+ * the accepted tree, so a later deletion is a real change and must be recorded normally.
+ */
+async function supersedeUnreviewedCreateOnDelete(
+  workspaceId: number,
+  realPath: string
+): Promise<boolean> {
+  const pending = (await listPendingChangesOfFile(realPath)).filter(
+    (row) => row.workspace_id === workspaceId
+  )
+  const first = pending[0]
+  if (!first || first.kind !== 'create') return false
+  const history = (await listFileChanges(realPath)).filter(
+    (row) => row.workspace_id === workspaceId
+  )
+  if (history.some((row) => row.id >= first.id && row.status === 'kept')) return false
+
+  const ids = pending.map((row) => row.id)
+  try {
+    await markChangesStatus(ids, 'obsolete')
+  } catch (err) {
+    logger.warn('[FileHistory] Failed to supersede the create records of a deleted file:', err)
+    return false
+  }
+  broadcast(WORKSPACE_CHANGES_UPDATED, {
+    ids,
+    status: 'obsolete',
+    path: realPath,
+    obsolete: ids.length
+  } satisfies ChangesUpdatedEvent)
+  logger.info(
+    `[FileHistory] Deleted an unreviewed new file; superseded ${ids.length} pending change(s): ${realPath}`
+  )
+  return true
+}
+
+/**
  * Record one file change.
  *
  * - Unchanged content (before === after) returns null immediately, producing no noise record;
+ * - Deleting a file whose only changes are an **unreviewed** create chain records nothing: the
+ *   create rows are marked obsolete instead (net-zero temporary file, see
+ *   supersedeUnreviewedCreateOnDelete);
  * - Binary / oversized files record metadata only (has_before / has_after set to false);
  * - The snapshot is written **before** the flags are persisted, so the broadcast view carries the
  *   real `reviewable` flag (the old order computed it from the pre-write row, where it was always
@@ -388,6 +438,17 @@ export async function recordFileChange(
   const realPath = await canonicalizePath(input.realPath)
   const canonicalRoot = await canonicalizePath(input.workspaceRoot)
   const kind = inferChangeKind(before, after, input.kind)
+
+  // A create + delete pair with no kept state in between is a no-op: clean up the pending create
+  // instead of adding a second review entry for a file that never entered the workspace.
+  if (
+    kind === 'delete' &&
+    (await supersedeUnreviewedCreateOnDelete(input.workspaceId, realPath))
+  ) {
+    markPathWritten(realPath)
+    return null
+  }
+
   const beforeText = before ?? ''
   const afterText = after ?? ''
   const beforeBytes = Buffer.byteLength(beforeText, 'utf-8')
