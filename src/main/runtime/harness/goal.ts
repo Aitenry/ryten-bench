@@ -111,6 +111,14 @@ export class GoalStore {
     }
   }
 
+  /** Synchronous cache peek (tool assembly / router); does not hit the database. */
+  peek(topicId: number): GoalView | null {
+    const cached = this.cache.get(topicId)
+    return cached
+      ? { ...cached, activation: this.armedTopics.has(topicId) ? 'armed' : 'disarmed' }
+      : null
+  }
+
   /** Read the topic's current goal (DB → cache); the armed state is layered on from the in-memory Set */
   async load(topicId: number): Promise<GoalView | null> {
     const cached = this.cache.get(topicId)
@@ -413,7 +421,7 @@ export function buildGoalTools(store: GoalStore, topicId: number): StructuredToo
       {
         name: 'create_goal',
         description:
-          'Create a long-running goal that advances automatically across turns: each round auto-continues until the goal is completed, blocked, or the round limit is reached. Only one goal may be in progress at a time; an existing goal must first be complete or blocked before a new one can be created. Use only when the user expresses a clear long-horizon intent; do not create a goal for simple Q&A. Not for periodic work: when the user wants something to happen every day / every week / at a fixed time ("每天/每晚/每周/定时"), that is a scheduled task — use schedule_create instead (when that tool is available; never emulate a schedule with goal rounds).',
+          'Create a long-running goal that auto-continues across turns until completed, blocked, or the round limit is reached. Only one goal may be in progress; an existing goal must first be complete or blocked. Use only for a clear long-horizon intent, not simple Q&A. For periodic work (every day/week or at a fixed time), use schedule_create when available — never emulate a schedule with goal rounds.',
         schema: z.object({
           objective: z
             .string()
@@ -502,7 +510,7 @@ export function buildGoalTools(store: GoalStore, topicId: number): StructuredToo
       {
         name: 'update_goal',
         description:
-          'Update the current goal. Actions: edit (change the objective or the round limit), pause (stop auto-continuation), resume (restore and resume auto-continuation), complete (mark as completed), blocked (mark as blocked; a reason is required). Always pass goal_id and the latest revision (call get_goal first). edit/pause/resume require a direct human request; complete/blocked may be called from an auto-continuation round (blocked then requires at least 3 rounds already started).',
+          'Update the current goal. Actions: edit (objective or round limit), pause (stop auto-continuation), resume (restore and resume), complete, blocked (requires a reason). Always pass goal_id and the latest revision (call get_goal first). edit/pause/resume require a direct human request; complete/blocked may come from an auto-continuation round (blocked then requires at least 3 rounds started).',
         schema: z.object({
           goal_id: z.string().describe('Goal ID (from create_goal / get_goal)'),
           revision: z

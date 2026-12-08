@@ -6,6 +6,7 @@ import type { MnemonService } from './service'
 import type { RuntimeMemoryController } from './runtime-memory'
 import type { DocumentController } from './documents'
 import { formatSecurityFindings, scanContent } from '../evolution/security'
+import { assessMemoryWrite, type MemoryWriteReason } from './memory-write-policy'
 import {
   MNEMON_CATEGORIES,
   MNEMON_EDGE_TYPES,
@@ -17,9 +18,9 @@ import {
  * mnemon_* model toolset
  *
  * The tool surface:
- * - Read-only: mnemon_memory_bodies / mnemon_recall / mnemon_related / mnemon_status / mnemon_document_search
- * - Writes: mnemon_runtime_memory / mnemon_document_manage / mnemon_remember / mnemon_link /
- *       mnemon_forget / mnemon_memory_body_create / mnemon_memory_body_update / mnemon_memory_body_merge
+ * - Read-only: memory_spaces / memory_recall / memory_related / memory_document_search
+ * - Writes: memory_hot / memory_document_manage / memory_remember / memory_link /
+ *       memory_forget / memory_space_create / memory_space_update / memory_space_merge
  *
  * This implementation does not distinguish root/worker paths (RytenBench has no worker system);
  * all tools call the deterministic service layer directly.
@@ -37,6 +38,21 @@ const categoryEnum = z.enum(MNEMON_CATEGORIES)
 const sourceEnum = z.enum(MNEMON_SOURCES)
 const edgeTypeEnum = z.enum(MNEMON_EDGE_TYPES)
 const targetEnum = z.enum(['user', 'memory'])
+const memoryWriteReasonEnum = z.enum([
+  'user-request',
+  'stable-preference',
+  'project-convention',
+  'environment-fact',
+  'task-result',
+  'test-result'
+]) satisfies z.ZodType<MemoryWriteReason>
+
+/** The graph injects the current user text into tool config so memory writes can be gated. */
+function turnTextOf(config: unknown): string | undefined {
+  const value = (config as { configurable?: { turnText?: unknown } } | undefined)?.configurable
+    ?.turnText
+  return typeof value === 'string' ? value : undefined
+}
 
 /** Builds all mnemon tools */
 export function buildMnemonTools(ctx: MnemonToolContext): StructuredToolInterface[] {
@@ -51,9 +67,15 @@ export function buildMnemonTools(ctx: MnemonToolContext): StructuredToolInterfac
       async () => {
         const catalog = await service.bodies()
         return JSON.stringify({
+          // Memory-system overview (formerly a separate `memory_status` tool): where the data
+          // lives and which layers are configured, so one call answers both "what exists" and
+          // "is anything set up".
+          storage_root: service.storageRoot,
+          directory: catalog.directory,
           total: catalog.total,
           activeCount: catalog.activeCount,
-          directory: catalog.directory,
+          runtime_memory_configured: runtimeMemory.snapshot().entries.length > 0,
+          documents_configured: documents.snapshot().total > 0,
           bodies: catalog.items.map((b) => ({
             id: b.id,
             name: b.name,
@@ -65,9 +87,9 @@ export function buildMnemonTools(ctx: MnemonToolContext): StructuredToolInterfac
         })
       },
       {
-        name: 'mnemon_memory_bodies',
+        name: 'memory_spaces',
         description:
-          'List the full Memory Space catalog: name, description, activation state, and statistics. Use it before a recall to confirm which Memory Spaces are available.',
+          'Memory-system overview plus the full Memory Space catalog: storage root, totals, whether runtime memory and documents are configured, and per-space name/description/activation/statistics. Use it before a recall to confirm which Memory Spaces are available.',
         schema: z.object({})
       }
     ),
@@ -99,7 +121,7 @@ export function buildMnemonTools(ctx: MnemonToolContext): StructuredToolInterfac
         })
       },
       {
-        name: 'mnemon_recall',
+        name: 'memory_recall',
         description:
           'Recall historical memory evidence from active Memory Spaces. Use it when the question depends on earlier conversations, on decisions, preferences, or facts recorded earlier, or when cross-session memory is needed.',
         schema: z.object({
@@ -142,40 +164,15 @@ export function buildMnemonTools(ctx: MnemonToolContext): StructuredToolInterfac
         })
       },
       {
-        name: 'mnemon_related',
+        name: 'memory_related',
         description:
-          'Traverse the relation graph from a known memory ID to reach related memories (temporal/semantic/causal/entity). To explain how memories relate to each other, call mnemon_recall first to get the exact ID, then use this tool.',
+          'Traverse the relation graph from a known memory ID to reach related memories (temporal/semantic/causal/entity). To explain how memories relate to each other, call memory_recall first to get the exact ID, then use this tool.',
         schema: z.object({
           id: z.string().describe('Exact ID of the starting memory'),
           depth: z.number().int().min(1).max(2).optional().describe('Traversal depth; default 2'),
           edge: edgeTypeEnum.optional().describe('Filter by relation type'),
           memory_body_id: z.string().optional().describe('Memory Space that holds the memory')
         })
-      }
-    ),
-
-    tool(
-      async () => {
-        const catalog = await service.bodies()
-        const active = catalog.items.filter((b) => b.active)
-        return JSON.stringify({
-          storage_root: service.storageRoot,
-          memory_bodies_total: catalog.total,
-          memory_bodies_active: catalog.activeCount,
-          active_spaces: active.map((b) => ({
-            id: b.id,
-            name: b.name,
-            totalInsights: b.stats?.totalInsights ?? 0
-          })),
-          runtime_memory_configured: runtimeMemory.snapshot().entries.length > 0,
-          documents_configured: documents.snapshot().total > 0
-        })
-      },
-      {
-        name: 'mnemon_status',
-        description:
-          'Aggregate memory-system status: storage root, Memory Spaces, and overviews of runtime memory and documents.',
-        schema: z.object({})
       }
     ),
 
@@ -200,9 +197,9 @@ export function buildMnemonTools(ctx: MnemonToolContext): StructuredToolInterfac
         })
       },
       {
-        name: 'mnemon_document_search',
+        name: 'memory_document_search',
         description:
-          'Deterministically search Project Documents. Documents are more complete than a single memory (design documents, procedures, investigation findings, handover notes); use this when you need to read one in full, fast.',
+          'Deterministically search Mnemon memory documents (Projects Documents, visible under Settings → Memory → Documents — not the left Library page). Documents are more complete than a single memory; use this when you need to read one in full, fast.',
         schema: z.object({
           query: z.string().describe('Search keywords'),
           include_archived: z
@@ -225,8 +222,15 @@ export function buildMnemonTools(ctx: MnemonToolContext): StructuredToolInterfac
     // ========================================================================
 
     tool(
-      async ({ action, target, content, old_text, importance }) => {
+      async ({ action, target, content, old_text, importance, reason }, config) => {
         const tm = mainToolMessages().mnemon
+        const decision = assessMemoryWrite({
+          action,
+          content,
+          reason: reason as MemoryWriteReason | undefined,
+          turnText: turnTextOf(config)
+        })
+        if (!decision.ok) return decision.message ?? 'Memory write refused.'
         if (action === 'add') {
           const result = await runtimeMemory.mutate({
             action: 'add',
@@ -270,12 +274,17 @@ export function buildMnemonTools(ctx: MnemonToolContext): StructuredToolInterfac
         return tm.removed
       },
       {
-        name: 'mnemon_runtime_memory',
+        name: 'memory_hot',
         description:
-          'Maintain runtime hot memory, the compact memory injected directly into the prompt every turn: user = user profile (identity/preferences/habits, 4 KiB), memory = project memory (decisions/conventions/environment facts/lessons, 10 KiB). add stores one independent new fact (identical content is never added twice); replace/remove locate an entry by a unique substring. Best for explicit preferences, stable conventions, environment facts, and frequently reused lessons.',
+          'Maintain runtime hot memory, injected into the prompt every turn: user = user profile (identity/preferences/habits, 4 KiB), memory = project memory (decisions/conventions/environment facts/lessons, 10 KiB). add stores one independent fact (no verbatim duplicates); replace/remove locate an entry by a unique substring. Write ONLY when the user explicitly asks in the current turn (e.g. "remember this"); a stable-sounding observation alone is not consent. Do NOT store task results, test observations, temporary progress, or one-off conclusions; those belong in the answer or a project document.',
         schema: z.object({
           action: z.enum(['add', 'replace', 'remove']).describe('Operation to perform'),
           target: targetEnum.describe('user = user profile, memory = project memory'),
+          reason: memoryWriteReasonEnum
+            .optional()
+            .describe(
+              'Why this is durable: user-request, stable-preference, project-convention, environment-fact. task-result/test-result are always refused.'
+            ),
           content: z.string().optional().describe('New content for add/replace'),
           old_text: z
             .string()
@@ -328,9 +337,9 @@ export function buildMnemonTools(ctx: MnemonToolContext): StructuredToolInterfac
         return mainFormat(dm.archived, { title: result.document.title, summary })
       },
       {
-        name: 'mnemon_document_manage',
+        name: 'memory_document_manage',
         description:
-          'Create, update, or archive Project Documents. Documents suit designs, investigation findings, procedures, and handover notes that need complete structure and rationale — they are more complete than a single memory. Never write ordinary chat, temporary progress, or secrets into a document.',
+          'Create, update, or archive Mnemon memory documents (Projects Documents). These appear under Settings → Memory → Documents, not the left Library page; use materials tools for the Library. Documents suit designs, investigation findings, procedures, and handover notes that need complete structure and rationale. Never write ordinary chat, temporary progress, or secrets into a document.',
         schema: z.object({
           action: z.enum(['create', 'update', 'archive']).describe('Operation to perform'),
           id: z.string().optional().describe('Document ID for update/archive'),
@@ -347,7 +356,17 @@ export function buildMnemonTools(ctx: MnemonToolContext): StructuredToolInterfac
     ),
 
     tool(
-      async ({ content, category, importance, tags, entities, source, memory_body_id }) => {
+      async (
+        { content, category, importance, tags, entities, source, memory_body_id, reason },
+        config
+      ) => {
+        const decision = assessMemoryWrite({
+          action: 'add',
+          content,
+          reason: reason as MemoryWriteReason | undefined,
+          turnText: turnTextOf(config)
+        })
+        if (!decision.ok) return decision.message ?? 'Memory write refused.'
         try {
           // Write-time scan (model-authored content only): the archive hook calls the service
           // directly, so overflow archiving of pre-existing entries is never blocked by this.
@@ -377,11 +396,16 @@ export function buildMnemonTools(ctx: MnemonToolContext): StructuredToolInterfac
         }
       },
       {
-        name: 'mnemon_remember',
+        name: 'memory_remember',
         description:
-          'Archive one insight into a long-term Memory Space. Use it for stable insights that must persist across tasks, or that benefit from graph relations and deep recall. Writes are deduplicated by exact content. Do not store questions, guesses, temporary progress, completed-work logs, secrets, or repository facts that are easy to rediscover.',
+          'Archive one insight into a long-term Memory Space: stable insights that must persist across tasks or benefit from graph relations and deep recall. Exact-content duplicates are ignored. Write only when the user explicitly asks in the current turn. Do not store questions, guesses, temporary progress, completed-work logs, secrets, or easily rediscovered repository facts.',
         schema: z.object({
           content: z.string().describe('Insight content to archive (self-contained, one entry)'),
+          reason: memoryWriteReasonEnum
+            .optional()
+            .describe(
+              'Why this is durable: user-request, stable-preference, project-convention, environment-fact. task-result/test-result are always refused.'
+            ),
           category: categoryEnum
             .optional()
             .describe('Category: preference, decision, fact, insight, context, or general'),
@@ -429,7 +453,7 @@ export function buildMnemonTools(ctx: MnemonToolContext): StructuredToolInterfac
         }
       },
       {
-        name: 'mnemon_link',
+        name: 'memory_link',
         description:
           'Create a typed relation between two known memory IDs (temporal=time order/semantic=meaning overlap/causal=cause and effect/entity=shared entity). Create a relation only when it materially improves future recall.',
         schema: z.object({
@@ -460,7 +484,7 @@ export function buildMnemonTools(ctx: MnemonToolContext): StructuredToolInterfac
         }
       },
       {
-        name: 'mnemon_forget',
+        name: 'memory_forget',
         description:
           'Soft-delete one long-term memory by exact ID (a destructive semantic operation). Use it only when the user explicitly asks for the deletion, or when the content is verified to be wrong or obsolete.',
         schema: z.object({
@@ -482,7 +506,7 @@ export function buildMnemonTools(ctx: MnemonToolContext): StructuredToolInterfac
         }
       },
       {
-        name: 'mnemon_memory_body_create',
+        name: 'memory_space_create',
         description:
           'Create a separate Memory Space. Create one only for a recurring, clearly bounded domain of its own; ordinary memories belong in an existing space.',
         schema: z.object({
@@ -511,7 +535,7 @@ export function buildMnemonTools(ctx: MnemonToolContext): StructuredToolInterfac
         }
       },
       {
-        name: 'mnemon_memory_body_update',
+        name: 'memory_space_update',
         description:
           'Update a Memory Space name, routing description, or activation state (activation controls whether the space participates in recall).',
         schema: z.object({
@@ -540,7 +564,7 @@ export function buildMnemonTools(ctx: MnemonToolContext): StructuredToolInterfac
         }
       },
       {
-        name: 'mnemon_memory_body_merge',
+        name: 'memory_space_merge',
         description:
           'Non-destructively import the content of source Memory Spaces into a target Memory Space (deduplicated by content hash); source spaces are deactivated by default. Use it to consolidate spaces.',
         schema: z.object({

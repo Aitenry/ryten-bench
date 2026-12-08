@@ -33,14 +33,14 @@ export interface EvolutionBlock {
 
 /** Tools whose successful call means "the agent already curated memory this turn". */
 const MEMORY_WRITE_TOOLS = new Set([
-  'mnemon_runtime_memory',
-  'mnemon_remember',
-  'mnemon_document_manage',
-  'mnemon_memory_body_create',
-  'mnemon_memory_body_update',
-  'mnemon_memory_body_merge',
-  'mnemon_forget',
-  'mnemon_link'
+  'memory_hot',
+  'memory_remember',
+  'memory_document_manage',
+  'memory_space_create',
+  'memory_space_update',
+  'memory_space_merge',
+  'memory_forget',
+  'memory_link'
 ])
 
 /** The single tool that writes procedural memory. */

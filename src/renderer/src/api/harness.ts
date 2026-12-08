@@ -1,4 +1,4 @@
-﻿import type {
+import type {
   AgentConfigInput,
   AgentConfigRow,
   AgentPaginatedResult,
@@ -205,6 +205,22 @@ export interface AgentSelectionView {
   tools: string[] | null
   skills: string[] | null
   mcpTools: string[] | null
+}
+
+/** Workflow-pack selection: runtime packs are hidden, panel packs are auto-checked rows. */
+export interface TopicToolPacksView {
+  runtimePacks: string[] | null
+  panelPacks: string[] | null
+}
+
+/** Panel pack catalog row (system / plugin / skill / MCP selection). */
+export interface PanelPackView {
+  id: string
+  title: string
+  when: string
+  plane: 'panel'
+  source: 'system' | 'plugin' | 'mcp' | 'skill'
+  members: Array<{ dimension: 'tools' | 'skills' | 'mcpTools'; value: string }>
 }
 
 /** Schedule rule (shared by the page form and IPC) */
@@ -567,6 +583,19 @@ export const harnessApi = {
       invoke('harness:harness-topic-agent-selection-set', { topicId, selection }) as Promise<
         { ok: true; selection: AgentSelectionView } | { ok: false; error: string }
       >,
+    listPanelPacks: () => invoke('harness:harness-panel-packs') as Promise<PanelPackView[]>,
+    getTopicToolPacks: (topicId: number) =>
+      invoke('harness:harness-topic-tool-packs-get', {
+        topicId
+      }) as Promise<TopicToolPacksView | null>,
+    setTopicRuntimePacks: (topicId: number, packs: string[]) =>
+      invoke('harness:harness-topic-runtime-packs-set', { topicId, packs }) as Promise<
+        { ok: true; packs: string[] | null } | { ok: false; error: string }
+      >,
+    setTopicPanelPacks: (topicId: number, packs: string[]) =>
+      invoke('harness:harness-topic-panel-packs-set', { topicId, packs }) as Promise<
+        { ok: true; packs: string[] | null } | { ok: false; error: string }
+      >,
     getScheduleRuns: (id: string, limit?: number, offset?: number) =>
       invoke('harness:harness-schedule-runs', { id, limit, offset }) as Promise<{
         runs: ScheduleRunView[]
@@ -861,6 +890,11 @@ export const harnessApi = {
         body?: MnemonBodyRef
         message?: string
       }>,
+    mnemonBodyDelete: (id: string, memoryScope?: string | null) =>
+      invoke('harness:mnemon-body-delete', id, memoryScope ?? null) as Promise<{
+        success: boolean
+        message?: string
+      }>,
     mnemonBodyList: (memoryBodyIds?: string[], memoryScope?: string | null) =>
       invoke('harness:mnemon-body-list', memoryBodyIds, memoryScope ?? null) as Promise<
         MnemonBodyInsight[]
@@ -869,6 +903,11 @@ export const harnessApi = {
       invoke('harness:mnemon-document-snapshot', memoryScope ?? null) as Promise<
         MnemonSnapshot['documents'] | null
       >,
+    mnemonDocumentDelete: (id: string, memoryScope?: string | null) =>
+      invoke('harness:mnemon-document-delete', id, memoryScope ?? null) as Promise<{
+        success: boolean
+        message?: string
+      }>,
 
     // Workspace management
     getAllWorkspaces: () => invoke('harness:workspace-get-all') as Promise<WorkspaceRow[]>,

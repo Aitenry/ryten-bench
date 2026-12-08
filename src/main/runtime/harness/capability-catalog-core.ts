@@ -8,8 +8,9 @@
  * Rules (user requirement):
  * - only the **name and description** are shown — no source, no enabled/connected state;
  * - the value is the exact identifier to fill in (`name` / skill `id` / `mcp@<namespace>`);
- * - list mode truncates descriptions to keep the output small; detail mode (exact `query`) keeps
- *   the full description;
+ * - list mode truncates descriptions to keep the output small (model rows are exempt: their
+ *   capability summary and default marker must survive); detail mode (exact `query`) keeps the
+ *   full description;
  * - identifiers are never truncated.
  */
 
@@ -35,6 +36,44 @@ export interface CapabilityTexts {
 
 /** Description cap in list mode (detail mode is never truncated) */
 export const DESCRIPTION_LIMIT = 80
+
+/** Capability summary of one model route (`list_capabilities` kind:"models") */
+export interface ModelCapabilitySummary {
+  image?: boolean
+  tools?: boolean
+  reasoning?: boolean
+  /** Marks the provider row the app uses by default */
+  isDefault?: boolean
+}
+
+/** Localized labels of the model capability summary */
+export interface ModelCapabilityTexts {
+  image: string
+  tools: string
+  reasoning: string
+  unknown: string
+  default: string
+}
+
+/**
+ * Description of one model row: `<model> · <capabilities> · [default]`.
+ *
+ * `list_capabilities(kind:"models")` replaced the former `list_subagent_models` tool, so this row
+ * must carry everything that tool showed: the model id, its capability summary and the default
+ * marker. Pure, so the row shape stays covered by the offline catalog test.
+ */
+export function formatModelDescription(
+  model: string,
+  capabilities: ModelCapabilitySummary | undefined,
+  texts: ModelCapabilityTexts
+): string {
+  const labels: string[] = []
+  if (capabilities?.image) labels.push(texts.image)
+  if (capabilities?.tools) labels.push(texts.tools)
+  if (capabilities?.reasoning) labels.push(texts.reasoning)
+  const summary = labels.length > 0 ? labels.join(' · ') : texts.unknown
+  return `${model} · ${summary}${capabilities?.isDefault ? ` · ${texts.default}` : ''}`
+}
 
 /** Collapse whitespace and trim (tool descriptions occasionally carry newlines) */
 function normalize(text: string): string {
@@ -72,7 +111,10 @@ export function formatCapabilityList(
   if (entries.length === 0) {
     lines.push(texts.none)
   } else {
-    for (const entry of entries) lines.push(formatEntry(entry, texts, false))
+    // Model rows are never truncated: the capability summary and the default marker sit after the
+    // model id, and cutting them off would silently lose the information agent_create needs.
+    const full = kind === 'models'
+    for (const entry of entries) lines.push(formatEntry(entry, texts, full))
   }
   lines.push('', texts.footer)
   return lines.join('\n')

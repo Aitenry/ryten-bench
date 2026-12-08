@@ -240,6 +240,23 @@ export class DocumentController {
     return (await this.enqueue(run)) as DocumentMutationResult
   }
 
+  /** Permanently delete a document and its managed Markdown copy. */
+  async remove(id: string): Promise<boolean> {
+    const run = async (): Promise<boolean> => {
+      const index = this.readIndex()
+      const record = index.documents.find((d) => d.id === id)
+      if (!record) {
+        throw new Error(mainFormat(mainToolMessages().mnemon.errors.documentNotFound, { id }))
+      }
+      fs.rmSync(this.pathFor(record), { force: true })
+      index.documents = index.documents.filter((candidate) => candidate.id !== id)
+      this.persistIndex(index)
+      logger.info(`[Mnemon.Documents] Deleted document ${record.title} (${id})`)
+      return true
+    }
+    return (await this.enqueue(run)) as boolean
+  }
+
   /** Archive: move an active document into archived (write the long-term cold reference first, then migrate the text) */
   async archive(id: string, details: ArchiveOptions): Promise<DocumentMutationResult> {
     const run = async (): Promise<DocumentMutationResult> => {

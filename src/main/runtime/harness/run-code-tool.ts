@@ -113,7 +113,7 @@ export function buildRunCodeTool(options: {
     {
       name: 'run_code',
       description:
-        'Run JavaScript that can call read-only tools programmatically: use `await tools.<name>(args)` where <name> is a bridged tool such as read_file, grep, glob, ls, read_image, web_fetch, web_search, session_search or conversation_read. Put statements in the code body and `return` a JSON-serializable value; console.log output is captured. This is for loops, filtering, and combining many tool results in one call. Limitations: node:vm is not a security boundary (hence danger-full-access only), 20k characters of code, 5s of synchronous work, 120s overall, 200 tool calls, and captured output is capped. Available tools: ' +
+        'Run JavaScript that calls read-only tools programmatically via `await tools.<name>(args)`; put statements in the body and `return` a JSON-serializable value (console.log is captured). Use it for loops, filtering and combining many tool results in one call. Limits: danger-full-access only (node:vm is not a security boundary), 20k characters of code, 5s synchronous work, 120s overall, 200 tool calls, capped output. Available tools: ' +
         (bridgeable.length > 0 ? bridgeable.map((item) => item.name).join(', ') : 'none'),
       schema: z.object({
         code: z

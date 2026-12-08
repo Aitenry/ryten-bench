@@ -382,6 +382,8 @@ const MemorySettings: React.FC = () => {
   /** Self-evolution settings (defaults until the settings file loads) */
   const evolution = normalizeEvolutionConfig(settings?.harness?.evolution)
   const [snapshot, setSnapshot] = useState<MnemonSnapshot | null>(null)
+  const [deletingBody, setDeletingBody] = useState<string | null>(null)
+  const [deletingDocument, setDeletingDocument] = useState<string | null>(null)
   const [loadingSnapshot, setLoadingSnapshot] = useState(false)
   /** Memory scope of the current conversation (plugin conversation = that plugin's own memory;
    * chat mode = that mode's own set; empty = current workspace) */
@@ -638,6 +640,52 @@ const MemorySettings: React.FC = () => {
     }
   }
 
+  /** Permanently delete a space after an explicit confirmation. */
+  const handleDeleteBody = async (id: string): Promise<void> => {
+    const msgKey = 'mnemon-body-delete'
+    setDeletingBody(id)
+    try {
+      const result = await harnessApi.harness.mnemonBodyDelete(id, memoryScope)
+      if (result.success) {
+        viewMessage(msgKey, 'success', translate('memorySettings.bodies.deleted'), 2)
+        loadSnapshot().then()
+      } else {
+        viewMessage(msgKey, 'warning', result.message ?? '', 3)
+      }
+    } catch (error) {
+      viewMessage(
+        msgKey,
+        'error',
+        translate('common.message.deleteFailedWithReason', { reason: String(error) })
+      )
+    } finally {
+      setDeletingBody(null)
+    }
+  }
+
+  /** Permanently delete a project document and its managed Markdown copy. */
+  const handleDeleteDocument = async (id: string): Promise<void> => {
+    const msgKey = 'mnemon-document-delete'
+    setDeletingDocument(id)
+    try {
+      const result = await harnessApi.harness.mnemonDocumentDelete(id, memoryScope)
+      if (result.success) {
+        viewMessage(msgKey, 'success', translate('memorySettings.documents.deleted'), 2)
+        loadSnapshot().then()
+      } else {
+        viewMessage(msgKey, 'warning', result.message ?? '', 3)
+      }
+    } catch (error) {
+      viewMessage(
+        msgKey,
+        'error',
+        translate('common.message.deleteFailedWithReason', { reason: String(error) })
+      )
+    } finally {
+      setDeletingDocument(null)
+    }
+  }
+
   /** Browse space content */
   const handleBrowseBody = async (body: { id: string; name: string }): Promise<void> => {
     setBrowsingBody(body)
@@ -885,17 +933,6 @@ const MemorySettings: React.FC = () => {
                 {translate('memorySettings.evolution.allowSkills')}
               </label>
             </div>
-
-            <div
-              style={{
-                fontSize: 11,
-                color: t.textTertiary,
-                marginTop: 10,
-                lineHeight: '16px'
-              }}
-            >
-              {translate('memorySettings.evolution.hint')}
-            </div>
           </>
         )}
 
@@ -1009,15 +1046,47 @@ const MemorySettings: React.FC = () => {
                   </Tooltip>
                 }
                 footerEnd={
-                  <Button
-                    type="text"
-                    size="small"
-                    style={{ marginLeft: 'auto' }}
-                    disabled={!body.healthy}
-                    onClick={() => handleBrowseBody({ id: body.id, name: body.name })}
+                  <div
+                    style={{
+                      marginLeft: 'auto',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 2
+                    }}
                   >
-                    {translate('memorySettings.bodies.content')}
-                  </Button>
+                    <Button
+                      type="text"
+                      size="small"
+                      disabled={!body.healthy}
+                      onClick={() => handleBrowseBody({ id: body.id, name: body.name })}
+                    >
+                      {translate('memorySettings.bodies.content')}
+                    </Button>
+                    <Popconfirm
+                      title={translate('memorySettings.bodies.deleteConfirmTitle')}
+                      description={translate('memorySettings.bodies.deleteConfirmDescription')}
+                      okText={translate('common.action.delete')}
+                      cancelText={translate('common.action.cancel')}
+                      okButtonProps={{ danger: true }}
+                      disabled={body.role === 'archive'}
+                      onConfirm={() => handleDeleteBody(body.id)}
+                    >
+                      <Button
+                        type="text"
+                        danger
+                        size="small"
+                        icon={<DeleteOutlined />}
+                        aria-label={translate('memorySettings.bodies.delete')}
+                        title={
+                          body.role === 'archive'
+                            ? translate('memorySettings.bodies.deleteArchiveBlocked')
+                            : translate('memorySettings.bodies.delete')
+                        }
+                        disabled={body.role === 'archive'}
+                        loading={deletingBody === body.id}
+                      />
+                    </Popconfirm>
+                  </div>
                 }
               />
             ))}
@@ -1106,6 +1175,32 @@ const MemorySettings: React.FC = () => {
                     time: doc.updatedAt.slice(0, 16).replace('T', ' '),
                     revision: doc.revision
                   })}
+                </div>
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'flex-end',
+                    marginTop: 8
+                  }}
+                >
+                  <Popconfirm
+                    title={translate('memorySettings.documents.deleteConfirmTitle')}
+                    description={translate('memorySettings.documents.deleteConfirmDescription')}
+                    okText={translate('common.action.delete')}
+                    cancelText={translate('common.action.cancel')}
+                    okButtonProps={{ danger: true }}
+                    onConfirm={() => handleDeleteDocument(doc.id)}
+                  >
+                    <Button
+                      type="text"
+                      danger
+                      size="small"
+                      icon={<DeleteOutlined />}
+                      aria-label={translate('memorySettings.documents.delete')}
+                      title={translate('memorySettings.documents.delete')}
+                      loading={deletingDocument === doc.id}
+                    />
+                  </Popconfirm>
                 </div>
               </EntityCard>
             ))}

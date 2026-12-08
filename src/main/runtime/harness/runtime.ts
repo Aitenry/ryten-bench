@@ -1,5 +1,5 @@
 import { BaseChatModel } from '../../ai/chat-model'
-import { BaseMessage } from '../../ai/messages'
+import { BaseMessage, HumanMessage } from '../../ai/messages'
 import type { StructuredToolInterface } from '../../ai/tools'
 import logger from 'electron-log'
 import type { SubAgentConfig } from '../../services/harness/types'
@@ -18,6 +18,7 @@ import { buildExitPlanModeTool, planModePromptSection, planModeStore } from './p
 import { buildJobTools, jobsRegistry } from './jobs'
 import { buildAskUserTool } from './ask'
 import { buildSubagentControlTools, subagentSessions } from './subagent-sessions'
+import { SUBAGENT_CORE_TOOL_NAME_SET } from './subagent-core-tools.ts'
 import { buildTeamTools, teamStore } from './team'
 import { buildWorkflowTool } from './workflow'
 import { buildSkillsPromptSection, loadSkills, type SkillInfo } from './skills-core'
@@ -25,10 +26,11 @@ import { buildSkillTool } from './skill-tool'
 import { buildSessionSearchTools } from './session-search'
 import { buildTerminalTools } from './terminal-tools'
 import { buildRunCodeTool } from './run-code-tool'
-import { buildModelRoutesTool } from './model-routes'
 import { buildSuggestActionsTool } from './suggest-actions'
 import {
   buildSubAgentTools as buildSubAgentToolsFromRegistry,
+  buildTools,
+  expandSelectionToolNames,
   listAvailableTools
 } from '../../tools/harness/builders'
 import { buildListCapabilitiesTool } from '../../tools/harness/capabilities'
@@ -50,6 +52,13 @@ import { scanContent } from './evolution/security'
 import { SkillStore } from './evolution/skills'
 import { getEvolutionStateStore } from './evolution/state'
 import { normalizeEvolutionConfig, type EvolutionConfig } from './evolution/types'
+import { setTopicRuntimePacks } from '../../database/mapper/topic-agent-config'
+import { ToolPackRegistry } from './tool-registry.ts'
+import { buildToolPackTools } from './tool-pack-tools.ts'
+import { listPanelPacks } from './panel-packs.ts'
+import { loadPanelPacks, unloadPanelPacks } from './panel-pack-loader.ts'
+import { routeRuntimePacks } from './tool-router.ts'
+import { ALL_PACK_TOOL_NAMES } from './tool-packs.ts'
 import type { RuntimeStream } from './types'
 import type {
   MemoryInjection,
@@ -75,12 +84,11 @@ import type {
 /** Rita base persona (unchanged from the previous version) */
 const RITA_BASE_PROMPT = `Your name is Rita. You are a helpful assistant.
 
-You are in a continuous conversation with the user. All messages in the harness history are genuine prior exchanges between you and this same user — treat them as real conversation context.
-- When the user asks about "previous" or "last time", refer to the conversation history provided.
-- Do NOT claim you cannot see or remember earlier messages. You have full access to the harness history.
-- If you keep a todo list for multi-step work, keep it current: mark each item completed as you finish it, and before you end a turn send a final write_todos in which no item is left in_progress — the user sees the list live, and an item stuck on in_progress after the work is done reads as "still running". The only exception is when you really are handing back to the user mid-work, such as asking a question and waiting for the answer.
-- For processes that never exit on their own (dev servers, watchers, long builds), call execute with run_in_background=true instead of blocking the turn: keep working or summarise, read output with job_output, and stop the job with job_kill when it is no longer needed.
-- Reply in the same language the user writes in, and keep responses concise and natural.`
+You are in a continuous conversation with the user; every message in the harness history is a genuine prior exchange with this user.
+- "Previous"/"last time" questions: use the conversation history. Never claim you cannot see or remember earlier messages.
+- Multi-step work: keep write_todos current — complete items as you finish, and end the turn with no item left in_progress. Exception: you are deliberately handing back mid-work, e.g. waiting for an answer.
+- Processes that never exit (dev servers, watchers, long builds): call execute with run_in_background=true; keep working or summarize, read output with job_output, stop with job_kill when done.
+- Reply in the user's language; stay concise and natural.`
 
 export interface AgentRuntimeOptions {
   /** An already created BaseChatModel instance (provided by ProviderService) */
@@ -118,6 +126,13 @@ export interface AgentRuntimeOptions {
   /** Total tool-call cap (the model-level "tool call rounds"; defaults to the built-in value) */
   maxToolCalls?: number
   /**
+   * Opt-in workflow packs: bind the 34-tool core plus routed/loaded runtime packs instead of all
+   * built-ins. Default false preserves the pre-pack behaviour during rollout.
+   */
+  toolPacks?: boolean
+  /** Lazy runtime packs restored from topic_agent_config (restart persistence). */
+  initialRuntimePacks?: string[]
+  /**
    * Whether the model routed for this turn declares image input support (models-profile's
    * supports_image_input).
    * Passed to the file toolset as the runtime gate for read_image (false = refuse).
@@ -133,6 +148,30 @@ export interface AgentRuntimeOptions {
    * paths, background subagents, etc.).
    */
   onUsageRecord?: (records: ModelUsageRecord[]) => void
+}
+
+function dedupeTools(tools: StructuredToolInterface[]): StructuredToolInterface[] {
+  const map = new Map<string, StructuredToolInterface>()
+  for (const tool of tools) if (!map.has(tool.name)) map.set(tool.name, tool)
+  return [...map.values()]
+}
+
+/** Text of the last human message; the router sees the request, not tool results. */
+function lastUserText(messages: BaseMessage[]): string {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i]
+    if (!(message instanceof HumanMessage)) continue
+    if (typeof message.content === 'string') return message.content
+    if (Array.isArray(message.content)) {
+      return message.content
+        .map((block) =>
+          block && typeof block === 'object' && 'text' in block ? String(block.text ?? '') : ''
+        )
+        .join(' ')
+    }
+    return ''
+  }
+  return ''
 }
 
 export class Runtime {
@@ -169,6 +208,15 @@ export class Runtime {
    * must fall back to this.
    */
   private currentTopicId = 0
+  /** Workflow-pack registry for the current turn (undefined when the opt-in is off). */
+  private toolRegistry?: ToolPackRegistry
+  /** Panel tools built mid-turn from a model tool_load (system/plugin tools bind immediately). */
+  private dynamicPanelTools: StructuredToolInterface[] = []
+  private panelRevision = 0
+  /** Last human message of this turn, used by the turn-start router. */
+  private currentTurnText = ''
+  /** Packs forced by turn state (goal round), independent of the router. */
+  private forcedRuntimePacks: string[] = []
 
   constructor(opts: AgentRuntimeOptions) {
     this.opts = opts
@@ -257,8 +305,10 @@ export class Runtime {
    * silently bypass the sandbox.
    */
   private buildAllTools(topicId: number): StructuredToolInterface[] {
-    const tools: StructuredToolInterface[] = [
-      ...this.opts.tools,
+    this.dynamicPanelTools = []
+    this.panelRevision = 0
+    // Built-in runtime tools only; the user's panel selection is appended below.
+    const builtins: StructuredToolInterface[] = [
       ...this.fsTools,
       // Session history search (cross-topic search + read by topic): mounted only with a workspace
       ...(this.opts.workspaceId > 0 ? buildSessionSearchTools(this.opts.workspaceId) : []),
@@ -322,28 +372,130 @@ export class Runtime {
         : []),
       ...(this.taskTool ? [this.taskTool] : []),
       ...(this.authoringTool ? [this.authoringTool] : []),
-      // Model route list: agent_create's `model` field only accepts enabled provider:model values,
-      // so it is mounted only with a workspace (where subagents can be created)
-      ...(this.opts.workspaceId > 0 ? [buildModelRoutesTool()] : []),
       // Capability catalog: a runtime built-in, always mounted in the main conversation. The
       // subagent-creation form (`agent_create`) and the schedule form (`schedule_create` /
-      // `schedule_edit.agentConfig`) only accept exact tool / skill / MCP values, and this is where
-      // the model reads them. Rebuilt per turn so plugin enable/disable and MCP changes apply;
+      // `schedule_edit.agentConfig`) only accept exact tool / skill / MCP / model values, and this
+      // is where the model reads them. Rebuilt per turn so plugin enable/disable and MCP changes apply;
       // skipped when a dirty old config already mounted it (avoid a duplicate tool name).
       ...(this.opts.tools.some((tool) => tool.name === LIST_CAPABILITIES_TOOL_NAME)
         ? []
         : [buildListCapabilitiesTool(listAvailableTools())]),
       // Suggestions: optional next-step chips under the reply; clicking only fills the composer
-      // (no side effects, always mounted). Unattended turns have nobody to click them.
+      // (no side effects). Kept mounted for the existing UX; the ui pack remains lazy in the catalog.
       ...(!this.opts.nonInteractive ? [buildSuggestActionsTool()] : [])
     ]
     // PTC (run_code) must be built **after all tools are assembled**: it bridges read-only tools
     // to model code and must see the final list (excluding itself). Mounted only with a workspace,
     // same as terminal.
     if (this.opts.workspacePath) {
-      tools.push(buildRunCodeTool({ availableTools: tools }))
+      builtins.push(buildRunCodeTool({ availableTools: [...this.opts.tools, ...builtins] }))
     }
-    return this.guard(tools, topicId)
+
+    if (!this.opts.toolPacks) {
+      this.toolRegistry = undefined
+      return this.guard([...this.opts.tools, ...builtins], topicId)
+    }
+
+    const registry = new ToolPackRegistry({
+      allTools: builtins,
+      topicId,
+      onChanged: (packs) => {
+        void setTopicRuntimePacks(topicId, packs).catch((err) => {
+          logger.warn('[Runtime] Failed to persist runtime packs:', err)
+        })
+      }
+    })
+    const panelOptions = { skillsPath: this.opts.skillsPath }
+    const meta = buildToolPackTools(registry, {
+      panel: {
+        catalog: () => listPanelPacks(panelOptions),
+        load: async (ids) => {
+          const result = await loadPanelPacks(topicId, ids, panelOptions)
+          if (!result.ok) return result
+          const catalog = listPanelPacks(panelOptions)
+          const packs = catalog.filter((pack) => ids.includes(pack.id))
+          const toolValues = packs.flatMap((pack) =>
+            pack.members
+              .filter((member) => member.dimension === 'tools')
+              .map((member) => member.value)
+          )
+          const built = this.guard(buildTools(toolValues), topicId)
+          this.dynamicPanelTools = dedupeTools([...this.dynamicPanelTools, ...built])
+          this.panelRevision += 1
+          return {
+            ...result,
+            appliesNextTurn: packs.some((pack) =>
+              pack.members.some((member) => member.dimension !== 'tools')
+            )
+          }
+        },
+        unload: async (ids) => {
+          const result = await unloadPanelPacks(topicId, ids, panelOptions)
+          if (!result.ok) return result
+          const catalog = listPanelPacks(panelOptions)
+          const memberValues = (result.autoMembersRemoved ?? []).length
+            ? result.autoMembersRemoved!
+            : catalog
+                .filter((pack) => ids.includes(pack.id))
+                .flatMap((pack) =>
+                  pack.members
+                    .filter((member) => member.dimension === 'tools')
+                    .map((member) => member.value)
+                )
+          const removedTools = new Set(expandSelectionToolNames(memberValues))
+          const dynamicBefore = new Set(this.dynamicPanelTools.map((tool) => tool.name))
+          const external = new Set(this.opts.tools.map((tool) => tool.name))
+          this.dynamicPanelTools = this.dynamicPanelTools.filter(
+            (tool) => !removedTools.has(tool.name)
+          )
+          this.panelRevision += 1
+          // A tool loaded earlier this turn and removed now is not still bound; a tool present in
+          // the external selection at turn start remains callable until the next turn.
+          return {
+            ...result,
+            stillBoundThisTurn: [...removedTools].filter(
+              (name) => external.has(name) || !dynamicBefore.has(name)
+            )
+          }
+        }
+      }
+    })
+    registry.attachTools(meta, 'runtime:meta')
+    builtins.push(...meta)
+
+    // Feature-only tools (plan exit, skill loader, team board) are outside the catalog; keep them
+    // bound. suggest_actions is in the lazy ui pack but remains mounted for the existing UX.
+    const featureOnly = builtins
+      .filter((tool) => !ALL_PACK_TOOL_NAMES.has(tool.name))
+      .map((tool) => tool.name)
+    registry.bindExternalTools([...featureOnly, 'suggest_actions'])
+
+    // Turn-start router: only runtime packs; panel tools are the user's selection.
+    const goalActive = goalStore.peek(topicId)?.phase === 'active'
+    const routed = [
+      ...(this.opts.initialRuntimePacks ?? []),
+      ...this.forcedRuntimePacks,
+      ...routeRuntimePacks(this.currentTurnText, { goalActive })
+    ]
+    const unique = [...new Set(routed)]
+    if (unique.length > 0) {
+      const result = registry.load(unique)
+      if (!result.ok) {
+        // One stale pack must not drop the rest of the restored selection.
+        for (const id of unique) registry.load([id])
+        logger.warn(
+          `[Runtime] workflow-pack preload rejected as a batch (${unique.join(', ')}): ${result.errors.join('; ')}`
+        )
+      }
+    }
+
+    this.toolRegistry = registry
+    const merged = dedupeTools([
+      ...this.opts.tools,
+      ...registry.boundTools(),
+      ...this.dynamicPanelTools
+    ])
+    return this.guard(merged, topicId)
   }
 
   /** Subagent tools (built independently from the system tool registry by declared names) — gated too */
@@ -354,15 +506,21 @@ export class Runtime {
       subAgent.skills && subAgent.skills.length > 0
         ? loadSkills({ skillsPath: this.opts.skillsPath, enabledSkills: subAgent.skills })
         : []
+    // `agent_create.tools` only selects panel capabilities. Every agent still gets the read-only
+    // workspace baseline; otherwise "review this file" subagents are blind to the workspace.
+    const core = this.fsTools.filter((candidate) => SUBAGENT_CORE_TOOL_NAME_SET.has(candidate.name))
     // Subagents are team members too (only when team mode is on): include the shared task board
     // tools (identity comes from configurable.teamAgent)
-    return this.guard([
-      ...buildSubAgentToolsFromRegistry(subAgent),
-      ...(subAgentSkills.length > 0 ? [buildSkillTool(subAgentSkills)] : []),
-      ...(teamModeStore.isEnabled(this.currentTopicId)
-        ? buildTeamTools(teamStore, this.currentTopicId)
-        : [])
-    ])
+    return this.guard(
+      dedupeTools([
+        ...core,
+        ...buildSubAgentToolsFromRegistry(subAgent),
+        ...(subAgentSkills.length > 0 ? [buildSkillTool(subAgentSkills)] : []),
+        ...(teamModeStore.isEnabled(this.currentTopicId)
+          ? buildTeamTools(teamStore, this.currentTopicId)
+          : [])
+      ])
+    )
   }
 
   /**
@@ -404,10 +562,10 @@ export class Runtime {
               .join('\n')
           : '(none configured yet)'
       prompt += `\n\n## Subagents
-You can use the task tool to delegate suitable work to a dedicated subagent (each subagent has its own system prompt, tools, and model). Prefer delegation when a task is beyond your current reach or falls in a subagent's area of expertise. Available subagents:
+Use task to delegate work beyond your reach or in a subagent's area (each subagent has its own prompt, tools and model). Available subagents:
 ${list}
-If no existing subagent fits, you can create a reusable one yourself with agent_create (name in lowercase kebab-case, a precise description, a complete system_prompt, and optionally tools/model). It persists for this workspace (visible and editable in Settings → Agents) and can be used immediately with task, including later in this same turn. Do not create a subagent that duplicates an existing one.
-task is non-blocking: it returns a session id immediately and keeps running in the top-bar subagent list. Call job_output(job_id, wait=true) when the next step depends on the subagent's result; otherwise continue working and poll later. The subagent's full output is shown to the user in its session view, so your final answer only needs a brief summary or a short wrap-up — do not restate the detail the subagent already produced.`
+If none fits, create a reusable one with agent_create (lowercase kebab-case name, precise description, complete system_prompt, optional tools/model). It persists for this workspace (Settings → Agents) and is usable immediately with task, even later this turn. Do not duplicate an existing subagent.${this.opts.toolPacks ? ' Delegation tools are loaded on demand: call tool_search("delegate") and tool_load the returned pack before task/agent_create.' : ''}
+task is non-blocking: it returns a session id immediately and runs in the top-bar list. Call job_output(job_id, wait=true) when the next step depends on the result; otherwise keep working and poll later. The user sees the subagent's full output in its session view, so your final answer only needs a brief summary — do not restate its detail.`
     }
     const skillsSection = buildSkillsPromptSection(this.skills)
     if (skillsSection) {
@@ -458,6 +616,8 @@ task is non-blocking: it returns a session id immediately and keeps running in t
       configurable: {
         topicId,
         turnSource: turnMeta?.source ?? 'user',
+        // Current user text: memory-write policy checks it for an explicit "remember" request.
+        turnText: this.currentTurnText,
         // Workspace root: present and others use it to check that deliverables stay in the workspace
         workspaceRoot: this.opts.workspacePath,
         // Team identity: the main graph is lead; subagent graphs override it to member in their
@@ -542,14 +702,24 @@ task is non-blocking: it returns a session id immediately and keeps running in t
     // Create the spill store per topic (workspace .spill first, then the memory dir; neither =
     // spill disabled)
     this.spillRef.current = new SpillStore(this.opts.workspacePath, this.opts.memoryPath, topicId)
+    this.currentTurnText = lastUserText(messages)
+    this.forcedRuntimePacks =
+      turnMeta?.source === 'goal-round' || turnMeta?.goalId ? ['runtime:goals'] : []
+    const tools = this.buildAllTools(topicId)
+    const registry = this.toolRegistry
     const graph = buildAgentGraph({
       model: this.opts.model,
-      tools: this.buildAllTools(topicId),
+      tools,
       systemPrompt: this.promptFor(topicId),
       queue: this.queueRef,
       spill: this.spillRef.current,
       usageSink: { push: (record) => this.recordUsage(record) },
-      drainInjections
+      drainInjections,
+      getTools: registry
+        ? () =>
+            dedupeTools([...this.opts.tools, ...registry.boundTools(), ...this.dynamicPanelTools])
+        : undefined,
+      getToolsRevision: registry ? () => registry.revision + this.panelRevision : undefined
     })
     return startGraphStream(
       graph,
@@ -575,13 +745,23 @@ task is non-blocking: it returns a session id immediately and keeps running in t
     // Same handling as the streaming path: denial credentials reset per turn
     permissionGate.reset()
     this.spillRef.current = new SpillStore(this.opts.workspacePath, this.opts.memoryPath, topicId)
+    this.currentTurnText = lastUserText(messages)
+    this.forcedRuntimePacks =
+      turnMeta?.source === 'goal-round' || turnMeta?.goalId ? ['runtime:goals'] : []
+    const tools = this.buildAllTools(topicId)
+    const registry = this.toolRegistry
     const graph = buildAgentGraph({
       model: this.opts.model,
-      tools: this.buildAllTools(topicId),
+      tools,
       systemPrompt: this.promptFor(topicId),
       queue: this.queueRef,
       spill: this.spillRef.current,
-      usageSink: { push: (record) => this.recordUsage(record) }
+      usageSink: { push: (record) => this.recordUsage(record) },
+      getTools: registry
+        ? () =>
+            dedupeTools([...this.opts.tools, ...registry.boundTools(), ...this.dynamicPanelTools])
+        : undefined,
+      getToolsRevision: registry ? () => registry.revision + this.panelRevision : undefined
     })
     return await invokeGraph(
       graph,

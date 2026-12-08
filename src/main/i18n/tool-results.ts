@@ -29,7 +29,7 @@ export const zhCNToolResults = {
       discoveredSpaceDescription: '磁盘发现的记忆空间'
     },
 
-    // ----- mnemon_runtime_memory: success texts assembled by the tool layer -----
+    // ----- memory_hot: success texts assembled by the tool layer -----
     /* The count phrase is pulled out for pluralization: unchanged in Chinese, 1 entry / n entries in English */
     entryCount_one: '{{count}} 条',
     entryCount_other: '{{count}} 条',
@@ -48,7 +48,7 @@ export const zhCNToolResults = {
       archiveFailed: 'MEMORY 热记忆容量不足，且长期归档失败：{{message}}'
     },
 
-    // ----- mnemon_document_manage -----
+    // ----- memory_document_manage -----
     document: {
       createRequires: '创建档案需要 title 与 content',
       created: '已创建档案《{{title}}》（id={{id}}）',
@@ -60,14 +60,14 @@ export const zhCNToolResults = {
       defaultArchiveSummary: '由智能体归档'
     },
 
-    // ----- mnemon_remember / mnemon_link / mnemon_forget -----
+    // ----- memory_remember / memory_link / memory_forget -----
     rememberFailed: '沉淀失败: {{error}}',
     linked: '已建立 {{type}} 关系：{{sourceId}} → {{targetId}}',
     linkFailed: '建立关系失败: {{error}}',
     forgotten: '已软删除记忆 {{id}}',
     forgetFailed: '删除失败: {{error}}',
 
-    // ----- mnemon_memory_body_create / update / merge -----
+    // ----- memory_space_create / update / merge -----
     createBody: '已创建记忆空间「{{name}}」（id={{id}}，已激活）',
     createBodyFailed: '创建失败: {{error}}',
     updateBody: '已更新记忆空间「{{name}}」（active={{active}}）',
@@ -114,6 +114,7 @@ export const zhCNToolResults = {
       noActiveSpace: '没有已激活的记忆空间，请先创建或激活一个记忆空间',
       spaceNotFound: '记忆空间不存在: {{id}}',
       targetSpaceNotFound: '目标记忆空间不存在: {{id}}',
+      archiveSpaceUndeletable: '归档空间用于热记忆溢出，不能删除',
 
       // Project documents
       documentTooLarge: '单份文档超过上限 {{limit}} 字节',
@@ -223,6 +224,8 @@ export const enUSToolResults: typeof zhCNToolResults = {
       noActiveSpace: 'No active Memory Space; create or activate one first',
       spaceNotFound: 'Memory Space not found: {{id}}',
       targetSpaceNotFound: 'Target Memory Space not found: {{id}}',
+      archiveSpaceUndeletable:
+        'The archive space backs hot-memory overflow and cannot be deleted',
 
       documentTooLarge: 'A single document exceeds the {{limit}} byte limit',
       documentCapacityExceeded:

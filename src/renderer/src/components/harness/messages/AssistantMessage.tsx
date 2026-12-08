@@ -509,37 +509,37 @@ const AssistantMessage: React.FC<AssistantMessageProps> = React.memo(
     }
 
     // ── Mnemon memory tool custom cards ──────────────────────────────────
-    // Read side (recall / inspect memory): mnemon_recall / mnemon_document_search / mnemon_related
+    // Read side (recall / inspect memory): memory_recall / memory_document_search / memory_related
     // /
-    //   mnemon_memory_bodies / mnemon_status
-    // Write side (persist / maintain memory): mnemon_runtime_memory / mnemon_remember /
-    // mnemon_document_manage /
-    //   mnemon_forget / mnemon_link / mnemon_memory_body_*
+    //   memory_spaces / mnemon_status
+    // Write side (persist / maintain memory): memory_hot / memory_remember /
+    // memory_document_manage /
+    //   memory_forget / memory_link / memory_space_*
     const MEMORY_READ_TOOLS = [
-      'mnemon_recall',
-      'mnemon_document_search',
-      'mnemon_related',
-      'mnemon_memory_bodies',
+      'memory_recall',
+      'memory_document_search',
+      'memory_related',
+      'memory_spaces',
       'mnemon_status'
     ]
     const MEMORY_WRITE_TOOLS = [
-      'mnemon_runtime_memory',
-      'mnemon_remember',
-      'mnemon_document_manage',
-      'mnemon_forget',
-      'mnemon_link',
-      'mnemon_memory_body_create',
-      'mnemon_memory_body_update',
-      'mnemon_memory_body_merge'
+      'memory_hot',
+      'memory_remember',
+      'memory_document_manage',
+      'memory_forget',
+      'memory_link',
+      'memory_space_create',
+      'memory_space_update',
+      'memory_space_merge'
     ]
     /** Localized tool labels (card titles): only the message keys are stored, resolved with the
      * component's t */
     const MEMORY_TOOL_TITLES = {
       mnemon_status: 'harness.assistantMessage.memoryStatus',
-      mnemon_memory_bodies: 'harness.assistantMessage.memorySpaces',
-      mnemon_recall: 'harness.assistantMessage.memoryRecall',
-      mnemon_document_search: 'harness.assistantMessage.memoryDocumentSearch',
-      mnemon_related: 'harness.assistantMessage.memoryRelated'
+      memory_spaces: 'harness.assistantMessage.memorySpaces',
+      memory_recall: 'harness.assistantMessage.memoryRecall',
+      memory_document_search: 'harness.assistantMessage.memoryDocumentSearch',
+      memory_related: 'harness.assistantMessage.memoryRelated'
     } as const
 
     /** Truncate long text (for memory entries / summaries) */
@@ -729,11 +729,11 @@ const AssistantMessage: React.FC<AssistantMessageProps> = React.memo(
         )
       }
 
-      // ── mnemon_memory_bodies: memory space catalog ──
-      if (tool.name === 'mnemon_memory_bodies') {
+      // ── memory_spaces: memory space catalog ──
+      if (tool.name === 'memory_spaces') {
         const bodies = asList(parsed?.bodies)
         return shell(
-          t(MEMORY_TOOL_TITLES.mnemon_memory_bodies),
+          t(MEMORY_TOOL_TITLES.memory_spaces),
           parsed ? (
             <span style={{ color: colorTextTertiary, fontSize: smallFont, flexShrink: 0 }}>
               <Trans
@@ -810,11 +810,11 @@ const AssistantMessage: React.FC<AssistantMessageProps> = React.memo(
         )
       }
 
-      // ── mnemon_recall: recalled memory entries ──
-      if (tool.name === 'mnemon_recall') {
+      // ── memory_recall: recalled memory entries ──
+      if (tool.name === 'memory_recall') {
         const results = asList(parsed?.results)
         return shell(
-          t(MEMORY_TOOL_TITLES.mnemon_recall),
+          t(MEMORY_TOOL_TITLES.memory_recall),
           results.length > 0 ? (
             <span style={{ color: colorTextTertiary, fontSize: smallFont, flexShrink: 0 }}>
               <Trans
@@ -862,11 +862,11 @@ const AssistantMessage: React.FC<AssistantMessageProps> = React.memo(
         )
       }
 
-      // ── mnemon_document_search: project document search ──
-      if (tool.name === 'mnemon_document_search') {
+      // ── memory_document_search: project document search ──
+      if (tool.name === 'memory_document_search') {
         const results = asList(parsed?.results)
         return shell(
-          t(MEMORY_TOOL_TITLES.mnemon_document_search),
+          t(MEMORY_TOOL_TITLES.memory_document_search),
           results.length > 0 ? (
             <span style={{ color: colorTextTertiary, fontSize: smallFont, flexShrink: 0 }}>
               <Trans
@@ -936,11 +936,11 @@ const AssistantMessage: React.FC<AssistantMessageProps> = React.memo(
         )
       }
 
-      // ── mnemon_related: related memory traversal ──
-      if (tool.name === 'mnemon_related') {
+      // ── memory_related: related memory traversal ──
+      if (tool.name === 'memory_related') {
         const results = asList(parsed?.results)
         return shell(
-          t(MEMORY_TOOL_TITLES.mnemon_related),
+          t(MEMORY_TOOL_TITLES.memory_related),
           results.length > 0 ? (
             <span style={{ color: colorTextTertiary, fontSize: smallFont, flexShrink: 0 }}>
               <Trans
@@ -973,8 +973,8 @@ const AssistantMessage: React.FC<AssistantMessageProps> = React.memo(
 
       // ── Write side: persist / maintain results ──
       const writeBody = (): React.ReactNode => {
-        // mnemon_remember: JSON output, shows where the entry was persisted
-        if (tool.name === 'mnemon_remember' && parsed) {
+        // memory_remember: JSON output, shows where the entry was persisted
+        if (tool.name === 'memory_remember' && parsed) {
           const category =
             typeof parsed.category === 'string'
               ? t('harness.assistantMessage.memoryCategory', { category: parsed.category })
@@ -1006,7 +1006,7 @@ const AssistantMessage: React.FC<AssistantMessageProps> = React.memo(
           </div>
         )
       }
-      // Note: mnemon_remember returns **plain text** (not JSON), so a failed JSON parse must not
+      // Note: memory_remember returns **plain text** (not JSON), so a failed JSON parse must not
       // show "cannot parse" — writeBody itself falls back to "JSON first, otherwise show as is"
       return shell(t('harness.assistantMessage.memoryWrite'), null, writeBody())
     }
@@ -2745,9 +2745,7 @@ const AssistantMessage: React.FC<AssistantMessageProps> = React.memo(
           {renderBlocks()}
           {/* What this reply changed / delivered: stays outside the task fold, so it survives
               folding and does not unmount with the tool cards (see MessageWorkSummary). */}
-          {!message.loading && (
-            <MessageWorkSummary blocks={mergedBlocks} isDarkMode={isDarkMode} />
-          )}
+          {!message.loading && <MessageWorkSummary blocks={mergedBlocks} isDarkMode={isDarkMode} />}
           {/* Streaming silence hint: the body is already on screen but no new chunk arrived past the
               threshold (the model is still generating large arguments etc.).
               It carries its own wall clock, so a tick does not re-render the whole message. */}

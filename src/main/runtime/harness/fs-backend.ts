@@ -9,7 +9,6 @@ import { recordToolFacts } from './tool-result-facts'
 import { MAX_IMAGE_BYTES, readImageFile, toolMedia, type ImageMimeType } from './image-tool'
 import { normalizeImageDataUrl } from './image-encode'
 import { applyHunks, parsePatch } from './apply-patch'
-import { applyInsert, applyStrReplace, formatView } from './str-replace-core'
 import { DEFAULT_MAX_DOCUMENT_CHARS, extractDocument } from './document-extract'
 import { recordFileChange } from '../../workspace/file-history'
 import { changeStats, editorLineCount } from '../../workspace/line-diff'
@@ -588,7 +587,7 @@ function buildReadDocumentTool(
       isConcurrencySafe: () => true,
       timeoutMs: 60_000,
       description:
-        'Extract the text of a document from the virtual filesystem: .docx (Word, plain text), .xlsx (every sheet as tab-separated rows), .pptx (text per slide), or plain-text formats (.csv/.tsv/.md/.txt/.json/.yaml/.log). PDF is not supported. Large documents are truncated; pass max_chars to widen the limit (default 20000).',
+        'Extract document text from the virtual filesystem: .docx (plain text), .xlsx (all sheets as TSV), .pptx (text per slide), or plain text (.csv/.tsv/.md/.txt/.json/.yaml/.log). PDF unsupported. Large documents truncate at 20000 characters; pass max_chars to widen.',
       schema: z.object({
         file_path: z
           .string()
@@ -683,7 +682,7 @@ export function buildFsTools(options: FsBackendOptions): StructuredToolInterface
         name: 'read_file',
         isConcurrencySafe: () => true,
         description:
-          'Read a file (UTF-8) from the virtual filesystem. Paths are virtual and must start with "/", e.g. /uploads/report.txt or /memories/_global/memories/AGENTS.md. When a file exceeds the inline limit, the result starts with a spill locator for the full content: use offset/limit to read a line range of that file, or grep to locate what you need.',
+          'Read a UTF-8 file from the virtual filesystem. Paths are virtual and start with "/" (e.g. /uploads/report.txt). If the file exceeds the inline limit, the result starts with a spill locator; use offset/limit for a line range or grep to locate content.',
         schema: z.object({
           file_path: z.string().describe('Virtual path of the file to read'),
           offset: z
@@ -691,15 +690,13 @@ export function buildFsTools(options: FsBackendOptions): StructuredToolInterface
             .int()
             .positive()
             .optional()
-            .describe(
-              'Start line number (1-based); use to read one part of a large file on demand'
-            ),
+            .describe('Start line (1-based) for reading part of a large file.'),
           limit: z
             .number()
             .int()
             .positive()
             .optional()
-            .describe('Number of lines to read, used together with offset')
+            .describe('Number of lines to read with offset.')
         })
       }
     ),
@@ -910,22 +907,18 @@ export function buildFsTools(options: FsBackendOptions): StructuredToolInterface
       {
         name: 'edit_file',
         description:
-          'Edit a file in the virtual filesystem by replacing old_string with new_string. old_string must match the file content exactly and be unique; when it occurs more than once, either provide a longer unique context or set replace_all to true. Prefer this over write_file for targeted changes.',
+          'Edit a virtual file by replacing old_string with new_string. old_string must match exactly and be unique; if it occurs more than once, give longer unique context or set replace_all=true. Prefer this over write_file for targeted changes.',
         schema: z.object({
           file_path: z.string().describe('Virtual path of the file to edit'),
           old_string: z
             .string()
             .min(1, 'old_string must not be empty')
-            .describe(
-              'Exact text to find and replace (must match the file content character for character)'
-            ),
+            .describe('Exact text to replace (character-for-character match).'),
           new_string: z.string().describe('Replacement text'),
           replace_all: z
             .boolean()
             .optional()
-            .describe(
-              'When true, replace every occurrence; defaults to false (a unique match is required)'
-            ),
+            .describe('Replace every occurrence (default false: a unique match is required).'),
           ...sandboxPermissionField
         })
       }
@@ -1150,161 +1143,11 @@ export function buildFsTools(options: FsBackendOptions): StructuredToolInterface
       {
         name: 'apply_patch',
         description:
-          'Apply one multi-file patch in a single call. Format: "*** Begin Patch" then "*** Add File: path" (+lines), "*** Update File: path" (hunks of " context", "-old", "+new" lines, optionally split by "@@"), or "*** Delete File: path", and finally "*** End Patch". Update hunks match context and removed lines exactly (whitespace-sensitive); if any hunk does not match, nothing is written and the error names the file and hunk. Prefer this over several edit_file calls when the changes belong together.',
+          'Apply one multi-file patch in a single call. Format: "*** Begin Patch", then "*** Add File: path" (+lines), "*** Update File: path" (hunks of " context", "-old", "+new" lines, optionally split by "@@"), or "*** Delete File: path", then "*** End Patch". Update hunks match context and removed lines exactly (whitespace-sensitive); if any hunk fails, nothing is written and the error names the file and hunk. Prefer it over several edit_file calls when changes belong together.',
         schema: z.object({
           input: z
             .string()
             .describe('Full patch text, including the *** Begin Patch / *** End Patch markers')
-        })
-      }
-    ),
-
-    /**
-     * Text editor with four commands:
-     * `view` (line-numbered) / `create` (new file, fails if it exists) / `str_replace` (unique literal replace) /
-     * `insert` (insert after line N). Writes also go through file-change review.
-     */
-    tool(
-      async (
-        { command, path: filePath, file_text, insert_line, new_str, old_str, view_range },
-        config
-      ) => {
-        const callId = callIdOf(config)
-        const resolved = resolve(filePath)
-        if ('error' in resolved) {
-          recordToolFacts(callId, { error: resolved.error })
-          return resolved.error
-        }
-        const realPath = resolved.realPath
-        try {
-          if (command === 'view') {
-            if (!fs.existsSync(realPath)) {
-              const message = mainFormat(tr.strEditor.missing, { path: filePath })
-              recordToolFacts(callId, { error: message })
-              return message
-            }
-            const content = fs.readFileSync(realPath, 'utf-8')
-            const view = formatView(content, view_range as [number, number] | undefined)
-            recordToolFacts(callId, { lines: view.totalLines, truncated: view.truncated })
-            return view.text || tr.strEditor.viewEmpty
-          }
-
-          if (command === 'create') {
-            if (fs.existsSync(realPath)) {
-              const message = mainFormat(tr.strEditor.exists, { path: filePath })
-              recordToolFacts(callId, { error: message })
-              return message
-            }
-            const content = file_text ?? ''
-            fs.mkdirSync(path.dirname(realPath), { recursive: true })
-            fs.writeFileSync(realPath, content, 'utf-8')
-            const stats = changeStats(null, content)
-            recordToolFacts(callId, {
-              bytes: Buffer.byteLength(content, 'utf-8'),
-              added: stats.added,
-              removed: stats.removed,
-              exact: stats.exact
-            })
-            await recordWorkspaceWrite({
-              options,
-              config,
-              realPath,
-              before: null,
-              after: content,
-              source: 'write_file',
-              stats
-            })
-            return mainFormat(tr.strEditor.created, {
-              path: filePath,
-              lines: editorLineCount(content)
-            })
-          }
-
-          if (!fs.existsSync(realPath)) {
-            const message = mainFormat(tr.strEditor.missing, { path: filePath })
-            recordToolFacts(callId, { error: message })
-            return message
-          }
-          const current = fs.readFileSync(realPath, 'utf-8')
-          let next: string
-          let summary: string
-
-          if (command === 'str_replace') {
-            const result = applyStrReplace(current, old_str ?? '', new_str ?? '')
-            if (!result.ok) {
-              const message =
-                result.failure === 'not-unique' ? tr.strEditor.notUnique : tr.strEditor.notFound
-              recordToolFacts(callId, { error: message })
-              return message
-            }
-            next = result.content
-            summary = mainFormat(tr.strEditor.replaced, {
-              path: filePath,
-              total: editorLineCount(next)
-            })
-          } else {
-            const maxLine = editorLineCount(current)
-            const result = applyInsert(current, insert_line ?? 0, new_str ?? '')
-            if (!result.ok) {
-              const message = mainFormat(tr.strEditor.invalidLine, { max: maxLine })
-              recordToolFacts(callId, { error: message })
-              return message
-            }
-            next = result.content
-            summary = mainFormat(tr.strEditor.inserted, {
-              path: filePath,
-              line: insert_line ?? 0,
-              total: editorLineCount(next)
-            })
-          }
-
-          fs.writeFileSync(realPath, next, 'utf-8')
-          const stats = changeStats(current, next)
-          recordToolFacts(callId, {
-            added: stats.added,
-            removed: stats.removed,
-            exact: stats.exact
-          })
-          await recordWorkspaceWrite({
-            options,
-            config,
-            realPath,
-            before: current,
-            after: next,
-            source: 'edit_file',
-            stats
-          })
-          return summary
-        } catch (err) {
-          const message = mainFormat(tr.strEditor.failed, { message: (err as Error).message })
-          recordToolFacts(callId, { error: message })
-          return message
-        }
-      },
-      {
-        name: 'str_replace_editor',
-        description:
-          'Text editor with four commands: view (line-numbered content, optional view_range), create (fails if the file exists; needs file_text), str_replace (old_str must occur exactly once; needs old_str + new_str) and insert (insert new_str after line insert_line, where 0 inserts at the top). Use view before a replace when the old content is not fresh.',
-        schema: z.object({
-          command: z.enum(['view', 'create', 'str_replace', 'insert']),
-          path: z.string().describe('Virtual path of the file, e.g. /src/a.ts'),
-          file_text: z.string().optional().describe('create: full file content'),
-          insert_line: z
-            .number()
-            .int()
-            .optional()
-            .describe('insert: line number to insert after (0 inserts at the top)'),
-          new_str: z.string().optional().describe('str_replace/insert: the new text'),
-          old_str: z
-            .string()
-            .optional()
-            .describe('str_replace: the exact, unique text to replace'),
-          view_range: z
-            .array(z.number().int())
-            .length(2)
-            .optional()
-            .describe('view: optional [start, end] line range (1-based, inclusive)'),
-          ...sandboxPermissionField
         })
       }
     ),
@@ -1542,14 +1385,14 @@ export function buildFsTools(options: FsBackendOptions): StructuredToolInterface
         {
           name: 'execute',
           description:
-            'Run a shell command (Windows) with the workspace directory as the working directory, returning stdout/stderr and the exit code. The command runs inside an OS-level sandbox: under "workspace-write" it may write inside the workspace (and its private temp directory) but every write outside is denied by the operating system, and under "read-only" no write is possible at all. A denied write returns a [sandbox: ...] marker plus an escalation hint. Set run_in_background=true for long-running processes (dev servers, watchers, builds that never exit): the call returns immediately with a job id instead of blocking the turn; read its output incrementally with job_output(job_id=..., wait=...) and stop it with job_kill(job_id=...). Prefer `read_file`, `write_file`, `ls`, `glob` and `grep` for file and directory work.',
+            'Run a shell command in the workspace directory; returns stdout/stderr and the exit code. It runs in an OS-level sandbox: under "workspace-write" writes are allowed inside the workspace (and your private temp directory) but denied outside; under "read-only" no write is possible. A denied write returns a [sandbox: ...] marker plus an escalation hint. Set run_in_background=true for processes that never exit (dev servers, watchers, long builds): the call returns a job id immediately; read output with job_output(job_id, wait) and stop it with job_kill(job_id). Prefer read_file/write_file/ls/glob/grep for file work.',
           schema: z.object({
             command: z.string().describe('Shell command to execute'),
             run_in_background: z
               .boolean()
               .optional()
               .describe(
-                'Run the command as a background job and return immediately with a job id (default false: wait for the command to exit, up to 30 s). Use this for long-running processes that never exit on their own; continue working without waiting, use job_output to read new output and job_kill to stop it.'
+                'Run as a background job and return a job id immediately (default false: wait up to 30 s for exit). Use it for processes that never exit; continue working, read new output with job_output, stop with job_kill.'
               ),
             ...sandboxPermissionField
           })

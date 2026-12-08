@@ -1,4 +1,4 @@
-﻿import * as fs from 'fs'
+import * as fs from 'fs'
 import * as path from 'path'
 import logger from 'electron-log'
 
@@ -96,8 +96,7 @@ export function buildSkillsPromptSection(skills: SkillInfo[]): string {
   return [
     '',
     '## Available Skills',
-    'Skills are reusable instruction sets. Each line below is `name (id): description`.',
-    'When a request matches a skill, call the `skill` tool with that skill name (or its id) to load its full instructions before acting. Do not guess a skill body from its description.',
+    'Each line is `name (id): description`. When a request matches a skill, call the `skill` tool with its name or id to load the full instructions before acting; do not guess a skill body from its description.',
     ...lines
   ].join('\n')
 }

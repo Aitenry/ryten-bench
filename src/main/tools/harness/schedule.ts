@@ -352,7 +352,7 @@ export function buildScheduleTools(deps: ScheduleToolDeps): StructuredToolInterf
         '`model`: optional model override "provider:model" for every run (from list_capabilities kind:"models"); omit it to use the app default model. ' +
         'Only values returned by list_capabilities are accepted: built-in runtime tools (task, read_file, write_file, execute, ask_user_question, skill, …) are provided automatically by the runtime and must not be listed; a name outside the catalog rejects the call. ' +
         'Scheduled runs are unattended: ask_user_question / plan-approval and other blocking interactions are not mounted, so write the prompt so the task can finish without user input. ' +
-        'Use this whenever the user asks for something recurring or at a fixed time ("every day / every week", 每天/每晚/每周/定时) — do not turn such requests into a long-running goal. Tasks fire while the app is running; missed runs are skipped, not replayed.',
+        'Use this whenever the user asks for something recurring or at a fixed time ("every day / every week / at a fixed time") — do not turn such requests into a long-running goal. Tasks fire while the app is running; missed runs are skipped, not replayed.',
       schema: z.object({
         title: z.string().describe('Short title shown in the task list (<=120 chars)'),
         prompt: z

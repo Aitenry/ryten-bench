@@ -224,10 +224,6 @@ export const zhCN = {
       label: '代码编排',
       description: '写 JS 批量调用只读工具并返回结果（仅完全权限档）'
     },
-    list_subagent_models: {
-      label: '模型路由',
-      description: '列出已启用的 provider:model 路由与能力'
-    },
     conversation_list: { label: '会话列表', description: '列出当前工作区的最近会话' },
     suggest_actions: { label: '下一步建议', description: '在回答下方给出可选的下一步建议按钮' },
     // Legacy name: old persisted tool blocks still get a readable label.
@@ -521,10 +517,6 @@ export const enUS: typeof zhCN = {
     run_code: {
       label: 'Program tool calls',
       description: 'Run JS that calls read-only tools (danger-full-access only)'
-    },
-    list_subagent_models: {
-      label: 'Model routes',
-      description: 'List enabled provider:model routes and their capabilities'
     },
     conversation_list: {
       label: 'List conversations',

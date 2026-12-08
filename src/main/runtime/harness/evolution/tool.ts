@@ -13,7 +13,7 @@ import type { EvolutionStateStore } from './state'
  * ("create when 5+ calls / error recovered / user correction, patch immediately when a loaded skill
  * was incomplete"). It is mounted only when a skills root exists.
  *
- * `mnemon_evolution_status` is observability: counters, review history, skill usage and a
+ * `memory_evolution_status` is observability: counters, review history, skill usage and a
  * deterministic hygiene report. Without it, "the agent gets smarter" is unfalsifiable.
  */
 
@@ -73,7 +73,7 @@ export function buildSkillManageTool(options: SkillManageToolOptions): Structure
     {
       name: 'skill_manage',
       description:
-        'Manage procedural memory (skills). Skills are reusable approaches for recurring task types: a SKILL.md with when-to-use, steps, pitfalls and verification. Actions: read takes the full body (do this before patching); create when a non-trivial task succeeded (roughly 5+ tool calls), when an error was overcome, when a user correction worked, or when the user asks to remember a procedure; patch immediately when a loaded skill was missing a step or pitfall (pass an exact excerpt as old_text). Do not create skills for simple one-offs or for facts (facts belong in memory).',
+        'Manage procedural memory (skills): a SKILL.md with when-to-use, steps, pitfalls and verification. Actions: read (full body; do this before patching), create, patch, delete, list. Create after a non-trivial task succeeds (roughly 5+ tool calls), an error is overcome, a user correction works, or the user asks to remember a procedure; patch immediately when a loaded skill missed a step or pitfall (pass an exact excerpt as old_text). Do not create skills for one-offs or facts (facts belong in memory).',
       schema: z.object({
         action: z
           .enum(['create', 'patch', 'delete', 'list', 'read'])
@@ -160,7 +160,7 @@ export function buildEvolutionStatusTool(
       return lines.join('\n')
     },
     {
-      name: 'mnemon_evolution_status',
+      name: 'memory_evolution_status',
       description:
         'Show the self-evolution state of this workspace memory: nudge counters, how many background reviews ran, skill usage, and a hot-memory hygiene report (duplicates, capacity, stale entries, health score). Use it when the user asks how memory learning is going, or before consolidating memory.',
       schema: z.object({})

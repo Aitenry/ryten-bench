@@ -178,6 +178,7 @@ export const harnessZhCN = {
       toolsAria: '选择工具',
       toolsEmpty: '没有可用工具',
       toolsSearchPlaceholder: '搜索工具',
+      autoBadge: '自动',
       skillsLabel: '技能',
       skillsAria: '选择技能',
       skillsEmpty: '没有可用技能',
@@ -322,7 +323,8 @@ export const harnessZhCN = {
       workspaceWrite: '工作区内修改',
       fullAccess: '完全权限',
       readOnlyHint: '只读：写入与危险命令一律拦截，模型可申请一次提权',
-      fullAccessHint: '不再拦截：文件改动与命令直接执行',
+      workspaceWriteHint: '文件可改，命令受沙箱限制；应用内代码编排（run_code）只在完全权限档可用',
+      fullAccessHint: '不再拦截：文件改动与命令直接执行；应用内代码编排（run_code）仅此档可用',
       confirmTitle: '确认启用完全权限？',
       confirmBody:
         '启用完全权限后，智能体将减少确认步骤，并且可以直接执行更多操作，包括敏感操作、文件修改或外部命令。仅建议在你信任当前任务时使用。',
@@ -1063,7 +1065,7 @@ export const harnessZhCN = {
       contentRequired: '请输入记忆内容'
     },
     evolution: {
-      title: '自我进化（后台学习）',
+      title: '自我进化',
       description:
         '一个静默的复盘代理会定期把已完成的对话沉淀为长期记忆和可复用技能。它在后台子代理中运行，不打断对话，也不会向你提问。',
       memoryTurns: '记忆复盘间隔',
@@ -1076,7 +1078,6 @@ export const harnessZhCN = {
       reviewsUnit: '次',
       allowMemory: '允许写入热记忆',
       allowSkills: '允许创建/修改技能',
-      hint: '用户纠正会提前触发记忆复盘；复杂且出错的任务会提前触发技能复盘。关闭后停止一切自动学习（手动“存入记忆”仍然可用）。',
       statusLine: '累计复盘：记忆 {{memory}} 次 · 技能 {{skill}} 次 · 已观察 {{turns}} 轮',
       lastReview: '上次复盘：{{time}}',
       neverReviewed: '还没有复盘过',
@@ -1098,15 +1099,19 @@ export const harnessZhCN = {
       create: '创建空间',
       nameRequired: '请输入空间名称',
       created: '已创建「{{name}}」',
-      empty:
-        '暂无记忆空间。模型对话中可通过 mnemon_memory_body_create 工具创建，或在这里手动创建。',
+      empty: '暂无记忆空间。模型对话中可通过 memory_space_create 工具创建，或在这里手动创建。',
       active: '激活',
       inactive: '未激活',
       unhealthy: '异常',
       stats: '洞察 {{insights}} · 关系 {{edges}} · 已删 {{deleted}}',
       content: '内容',
       participatesInRecall: '参与召回',
-      excludedFromRecall: '不参与召回'
+      excludedFromRecall: '不参与召回',
+      delete: '删除空间',
+      deleteConfirmTitle: '删除这个记忆空间？',
+      deleteConfirmDescription: '空间内的记忆、关系和数据库文件都会删除，无法恢复。',
+      deleteArchiveBlocked: '归档空间用于热记忆溢出，不能删除',
+      deleted: '已删除记忆空间'
     },
     insights: {
       title: '「{{name}}」内容',
@@ -1115,8 +1120,12 @@ export const harnessZhCN = {
     },
     documents: {
       empty:
-        '暂无项目档案。模型对话中可通过 mnemon_document_manage 工具创建设计 / 流程 / 交接文档。',
-      updatedAt: '更新于 {{time}} · revision {{revision}}'
+        '暂无项目档案。模型对话中可通过 memory_document_manage 工具创建设计 / 流程 / 交接文档。',
+      updatedAt: '更新于 {{time}} · revision {{revision}}',
+      delete: '删除档案',
+      deleteConfirmTitle: '删除这篇记忆档案？',
+      deleteConfirmDescription: '文档及其 Markdown 文件都会删除，无法恢复。',
+      deleted: '已删除记忆档案'
     }
   },
   /* ── skillsSettings ── */

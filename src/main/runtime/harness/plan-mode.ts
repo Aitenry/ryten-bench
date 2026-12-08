@@ -49,12 +49,12 @@ export { PLAN_REVIEW_KIND, PLAN_REVIEW_APPROVE, PLAN_REVIEW_KEEP_PLANNING }
  * (model-side prompts are all in English).
  */
 const PLAN_MODE_GUIDANCE = `## Plan mode
-You are in plan mode. The user wants to review and approve a plan before any work is carried out.
+You are in plan mode: the user reviews and approves a plan before any work starts.
 
-- Explore first: read the relevant files, trace the code, and check constraints before proposing anything. Do not modify files, run mutating commands, or start long-running work while planning.
-- When the design is complete, call exit_plan_mode with the full plan as Markdown, beginning with a heading. The plan must be concrete enough to execute: ordered steps, files to touch, key decisions and their rationale, and any risks or open questions.
-- The user reviews the plan. If they approve, plan mode ends and you carry out the plan from your next step. If they ask for changes, their feedback comes back in the tool result: revise the plan and call exit_plan_mode again.
-- Do not call exit_plan_mode for partial plans or for simple questions that need no design work.`
+- Explore first: read the relevant files, trace the code, check constraints. Do not modify files, run mutating commands, or start long-running work while planning.
+- When the design is complete, call exit_plan_mode with the full plan as Markdown starting with a heading. Make it executable: ordered steps, files to touch, key decisions and rationale, risks and open questions.
+- The user reviews it. Approval ends plan mode and you execute from the next step; change requests come back in the tool result — revise and call exit_plan_mode again.
+- Do not call exit_plan_mode for partial plans or simple questions that need no design work.`
 
 export type PlanModeListener = (topicId: number, active: boolean) => void
 

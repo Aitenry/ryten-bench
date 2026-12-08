@@ -202,6 +202,8 @@ export interface MnemonBodyItem {
   name: string
   description: string
   active: boolean
+  /** Space purpose (archive = hot-memory overflow target; protected from deletion) */
+  role?: 'archive'
   dbPath?: string
   healthy: boolean
   error?: string

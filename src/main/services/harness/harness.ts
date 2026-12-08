@@ -68,6 +68,10 @@ class HarnessService {
   private readonly supportsImageInput: boolean
   /** Self-evolution settings (nudge intervals, write permissions) */
   private readonly evolution?: EvolutionConfig
+  /** Workflow packs: bind the core set and load lazy packs on demand (kill switch: RYTEN_TOOL_PACKS=0) */
+  private readonly toolPacks: boolean
+  /** Lazy runtime packs restored from the topic row (restart persistence). */
+  private readonly initialRuntimePacks?: string[]
 
   /**
    * @param model Created BaseChatModel instance (provided by the external ProviderService)
@@ -102,7 +106,9 @@ class HarnessService {
     suppressPlanMode = false,
     supportsImageInput = false,
     nonInteractive = false,
-    evolution?: EvolutionConfig
+    evolution?: EvolutionConfig,
+    toolPacks = process.env.RYTEN_TOOL_PACKS !== '0',
+    initialRuntimePacks?: string[]
   ) {
     this.model = model
     this.tools = tools
@@ -120,6 +126,8 @@ class HarnessService {
     this.supportsImageInput = supportsImageInput
     this.nonInteractive = nonInteractive
     this.evolution = evolution
+    this.toolPacks = toolPacks
+    this.initialRuntimePacks = initialRuntimePacks
     logger.info(
       `HarnessService initialized with the agent Runtime (skillsPath=${this.skillsPath ?? 'disabled'}, workspacePath=${this.workspacePath ?? 'disabled'}, memoryPath=${this.memoryPath ?? 'disabled'}, workspaceId=${this.workspaceId}, memoryScope=${this.memoryScopeDirName ?? 'disabled'}, subAgents=${this.subAgents.length}, maxToolRounds=${this.maxToolRounds}, model=${this.modelDescriptor ? `${this.modelDescriptor.providerId}/${this.modelDescriptor.model}` : 'default'})`
     )
@@ -151,6 +159,8 @@ class HarnessService {
       supportsImageInput: this.supportsImageInput,
       nonInteractive: this.nonInteractive,
       evolution: this.evolution,
+      toolPacks: this.toolPacks,
+      initialRuntimePacks: this.initialRuntimePacks,
       onUsageRecord,
       mnemon: getMnemonComponent(
         this.memoryPath,

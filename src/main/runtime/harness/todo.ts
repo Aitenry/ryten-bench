@@ -52,7 +52,7 @@ export function buildTodoTools(store: TodoStore, topicId: number): StructuredToo
       {
         name: 'write_todos',
         description:
-          'Write or update the todo list for the current task. The list is a live status board the user watches, not a plan you fill in at the end — it replaces the previous list entirely, so always send the whole list. For multi-step work, list every todo up front (all pending), then advance one item at a time: set an item to in_progress the moment you start it, set it to completed in the same write that finishes it, and only then start the next item. Never batch the status changes at the end of the turn. Before you write the final answer of a turn, send one last write_todos with the final state: every item you finished must be completed, and no item may stay in_progress — the only exception is when you are genuinely handing control back to the user mid-work (for example you are asking a question and waiting for the answer).',
+          'Write or update the todo list. It is a live board the user watches, not a plan written at the end: it replaces the previous list, so always send the whole list. For multi-step work, list every todo up front (pending), then advance one item at a time — set it in_progress when you start, completed in the same write that finishes it, then start the next. Do not batch status changes at the end. Before the final answer, send a last write_todos with the final state: finished items completed, nothing in_progress. Exception: you are deliberately handing control back mid-work (e.g. asking a question).',
         schema: z.object({
           todos: z.array(todoSchema).describe('The todo list (replaces the previous list entirely)')
         })

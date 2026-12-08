@@ -151,7 +151,10 @@ const PERMISSION_OPTIONS: {
     | 'harness.permission.workspaceWrite'
     | 'harness.permission.fullAccess'
   /** One-line description at the panel bottom (omit = this mode has no description row) */
-  hintKey?: 'harness.permission.readOnlyHint' | 'harness.permission.fullAccessHint'
+  hintKey?:
+    | 'harness.permission.readOnlyHint'
+    | 'harness.permission.workspaceWriteHint'
+    | 'harness.permission.fullAccessHint'
   icon: React.ComponentType<{ size?: number | string; style?: React.CSSProperties }>
   /** Color token name (resolved to a theme token in the component) */
   tone: 'neutral' | 'primary' | 'warning'
@@ -166,6 +169,7 @@ const PERMISSION_OPTIONS: {
   {
     mode: 'workspace-write',
     labelKey: 'harness.permission.workspaceWrite',
+    hintKey: 'harness.permission.workspaceWriteHint',
     icon: RiShieldKeyholeLine,
     tone: 'primary'
   },
@@ -484,6 +488,9 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
   const [selectedTools, setSelectedTools] = useState<string[]>([])
   const [selectedSkills, setSelectedSkills] = useState<string[]>([])
   const [selectedMcp, setSelectedMcp] = useState<string[]>([])
+  /** Values that came from a model-loaded panel pack (auto badge) and their owning pack. */
+  const [autoPanelValues, setAutoPanelValues] = useState<Set<string>>(new Set())
+  const [autoPanelPacks, setAutoPanelPacks] = useState<Map<string, string>>(new Map())
   /** Available MCP servers (the selection stores per-server groups mcp@<namespace>, expanded by the main process on mount) */
   const [mcpCatalog, setMcpCatalog] = useState<{ value: string; label: string }[]>([])
   /**
@@ -493,14 +500,29 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
    * choice cannot be cleared. The selection itself is kept — it takes effect again if the catalog
    * restores the same name (the runtime also filters by catalog).
    */
-  const visibleSelectedSkills = useMemo(
-    () => selectedSkills.filter((id) => skillCatalog.some((skill) => skill.id === id)).length,
-    [selectedSkills, skillCatalog]
-  )
-  const visibleSelectedMcp = useMemo(
-    () => selectedMcp.filter((value) => mcpCatalog.some((server) => server.value === value)).length,
-    [selectedMcp, mcpCatalog]
-  )
+  const visibleSelectedTools = useMemo(() => {
+    const auto = [...autoPanelValues].filter(
+      (value) => !selectedTools.includes(value) && toolCatalog.some((tool) => tool.name === value)
+    ).length
+    return selectedTools.length + auto
+  }, [selectedTools, toolCatalog, autoPanelValues])
+  const visibleSelectedSkills = useMemo(() => {
+    const auto = [...autoPanelValues].filter(
+      (id) => !selectedSkills.includes(id) && skillCatalog.some((skill) => skill.id === id)
+    ).length
+    return (
+      selectedSkills.filter((id) => skillCatalog.some((skill) => skill.id === id)).length + auto
+    )
+  }, [selectedSkills, skillCatalog, autoPanelValues])
+  const visibleSelectedMcp = useMemo(() => {
+    const auto = [...autoPanelValues].filter(
+      (value) => !selectedMcp.includes(value) && mcpCatalog.some((server) => server.value === value)
+    ).length
+    return (
+      selectedMcp.filter((value) => mcpCatalog.some((server) => server.value === value)).length +
+      auto
+    )
+  }, [selectedMcp, mcpCatalog, autoPanelValues])
   const [mcpOpen, setMcpOpen] = useState(false)
   const [mcpQuery, setMcpQuery] = useState('')
   const mcpSearchRef = useRef<InputRef | null>(null)
@@ -559,16 +581,32 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
     let cancelled = false
     void (async () => {
       try {
-        const [main, tools, skills, servers, topicSelection] = await Promise.all([
-          harnessApi.mainAgent.get(),
-          harnessApi.harness.getTools(),
-          harnessApi.harness.listSkills(),
-          harnessApi.mcp.list().catch(() => []),
-          currentTopicId != null
-            ? harnessApi.harness.getTopicAgentSelection(currentTopicId)
-            : Promise.resolve(null)
-        ])
+        const [main, tools, skills, servers, topicSelection, topicPacks, panelCatalog] =
+          await Promise.all([
+            harnessApi.mainAgent.get(),
+            harnessApi.harness.getTools(),
+            harnessApi.harness.listSkills(),
+            harnessApi.mcp.list().catch(() => []),
+            currentTopicId != null
+              ? harnessApi.harness.getTopicAgentSelection(currentTopicId)
+              : Promise.resolve(null),
+            currentTopicId != null
+              ? harnessApi.harness.getTopicToolPacks(currentTopicId).catch(() => null)
+              : Promise.resolve(null),
+            harnessApi.harness.listPanelPacks().catch(() => [])
+          ])
         if (cancelled) return
+        const auto = new Set<string>()
+        const autoOwners = new Map<string, string>()
+        for (const packId of topicPacks?.panelPacks ?? []) {
+          const pack = panelCatalog.find((item) => item.id === packId)
+          for (const member of pack?.members ?? []) {
+            auto.add(member.value)
+            autoOwners.set(member.value, packId)
+          }
+        }
+        setAutoPanelValues(auto)
+        setAutoPanelPacks(autoOwners)
         setToolCatalog(tools)
         setSkillCatalog(skills)
         const mcpServerValues = servers.map((server) =>
@@ -622,6 +660,58 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
       cancelled = true
     }
   }, [currentTopicId, emitSelection])
+
+  /**
+   * A model-loaded panel pack writes the session selection while the turn is running. Refresh the
+   * local picker state when the turn ends, otherwise the next send would overwrite that selection.
+   */
+  const wasLoadingRef = useRef(false)
+  useEffect(() => {
+    if (isLoading) {
+      wasLoadingRef.current = true
+      return
+    }
+    if (!wasLoadingRef.current) return
+    wasLoadingRef.current = false
+    if (currentTopicId == null) return
+    let cancelled = false
+    void (async () => {
+      try {
+        const [selection, topicPacks, panelCatalog] = await Promise.all([
+          harnessApi.harness.getTopicAgentSelection(currentTopicId),
+          harnessApi.harness.getTopicToolPacks(currentTopicId).catch(() => null),
+          harnessApi.harness.listPanelPacks().catch(() => [])
+        ])
+        if (cancelled) return
+        const auto = new Set<string>()
+        const owners = new Map<string, string>()
+        for (const packId of topicPacks?.panelPacks ?? []) {
+          const pack = panelCatalog.find((item) => item.id === packId)
+          for (const member of pack?.members ?? []) {
+            auto.add(member.value)
+            owners.set(member.value, packId)
+          }
+        }
+        setAutoPanelValues(auto)
+        setAutoPanelPacks(owners)
+        setSelectedTools(
+          Array.from(new Set((selection?.tools ?? []).map((name) => canonicalToolName(name))))
+        )
+        setSelectedSkills(selection?.skills ?? [])
+        setSelectedMcp(selection?.mcpTools ?? [])
+        emitSelection({
+          tools: selection?.tools ?? null,
+          skills: selection?.skills ?? null,
+          mcpTools: selection?.mcpTools ?? null
+        })
+      } catch (err) {
+        console.warn('[harness-input] Failed to refresh selection after turn:', err)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [isLoading, currentTopicId, emitSelection])
 
   // Permission mode broadcast (default changed in settings, or switched in another window) →
   // sync the displayed value
@@ -685,30 +775,59 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
   }
 
   /** Tools: enabled per session (defaults to following the main agent; changes apply to this session's next turn) */
+  /** Unchecking an auto item drops its panel pack so the badge cannot return next turn. */
+  const clearAutoPanelPack = async (value: string): Promise<void> => {
+    const packId = autoPanelPacks.get(value)
+    if (!packId || currentTopicId == null) return
+    try {
+      const current = await harnessApi.harness.getTopicToolPacks(currentTopicId)
+      const next = (current?.panelPacks ?? []).filter((id) => id !== packId)
+      await harnessApi.harness.setTopicPanelPacks(currentTopicId, next)
+      setAutoPanelValues((prev) => {
+        const copy = new Set(prev)
+        for (const [member, owner] of autoPanelPacks) if (owner === packId) copy.delete(member)
+        return copy
+      })
+      setAutoPanelPacks((prev) => {
+        const copy = new Map(prev)
+        for (const [member, owner] of copy) if (owner === packId) copy.delete(member)
+        return copy
+      })
+    } catch (err) {
+      console.warn('[harness-input] Failed to clear panel pack:', err)
+    }
+  }
+
   const toggleTool = (name: string): void => {
-    const next = selectedTools.includes(name)
+    const wasSelected = selectedTools.includes(name) || autoPanelValues.has(name)
+    const next = wasSelected
       ? selectedTools.filter((item) => item !== name)
       : [...selectedTools, name]
     setSelectedTools(next)
     persistSelection({ tools: next, skills: selectedSkills, mcpTools: selectedMcp })
+    if (wasSelected) void clearAutoPanelPack(name)
   }
 
   /** Skills: enabled per session (new skills are off by default and must be checked here) */
   const toggleSkill = (id: string): void => {
-    const next = selectedSkills.includes(id)
+    const wasSelected = selectedSkills.includes(id) || autoPanelValues.has(id)
+    const next = wasSelected
       ? selectedSkills.filter((item) => item !== id)
       : [...selectedSkills, id]
     setSelectedSkills(next)
     persistSelection({ tools: selectedTools, skills: next, mcpTools: selectedMcp })
+    if (wasSelected) void clearAutoPanelPack(id)
   }
 
   /** MCP: check servers per session (stored as group values, expanded into concrete tools by the main process on mount) */
   const toggleMcp = (value: string): void => {
-    const next = selectedMcp.includes(value)
+    const wasSelected = selectedMcp.includes(value) || autoPanelValues.has(value)
+    const next = wasSelected
       ? selectedMcp.filter((item) => item !== value)
       : [...selectedMcp, value]
     setSelectedMcp(next)
     persistSelection({ tools: selectedTools, skills: selectedSkills, mcpTools: next })
+    if (wasSelected) void clearAutoPanelPack(value)
   }
 
   /** Flattened options: shared by current-model lookup, keyboard navigation and search results */
@@ -1126,7 +1245,7 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
 
   // A different workspace: drop the previous index so the next open loads the right one
   useEffect(() => {
-    setFileEntries(workspacePath ? fileCacheRef.current.get(workspacePath) ?? null : null)
+    setFileEntries(workspacePath ? (fileCacheRef.current.get(workspacePath) ?? null) : null)
   }, [workspacePath])
 
   // Load the bounded index lazily, the first time the picker opens for this workspace.
@@ -1210,9 +1329,7 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
      * 输入 / 都不行"). Only what was actually typed before the caret can be a command.
      */
     const textBeforeCaret =
-      ed && startsWithSlashText
-        ? ed.state.doc.textBetween(0, ed.state.selection.from, '\n')
-        : null
+      ed && startsWithSlashText ? ed.state.doc.textBetween(0, ed.state.selection.from, '\n') : null
     const query =
       textBeforeCaret != null && !textBeforeCaret.includes('\n')
         ? parseSlashQuery(textBeforeCaret)
@@ -1502,11 +1619,7 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
         // of that prefix (e.g. to the end of a long draft) leaves no command behind, so close the
         // palette — otherwise Enter would still pick a row for text the user is no longer editing.
         if (!slashRef.current.open) return
-        const textBefore = current.state.doc.textBetween(
-          0,
-          current.state.selection.from,
-          '\n'
-        )
+        const textBefore = current.state.doc.textBetween(0, current.state.selection.from, '\n')
         if (textBefore.includes('\n') || parseSlashQuery(textBefore) === null) {
           setSlashOpen(false)
         }
@@ -2284,13 +2397,23 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
     )
   }
 
+  const autoBadge = (value: string): React.ReactNode =>
+    autoPanelValues.has(value) ? (
+      <span className="harness-picker-auto">{t('harness.input.autoBadge')}</span>
+    ) : null
+
   const toolMenu = pickerMenu(
     toolCatalog.map((tool) => ({
       key: tool.name,
       label: tool.label || tool.name,
       // Source tag after the name: system / plugin / MCP (2026-11-27 request: add a tag to tell system tools apart from plugin tools)
-      tag: <ToolSourceTag source={tool.source} />,
-      active: selectedTools.includes(tool.name),
+      tag: (
+        <>
+          <ToolSourceTag source={tool.source} />
+          {autoBadge(tool.name)}
+        </>
+      ),
+      active: selectedTools.includes(tool.name) || autoPanelValues.has(tool.name),
       onToggle: () => toggleTool(tool.name)
     })),
     {
@@ -2307,7 +2430,8 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
     skillCatalog.map((skill) => ({
       key: skill.id,
       label: skill.name,
-      active: selectedSkills.includes(skill.id),
+      tag: autoBadge(skill.id),
+      active: selectedSkills.includes(skill.id) || autoPanelValues.has(skill.id),
       onToggle: () => toggleSkill(skill.id)
     })),
     {
@@ -2324,7 +2448,8 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
     mcpCatalog.map((server) => ({
       key: server.value,
       label: server.label,
-      active: selectedMcp.includes(server.value),
+      tag: autoBadge(server.value),
+      active: selectedMcp.includes(server.value) || autoPanelValues.has(server.value),
       onToggle: () => toggleMcp(server.value)
     })),
     {
@@ -2407,7 +2532,7 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
           <RiToolsLine size={14} style={{ color: token.colorTextTertiary }} />
           <span className="harness-permission-trigger-name">{t('harness.input.toolsLabel')}</span>
           <span style={{ fontSize: 11, color: token.colorTextTertiary }}>
-            {selectedTools.length}
+            {visibleSelectedTools}
           </span>
           {toolsOpen ? (
             <RiArrowUpSLine size={14} className="harness-permission-trigger-chev" />
@@ -2472,9 +2597,7 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
         >
           <RiPlug2Line size={14} style={{ color: token.colorTextTertiary }} />
           <span className="harness-permission-trigger-name">{t('harness.input.mcpLabel')}</span>
-          <span style={{ fontSize: 11, color: token.colorTextTertiary }}>
-            {visibleSelectedMcp}
-          </span>
+          <span style={{ fontSize: 11, color: token.colorTextTertiary }}>{visibleSelectedMcp}</span>
           {mcpOpen ? (
             <RiArrowUpSLine size={14} className="harness-permission-trigger-chev" />
           ) : (
@@ -2820,6 +2943,15 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
             white-space: nowrap;
           }
           .harness-permission-trigger-chev { color: var(--hmm-tertiary); flex-shrink: 0; }
+          .harness-picker-auto {
+            margin-left: 4px;
+            padding: 0 4px;
+            border-radius: 4px;
+            background: var(--hmm-hover);
+            color: var(--hmm-tertiary);
+            font-size: 10px;
+            line-height: 1.5;
+          }
           .harness-permission-menu .hmm-list { max-height: none; }
 
           /*

@@ -103,7 +103,7 @@ export function buildTerminalTools(options: { workspacePath?: string }): Structu
     {
       name: 'terminal_open',
       description:
-        'Open a persistent shell session (pwsh/cmd on Windows, bash on POSIX) whose state survives between calls (cd, env vars, venv). Only available in the danger-full-access permission mode because the shell is not sandboxed. At most 3 sessions per conversation; sessions idle-time-out after 10 minutes.',
+        'Open a persistent shell (pwsh/cmd on Windows, bash on POSIX) whose state survives between calls (cd, env vars, venv). danger-full-access only (the shell is unsandboxed). Max 3 sessions per conversation; 10-minute idle timeout.',
       schema: z.object({
         cwd: z
           .string()
@@ -149,7 +149,7 @@ export function buildTerminalTools(options: { workspacePath?: string }): Structu
     {
       name: 'terminal_send',
       description:
-        'Send one command to an open terminal session and wait up to wait_ms for it to finish (a completion marker is appended automatically). Returns the output of this command; if it times out the command may still be running — use terminal_read instead of resending. Only available in the danger-full-access permission mode.',
+        "Send one command to an open session and wait up to wait_ms for completion (a completion marker is appended). Returns this command's output; on timeout it may still run — use terminal_read instead of resending. danger-full-access only.",
       schema: z.object({
         session_id: z.string().min(1).describe('Session id returned by terminal_open'),
         command: z
@@ -186,7 +186,7 @@ export function buildTerminalTools(options: { workspacePath?: string }): Structu
     {
       name: 'terminal_read',
       description:
-        'Read the output a terminal session produced since the last read (incremental; the session keeps a bounded ring buffer of recent output). Use it after terminal_send times out or to follow a long-running command.',
+        'Read output since the last read (incremental; bounded ring buffer). Use after terminal_send times out or to follow a long-running command.',
       schema: z.object({
         session_id: z.string().min(1).describe('Session id returned by terminal_open'),
         max_chars: z
@@ -209,7 +209,7 @@ export function buildTerminalTools(options: { workspacePath?: string }): Structu
     {
       name: 'terminal_close',
       description:
-        'Close a terminal session and terminate its whole process tree (idempotent). Always allowed, regardless of the permission mode, so a running terminal can always be cleaned up.',
+        'Close a session and terminate its process tree (idempotent). Always allowed, in every mode, so a running terminal can always be cleaned up.',
       schema: z.object({
         session_id: z.string().min(1).describe('Session id returned by terminal_open')
       })
@@ -237,7 +237,7 @@ export function buildTerminalTools(options: { workspacePath?: string }): Structu
     {
       name: 'terminal_list',
       description:
-        'List the terminal sessions of this conversation with shell, working directory, liveness and unread output size.',
+        "List this conversation's terminal sessions: shell, cwd, liveness, unread size.",
       schema: z.object({})
     }
   )

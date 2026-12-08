@@ -6,6 +6,7 @@ import { getContextToolTexts } from '../../i18n/tool-results-context'
 import { loadSkills } from '../../runtime/harness/skills-core'
 import { mcpServerViews } from '../../runtime/harness/mcp'
 import { getEnabledProviders } from '../../database/mapper/provider'
+import { findModelProfile } from '../../provider/model-tags'
 import {
   LIST_CAPABILITIES_TOOL_NAME,
   canonicalToolName,
@@ -17,6 +18,7 @@ import {
   findCapability,
   formatCapabilityDetail,
   formatCapabilityList,
+  formatModelDescription,
   listCapabilityIds,
   type CapabilityEntry,
   type CapabilityKind
@@ -82,12 +84,17 @@ function mcpEntries(): CapabilityEntry[] {
  * Models: every enabled provider route as `provider:model`, the value subagent configs and
  * scheduled-task `model` fields accept.
  *
+ * This kind replaces the former `list_subagent_models` tool (one fewer schema for the same
+ * information): besides the route spec it carries the model id, the capability summary
+ * (image/tool calling/reasoning) and the default marker, because `agent_create` and subagent
+ * configurations need all three to choose a route instead of guessing.
+ *
  * Providers are read fresh on every call (like tools/skills) so enabling/disabling a model in
- * settings shows up without a restart. The row key is the route spec; the provider's display name
- * is the human label, and the model name is the description.
+ * settings shows up without a restart. The provider's display name is the human label.
  */
 async function modelEntries(): Promise<CapabilityEntry[]> {
   try {
+    const texts = getContextToolTexts()
     const providers = await getEnabledProviders()
     const out: CapabilityEntry[] = []
     for (const provider of providers) {
@@ -96,7 +103,23 @@ async function modelEntries(): Promise<CapabilityEntry[]> {
       if (!modelName || !providerType) continue
       const value = `${providerType}:${modelName}`
       if (out.some((entry) => entry.value === value)) continue
-      out.push({ value, name: provider.name, description: provider.model })
+      const capabilities = findModelProfile(modelName)?.capabilities
+      out.push({
+        value,
+        name: provider.name,
+        description: formatModelDescription(
+          modelName,
+          {
+            image: capabilities?.supports_image_input === true,
+            tools: capabilities?.supports_function_calling === true,
+            reasoning:
+              capabilities?.supports_thinking === true ||
+              (capabilities?.reasoning_effort_levels?.length ?? 0) > 0,
+            isDefault: provider.is_default === true
+          },
+          texts.models
+        )
+      })
     }
     return out
   } catch {
@@ -165,9 +188,9 @@ export function buildListCapabilitiesTool(availableTools: ToolInfo[]): Structure
       name: LIST_CAPABILITIES_TOOL_NAME,
       isConcurrencySafe: () => true,
       description:
-        "Look up this app's selectable capabilities (tools / skills / MCP servers / models) so built-in forms can be filled with exact identifiers: creating a subagent (agent_create → tools / skills / model) and creating or editing a scheduled task (schedule_create / schedule_edit → agentConfig / model). " +
-        "Call once per kind; pass query with an exact value (tool name, skill id, mcp@<namespace> or provider:model) to read one item's full description. " +
-        'Read-only. Copy the returned values verbatim — those forms reject values outside this catalog.',
+        "Look up the app's selectable capabilities (tools / skills / MCP servers / models) to fill built-in forms with exact identifiers: agent_create (tools/skills/model) and schedule_create / schedule_edit (agentConfig/model). " +
+        'Call once per kind; pass query with an exact value (tool name, skill id, mcp@<namespace>, provider:model) to read one item in full. ' +
+        'Read-only — copy values verbatim; those forms reject anything outside this catalog.',
       schema: z.object({
         kind: z
           .enum(['tools', 'skills', 'mcp', 'models'])

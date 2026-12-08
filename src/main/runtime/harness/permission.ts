@@ -95,7 +95,6 @@ const WRITE_TOOLS = new Set([
   'write_file',
   'edit_file',
   'apply_patch',
-  'str_replace_editor',
   // Persistent terminal: open/send execute arbitrary commands as the user (the tool layer already restricts them to the danger mode)
   'terminal_open',
   'terminal_send',
@@ -125,7 +124,7 @@ const EXEC_TOOLS = new Set(['execute'])
  * Read-only / side-effect-free tool allowlist.
  *
  * Deliberately **enumerated** instead of guessing by name prefix (`read_*`/`get_*`):
- * `mnemon_remember`, `write_todos` and the like contain write verbs but write the app's own data
+ * `memory_remember`, `write_todos` and the like contain write verbs but write the app's own data
  * (memory / todo lists), not "the user's files", so they belong to the read-only plane;
  * conversely, any name not enumerated here falls into `external` (unknown = conservative).
  */
@@ -145,9 +144,7 @@ const READ_TOOLS = new Set([
   'terminal_read',
   'terminal_close',
   'terminal_list',
-  // Model route list (read-only)
-  'list_subagent_models',
-  // Capability catalog (read-only): lists tools / skills / MCP servers for built-in forms
+  // Capability catalog (read-only): lists tools / skills / MCP servers / models for built-in forms
   'list_capabilities',
   // Suggestion chips (read-only: show optional next steps to the user)
   'suggest_actions',
@@ -194,22 +191,20 @@ const READ_TOOLS = new Set([
   'team_task_list',
   'team_task_update',
   // Memory (writes the app's own memory directory, not the user workspace)
-  'mnemon_memory_bodies',
-  'mnemon_recall',
-  'mnemon_related',
-  'mnemon_status',
-  'mnemon_document_search',
-  'mnemon_runtime_memory',
-  'mnemon_document_manage',
-  'mnemon_document_create',
-  'mnemon_remember',
-  'mnemon_link',
-  'mnemon_forget',
-  'mnemon_memory_body_create',
-  'mnemon_memory_body_update',
-  'mnemon_memory_body_merge',
+  'memory_spaces',
+  'memory_recall',
+  'memory_related',
+  'memory_document_search',
+  'memory_hot',
+  'memory_document_manage',
+  'memory_remember',
+  'memory_link',
+  'memory_forget',
+  'memory_space_create',
+  'memory_space_update',
+  'memory_space_merge',
   // Learning-loop inspection (read-only): counters, review history, hygiene report
-  'mnemon_evolution_status'
+  'memory_evolution_status'
 ])
 
 /** Classifies a tool by name; unknown names fall into `external` (MCP/plugin tools take this path) */
@@ -632,15 +627,15 @@ export function describeCall(_toolName: string, args: Record<string, unknown>): 
 export function sandboxPromptSection(mode: PermissionMode): string {
   if (mode === 'danger-full-access') {
     return `\n\n## Sandbox
-Sandbox mode: danger-full-access (the user turned interception off for this session). File writes and shell commands run without approval prompts. There is no sandbox to catch a mistake: keep destructive or irreversible actions rare, and prefer asking the user before anything that cannot be undone.`
+Sandbox mode: danger-full-access (interception off for this session). Writes and shell commands run without approval. Nothing catches a mistake: keep destructive or irreversible actions rare, and ask before anything that cannot be undone.`
   }
   if (mode === 'read-only') {
     return `\n\n## Sandbox
-Sandbox mode: read-only (set by the user). The operating system itself enforces this: reading files and running harmless commands work normally, but every write (in the workspace included), every destructive command, and every external tool call is refused.
-When a call is refused you get a result marked ${denyMarker('read-only')} together with an escalation hint. To ask the user for a one-off exception, retry that **exact same call once**, adding two arguments: sandbox_permissions (the narrowest wider mode that suffices, e.g. "workspace-write") and a one-line justification. The user sees a single approval prompt; if they allow it, that one call runs under the wider mode. A refusal without the hint is final — do not invent workarounds.`
+Sandbox mode: read-only (set by the user), enforced by the OS: reads and harmless commands work; every write (workspace included), destructive command and external tool call is refused.
+A refusal returns ${denyMarker('read-only')} plus an escalation hint. For a one-off exception, retry that **exact same call once** with two arguments: sandbox_permissions (the narrowest wider mode that suffices, e.g. "workspace-write") and a one-line justification. The user gets one approval prompt; if allowed, that one call runs under the wider mode. A refusal without the hint is final — do not invent workarounds.`
   }
   return `\n\n## Sandbox
-Sandbox mode: workspace-write (set by the user). The workspace directory is the only place you may write: the operating system denies every write outside it (and outside the private temp directory you are given), so a command that tries to modify files elsewhere fails with a sandbox denial instead of succeeding quietly.
-- A denial comes back as ${denyMarker('workspace-write')} plus an escalation hint: you may retry that **exact same call once** with sandbox_permissions (the narrowest wider mode that suffices) and a one-line justification, and the user is asked to approve it once.
-- Separately, a command that looks destructive (recursive deletes, hard resets, registry or service changes, killing processes, publishing or force-pushing, download-and-execute) is shown to the user for approval *before* it runs. If the user rejects it, stop that line of work and say what you would need instead — do not retry and do not look for a way around it.`
+Sandbox mode: workspace-write (set by the user). You may write only inside the workspace: the OS denies writes outside it (and outside your private temp directory), so commands that modify other paths fail with a sandbox denial.
+- A denial returns ${denyMarker('workspace-write')} plus an escalation hint: retry that **exact same call once** with sandbox_permissions (the narrowest wider mode that suffices) and a one-line justification; the user approves once.
+- Separately, destructive-looking commands (recursive deletes, hard resets, registry/service changes, killing processes, publishing or force-pushing, download-and-execute) are shown for approval *before* running. If rejected, stop that line of work and say what you need instead — do not retry or work around it.`
 }

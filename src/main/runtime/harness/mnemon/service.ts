@@ -241,6 +241,22 @@ export class MnemonService {
     return this.registry.update(id, request)
   }
 
+  /** Permanently delete a Memory Space after closing its open database. */
+  async deleteBody(id: string): Promise<void> {
+    this.validateWrite()
+    const body = this.registry.get(id)
+    if (!body) throw new Error(mainFormat(mainToolMessages().mnemon.errors.spaceNotFound, { id }))
+    if (body.role === 'archive') {
+      throw new Error(mainToolMessages().mnemon.errors.archiveSpaceUndeletable)
+    }
+    const db = this.openDbs.get(id)
+    if (db) {
+      await db.close()
+      this.openDbs.delete(id)
+    }
+    await this.registry.remove(id)
+  }
+
   /** Non-destructive merge */
   async mergeBodies(
     targetBodyId: string,

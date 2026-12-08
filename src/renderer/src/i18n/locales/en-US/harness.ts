@@ -174,6 +174,7 @@ export const harnessEnUS: typeof harnessZhCN = {
       toolsAria: 'Choose tools',
       toolsEmpty: 'No tools available',
       toolsSearchPlaceholder: 'Search tools',
+      autoBadge: 'auto',
       skillsLabel: 'Skills',
       skillsAria: 'Choose skills',
       skillsEmpty: 'No skills available',
@@ -317,7 +318,10 @@ export const harnessEnUS: typeof harnessZhCN = {
       workspaceWrite: 'Workspace write',
       fullAccess: 'Full access',
       readOnlyHint: 'Reads only: writes and risky commands are blocked; the model may ask once',
-      fullAccessHint: 'No interception: file changes and commands run directly',
+      workspaceWriteHint:
+        'Files can change, commands stay sandboxed; in-app code execution (run_code) requires full access',
+      fullAccessHint:
+        'No interception: file changes and commands run directly; in-app code execution (run_code) is available only here',
       confirmTitle: 'Enable full access?',
       confirmBody:
         'With full access the agent skips confirmation steps and can act directly, including sensitive operations, file changes and external commands. Only use it when you trust the tasks ahead.',
@@ -1047,7 +1051,7 @@ export const harnessEnUS: typeof harnessZhCN = {
       contentRequired: 'Please enter the memory content'
     },
     evolution: {
-      title: 'Self-evolution (background learning)',
+      title: 'Self-evolution',
       description:
         'A silent reviewer periodically turns finished turns into durable memory and reusable skills. It runs as a background subagent, so it never interrupts the conversation and never asks questions.',
       memoryTurns: 'Review memory every',
@@ -1060,7 +1064,6 @@ export const harnessEnUS: typeof harnessZhCN = {
       reviewsUnit: 'reviews',
       allowMemory: 'Write hot memory',
       allowSkills: 'Create / patch skills',
-      hint: 'A user correction triggers a memory review early; a complex turn with errors triggers a skill review early. Turning this off stops all automatic learning (the manual "Save to memory" action still works).',
       statusLine: 'Reviews so far: {{memory}} memory · {{skill}} skill · {{turns}} turns observed',
       lastReview: 'Last review: {{time}}',
       neverReviewed: 'No review has run yet',
@@ -1088,14 +1091,20 @@ export const harnessEnUS: typeof harnessZhCN = {
       nameRequired: 'Please enter a space name',
       created: 'Created "{{name}}"',
       empty:
-        'No memory spaces yet. The model can create one with the mnemon_memory_body_create tool during a conversation, or you can create one here.',
+        'No memory spaces yet. The model can create one with the memory_space_create tool during a conversation, or you can create one here.',
       active: 'Active',
       inactive: 'Inactive',
       unhealthy: 'Unhealthy',
       stats: 'Insights {{insights}} · Relations {{edges}} · Deleted {{deleted}}',
       content: 'Content',
       participatesInRecall: 'Included in recall',
-      excludedFromRecall: 'Excluded from recall'
+      excludedFromRecall: 'Excluded from recall',
+      delete: 'Delete space',
+      deleteConfirmTitle: 'Delete this memory space?',
+      deleteConfirmDescription:
+        'All memories, relations and the database directory in this space will be deleted permanently.',
+      deleteArchiveBlocked: 'The archive space backs hot-memory overflow and cannot be deleted',
+      deleted: 'Memory space deleted'
     },
     insights: {
       title: 'Content of "{{name}}"',
@@ -1104,8 +1113,13 @@ export const harnessEnUS: typeof harnessZhCN = {
     },
     documents: {
       empty:
-        'No project documents yet. The model can create design, process, or handover documents with the mnemon_document_manage tool during a conversation.',
-      updatedAt: 'Updated {{time}} · revision {{revision}}'
+        'No project documents yet. The model can create design, process, or handover documents with the memory_document_manage tool during a conversation.',
+      updatedAt: 'Updated {{time}} · revision {{revision}}',
+      delete: 'Delete document',
+      deleteConfirmTitle: 'Delete this memory document?',
+      deleteConfirmDescription:
+        'The document and its managed Markdown file will be deleted permanently.',
+      deleted: 'Memory document deleted'
     }
   },
   /* ── skillsSettings ── */

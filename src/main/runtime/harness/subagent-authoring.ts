@@ -49,7 +49,7 @@ export function createAgentAuthoringTool(ctx: AgentAuthoringContext): Structured
       .min(1)
       .max(SUBAGENT_NAME_MAX_LENGTH)
       .describe(
-        `Unique identifier of the new subagent (matches ${SUBAGENT_NAME_PATTERN}). It is also the task(subagent_type=...) value and must not collide with an existing subagent.`
+        `Unique identifier (matches ${SUBAGENT_NAME_PATTERN}); also the task(subagent_type=...) value; must not collide.`
       ),
     display_name: z
       .string()
@@ -59,31 +59,31 @@ export function createAgentAuthoringTool(ctx: AgentAuthoringContext): Structured
       .string()
       .min(1)
       .max(SUBAGENT_DESCRIPTION_MAX_LENGTH)
-      .describe(
-        'One-line capability description. It is shown in the task tool catalog so you/other turns know what this subagent is for.'
-      ),
+      .describe('One-line capability summary; shown in the task catalog.'),
     system_prompt: z
       .string()
       .min(1)
       .max(SUBAGENT_PROMPT_MAX_LENGTH)
       .describe(
-        'Complete system prompt for the subagent: role, working rules, output expectations. It has its own toolset/model and does not see this conversation history.'
+        'Complete system prompt: role, working rules, output expectations. The subagent has its own toolset/model and does not see this history.'
       ),
     tools: z
       .array(z.string())
       .optional()
       .describe(
-        `Selectable tool names the subagent may use (e.g. "materials-tools", "schedule-tasks", "web-tools", "mcp@<server>"). Call list_capabilities (kind:"tools") first to get the exact selectable values. Expanded names of grouped tools (materials_docs_read, schedule_create, web_fetch, mcp__<server>__<tool>) are accepted and collapsed to their entry. Runtime built-in tools (task, read_file, execute, …) cannot be assigned and are rejected, as are unknown names. Omit to inherit the main agent's current toolset (${defaultTools.length} tools).`
+        `Selectable panel tool names (e.g. "materials-tools", "schedule-tasks", "web-tools", "mcp@<server>"). Call list_capabilities (kind:"tools") for exact values; expanded group names (materials_docs_read, web_fetch, …) are accepted and collapsed. Built-in runtime tools (task, read_file, execute, …) cannot be named here and are rejected. Omit to inherit the main agent's panel selection (${defaultTools.length} tools). Every subagent always receives the core workspace baseline: read_file, read_image, read_document, ls, glob, grep, execute (permission-gated, no write/edit).`
       ),
     model: z
       .string()
       .optional()
-      .describe('Optional "provider:model" override. Omit to inherit the main model.'),
+      .describe(
+        'Optional "provider:model" override. Call list_capabilities (kind:"models") first for the enabled routes, their capability summary and the default; omit to inherit the main model.'
+      ),
     skills: z
       .array(z.string())
       .optional()
       .describe(
-        'Optional enabled skill ids (exactly as listed in the skills section of the system prompt); unknown ids are rejected. Omit for none.'
+        "Enabled skill ids from the system prompt's skills section; unknown ids are rejected. Omit for none."
       )
   })
 
@@ -128,7 +128,7 @@ export function createAgentAuthoringTool(ctx: AgentAuthoringContext): Structured
     {
       name: 'agent_create',
       description:
-        'Create a reusable subagent definition for the current workspace when no configured subagent fits the work. The definition persists (visible/editable in Settings → Agents), and task(subagent_type=<name>) can delegate to it immediately, including later in this same turn. Prefer existing subagents; do not recreate one that already exists.',
+        'Create a reusable subagent definition for this workspace when no configured subagent fits. It persists (Settings → Agents), and task(subagent_type=<name>) can use it immediately, even later this turn. Prefer existing subagents; do not recreate one.',
       schema
     }
   )

@@ -450,15 +450,15 @@ export function buildWorkflowTool(ctx: WorkflowToolContext): StructuredToolInter
     },
     {
       name: 'workflow',
-      description: `Run a JavaScript orchestration script that fans work out to many one-shot subagents in parallel or as a pipeline (suited to bulk audits, multi-angle research, and large batches of independent tasks).
+      description: `Run a JavaScript orchestration script that fans work out to many one-shot subagents in parallel or as a pipeline (bulk audits, multi-angle research, large independent batches).
 
-Script contract (a plain JavaScript function body that supports top-level await and ends with return <value>; the returned value must be JSON-serializable):
-- agent(prompt, opts?): start one subagent and run it to completion. Without opts.schema it resolves to the subagent's final text; with opts.schema (an object-rooted JSON Schema supporting only type/properties/required/additionalProperties/items/enum/const/oneOf) it resolves to the validated object. A failed subagent resolves to null (filter with .filter(Boolean)). opts accepts label (for display)/phase/schema/model (such as 'provider:model'); any other option is rejected loudly.
-- pipeline(items, ...stages): run every item through all stages in order (stage signature is (prev, item, index)) with no barrier between items; a single stage that throws drops that item to null and skips its remaining stages.
-- parallel(thunks): run all thunks concurrently and await all of them (a barrier); a thunk that throws resolves to null.
-- phase(title) / log(message): progress narration; args is the tool call's args passed through verbatim.
+The script is a plain JavaScript body with top-level await, ending with \`return <JSON-serializable value>\`:
+- agent(prompt, opts?): run one subagent to completion. Without opts.schema it resolves to the final text; with opts.schema (object-rooted JSON Schema; only type/properties/required/additionalProperties/items/enum/const/oneOf) it resolves to the validated object. A failed subagent resolves to null (filter with .filter(Boolean)). opts accepts label/phase/schema/model ('provider:model'); other options are rejected.
+- pipeline(items, ...stages): run each item through all stages in order, stage = (prev, item, index), no barrier between items; a throwing stage drops that item to null and skips its remaining stages.
+- parallel(thunks): run all thunks concurrently and await all (barrier); a throwing thunk resolves to null.
+- phase(title) / log(message): progress narration; args is the call's args, verbatim.
 
-Error semantics: a misused hook (bad arguments, unsupported option, tripped cap) throws and kills the entire script; the result JSON is { stopReason: 'completed'|'cancelled'|'error', value?, error?, agentsStarted }.`,
+Error semantics: a misused hook (bad arguments, unsupported option, cap exceeded) kills the whole script. Result: { stopReason: 'completed'|'cancelled'|'error', value?, error?, agentsStarted }.`,
       schema: z.object({
         script: z
           .string()

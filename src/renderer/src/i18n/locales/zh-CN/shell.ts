@@ -1,4 +1,4 @@
-﻿/* Strings for the app shell (main window frame, route skeleton, build progress notifications).
+/* Strings for the app shell (main window frame, route skeleton, build progress notifications).
    Note that errorBoundary.eyebrow and routing.loading are **decorative monospace, all-caps labels**.
    Per the project font rule (monospace is reserved for Latin and digits), they stay Latin uppercase
    in both languages and are never translated into Chinese: Chinese rendered in the monospace family
@@ -159,7 +159,7 @@ export const zhCNShell = {
       update: '插件更新',
       uninstall: '插件卸载'
     },
-    evolution: { title: '自我进化 · 后台学习' },
+    evolution: { title: '自我进化' },
     workspace: { title: '工作区索引' },
     stat: {
       queue: '队列 {{count}}',

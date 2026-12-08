@@ -27,12 +27,12 @@ export interface TeamModeView {
 export function teamModePromptSection(enabled: boolean): string {
   return enabled
     ? `\n\n## Team task board
-You and your subagents share a task board (team_task_list / team_task_create / team_task_claim / team_task_update); the user can see it in the top bar. For work with more than one step or more than one collaborator:
+You and your subagents share a task board (team_task_list / team_task_create / team_task_claim / team_task_update); the user sees it in the top bar. For multi-step or multi-collaborator work:
 - break it into concrete tasks with team_task_create (subject = deliverable, description = details),
-- claim a task with team_task_claim before doing it (it becomes in_progress, owned by you),
+- claim a task with team_task_claim before doing it (in_progress, owned by you),
 - mark it completed with team_task_update as soon as it is done,
 - use blockedBy and advisory writeScopes when tasks depend on each other or may touch the same files.
-Keep the board current: an in_progress task nobody is working on reads as stuck to the user.`
+Keep the board current: an in_progress task nobody is working on reads as stuck.`
     : ''
 }
 
@@ -40,7 +40,7 @@ Keep the board current: an in_progress task nobody is working on reads as stuck 
 export function subagentTeamPromptSection(enabled: boolean): string {
   return enabled
     ? `\n\n## Team task board
-You share a task board with the main agent and the other subagents (team_task_list / team_task_create / team_task_claim / team_task_update). Before starting delegated work, call team_task_list; claim the matching task with team_task_claim (it becomes in_progress, owned by you) and mark it completed with team_task_update when done. If a claimed task turns out blocked, report it in your final answer instead of silently leaving it in_progress.`
+You share a task board with the main agent and the other subagents (team_task_list / team_task_create / team_task_claim / team_task_update). Before delegated work, call team_task_list; claim the matching task with team_task_claim (in_progress, owned by you) and mark it completed with team_task_update when done. If a claimed task is blocked, report it in your final answer instead of leaving it in_progress.`
     : ''
 }
 

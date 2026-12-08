@@ -46,10 +46,10 @@ Never store: transient progress, completed-work logs, raw dumps, one-off values,
 
 How to store:
 - Your system prompt already carries the current hot memory and the Mnemon routing rules: never duplicate an entry that is already there — use replace when an existing entry can be made more precise.
-- Before writing something new into project documents or a memory space, search first (mnemon_document_search / mnemon_recall) so you merge instead of duplicating.
-- Hot memory via mnemon_runtime_memory: target "user" only for who the user is; target "memory" for project, environment and tool facts. Keep entries compact and self-contained.
-- Substantial structured knowledge (architecture notes, multi-step recipes, evidence) belongs in a project document via mnemon_document_manage.
-- Reusable conclusions can also go to a long-term memory space with mnemon_remember; search first (mnemon_recall) so you merge instead of duplicating.
+- Before writing something new into project documents or a memory space, search first (memory_document_search / memory_recall) so you merge instead of duplicating.
+- Hot memory via memory_hot: target "user" only for who the user is; target "memory" for project, environment and tool facts. Keep entries compact and self-contained.
+- Substantial structured knowledge (architecture notes, multi-step recipes, evidence) belongs in a project document via memory_document_manage.
+- Reusable conclusions can also go to a long-term memory space with memory_remember; search first (memory_recall) so you merge instead of duplicating.
 - Record facts, not commentary: no "the user asked me to remember", no dates unless the date is the point.
 
 Finish with 1-3 lines: what you stored and where.`

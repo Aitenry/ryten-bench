@@ -29,6 +29,10 @@ export const topic_agent_config = pgTable(
     skills: text(),
     /** JSON string[] (MCP tool names/groups); null = disabled */
     mcp_tools: text(),
+    /** JSON string[] (loaded runtime workflow packs); null = none loaded */
+    runtime_packs: text(),
+    /** JSON string[] (auto-loaded panel packs); null = no auto panel packs */
+    panel_packs: text(),
     updated_at: timestamp({ mode: 'string' }).defaultNow()
   },
   (table) => [

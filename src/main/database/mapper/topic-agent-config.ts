@@ -64,6 +64,63 @@ export async function setTopicAgentSelection(
   })
 }
 
+/** Workflow-pack selection stored separately from the three panel dimensions. */
+export interface TopicToolPacks {
+  runtimePacks: string[] | null
+  panelPacks: string[] | null
+}
+
+/** Read the persisted workflow-pack selection; nulls when there is no row. */
+export async function getTopicToolPacks(topicId: number): Promise<TopicToolPacks> {
+  return withOrm('getTopicToolPacks', async (db) => {
+    const rows = await db
+      .select()
+      .from(topic_agent_config)
+      .where(eq(topic_agent_config.topic_id, topicId))
+    const row = rows[0]
+    return {
+      runtimePacks: row ? parseNames(row.runtime_packs) : null,
+      panelPacks: row ? parseNames(row.panel_packs) : null
+    }
+  })
+}
+
+/** Persist the loaded runtime packs (panel selection is untouched). */
+export async function setTopicRuntimePacks(topicId: number, packs: string[] | null): Promise<void> {
+  await withOrm('setTopicRuntimePacks', async (db) => {
+    const values = {
+      topic_id: topicId,
+      runtime_packs: packs === null ? null : JSON.stringify(packs),
+      updated_at: new Date().toISOString()
+    }
+    await db
+      .insert(topic_agent_config)
+      .values(values)
+      .onConflictDoUpdate({
+        target: topic_agent_config.topic_id,
+        set: { runtime_packs: values.runtime_packs, updated_at: values.updated_at }
+      })
+  })
+}
+
+/** Persist the auto-loaded panel packs (the user layer is untouched). */
+export async function setTopicPanelPacks(topicId: number, packs: string[] | null): Promise<void> {
+  await withOrm('setTopicPanelPacks', async (db) => {
+    const values = {
+      topic_id: topicId,
+      panel_packs: packs === null ? null : JSON.stringify(packs),
+      updated_at: new Date().toISOString()
+    }
+    await db
+      .insert(topic_agent_config)
+      .values(values)
+      .onConflictDoUpdate({
+        target: topic_agent_config.topic_id,
+        set: { panel_packs: values.panel_packs, updated_at: values.updated_at }
+      })
+  })
+}
+
 /** Delete the session-level selection (back to defaults) */
 export async function clearTopicAgentSelection(topicId: number): Promise<void> {
   await withOrm('clearTopicAgentSelection', async (db) => {

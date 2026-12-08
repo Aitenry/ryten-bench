@@ -15,7 +15,10 @@ import {
 } from '../../../shared/harness/agent-config'
 import {
   getTopicAgentSelection,
-  setTopicAgentSelection
+  getTopicToolPacks,
+  setTopicAgentSelection,
+  setTopicPanelPacks,
+  setTopicRuntimePacks
 } from '../../database/mapper/topic-agent-config'
 import { isDatabaseReady } from '../../database/instance'
 import { chatTopicDir, ensureChatTopicDir } from '../../services/harness/chat/workspace'
@@ -91,6 +94,8 @@ import { notifyTurnComplete } from '../../notifications/notify-events'
 import { answerTrailingCount, type TurnFinal } from '../../services/harness/answer-boundary'
 import { goalStore } from '../../runtime/harness/goal'
 import { planModeStore } from '../../runtime/harness/plan-mode'
+import { listPanelPacks } from '../../runtime/harness/panel-packs'
+import { mergePanelPacksIntoSelection } from '../../runtime/harness/panel-pack-loader'
 import { teamModeStore } from '../../runtime/harness/team-mode'
 import { jobsRegistry } from '../../runtime/harness/jobs'
 import { subagentSessions } from '../../runtime/harness/subagent-sessions'
@@ -751,7 +756,17 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
   // Skills and MCP both default to "none enabled" (newly added items must not be enabled by default).
   const requestSelection = normalizeAgentSelection(options?.agentConfig)
   const topicSelection = options?.topicId ? await getTopicAgentSelection(options.topicId) : null
-  const turnSelection = mergeAgentSelection(topicSelection, requestSelection)
+  const userSelection = mergeAgentSelection(topicSelection, requestSelection)
+  let turnSelection = userSelection
+  if (options?.topicId) {
+    try {
+      turnSelection = await mergePanelPacksIntoSelection(options.topicId, userSelection, {
+        skillsPath: harnessSettings?.skillsPath || undefined
+      })
+    } catch (err) {
+      logger.warn('[Harness] Failed to merge panel packs into selection:', err)
+    }
+  }
 
   // Tool names and instances for this turn: user-checked tools (including MCP tools checked on the MCP page) + mode tools auto-mounted in plugin mode.
   // Release builds need the plugin-center session (without login not even names are appended), so the login state must be read here:
@@ -814,7 +829,7 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
   // Write this turn's selection back to the topic (user send = persist; scheduled/internal turns = this turn only)
   if (topicId && requestSelection && options?.persistAgentConfig !== false) {
     try {
-      await setTopicAgentSelection(topicId, turnSelection)
+      await setTopicAgentSelection(topicId, userSelection)
     } catch (err) {
       logger.warn('[Harness] Failed to persist session agent selection:', err)
     }
@@ -1031,6 +1046,15 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
   // Skills: enable only the session-level selection (none by default)
   const effectiveSkills = turnSelection.skills ?? []
 
+  let restoredRuntimePacks: string[] | undefined
+  if (options?.topicId) {
+    try {
+      restoredRuntimePacks = (await getTopicToolPacks(options.topicId)).runtimePacks ?? undefined
+    } catch (err) {
+      logger.warn('[Harness] Failed to restore runtime packs:', err)
+    }
+  }
+
   let harnessService: HarnessService
   try {
     harnessService = new HarnessService(
@@ -1050,7 +1074,9 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
       supportsImageInput,
       // Scheduled runs are unattended: no ask/plan-approval tools, no approval suspension
       options?.turnMeta?.source === 'schedule',
-      normalizeEvolutionConfig(harnessSettings?.evolution)
+      normalizeEvolutionConfig(harnessSettings?.evolution),
+      undefined,
+      restoredRuntimePacks
     )
   } catch (err) {
     // HarnessService initialization (including sub-agent definition loading) failed: clean up this turn's resources and notify the frontend,
@@ -2206,7 +2232,17 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
       const syncTopicSelection = options?.topicId
         ? await getTopicAgentSelection(options.topicId)
         : null
-      const syncSelection = mergeAgentSelection(syncTopicSelection, syncRequestSelection)
+      const syncUserSelection = mergeAgentSelection(syncTopicSelection, syncRequestSelection)
+      let syncSelection = syncUserSelection
+      if (options?.topicId) {
+        try {
+          syncSelection = await mergePanelPacksIntoSelection(options.topicId, syncUserSelection, {
+            skillsPath: harnessSettings?.skillsPath || undefined
+          })
+        } catch (err) {
+          logger.warn('[Harness] Failed to merge panel packs into selection:', err)
+        }
+      }
 
       // This synchronous path must also honor the topic's memory scope (plugin topic → that plugin's own memory)
       // and decide from it whether plugin-mode mode tools are auto-mounted (see PLUGIN_MODE_TOOL_NAMES in shared/mcp.ts)
@@ -2258,9 +2294,17 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
 
       if (options?.topicId && syncRequestSelection && options?.persistAgentConfig !== false) {
         try {
-          await setTopicAgentSelection(options.topicId, syncSelection)
+          await setTopicAgentSelection(options.topicId, syncUserSelection)
         } catch (err) {
           logger.warn('[Harness] Failed to persist session agent selection:', err)
+        }
+      }
+      let syncRuntimePacks: string[] | undefined
+      if (options?.topicId) {
+        try {
+          syncRuntimePacks = (await getTopicToolPacks(options.topicId)).runtimePacks ?? undefined
+        } catch (err) {
+          logger.warn('[Harness] Failed to restore runtime packs:', err)
         }
       }
       const harnessService = new HarnessService(
@@ -2279,7 +2323,9 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
         false,
         syncSupportsImageInput,
         false,
-        normalizeEvolutionConfig(harnessSettings?.evolution)
+        normalizeEvolutionConfig(harnessSettings?.evolution),
+        undefined,
+        syncRuntimePacks
       )
       return await harnessService.sendMessage(question, options)
     }
@@ -3135,6 +3181,58 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
     }
   )
 
+  // Workflow packs are stored separately from the panel selection: runtime packs are invisible in
+  // the composer; panel packs are auto-checked rows.
+  handle('harness-topic-tool-packs-get', async (payload: { topicId: number }) => {
+    const topicId = Number(payload?.topicId)
+    if (!Number.isFinite(topicId) || topicId <= 0) return null
+    try {
+      return await getTopicToolPacks(topicId)
+    } catch (err) {
+      logger.warn('[Harness] Failed to read topic tool packs:', err)
+      return null
+    }
+  })
+
+  handle(
+    'harness-topic-runtime-packs-set',
+    async (payload: { topicId: number; packs: unknown }) => {
+      const topicId = Number(payload?.topicId)
+      if (!Number.isFinite(topicId) || topicId <= 0) return { ok: false, error: 'invalid-input' }
+      if (!Array.isArray(payload?.packs)) return { ok: false, error: 'invalid-input' }
+      try {
+        const packs = normalizeAgentSelection({ tools: payload.packs })?.tools ?? null
+        await setTopicRuntimePacks(topicId, packs)
+        return { ok: true, packs }
+      } catch (err) {
+        logger.warn('[Harness] Failed to save runtime packs:', err)
+        return { ok: false, error: 'save-failed' }
+      }
+    }
+  )
+
+  handle('harness-topic-panel-packs-set', async (payload: { topicId: number; packs: unknown }) => {
+    const topicId = Number(payload?.topicId)
+    if (!Number.isFinite(topicId) || topicId <= 0) return { ok: false, error: 'invalid-input' }
+    if (!Array.isArray(payload?.packs)) return { ok: false, error: 'invalid-input' }
+    try {
+      const packs = normalizeAgentSelection({ tools: payload.packs })?.tools ?? null
+      await setTopicPanelPacks(topicId, packs)
+      for (const window of BrowserWindow.getAllWindows()) {
+        window.webContents.send('harness-topic-agent-selection-updated', { topicId })
+      }
+      return { ok: true, packs }
+    } catch (err) {
+      logger.warn('[Harness] Failed to save panel packs:', err)
+      return { ok: false, error: 'save-failed' }
+    }
+  })
+
+  handle('harness-panel-packs', async () => {
+    const harnessSettings = settingsStore.get('harness') as HarnessSettings | undefined
+    return listPanelPacks({ skillsPath: harnessSettings?.skillsPath || undefined })
+  })
+
   handle('harness-get-tools', async () => {
     const dict: Record<string, { label: string; description: string }> = mainMessages().tools
     return listAvailableTools().map((tool: ToolInfo) => {
@@ -3820,4 +3918,3 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
     unregister()
   }
 }
-

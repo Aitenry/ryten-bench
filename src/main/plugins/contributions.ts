@@ -22,9 +22,9 @@
  */
 
 /** One mounted contribution: whose it is and what the value is */
-interface ContributionEntry {
+export interface ContributionEntry<T = unknown> {
   pluginId: string
-  value: unknown
+  value: T
 }
 
 /** key → contribution list in load order */
@@ -56,6 +56,14 @@ export function removeContributions(pluginId: string): void {
  */
 export function listContributions<T>(key: string): T[] {
   return (registry.get(key) ?? []).map((entry) => entry.value as T)
+}
+
+/** Same snapshot, but keeps the owner plugin id (one panel pack per plugin). */
+export function listContributionEntries<T>(key: string): ContributionEntry<T>[] {
+  return (registry.get(key) ?? []).map((entry) => ({
+    pluginId: entry.pluginId,
+    value: entry.value as T
+  }))
 }
 
 /** Contribution point keys currently in the registry (for logging/diagnostics only; values excluded) */

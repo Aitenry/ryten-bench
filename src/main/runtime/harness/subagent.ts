@@ -123,7 +123,7 @@ export function buildSubAgentSessionPrompt(
 /** Build the task tool description: static guidance + subagent list (name + description) */
 function buildTaskDescription(subAgents: SubAgentConfig[]): string {
   if (subAgents.length === 0) {
-    return 'Delegate complex work to a dedicated subagent. A subagent has its own system prompt and toolset, which suits subtasks that need focused handling. No subagent definitions are configured in this workspace yet: create one with agent_create (name/description/system_prompt/tools), then delegate to it with task.'
+    return 'Delegate complex work to a dedicated subagent (own system prompt and toolset). No subagents are configured in this workspace yet: create one with agent_create (name/description/system_prompt/tools), then delegate with task.'
   }
   const list = subAgents
     .map((sa) => {
@@ -131,15 +131,15 @@ function buildTaskDescription(subAgents: SubAgentConfig[]): string {
       return `- ${display}: ${sa.description || '(no description)'}`
     })
     .join('\n')
-  return `Delegate complex work to a dedicated subagent. A subagent has its own system prompt and toolset, which suits subtasks that need focused handling.
+  return `Delegate complex work to a dedicated subagent (own system prompt and toolset).
 
 Available subagents:
 ${list}
 
-Usage rules:
-- Pick the subagent that best fits the task; pass its name field as subagent_type.
-- Dispatch returns immediately (non-blocking). If the next step depends on the subagent's result, call job_output(job_id, wait=true) before continuing; otherwise keep working and poll later.
-- Every delegation runs as a subagent session shown in the top-bar subagent list; the conversation only shows a compact dispatch card. The subagent's full output is shown to the user there.`
+Rules:
+- Pick the best fit; pass its name as subagent_type.
+- Dispatch is non-blocking. If the next step depends on the result, call job_output(job_id, wait=true); otherwise keep working and poll later.
+- Each delegation runs as a subagent session in the top-bar list; the conversation shows only a dispatch card, and the user sees the full output there.`
 }
 
 /** Subagent executor: start the shared session machinery and return its receipt (non-blocking) */

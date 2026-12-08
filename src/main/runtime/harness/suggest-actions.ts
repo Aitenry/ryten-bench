@@ -36,7 +36,7 @@ export function buildSuggestActionsTool(): StructuredToolInterface {
       isConcurrencySafe: () => true,
       timeoutMs: 10_000,
       description:
-        `Offer up to ${MAX_SUGGESTED_ACTIONS} optional next-step suggestions under this reply. These are shortcuts, not questions: the user may click one to insert its text into the composer (and edit it before sending), or ignore them and reply freely. Do not wait for a pick, and do not use this tool to ask for a decision or missing information — use ask_user_question when you need an answer to continue. Nothing is sent until the user presses send. Use short labels (max ${MAX_SUGGESTION_LABEL_CHARS} chars), an optional one-line description, and an optional reply when the chip text should not be the inserted message.`,
+        `Offer up to ${MAX_SUGGESTED_ACTIONS} optional next-step shortcuts under this reply. They are not questions: a click inserts the chip text into the composer (the user may edit or ignore it). Do not wait for a pick; for a decision or missing information use ask_user_question. Nothing is sent until the user presses send. Labels max ${MAX_SUGGESTION_LABEL_CHARS} chars; optional one-line description; optional reply when the chip text differs from the inserted message.`,
       schema: z.object({
         actions: z
           .array(

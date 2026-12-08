@@ -24,11 +24,7 @@ import { formatOutput } from './fs-backend'
 import { isToolMediaResult, type ToolImage } from './image-tool'
 import type { SpillStore } from './spill'
 import { invokeWithModelRecovery, ModelRequestError } from './model-recovery'
-import {
-  markTopicOverflow,
-  OVERFLOW_TRIM_NOTE,
-  planOverflowTrim
-} from './context-overflow'
+import { markTopicOverflow, OVERFLOW_TRIM_NOTE, planOverflowTrim } from './context-overflow'
 // Loop guard: detects only whether the same arguments keep producing the same result; no cumulative count that would penalize iterative workflows
 import { RepeatGuard, repeatGuardMessage } from './repeat-guard'
 // Standalone streaming-record conversion module (directly testable from scripts): imported here and re-exported for compatibility
@@ -111,6 +107,14 @@ export interface BuildGraphOptions {
    * null when there are none.
    */
   drainInjections?: () => Promise<AgentInjection[] | null>
+  /**
+   * Dynamic bound tools (workflow packs): called before every model and tool step. When the
+   * registry revision changes, the model is rebound so tool_load / tool_unload take effect in the
+   * same turn. Omitted = static `tools`, the previous behaviour.
+   */
+  getTools?: () => StructuredToolInterface[]
+  /** Registry revision for the getTools snapshot; omitted = compare tool names each step. */
+  getToolsRevision?: () => number
 }
 
 /**
@@ -240,9 +244,17 @@ function createToolRunner(
   /** Total tool-call cap (model-level "tool call rounds", defaults to the built-in value) */
   maxToolCalls: number = MAX_TOOL_CALLS,
   /** In-turn interjections: merge pending interjections into model context before the tool node runs (disabled when unset) */
-  interject?: () => Promise<{ messages: HumanMessage[] } | null>
+  interject?: () => Promise<{ messages: HumanMessage[] } | null>,
+  /** Dynamic tool snapshot (workflow packs); omitted = the static list above */
+  getTools?: () => StructuredToolInterface[]
 ) {
-  const toolsByName = new Map(tools.map((t) => [t.name, t]))
+  let toolsByName = new Map(tools.map((t) => [t.name, t]))
+  const refreshTools = (): void => {
+    if (!getTools) return
+    const next = getTools()
+    if (next.length === toolsByName.size && next.every((tool) => toolsByName.has(tool.name))) return
+    toolsByName = new Map(next.map((tool) => [tool.name, tool]))
+  }
   const callLimit = Math.max(MIN_TOOL_CALLS, Math.floor(maxToolCalls))
   const softWarnAt = Math.max(1, Math.floor(callLimit * SOFT_TOOL_CALL_WARN_RATIO))
 
@@ -266,6 +278,9 @@ function createToolRunner(
     // (they follow the tool results, so OpenAI's tool_calls -> tool-result ordering still holds)
     const interjected = interject ? await interject() : null
     const injectedMessages: BaseMessage[] = interjected?.messages ?? []
+    // A tool_load in the previous step changed the bound set; refresh the caller's view before
+    // resolving this batch.
+    refreshTools()
 
     const lastMessage = state.messages[state.messages.length - 1]
     const toolCalls = (lastMessage as AIMessage).tool_calls
@@ -319,9 +334,7 @@ function createToolRunner(
     }
 
     /** Dispatch one tool call: returns text output and images; the promise also drives frontend card state */
-    const dispatch = (
-      item: PendingToolCall
-    ): Promise<{ output: string; media: ToolImage[] }> => {
+    const dispatch = (item: PendingToolCall): Promise<{ output: string; media: ToolImage[] }> => {
       const media: ToolImage[] = []
       const outputPromise = (async () => {
         try {
@@ -340,9 +353,7 @@ function createToolRunner(
           // plus a locator instead of a hard truncation. Read/search tools bound their own output
           // and are exempt (to avoid read loops); without spill, keep the plain truncation.
           const formatted = formatOutput(result)
-          return spill && !SPILL_EXEMPT_TOOLS.has(item.name)
-            ? spill.trySpill(formatted)
-            : formatted
+          return spill && !SPILL_EXEMPT_TOOLS.has(item.name) ? spill.trySpill(formatted) : formatted
         } catch (err) {
           if (err instanceof ToolTimeoutError) {
             logger.warn(`[Agent] Tool ${item.name} timed out after ${err.timeoutMs}ms`)
@@ -474,9 +485,7 @@ function createToolRunner(
         {
           type: 'text',
           text: imageOutputs
-            .map(({ tool, image }) =>
-              mainFormat(tr.readImage.attached, { tool, path: image.path })
-            )
+            .map(({ tool, image }) => mainFormat(tr.readImage.attached, { tool, path: image.path }))
             .join('\n')
         }
       ]
@@ -498,11 +507,30 @@ export function buildAgentGraph(options: BuildGraphOptions): CompiledAgentGraph 
   const spill = options.spill
   // Static halves of the context breakdown: one per graph, not once per model call.
   const systemChars = systemPrompt.length
-  const toolChars = toolDefinitionChars(tools)
+  let toolChars = toolDefinitionChars(tools)
 
   // Mutable model binding: after automatic retries are exhausted the user can switch models in
   // the ask dialog, and the new model continues with the same tools bound
   let modelWithTools = bindToolsSafely(model, tools)
+  let boundToolSignature = tools.map((tool) => tool.name).join('\u0000')
+  let boundRevision = options.getToolsRevision?.() ?? -1
+
+  /**
+   * Rebind when a workflow pack was loaded/unloaded by a meta tool. The tool runner refreshes its
+   * own map separately; both read the same registry snapshot.
+   */
+  const syncBoundTools = (): void => {
+    if (!options.getTools) return
+    const revision = options.getToolsRevision?.()
+    if (revision != null && revision === boundRevision) return
+    const next = options.getTools()
+    const signature = next.map((tool) => tool.name).join('\u0000')
+    if (revision != null) boundRevision = revision
+    if (signature === boundToolSignature) return
+    boundToolSignature = signature
+    toolChars = toolDefinitionChars(next)
+    modelWithTools = bindToolsSafely(model, next)
+  }
   /**
    * Emergency context trim (set after a context-overflow rejection).
    *
@@ -522,7 +550,8 @@ export function buildAgentGraph(options: BuildGraphOptions): CompiledAgentGraph 
     subagentCtx,
     spill,
     options.maxToolCalls,
-    interject
+    interject,
+    options.getTools
   )
 
   async function callModel(
@@ -533,6 +562,7 @@ export function buildAgentGraph(options: BuildGraphOptions): CompiledAgentGraph 
     // interjections — one added during a long answer is read by the next model call without
     // waiting for a tool node (measured 2026-09-20: hooking only tool nodes misses long answers
     // where no tool is called).
+    syncBoundTools()
     const injected = interject ? await interject() : null
     const injectedMessages: BaseMessage[] = injected?.messages ?? []
     /**
@@ -570,7 +600,7 @@ export function buildAgentGraph(options: BuildGraphOptions): CompiledAgentGraph 
           }
         },
         onSwitch: (next) => {
-          modelWithTools = bindToolsSafely(next, tools)
+          modelWithTools = bindToolsSafely(next, options.getTools?.() ?? tools)
         }
       })
 
@@ -594,6 +624,7 @@ export function buildAgentGraph(options: BuildGraphOptions): CompiledAgentGraph 
       }
       overflowCut = plan.cutIndex
       overflowPinned = plan.pinned
+      syncBoundTools()
       request = buildRequest()
       logger.warn(
         `[Agent] Context overflow rejected by the model service; dropped ${plan.dropped} earlier message(s) ` +
@@ -604,7 +635,7 @@ export function buildAgentGraph(options: BuildGraphOptions): CompiledAgentGraph 
         ctx: { topicId, turnSource, signal: config.signal, askEnabled: false },
         call: () => modelWithTools.invoke(request.messages, config),
         onSwitch: (next) => {
-          modelWithTools = bindToolsSafely(next, tools)
+          modelWithTools = bindToolsSafely(next, options.getTools?.() ?? tools)
         }
       })
     }

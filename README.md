@@ -198,10 +198,10 @@ from the hub or from a local package, and both paths end in the same host instal
   option, free-form questions, and several questions walked one at a time (Previous / Next /
   Submit). Submitting resumes the same turn. **Cancel does not end the turn** — the model receives
   `cancelled: true` and continues on its own, and the composer becomes editable again immediately.
-- **Model routes for subagents** — `list_subagent_models` lists the enabled `provider:model` routes
-  with a capability summary (image input, tool calling, reasoning) and marks the default, so
-  `agent_create` and subagent configurations can pick a valid route instead of guessing; omitting the
-  model inherits the main model.
+- **Model routes for subagents** — `list_capabilities(kind:"models")` lists the enabled
+  `provider:model` routes with a capability summary (image input, tool calling, reasoning) and marks
+  the default, so `agent_create` and subagent configurations can pick a valid route instead of
+  guessing; omitting the model inherits the main model.
 - **Parallel & bounded tool calls** — when one model reply requests several read-only calls (read,
   glob, grep, `web_fetch`, …), they run concurrently instead of one after another; any write,
   command or unknown call forms a barrier and keeps the reply's order. Tools may declare a
@@ -210,9 +210,8 @@ from the hub or from a local package, and both paths end in the same host instal
 - **Multi-file patches** — `apply_patch` applies Add / Update / Delete sections across several files
   in one call (`*** Begin Patch` … `*** End Patch`); the whole patch is validated in memory first, so
   a hunk that does not match writes nothing, and accepted changes still land in change review.
-  Context matching tolerates trailing whitespace only (indentation stays strict). A companion
-  `str_replace_editor` adds line-numbered `view`, `create`, unique `str_replace` and
-  line-indexed `insert` for smaller line-oriented edits.
+  Context matching tolerates trailing whitespace only (indentation stays strict). Small edits go
+  through `edit_file` (unique `old_string` → `new_string`, optional `replace_all`).
 - **Image results** — `read_image` returns the picture itself to the model; the result card shows it
   as a small thumbnail in its leading slot and opens the large preview when clicked, the image is
   stored with the message so it survives a restart, and history replay re-attaches the most recent

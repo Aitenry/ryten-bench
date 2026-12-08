@@ -1,4 +1,4 @@
-﻿import type { zhCNShell } from '../zh-CN/shell'
+import type { zhCNShell } from '../zh-CN/shell'
 
 /* App shell copy: window frame, route skeleton and build-progress notifications. */
 export const enUSShell: typeof zhCNShell = {
@@ -157,7 +157,7 @@ export const enUSShell: typeof zhCNShell = {
       update: 'Updating plugin',
       uninstall: 'Uninstalling plugin'
     },
-    evolution: { title: 'Self-evolution · Learning' },
+    evolution: { title: 'Self-evolution' },
     workspace: { title: 'Workspace indexing' },
     stat: {
       queue: '{{count}} queued',

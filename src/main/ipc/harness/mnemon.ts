@@ -156,6 +156,21 @@ export function mnemonIpcHandlers(): IpcHandlerMap {
     }
   )
 
+  // Delete a memory space (the archive space is protected)
+  handle('mnemon-body-delete', async (id: string, scope?: string | null) => {
+    const component = await currentMnemonComponent(scope)
+    if (!component) return { success: false, message: mainMessages().error.memoryDirNotConfigured }
+    if (typeof id !== 'string' || !id) {
+      return { success: false, message: mainMessages().error.invalidRequest }
+    }
+    try {
+      await component.service.deleteBody(id)
+      return { success: true }
+    } catch (err) {
+      return { success: false, message: err instanceof Error ? err.message : String(err) }
+    }
+  })
+
   // Browse memory space contents
   handle('mnemon-body-list', async (memoryBodyIds?: string[], scope?: string | null) => {
     const component = await currentMnemonComponent(scope)
@@ -172,6 +187,21 @@ export function mnemonIpcHandlers(): IpcHandlerMap {
     const component = await currentMnemonComponent(scope)
     if (!component) return null
     return component.documents.snapshot()
+  })
+
+  // Delete a project document and its managed Markdown copy
+  handle('mnemon-document-delete', async (id: string, scope?: string | null) => {
+    const component = await currentMnemonComponent(scope)
+    if (!component) return { success: false, message: mainMessages().error.memoryDirNotConfigured }
+    if (typeof id !== 'string' || !id) {
+      return { success: false, message: mainMessages().error.invalidRequest }
+    }
+    try {
+      await component.documents.remove(id)
+      return { success: true }
+    } catch (err) {
+      return { success: false, message: err instanceof Error ? err.message : String(err) }
+    }
   })
 
   return handlers

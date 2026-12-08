@@ -221,6 +221,19 @@ export class MemoryBodyRegistry {
     return body
   }
 
+  /** Permanently delete a space and its database directory. The archive space is protected. */
+  async remove(id: string): Promise<void> {
+    const body = this.get(id)
+    if (!body) throw new Error(mainFormat(mainToolMessages().mnemon.errors.spaceNotFound, { id }))
+    if (body.role === 'archive') {
+      throw new Error(mainToolMessages().mnemon.errors.archiveSpaceUndeletable)
+    }
+    fs.rmSync(body.dbPath, { recursive: true, force: true })
+    this.bodies = this.bodies.filter((candidate) => candidate.id !== id)
+    this.save()
+    logger.info(`[Mnemon] Deleted memory space ${body.name} (${id})`)
+  }
+
   /**
    * Non-destructive merge: import the source spaces' content into the target space; sources are set
    * to inactive by default.

@@ -12,13 +12,13 @@ import { RUNTIME_ENTRY_DELIMITER } from './types'
 /** Layered query boundaries (routing section) */
 export function buildRoutingSection(): string {
   return `\n\n## Memory System (Mnemon)
-This workspace has three memory layers:
-1. **Hot memory** (runtime memory): the compact user profile (USER) and project memory (MEMORY) injected directly into every turn; it is the context available immediately in the current turn.
-2. **Project Documents**: complete Markdown design/procedure/handover documents; read them in full, fast, with mnemon_document_search.
-3. **Long-term Memory Spaces**: stable insights accumulated across sessions; recall them on demand with mnemon_recall.
+Three memory layers:
+1. **Hot memory**: compact USER profile and project MEMORY, injected into every turn — immediately usable.
+2. **Project Documents**: complete Markdown designs/procedures/handovers; read in full with memory_document_search.
+3. **Long-term Memory Spaces**: stable insights accumulated across sessions; recall on demand with memory_recall.
 
-Query order: current conversation and repository facts → hot memory (already in context) → project document search → long-term Memory Space recall → trace cold references only when you need the full text.
-If the user already provided the current facts, or the repository can answer directly, do not recall merely to "show memory".`
+Query order: current conversation and repository facts → hot memory (already in context) → project documents → long-term recall → cold references only when you need the full text.
+If the user supplied the facts or the repository answers directly, do not recall just to "show memory".`
 }
 
 /** Hot memory content + saving rules (runtime-memory section) */
@@ -41,10 +41,10 @@ export function buildRuntimeMemorySection(controller: RuntimeMemoryController): 
     section += `\n` + memoryEntries.map((e) => `- ${e.content}`).join('\n')
   }
   section += `\n\n### Saving Rules
-- **Hot memory (mnemon_runtime_memory)**: explicit user preferences, stable project conventions, environment facts, and frequently reused lessons; target=user stores identity/role/long-term preferences/communication style, target=memory stores project/environment/decisions/conventions/reusable lessons; importance=critical|normal|low sets the compaction priority; never add content that is already present verbatim; replace/remove must pass a unique substring.
-- **Project Documents (mnemon_document_manage)**: designs, investigations, procedures, or handovers that form a complete structure and rationale.
-- **Long-term spaces (mnemon_remember)**: stable insights that must persist across tasks, or that benefit from graph relations and deep recall.
-- **Skip**: questions, guesses, temporary progress, completed-work logs, raw dumps, secrets, and repository facts that are easy to rediscover.`
+- **Hot memory (memory_hot)**: explicit preferences, stable conventions, environment facts, frequently reused lessons. target=user: identity/role/long-term preferences/communication style; target=memory: project/environment/decisions/conventions/lessons. importance=critical|normal|low sets compaction priority. Never add a verbatim duplicate; replace/remove need a unique substring.
+- **Project Documents (memory_document_manage)**: designs, investigations, procedures, handovers with complete structure and rationale.
+- **Long-term spaces (memory_remember)**: stable insights that must persist across tasks or benefit from graph relations and deep recall.
+- **Skip**: questions, guesses, temporary progress, completed-work logs, raw dumps, secrets, and easily rediscovered repository facts.`
   return section
 }
 
