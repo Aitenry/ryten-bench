@@ -324,7 +324,6 @@ export const harnessZhCN = {
       fullAccess: '完全权限',
       readOnlyHint: '只读：写入与危险命令一律拦截，模型可申请一次提权',
       workspaceWriteHint: '文件可改，命令受沙箱限制；应用内代码编排（run_code）只在完全权限档可用',
-      fullAccessHint: '不再拦截：文件改动与命令直接执行；应用内代码编排（run_code）仅此档可用',
       confirmTitle: '确认启用完全权限？',
       confirmBody:
         '启用完全权限后，智能体将减少确认步骤，并且可以直接执行更多操作，包括敏感操作、文件修改或外部命令。仅建议在你信任当前任务时使用。',

@@ -151,10 +151,7 @@ const PERMISSION_OPTIONS: {
     | 'harness.permission.workspaceWrite'
     | 'harness.permission.fullAccess'
   /** One-line description at the panel bottom (omit = this mode has no description row) */
-  hintKey?:
-    | 'harness.permission.readOnlyHint'
-    | 'harness.permission.workspaceWriteHint'
-    | 'harness.permission.fullAccessHint'
+  hintKey?: 'harness.permission.readOnlyHint' | 'harness.permission.workspaceWriteHint'
   icon: React.ComponentType<{ size?: number | string; style?: React.CSSProperties }>
   /** Color token name (resolved to a theme token in the component) */
   tone: 'neutral' | 'primary' | 'warning'
@@ -176,7 +173,6 @@ const PERMISSION_OPTIONS: {
   {
     mode: 'danger-full-access',
     labelKey: 'harness.permission.fullAccess',
-    hintKey: 'harness.permission.fullAccessHint',
     icon: RiShieldFlashLine,
     tone: 'warning'
   }
@@ -1374,6 +1370,11 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
    * draft (the palette itself never contains it), otherwise the command would silently delete text
    * the user had already written.
    *
+   * The prefix is deleted **in the document**. Rebuilding the draft from plain text (the previous
+   * approach) dropped every file-reference chip: `/plan` typed in front of `@file` turned the chip
+   * into bare text (it even lost the path, because `textBetween` does not serialize atom nodes).
+   * Deleting the range keeps the rest of the document — chips included — untouched.
+   *
    * Goal and plan have both moved to the inline area above the input: this only hands the action to
    * the page, and the input no longer owns a goal dialog or a plan badge.
    */
@@ -1385,30 +1386,37 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
       setSlashIndex(0)
       previousSlashQueryRef.current = ''
       const ed = editorRef.current
-      let rest = ''
+      let remaining = ''
       if (ed && !ed.isDestroyed) {
         try {
           const { state } = ed
-          rest = state.doc.textBetween(state.selection.from, state.doc.content.size, '\n')
+          let tr = state.tr.delete(0, state.selection.from)
+          // Spaces between the command and the draft are not part of the command
+          const firstInline = tr.doc.firstChild?.firstChild
+          const leading = firstInline?.isText ? /^[ \t\u3000]+/.exec(firstInline.text ?? '') : null
+          if (leading) tr = tr.delete(0, leading[0].length)
+          // The parent value is synced below: the dispatch must not fire onUpdate on its own
+          ed.view.dispatch(tr.setMeta('preventUpdate', true))
+          remaining = getEditorText(ed)
+          ed.commands.focus('start')
         } catch {
           // Editor tearing down: nothing after the caret to preserve
-          rest = ''
+          remaining = ''
         }
       }
-      const nextValue = rest.replace(/^[ \t\u3000]+/, '')
       // The write below must not be mistaken for typing: the editor still holds `/goal…` for this
       // render, and the palette would reopen (see slashPickedTargetRef)
-      slashPickedTargetRef.current = nextValue
-      onInputChangeRef.current(nextValue)
+      slashPickedTargetRef.current = remaining
+      onInputChangeRef.current(remaining)
       // Goal / plan work in a blank session too: the page materializes the topic on demand, so
       // do not block the command here just because no topic exists yet.
       if (id === 'goal') {
-        onGoalCommand?.(nextValue)
+        onGoalCommand?.(remaining)
         return
       }
       onPlanCommand?.()
     },
-    [onGoalCommand, onPlanCommand]
+    [getEditorText, onGoalCommand, onPlanCommand]
   )
   // The editor's keydown handler is created once: read the latest implementation via ref
   const pickSlashRef = useRef(pickSlashCommand)
@@ -2841,6 +2849,9 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
           }
           .file-ref-chip .file-ref-label {
             min-width: 0;
+            /* Belt and braces: Tiptap injects white-space: normal inline on the wrapper, so the
+               label states nowrap itself rather than relying on inheritance. */
+            white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
           }

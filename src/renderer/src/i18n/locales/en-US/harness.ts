@@ -320,8 +320,6 @@ export const harnessEnUS: typeof harnessZhCN = {
       readOnlyHint: 'Reads only: writes and risky commands are blocked; the model may ask once',
       workspaceWriteHint:
         'Files can change, commands stay sandboxed; in-app code execution (run_code) requires full access',
-      fullAccessHint:
-        'No interception: file changes and commands run directly; in-app code execution (run_code) is available only here',
       confirmTitle: 'Enable full access?',
       confirmBody:
         'With full access the agent skips confirmation steps and can act directly, including sensitive operations, file changes and external commands. Only use it when you trust the tasks ahead.',

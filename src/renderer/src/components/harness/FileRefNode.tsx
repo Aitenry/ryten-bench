@@ -63,7 +63,17 @@ const FileRefView: React.FC<NodeViewProps> = ({ node, deleteNode, editor }) => {
     (node.attrs.isDirectory == null && !/\.[^./\\]+$/.test(baseName))
 
   return (
-    <NodeViewWrapper as="span" className="file-ref-chip" data-path={path} title={path}>
+    <NodeViewWrapper
+      as="span"
+      className="file-ref-chip"
+      data-path={path}
+      title={path}
+      // Tiptap's NodeViewWrapper always injects an inline `white-space: normal`, which outranks the
+      // `.file-ref-chip` rule: a long CJK file name then wrapped inside the fixed 19px pill and the
+      // extra line spilled out above and below it. `props.style` is merged after that default, so
+      // this keeps the chip on one line and lets the label ellipsize.
+      style={{ whiteSpace: 'nowrap' }}
+    >
       <span className="file-ref-icon">
         <svg
           xmlns="http://www.w3.org/2000/svg"
