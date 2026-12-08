@@ -17,9 +17,10 @@ import OutlinePanel from './OutlinePanel'
 import ArchiveDocModal from './ArchiveDocModal'
 // Load the knowledge graph on demand (echarts is large; avoid slowing the first paint)
 const GraphView = lazy(() => import('./graph/GraphView'))
-import type { Selection } from '../../types/notes'
+import type { DocSourceInfo, Selection } from '../../types/notes'
 import { OPEN_WIKI_GRAPH_EVENT } from '../../providers/notes/build-progress'
 import { consumePendingDocument } from '../../utils/notes/open-doc-request'
+import { pickArchiveDirectory, toDocSource } from '../../utils/notes/doc-location'
 
 const NotesView: React.FC = () => {
   const { token } = theme.useToken()
@@ -98,6 +99,54 @@ const NotesView: React.FC = () => {
   const [editWiki, setEditWiki] = useState<WikiRow | null>(null)
   const [archiveDoc, setArchiveDoc] = useState<DocListItem | null>(null)
 
+  /**
+   * Resolve the knowledge-base location of a document so a caller that only knows the document id
+   * (chat deliverable card, tree search) opens it exactly like a click in the wiki tree:
+   * knowledge-base breadcrumb plus the selected row under its directory. Unarchived documents have
+   * no rows here and keep the former "document library" context.
+   */
+  const resolveDocSource = useCallback(async (docId: number): Promise<DocSourceInfo | null> => {
+    try {
+      const directories = await notesApi.wikis.getDirectoriesByNote(docId)
+      const directory = pickArchiveDirectory(directories)
+      if (!directory) return null
+      let wikiTitle: string | undefined
+      try {
+        wikiTitle = (await notesApi.wikis.getById(directory.wiki_id))?.title
+      } catch (error) {
+        // The location is still usable without the title: the breadcrumb falls back to its generic
+        // knowledge-base label until the wiki list loads.
+        console.error('Failed to load the knowledge base of an archived document:', error)
+      }
+      return toDocSource(directory, wikiTitle)
+    } catch (error) {
+      console.error('Failed to resolve the archive location of a document:', error)
+      return null
+    }
+  }, [])
+
+  /**
+   * Selection entry point for every doc surface that does not already carry a source. The document
+   * opens immediately; the knowledge-base context is attached once the link lookup returns, so the
+   * editor is not held behind an extra IPC round-trip.
+   */
+  const handleSelect = useCallback(
+    (next: Selection): void => {
+      setSelection(next)
+      if (next?.kind !== 'doc' || next.source) return
+      const docId = next.docId
+      void resolveDocSource(docId).then((source) => {
+        if (!source) return
+        setSelection((current) =>
+          current?.kind === 'doc' && current.docId === docId && !current.source
+            ? { ...current, source }
+            : current
+        )
+      })
+    },
+    [resolveDocSource]
+  )
+
   /* ── Load data ── */
   const loadAll = useCallback(async (): Promise<void> => {
     try {
@@ -154,11 +203,19 @@ const NotesView: React.FC = () => {
   /**
    * Cross-page handoff from a chat deliverable card ("open this knowledge-base document"):
    * the card stores the document id and navigates here, and this page selects it once on mount.
+   *
+   * The archive location is resolved before the selection is published, so the first frame with a
+   * document already shows the knowledge-base breadcrumb instead of flashing "document library".
+   * The functional update keeps a selection the user made while the lookup was in flight.
    */
   useEffect(() => {
     const docId = consumePendingDocument()
-    if (docId !== null) setSelection({ kind: 'doc', docId })
-  }, [])
+    if (docId === null) return
+    void resolveDocSource(docId).then((source) => {
+      const next: Selection = source ? { kind: 'doc', docId, source } : { kind: 'doc', docId }
+      setSelection((current) => current ?? next)
+    })
+  }, [resolveDocSource])
 
   /* ── Graph build completed notification → jump to that wiki's graph view (dispatched by BuildProgressProvider) ── */
   useEffect(() => {
@@ -534,7 +591,9 @@ const NotesView: React.FC = () => {
       const doc = allDocs.find((d) => d.id === selection.docId)
       if (selection.source) {
         const wiki = wikis.find((w) => w.id === selection.source?.wikiId)
-        items.push({ label: wiki?.title ?? t('notes.term.wiki') })
+        items.push({
+          label: wiki?.title ?? selection.source.wikiTitle ?? t('notes.term.wiki')
+        })
         if (selection.source.dirId != null) {
           items.push({ label: selection.source.dirName ?? t('notes.term.directory') })
         }
@@ -670,7 +729,7 @@ const NotesView: React.FC = () => {
         todos={todos}
         wikis={wikis}
         selection={selection}
-        onSelect={setSelection}
+        onSelect={handleSelect}
         onCreateDoc={handleCreateDoc}
         onCreateTodo={() => setNewTodoOpen(true)}
         onCreateWiki={() => setNewWikiOpen(true)}

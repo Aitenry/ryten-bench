@@ -9,6 +9,10 @@
  *
  * Deliberately not persisted: navigating away without reaching the library page simply drops the
  * request instead of opening an old document later.
+ *
+ * Only the id travels: the notes view resolves the document's knowledge-base directory when it
+ * consumes the request, so an archived document opens with its knowledge-base breadcrumb and tree
+ * context instead of as an unarchived document in the library section.
  */
 let pendingDocId: number | null = null
 

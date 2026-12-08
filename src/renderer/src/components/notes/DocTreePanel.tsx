@@ -38,6 +38,7 @@ import type {
   WikiRow
 } from '../../../../shared/notes/types'
 import type { Selection } from '../../types/notes'
+import { directoryAncestorIds, toDocSource } from '../../utils/notes/doc-location'
 
 /* ──────────── Internal types ──────────── */
 
@@ -256,6 +257,44 @@ const DocTreePanel: React.FC<DocTreePanelProps> = ({
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshKey])
+
+  /* A document opened from outside the tree (chat deliverable card, search row) carries its archive
+     directory as the selection source: expand that knowledge base and load its subtree so the
+     selected row is actually visible instead of the document only appearing as a library document. */
+  useEffect(() => {
+    if (selection?.kind !== 'doc' || !selection.source) return
+    const wikiId = selection.source.wikiId
+    if (!expandedWikisRef.current.has(wikiId)) {
+      setExpandedWikis((prev) => {
+        if (prev.has(wikiId)) return prev
+        const next = new Set(prev)
+        next.add(wikiId)
+        return next
+      })
+    }
+    if (!treeCacheRef.current[wikiId]) {
+      loadWikiTreeRef.current(wikiId).then()
+    }
+  }, [selection])
+
+  /* The wiki subtree loads asynchronously: expand the selected directory's ancestors as soon as the
+     data arrives, preserving any directories the user already expanded. */
+  useEffect(() => {
+    if (selection?.kind !== 'doc' || !selection.source) return
+    const { wikiId, dirId } = selection.source
+    if (dirId == null) return
+    const dirs = treeCache[wikiId]?.dirs
+    if (!dirs) return
+    const chain = directoryAncestorIds(dirs, dirId)
+    if (chain.length === 0) return
+    setExpandedDirs((prev) => {
+      const missing = chain.filter((id) => !prev.has(id))
+      if (missing.length === 0) return prev
+      const next = new Set(prev)
+      missing.forEach((id) => next.add(id))
+      return next
+    })
+  }, [selection, treeCache])
 
   const toggleWiki = useCallback(
     (wikiId: number) => {
@@ -882,7 +921,7 @@ const DocTreePanel: React.FC<DocTreePanelProps> = ({
                     onSelect({
                       kind: 'doc',
                       docId: noteId,
-                      source: { wikiId, dirId: dir.id, dirName: dir.name, wikiTitle }
+                      source: toDocSource(dir, wikiTitle)
                     })
                   }
                 >
@@ -897,7 +936,7 @@ const DocTreePanel: React.FC<DocTreePanelProps> = ({
                       onSelect({
                         kind: 'doc',
                         docId: noteId,
-                        source: { wikiId, dirId: dir.id, dirName: dir.name, wikiTitle }
+                        source: toDocSource(dir, wikiTitle)
                       })
                   },
                   {
