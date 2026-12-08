@@ -1564,6 +1564,8 @@ const Harness: React.FC = () => {
                       colorTextSecondary={colorTextSecondary}
                       colorTextTertiary={colorTextTertiary}
                       colorBorderSecondary={colorBorderSecondary}
+                      /* Closing the last tab leaves nothing to browse: collapse the panel */
+                      onClosePanel={collapseRightPanels}
                     />
                   ) : (
                     <WorkspacePanel

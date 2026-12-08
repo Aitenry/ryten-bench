@@ -13,7 +13,6 @@ import { getFileIcon } from '../../utils/harness/fileIcons'
 import type { FileChangeView } from '../../types/harness/file-change'
 import { WORKSPACE_EXPLORER_TAB } from '../../utils/harness/workspaceTabs'
 import {
-  WORKSPACE_TAB_BAR_HEIGHT,
   WORKSPACE_TAB_GAP,
   WORKSPACE_TAB_MAX_WIDTH,
   WORKSPACE_TAB_MIN_WIDTH,
@@ -27,6 +26,7 @@ import {
   tabWheelDelta,
   type WorkspaceTabFile
 } from '../../utils/harness/workspaceTabLayout'
+import { HARNESS_TOP_BAR_HEIGHT } from '../../utils/harness/topBarLayout'
 
 /**
  * Browser-style workspace tab strip — intentionally hand-built, with no component-library
@@ -599,7 +599,12 @@ const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = ({
       ref={barRef}
       data-testid="file-tabbar"
       className="ws-tabbar"
-      style={{ ...themeVars, height: WORKSPACE_TAB_BAR_HEIGHT }}
+      style={{
+        ...themeVars,
+        /* Same height as the conversation header (shared top-bar metric), so the message area and
+           the explorer/editor body start on one horizontal line */
+        height: HARNESS_TOP_BAR_HEIGHT
+      }}
       role="tablist"
       aria-orientation="horizontal"
       aria-label={t('harness.fileTabs.label')}

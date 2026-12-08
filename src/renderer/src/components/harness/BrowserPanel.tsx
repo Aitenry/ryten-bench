@@ -12,6 +12,7 @@ import {
 } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
 import SpinningIcon from '@renderer/components/SpinningIcon'
+import { HARNESS_TOP_BAR_HEIGHT } from '../../utils/harness/topBarLayout'
 
 /**
  * In-app browser panel (docked on the right, Chrome-style tabs + tab search).
@@ -51,6 +52,12 @@ interface BrowserPanelProps {
   colorTextSecondary: string
   colorTextTertiary: string
   colorBorderSecondary: string
+  /**
+   * Collapse the right-hand panel. Closing the last tab leaves nothing to browse, so the panel
+   * closes itself (same as the terminal panel after its last session); without this callback an
+   * isolated render would otherwise end up with an empty tab strip.
+   */
+  onClosePanel?: () => void
 }
 
 interface BrowserTab {
@@ -232,7 +239,8 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({
   colorText,
   colorTextSecondary,
   colorTextTertiary,
-  colorBorderSecondary
+  colorBorderSecondary,
+  onClosePanel
 }) => {
   const { token } = theme.useToken()
   const { t } = useTranslation()
@@ -321,7 +329,8 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({
   const closeTab = useCallback(
     (tabId: string): void => {
       const closing = tabs.find((tab) => tab.id === tabId)
-      if (closing?.url) {
+      if (!closing) return
+      if (closing.url) {
         const nextRecent = [
           { url: closing.displayUrl || closing.url, title: closing.title, closedAt: Date.now() },
           ...recentlyClosed
@@ -329,16 +338,34 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({
         setRecentlyClosed(nextRecent)
         saveRecentlyClosed(nextRecent)
       }
+      webviewsRef.current.delete(tabId)
+
+      /**
+       * Closing the only remaining tab leaves nothing to browse: collapse the whole right-hand
+       * panel, the same way the terminal panel closes itself after its last session. The old
+       * behaviour replaced the tab with a fresh blank one, which made the close button look dead
+       * for the last tab (user report 2026-12-08). Without a host callback (isolated render) keep
+       * that replacement so the strip is never empty.
+       */
+      if (tabs.length === 1) {
+        if (onClosePanel) {
+          onClosePanel()
+          return
+        }
+        const replacement = newTab()
+        setActiveId(replacement.id)
+        setTabs([replacement])
+        return
+      }
+
       const remaining = tabs.filter((tab) => tab.id !== tabId)
-      const nextTabs = remaining.length > 0 ? remaining : [newTab()]
       if (activeId === tabId) {
         const closingIndex = tabs.findIndex((tab) => tab.id === tabId)
-        setActiveId(nextTabs[Math.min(closingIndex, nextTabs.length - 1)]?.id ?? nextTabs[0].id)
+        setActiveId(remaining[Math.min(closingIndex, remaining.length - 1)]?.id ?? remaining[0].id)
       }
-      setTabs(nextTabs)
-      webviewsRef.current.delete(tabId)
+      setTabs(remaining)
     },
-    [activeId, recentlyClosed, tabs]
+    [activeId, onClosePanel, recentlyClosed, tabs]
   )
 
   const reopenRecentlyClosed = useCallback(
@@ -428,12 +455,13 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({
       style={{ background: colorBgContainer, borderRadius: token.borderRadiusLG, position: 'relative' }}
       data-browser-panel="1"
     >
-      {/* Tab bar: tab search + tabs + new tab + collapse panel */}
+      {/* Tab bar: tab search + tabs + new tab + collapse panel. Height is the shared
+          right-column top bar (see utils/harness/topBarLayout.ts) */}
       <div
         className="flex items-center overflow-hidden"
         style={{
-          height: 40,
-          flex: '0 0 40px',
+          height: HARNESS_TOP_BAR_HEIGHT,
+          flex: `0 0 ${HARNESS_TOP_BAR_HEIGHT}px`,
           gap: 4,
           padding: '0 6px',
           background: isDarkMode ? '#252526' : '#f0f0f2',

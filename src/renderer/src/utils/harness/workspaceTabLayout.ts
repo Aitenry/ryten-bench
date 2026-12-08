@@ -4,6 +4,9 @@
  * The strip is a browser-style tab bar: a pinned explorer tab followed by file tabs, uniform tab
  * widths that shrink to a readable minimum and then scroll horizontally, plus close-group and
  * keyboard navigation rules. Keeping the maths here makes the UI testable without a DOM.
+ *
+ * The strip's height is not here: it is the shared top-bar height
+ * (`utils/harness/topBarLayout.ts`) so it lines up with the conversation header.
  */
 
 /** Minimal shape the tab strip needs from an open file (OpenFile satisfies it structurally) */
@@ -13,9 +16,6 @@ export interface WorkspaceTabFile {
   isDirty: boolean
   readOnly?: boolean
 }
-
-/** Strip height (px): a little airier than the old 33px bar */
-export const WORKSPACE_TAB_BAR_HEIGHT = 42
 /** Browser-style tab height, vertically centred in the strip */
 export const WORKSPACE_TAB_HEIGHT = 32
 /** Narrowest a tab may get before the strip starts scrolling (wide enough for a readable name) */

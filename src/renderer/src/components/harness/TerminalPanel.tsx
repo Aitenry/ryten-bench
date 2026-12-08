@@ -5,6 +5,7 @@ import {
 } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
 import { harnessApi, type PtySessionView } from '../../api/harness'
+import { HARNESS_TOP_BAR_HEIGHT } from '../../utils/harness/topBarLayout'
 import TerminalEmulator from './TerminalEmulator'
 
 /**
@@ -180,12 +181,13 @@ const TerminalPanel: React.FC<TerminalPanelProps> = ({
       style={{ background: colorBgContainer, borderRadius: token.borderRadiusLG }}
       data-terminal-panel="1"
     >
-      {/* Header bar: same light gray strip as the workspace panel */}
+      {/* Header bar: same light gray strip as the workspace panel; height is the shared
+          right-column top bar (see utils/harness/topBarLayout.ts) */}
       <div
         className="flex items-center"
         style={{
-          height: 34,
-          flex: '0 0 34px',
+          height: HARNESS_TOP_BAR_HEIGHT,
+          flex: `0 0 ${HARNESS_TOP_BAR_HEIGHT}px`,
           gap: 7,
           padding: '0 8px 0 12px',
           background: isDarkMode ? '#252526' : '#f3f3f3',

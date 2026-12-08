@@ -1230,12 +1230,13 @@ body.home-resizing * {
 }
 
 /**
- * Content area top bar: the same height as the sidebar brand area (33px), so the top rows of the
- * left and right columns share one horizontal center line.
+ * Content area top bar: the generic first top row of every page (33px), so pages share one
+ * compact header height instead of each writing its own padding-top — which was exactly the
+ * source of "the sidebar logo and the right top bar don't line up".
  *
- * Every page (conversation / notes library / plugin repository / plugin detail) uses it for its
- * first top row, instead of each writing its own padding-top — which is exactly the source of
- * "the sidebar logo and the right top bar don't line up".
+ * The assistant page overrides the height with HARNESS_TOP_BAR_HEIGHT (utils/harness/topBarLayout)
+ * so its top bar matches the right-hand panels (workspace tab strip / start / terminal / browser);
+ * 33px is only the generic page default.
  */
 .shell-topbar {
   min-height: 33px;

@@ -8,6 +8,7 @@ import {
 } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
 import { usePtyTerminalStats } from '../hooks/usePtyTerminalStats'
+import { HARNESS_TOP_BAR_HEIGHT } from '../utils/harness/topBarLayout'
 
 /**
  * "Start" panel: tool picker on the right side (user wording 2026-11-27).
@@ -97,12 +98,12 @@ const StartPage: React.FC<StartPageProps> = ({ onSelect }) => {
       style={{ background: token.colorBgContainer, borderRadius: token.borderRadiusLG }}
       data-start-page="1"
     >
-      {/* Title bar: same as the other right-side panels */}
+      {/* Title bar: the shared right-column top bar height (see topBarLayout.ts) */}
       <div
         className="flex items-center"
         style={{
-          height: 34,
-          flex: '0 0 34px',
+          height: HARNESS_TOP_BAR_HEIGHT,
+          flex: `0 0 ${HARNESS_TOP_BAR_HEIGHT}px`,
           gap: 7,
           padding: '0 12px',
           background: token.colorFillQuaternary,

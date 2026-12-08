@@ -12,6 +12,7 @@ import BackgroundJobsButton from './BackgroundJobsButton'
 import BackgroundJobsTray from './BackgroundJobsTray'
 import CollabButton from './CollabButton'
 import { HARNESS_MENU_WIDTH } from './menuSizing'
+import { HARNESS_TOP_BAR_HEIGHT } from '../../utils/harness/topBarLayout'
 import { useBackgroundJobs } from '../../hooks/harness/useBackgroundJobs'
 import type { SubagentSessionRow } from '../../../../shared/harness/types'
 import type { TFunction } from 'i18next'
@@ -166,7 +167,14 @@ const HarnessHeader: React.FC<HarnessHeaderProps> = ({
     <div style={{ position: 'relative', flexShrink: 0, zIndex: 40 }}>
       <div
         className="shell-topbar justify-between px-3"
-        style={{ borderBottom: `1px solid ${colorBorderSecondary}` }}
+        style={{
+          /* Same height as the first row of every right-hand panel (HARNESS_TOP_BAR_HEIGHT),
+             otherwise the message area starts above the right panel's body (user report
+             2026-12-08). The border is included in the height so all top bars end on one line. */
+          height: HARNESS_TOP_BAR_HEIGHT,
+          boxSizing: 'border-box',
+          borderBottom: `1px solid ${colorBorderSecondary}`
+        }}
       >
         <div className="flex items-center gap-2.5 min-w-0">
           {subagentBreadcrumb ? (
