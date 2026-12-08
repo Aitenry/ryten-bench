@@ -1,18 +1,25 @@
 /**
- * Scheduled task tools: `schedule_create` / `schedule_list` / `schedule_view` / `schedule_edit`.
+ * Scheduled task tools: `schedule_create` / `schedule_list` / `schedule_view` / `schedule_edit` /
+ * `schedule_targets`.
  *
  * Recurrence rules use an explicit subset (once / every / daily) instead of RFC 5545 rrules; a
  * task belongs to the conversation in which it was created. Actual firing is handled by the main
  * process's `schedule-runner` (starts a turn with a headless sender while the window exists).
  *
  * The tool surface mirrors the Schedules page one-for-one (2026-11-28 redesign):
- * - create: title / prompt / rule / target (this conversation or a new one per run) / run
- *   selection (tools, skills, MCP) / model override;
- * - edit: **partial** — only the fields passed are written; `null` clears a value.
+ * - create: title / prompt / rule / target (this conversation or a new one per run, or another
+ *   existing conversation) / run selection (tools, skills, MCP) / model override;
+ * - edit: **partial** — only the fields passed are written; `null` clears a value;
+ * - targets: read-only list of conversations across all workspaces (the page's conversation
+ *   picker), so a model never has to derive a target id from settings / logs / the database.
+ *
+ * Every write result and every list/view row names the **resolved target** (workspace included):
+ * a task is bound to a conversation and the workspace follows it, which is exactly the fact models
+ * used to go looking for in settings.json and log files.
  *
  * The "pure" mapping (args → store input / patch, target derivation rules) lives in
- * `runtime/harness/schedule-tool-core.ts` and `schedule-target.ts` so it can be tested without
- * electron; this file only does validation, wiring and result text.
+ * `runtime/harness/schedule-tool-core.ts`, `schedule-target.ts` and `schedule-target-core.ts` so it
+ * can be tested without electron; this file only does validation, wiring and result text.
  */
 import { z } from 'zod'
 import { tool, type StructuredToolInterface } from '../../ai/tools'
@@ -45,8 +52,15 @@ import {
 } from '../../runtime/harness/schedule-tool-core'
 import {
   isScheduleConversationResolverConfigured,
-  resolveScheduleConversation
+  isScheduleTargetListerConfigured,
+  listScheduleTargets,
+  resolveScheduleConversation,
+  resolveScheduleWorkspace
 } from '../../runtime/harness/schedule-target'
+import {
+  formatScheduleTargetList,
+  formatTaskTarget
+} from '../../runtime/harness/schedule-target-core'
 import { scheduleSelectionValues, modelSelectionValues } from './capabilities'
 
 /** Only topicId is needed from the tool invoke config */
@@ -196,13 +210,29 @@ function runStatusText(
   return texts.none
 }
 
-/** Human-readable target for list/detail views */
-function describeTarget(
-  texts: ReturnType<typeof getScheduleToolTexts>,
-  task: ScheduledTask
-): string {
-  if (task.topicId != null) return mainFormat(texts.targetThis, { topicId: String(task.topicId) })
-  return mainFormat(texts.targetNew, { mode: task.targetMode ?? texts.targetModeWork })
+/**
+ * Resolved target of one task for list / detail / write results.
+ *
+ * Names come from the injected lookups (the tool layer still does not touch the database): a fixed
+ * task resolves its conversation, a new-session task resolves its workspace. When a name is gone
+ * the numeric id is still reported, so the text never becomes ambiguous.
+ */
+async function describeTaskTarget(
+  task: ScheduledTask,
+  currentTopicId: number | null
+): Promise<string> {
+  const texts = getScheduleToolTexts()
+  let topicTitle: string | null = null
+  let workspaceName: string | null = null
+  if (task.topicId != null) {
+    const conversation = await resolveScheduleConversation(task.topicId)
+    topicTitle = conversation?.topicTitle ?? null
+    workspaceName = conversation?.workspaceName ?? null
+  } else if (task.targetWorkspaceId != null) {
+    const workspace = await resolveScheduleWorkspace(task.targetWorkspaceId)
+    workspaceName = workspace?.name ?? null
+  }
+  return formatTaskTarget(mainFormat, texts, task, { topicTitle, workspaceName }, currentTopicId)
 }
 
 /** Human-readable task-level selection: "—" everywhere means "follow the conversation" */
@@ -221,7 +251,7 @@ function describeSelection(
 }
 
 /** Detail text for one task (run records are read by the caller as needed) */
-function viewText(task: ScheduledTask, runs: ScheduleRunRecord[]): string {
+function viewText(task: ScheduledTask, runs: ScheduleRunRecord[], target: string): string {
   const texts = getScheduleToolTexts()
   const lines = [
     mainFormat(texts.viewHeader, { id: task.id, title: task.title }),
@@ -230,7 +260,7 @@ function viewText(task: ScheduledTask, runs: ScheduleRunRecord[]): string {
       state: task.enabled ? texts.stateEnabled : texts.statePaused
     }),
     mainFormat(texts.viewNext, { next: task.nextRunAt ?? texts.none }),
-    mainFormat(texts.viewTarget, { target: describeTarget(texts, task) }),
+    mainFormat(texts.viewTarget, { target }),
     mainFormat(texts.viewModel, { model: task.model ?? texts.modelDefault }),
     describeSelection(texts, task),
     mainFormat(texts.viewTopic, { topicId: String(task.topicId ?? texts.none) }),
@@ -311,6 +341,17 @@ export function buildScheduleTools(deps: ScheduleToolDeps): StructuredToolInterf
       const conversation = isScheduleConversationResolverConfigured()
         ? await resolveScheduleConversation(topicId)
         : null
+      // An explicit id must resolve: silently degrading it to a topic-only target would create a
+      // task that can never fire, which is worse than telling the model to pick a real id.
+      if (
+        targetConversationId != null &&
+        isScheduleConversationResolverConfigured() &&
+        conversation === null
+      ) {
+        return mainFormat(texts.unknownTargetConversation, {
+          topicId: String(targetConversationId)
+        })
+      }
       const built = buildCreateInput(
         {
           title,
@@ -331,6 +372,7 @@ export function buildScheduleTools(deps: ScheduleToolDeps): StructuredToolInterf
           id: task.id,
           title: task.title,
           when: describeScheduleWhen(task.when),
+          target: await describeTaskTarget(task, callerTopicId),
           next: task.nextRunAt ?? texts.none
         })
       } catch (err) {
@@ -347,11 +389,13 @@ export function buildScheduleTools(deps: ScheduleToolDeps): StructuredToolInterf
         'Create a scheduled task (same fields as the Schedules page): a message containing your prompt is delivered as a new user turn at the given time(s), so you can do recurring work (reminders, periodic checks, daily summaries). ' +
         '`when`: {kind:"once", at: ISO time} | {kind:"every", minutes: 5-10080} | {kind:"daily", time: "HH:MM"} in local 24-hour time (midnight is "00:00"; "24:00" is rejected). ' +
         '`targetSession`: "this" (default) keeps running in this conversation, "new" opens a brand-new conversation on every run (inheriting this conversation\'s mode, workspace and memory). ' +
-        '`targetConversationId`: run in another existing conversation instead (id from conversation_list). ' +
+        '`targetConversationId`: run in another existing conversation instead — call schedule_targets to get its id. Omit it to run here. ' +
+        'Targets are conversations, not workspaces: the workspace is derived from the conversation, so there is no workspace parameter and you never need to inspect settings.json, logs or the database to find a workspace or session id. ' +
         "`agentConfig`: the tools / skills / MCP servers used on every run; omit it to follow this conversation's own selection. Before filling it, call list_capabilities (kind: tools / skills / mcp) to get the exact values — pass an id as query to read one item in full. " +
         '`model`: optional model override "provider:model" for every run (from list_capabilities kind:"models"); omit it to use the app default model. ' +
         'Only values returned by list_capabilities are accepted: built-in runtime tools (task, read_file, write_file, execute, ask_user_question, skill, …) are provided automatically by the runtime and must not be listed; a name outside the catalog rejects the call. ' +
         'Scheduled runs are unattended: ask_user_question / plan-approval and other blocking interactions are not mounted, so write the prompt so the task can finish without user input. ' +
+        'The result names the resolved target and the next run, so no follow-up lookup is needed to confirm where the task will run. ' +
         'Use this whenever the user asks for something recurring or at a fixed time ("every day / every week / at a fixed time") — do not turn such requests into a long-running goal. Tasks fire while the app is running; missed runs are skipped, not replayed.',
       schema: z.object({
         title: z.string().describe('Short title shown in the task list (<=120 chars)'),
@@ -368,7 +412,7 @@ export function buildScheduleTools(deps: ScheduleToolDeps): StructuredToolInterf
           .positive()
           .optional()
           .describe(
-            'Run in that existing conversation instead of this one (id from conversation_list). Ignored when targetSession is "new".'
+            'Run in that existing conversation instead of this one (id from schedule_targets; never from settings/logs/the database). Ignored when targetSession is "new".'
           ),
         agentConfig: selectionSchema.nullish(),
         model: modelSchema
@@ -377,7 +421,7 @@ export function buildScheduleTools(deps: ScheduleToolDeps): StructuredToolInterf
   )
 
   const list = tool(
-    async () => {
+    async (_args, config) => {
       const texts = getScheduleToolTexts()
       if (!isScheduleStoreConfigured()) return texts.notConfigured
       const tasks = (await scheduleStore.list()).sort(
@@ -385,17 +429,21 @@ export function buildScheduleTools(deps: ScheduleToolDeps): StructuredToolInterf
       )
       if (tasks.length === 0) return texts.listEmpty
       const header = mainFormat(texts.listHeader, { count: String(tasks.length) })
-      const rows = tasks.map((task) =>
-        mainFormat(texts.listItem, {
-          id: task.id,
-          title: task.title,
-          when: describeScheduleWhen(task.when),
-          state: task.enabled ? texts.stateEnabled : texts.statePaused,
-          next:
-            task.enabled && task.nextRunAt
-              ? mainFormat(texts.nextSuffix, { next: task.nextRunAt })
-              : ''
-        })
+      const currentTopicId = topicIdOf(config) || null
+      const rows = await Promise.all(
+        tasks.map(async (task) =>
+          mainFormat(texts.listItem, {
+            id: task.id,
+            title: task.title,
+            when: describeScheduleWhen(task.when),
+            state: task.enabled ? texts.stateEnabled : texts.statePaused,
+            target: await describeTaskTarget(task, currentTopicId),
+            next:
+              task.enabled && task.nextRunAt
+                ? mainFormat(texts.nextSuffix, { next: task.nextRunAt })
+                : ''
+          })
+        )
       )
       return [header, ...rows].join('\n')
     },
@@ -403,19 +451,19 @@ export function buildScheduleTools(deps: ScheduleToolDeps): StructuredToolInterf
       name: 'schedule_list',
       isConcurrencySafe: () => true,
       description:
-        'List the scheduled tasks of this app (id, title, rule, state, next run). Use schedule_view for the full prompt, target and run selection of one task.',
+        'List the scheduled tasks of this app (id, title, rule, state, next run and target conversation). The target is resolved to workspace + conversation names, so one call answers "where will this run". Use schedule_view for the full prompt, target and run selection of one task.',
       schema: z.object({})
     }
   )
 
   const view = tool(
-    async ({ id }) => {
+    async ({ id }, config) => {
       const texts = getScheduleToolTexts()
       if (!isScheduleStoreConfigured()) return texts.notConfigured
       const task = await scheduleStore.get(id)
       if (!task) return mainFormat(texts.notFound, { id })
       const runs = await scheduleStore.listRuns(id, 5)
-      return viewText(task, runs)
+      return viewText(task, runs, await describeTaskTarget(task, topicIdOf(config) || null))
     },
     {
       name: 'schedule_view',
@@ -476,6 +524,17 @@ export function buildScheduleTools(deps: ScheduleToolDeps): StructuredToolInterf
         effectiveTargetSession !== undefined && isScheduleConversationResolverConfigured()
           ? await resolveScheduleConversation(topicId)
           : null
+      // Same rule as create: an explicit id that does not resolve must not be stored as a dead
+      // topic-only target.
+      if (
+        targetConversationId != null &&
+        isScheduleConversationResolverConfigured() &&
+        conversation === null
+      ) {
+        return mainFormat(texts.unknownTargetConversation, {
+          topicId: String(targetConversationId)
+        })
+      }
       const built = buildUpdatePatch(
         {
           title,
@@ -510,18 +569,20 @@ export function buildScheduleTools(deps: ScheduleToolDeps): StructuredToolInterf
         id,
         title: updated.title,
         fields: describeFields(texts, built.changed),
-        next: nextText
+        next: nextText,
+        target: await describeTaskTarget(updated, callerTopicId)
       })
     },
     {
       name: 'schedule_edit',
       description:
         'Update a scheduled task. Only the fields you pass are written — everything else stays as it is (undefined = keep, null = clear). ' +
-        'Fields: title, prompt, when (same rules as schedule_create), targetSession ("this" conversation or "new" conversation per run), targetConversationId (move the task to that existing conversation), ' +
+        'Fields: title, prompt, when (same rules as schedule_create), targetSession ("this" conversation or "new" conversation per run), targetConversationId (move the task to that existing conversation; call schedule_targets for ids), ' +
         'agentConfig (tools / skills / MCP for every run; pass null to clear it and follow the conversation again), model (provider:model for every run; pass null to return to the default model), enabled (false = pause, true = resume). ' +
+        'The target is a conversation, not a workspace: the workspace follows the conversation, so never read settings.json, logs or the database to find a workspace/session id. ' +
         'For agentConfig / model values, call list_capabilities (kind: tools / skills / mcp / models) first; pass an id as query to read one item in full. ' +
         'Only catalog values are accepted — built-in runtime tools (task, read_file, execute, …) are provided automatically by the runtime and must not be listed; an unknown name rejects the call. ' +
-        'Use action:"delete" to delete the task.',
+        'The result names the resolved target and the next run. Use action:"delete" to delete the task.',
       schema: z.object({
         id: z.string().describe('Task id from schedule_list'),
         action: z.enum(['update', 'delete']).optional().describe('"update" (default) or "delete"'),
@@ -535,7 +596,7 @@ export function buildScheduleTools(deps: ScheduleToolDeps): StructuredToolInterf
           .positive()
           .optional()
           .describe(
-            'Move the task to that existing conversation (id from conversation_list); ignored when targetSession is "new"'
+            'Move the task to that existing conversation (id from schedule_targets, not from settings/logs/the database); ignored when targetSession is "new"'
           ),
         agentConfig: selectionSchema.nullish(),
         model: modelSchema,
@@ -544,5 +605,45 @@ export function buildScheduleTools(deps: ScheduleToolDeps): StructuredToolInterf
     }
   )
 
-  return [create, list, view, edit]
+  const targets = tool(
+    async ({ query, limit }, config) => {
+      const texts = getScheduleToolTexts()
+      if (!isScheduleTargetListerConfigured()) return texts.targetsUnavailable
+      try {
+        const entries = await listScheduleTargets({
+          query: query?.trim() || undefined,
+          limit: Math.min(Math.max(limit ?? 10, 1), 30)
+        })
+        return formatScheduleTargetList(mainFormat, texts, entries, topicIdOf(config) || null)
+      } catch (err) {
+        return mainFormat(texts.targetsFailed, {
+          message: err instanceof Error ? err.message : String(err)
+        })
+      }
+    },
+    {
+      name: 'schedule_targets',
+      isConcurrencySafe: () => true,
+      description:
+        'List conversations that a scheduled task can target, across all workspaces (conversation id + title, workspace name + id, mode, last activity), most recently active first. ' +
+        'Call this when a task should run somewhere other than this conversation, then pass the "#id" as targetConversationId to schedule_create / schedule_edit. ' +
+        '`query` filters by conversation title or workspace name. Titles only — no message content. ' +
+        'This is the only supported way to find a target id: do not read settings.json, logs or the database for workspace/session ids.',
+      schema: z.object({
+        query: z
+          .string()
+          .optional()
+          .describe('Case-insensitive filter on the conversation title or workspace name'),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(30)
+          .optional()
+          .describe('Maximum entries to return (default 10)')
+      })
+    }
+  )
+
+  return [create, list, view, edit, targets]
 }

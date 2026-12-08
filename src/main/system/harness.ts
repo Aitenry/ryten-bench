@@ -7,10 +7,21 @@ import { onAppEvent } from '../plugins/app-events'
 import { configureFileHistory } from '../workspace/file-history'
 import { configureToolOutputStore } from '../runtime/harness/tool-output-store'
 import { configureScheduleStoreBackend } from '../runtime/harness/schedule-store'
-import { configureScheduleConversationResolver } from '../runtime/harness/schedule-target'
+import {
+  configureScheduleConversationResolver,
+  configureScheduleTargetLister,
+  configureScheduleWorkspaceResolver,
+  type ScheduleTargetOption
+} from '../runtime/harness/schedule-target'
+import { matchesScheduleTarget, sortScheduleTargets } from '../runtime/harness/schedule-target-core'
 import { scheduleRunner } from '../runtime/harness/schedule-runner'
 import { DbScheduleStore, migrateLegacySchedules } from '../database/schedule-db'
-import { getTopicById, getWorkspaceById } from '../database/mapper/harness/harness'
+import {
+  getAllTopics,
+  getAllWorkspaces,
+  getTopicById,
+  getWorkspaceById
+} from '../database/mapper/harness/harness'
 import { terminalSessions } from '../runtime/harness/terminal-sessions'
 import { preloadHarnessData } from '../services/harness/preload-cache'
 import { clearSubAgentCache } from '../services/harness/subagents'
@@ -258,10 +269,44 @@ export function startHarness(): void {
           const workspace = workspaceId ? await getWorkspaceById(workspaceId) : null
           return {
             topicId,
+            topicTitle: topic.title ?? null,
             workspaceId,
+            workspaceName: workspace?.name ?? null,
             workspaceKind: workspace?.kind ?? null,
             memoryScope: topic.memory_scope ?? null
           }
+        })
+        // Display name of a new-session task's workspace (no conversation row to resolve).
+        configureScheduleWorkspaceResolver(async (workspaceId) => {
+          const workspace = await getWorkspaceById(workspaceId)
+          if (!workspace) return null
+          return { workspaceId, name: workspace.name, kind: workspace.kind ?? null }
+        })
+        // Cross-workspace conversation picker (`schedule_targets`): the model must be able to turn
+        // "schedule this in the writing workspace" into an id without reading settings/logs/DB.
+        configureScheduleTargetLister(async ({ query, limit }) => {
+          const workspaces = await getAllWorkspaces()
+          const options: ScheduleTargetOption[] = []
+          for (const workspace of workspaces) {
+            const topics = await getAllTopics(workspace.id)
+            for (const topic of topics) {
+              // Archived conversations are not useful targets; the page hides them too.
+              if (topic.archived_at != null) continue
+              options.push({
+                topicId: topic.id,
+                title: topic.title ?? '',
+                workspaceId: workspace.id,
+                workspaceName: workspace.name,
+                workspaceKind: workspace.kind ?? null,
+                memoryScope: topic.memory_scope ?? null,
+                updatedAt: topic.updated_at ? new Date(topic.updated_at).toISOString() : null
+              })
+            }
+          }
+          const matched = query
+            ? options.filter((option) => matchesScheduleTarget(option, query))
+            : options
+          return sortScheduleTargets(matched).slice(0, Math.min(Math.max(limit ?? 10, 1), 30))
         })
         const migrated = await migrateLegacySchedules(join(app.getPath('userData'), 'schedules'))
         if (!migrated.skipped) {
@@ -316,6 +361,8 @@ export function startHarness(): void {
       scheduleRunner.stop()
       configureScheduleStoreBackend(undefined)
       configureScheduleConversationResolver(undefined)
+      configureScheduleTargetLister(undefined)
+      configureScheduleWorkspaceResolver(undefined)
       setWebSearchImplementation(undefined)
       // Close all persistent terminals before quit (kill the whole tree, leaving no orphan shells)
       terminalSessions.closeAll()

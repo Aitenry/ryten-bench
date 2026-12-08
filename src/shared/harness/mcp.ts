@@ -216,8 +216,9 @@ export function parseMcpServerGroup(value?: string): string | null {
 
 /**
  * "Scheduled tasks" tool group selection entry: only this one entry appears in the list, and it
- * is expanded before running into the four real tools `schedule_create/list/view/edit` (user
- * requirement: scheduled tasks are registered as one selection).
+ * is expanded before running into the five real tools
+ * `schedule_create/list/view/edit/targets` (user requirement: scheduled tasks are registered as
+ * one selection).
  */
 export const SCHEDULE_TOOL_GROUP = 'schedule-tasks'
 
@@ -226,7 +227,8 @@ export const SCHEDULE_TOOL_NAMES = [
   'schedule_create',
   'schedule_list',
   'schedule_view',
-  'schedule_edit'
+  'schedule_edit',
+  'schedule_targets'
 ] as const
 
 /** Whether this selection entry is the "scheduled tasks" group */
@@ -428,7 +430,7 @@ export const MCP_RESOURCE_TOOL_NAMES = [
  * Map **mounted** tool names back to the values a tool selection stores.
  *
  * A runtime is assembled from tool instances, where group entries are already expanded
- * (`schedule-tasks` → 4 tools, `web-tools` → 2) and MCP servers appear as concrete
+ * (`schedule-tasks` → 5 tools, `web-tools` → 2) and MCP servers appear as concrete
  * `mcp__<server>__<tool>` names. Configs written from that runtime (e.g. `agent_create` inheriting
  * the main agent's toolset) must store the selector values again:
  * - group members collapse back to their group entry;

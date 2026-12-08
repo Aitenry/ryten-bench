@@ -11,9 +11,13 @@ import { getMainLanguage } from './index'
 export const zhCNScheduleToolTexts = {
   notConfigured: '定时任务存储未初始化，暂时不可用。',
   notFound: '找不到定时任务 {{id}}。',
-  created: '已创建定时任务 {{id}}「{{title}}」：{{when}}；下次执行 {{next}}。',
-  updated: '已更新定时任务 {{id}}「{{title}}」：{{when}}；下次执行 {{next}}。',
-  updatedFields: '已更新定时任务 {{id}}「{{title}}」：{{fields}}{{next}}。',
+  created:
+    '已创建定时任务 {{id}}「{{title}}」：{{when}}；目标 {{target}}；下次执行 {{next}}。',
+  updated:
+    '已更新定时任务 {{id}}「{{title}}」：{{when}}；目标 {{target}}；下次执行 {{next}}。',
+  updatedFields: '已更新定时任务 {{id}}「{{title}}」：{{fields}}{{next}}；目标 {{target}}。',
+  unknownTargetConversation:
+    '找不到会话 #{{topicId}}。请先用 schedule_targets 查看可用会话，再把它的 #id 作为 targetConversationId；不要读 settings、日志或数据库来猜 id。',
   fieldTitle: '标题',
   fieldPrompt: '提示词',
   fieldWhen: '触发规则',
@@ -28,9 +32,23 @@ export const zhCNScheduleToolTexts = {
   noTargetResolved:
     '无法确定任务的目标会话/工作区（会话可能已被删除，或这个插件会话缺少插件标识），请先在一个具体会话里创建。',
   viewTarget: '目标: {{target}}',
-  targetThis: '本会话 #{{topicId}}',
+  targetFixed: '会话 #{{topicId}}',
+  targetTitleSuffix: '「{{title}}」',
+  targetWorkspaceSuffix: ' · 工作区「{{workspace}}」',
+  targetCurrentSuffix: '（本会话）',
   targetNew: '每次触发新建会话（{{mode}}）',
+  targetModeChat: '对话',
   targetModeWork: '工作',
+  targetModePlugin: '插件',
+  targetsHeader: '可作为定时任务目标的会话（{{count}} 个，按最近活动排序）：',
+  targetsItem:
+    '- #{{topicId}}「{{title}}」· 工作区「{{workspace}}」(#{{workspaceId}}, {{mode}}) · {{updated}}{{current}}',
+  targetsEmpty:
+    '没有匹配的会话。换个关键词，或不带 query 再列一次；如果目标工作区还没有会话，请先在应用里打开一个（或改在当前会话运行）。',
+  targetsHint:
+    '把 #id 作为 targetConversationId 传给 schedule_create / schedule_edit；省略 targetConversationId（默认 targetSession:"this"）则在当前会话运行。工作区由会话推导，没有单独的工作区参数，也不需要查 settings、日志或数据库。',
+  targetsFailed: '读取会话列表失败：{{message}}',
+  targetsUnavailable: '会话目标列表未初始化，暂时不可用。',
   viewSelection: '运行选择: 工具 {{tools}} · 技能 {{skills}} · MCP {{mcp}}',
   viewModel: '模型: {{model}}',
   modelDefault: '默认模型',
@@ -51,7 +69,7 @@ export const zhCNScheduleToolTexts = {
   noTopic: '无法确定任务归属的会话，请在某个会话里创建定时任务。',
   listEmpty: '当前没有定时任务。',
   listHeader: '定时任务（{{count}} 个）：',
-  listItem: '- {{id}}「{{title}}」{{when}} · {{state}}{{next}}',
+  listItem: '- {{id}}「{{title}}」{{when}} · {{state}}{{next}} · 目标 {{target}}',
   stateEnabled: '启用中',
   statePaused: '已暂停',
   nextSuffix: ' · 下次 {{next}}',
@@ -84,9 +102,14 @@ export const zhCNScheduleToolTexts = {
 export const enUSScheduleToolTexts: typeof zhCNScheduleToolTexts = {
   notConfigured: 'The schedule store is not initialized, so scheduling is unavailable.',
   notFound: 'Scheduled task {{id}} was not found.',
-  created: 'Created scheduled task {{id}} "{{title}}": {{when}}; next run {{next}}.',
-  updated: 'Updated scheduled task {{id}} "{{title}}": {{when}}; next run {{next}}.',
-  updatedFields: 'Updated scheduled task {{id}} "{{title}}": {{fields}}{{next}}.',
+  created:
+    'Created scheduled task {{id}} "{{title}}": {{when}}; target {{target}}; next run {{next}}.',
+  updated:
+    'Updated scheduled task {{id}} "{{title}}": {{when}}; target {{target}}; next run {{next}}.',
+  updatedFields:
+    'Updated scheduled task {{id}} "{{title}}": {{fields}}{{next}}; target {{target}}.',
+  unknownTargetConversation:
+    'Conversation #{{topicId}} was not found. Call schedule_targets first and pass one of its #ids as targetConversationId; do not read settings, logs or the database to guess an id.',
   fieldTitle: 'title',
   fieldPrompt: 'prompt',
   fieldWhen: 'rule',
@@ -101,9 +124,23 @@ export const enUSScheduleToolTexts: typeof zhCNScheduleToolTexts = {
   noTargetResolved:
     'Could not resolve a target conversation/workspace for this task (the conversation may have been deleted, or this plugin session has no plugin id). Create it from a concrete conversation first.',
   viewTarget: 'Target: {{target}}',
-  targetThis: 'this conversation #{{topicId}}',
+  targetFixed: 'conversation #{{topicId}}',
+  targetTitleSuffix: ' "{{title}}"',
+  targetWorkspaceSuffix: ' · workspace "{{workspace}}"',
+  targetCurrentSuffix: ' (this conversation)',
   targetNew: 'a new conversation on every run ({{mode}})',
+  targetModeChat: 'chat',
   targetModeWork: 'work',
+  targetModePlugin: 'plugin',
+  targetsHeader: 'Conversations a scheduled task can target ({{count}}, most recently active first):',
+  targetsItem:
+    '- #{{topicId}} "{{title}}" · workspace "{{workspace}}" (#{{workspaceId}}, {{mode}}) · {{updated}}{{current}}',
+  targetsEmpty:
+    'No conversation matches. Try another keyword, or list again without a query; if the target workspace has no conversation yet, open one there first (or run the task in this conversation).',
+  targetsHint:
+    'Pass #id as targetConversationId to schedule_create / schedule_edit; omit targetConversationId (the default is targetSession:"this") to run in this conversation. The workspace is derived from the conversation — there is no separate workspace parameter and no need to read settings, logs or the database.',
+  targetsFailed: 'Failed to read the conversation list: {{message}}',
+  targetsUnavailable: 'The target conversation list is not initialized, so it is unavailable.',
   viewSelection: 'Run selection: tools {{tools}} · skills {{skills}} · MCP {{mcp}}',
   viewModel: 'Model: {{model}}',
   modelDefault: 'default model',
@@ -125,7 +162,7 @@ export const enUSScheduleToolTexts: typeof zhCNScheduleToolTexts = {
     'Cannot tell which conversation this task belongs to; create it from inside a conversation.',
   listEmpty: 'There are no scheduled tasks.',
   listHeader: 'Scheduled tasks ({{count}}):',
-  listItem: '- {{id}} "{{title}}" {{when}} · {{state}}{{next}}',
+  listItem: '- {{id}} "{{title}}" {{when}} · {{state}}{{next}} · target {{target}}',
   stateEnabled: 'enabled',
   statePaused: 'paused',
   nextSuffix: ' · next {{next}}',

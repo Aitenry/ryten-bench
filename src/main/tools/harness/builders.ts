@@ -83,7 +83,7 @@ export const toolBuilders: Record<string, ToolFactory> = {
   web_search: () => buildWebSearchTool(),
   // Deliverable declaration (read-only validation via read + card display; writes no files)
   present: () => buildPresentTool(),
-  // Scheduled tasks (4): when due, the main process starts a headless round (see
+  // Scheduled tasks (5): when due, the main process starts a headless round (see
   // runtime/harness/schedule-runner.ts). The tools validate `agentConfig` against the selectable
   // catalog, so they get the same live source the Schedules page / list_capabilities use.
   ...Object.fromEntries(
@@ -174,6 +174,13 @@ const localToolInfos: ToolInfo[] = [
     icon: 'RiCalendar2Line',
     color: '#722ed1'
   },
+  {
+    name: 'schedule_targets',
+    label: 'Target conversations',
+    description: 'List conversations across workspaces that a task can target',
+    icon: 'RiCalendar2Line',
+    color: '#722ed1'
+  },
   // Mounted automatically in every main-agent conversation (runtime built-in); hidden from the
   // selectable list (see the `hidden` set in listAvailableTools) because it is not a feature to pick.
   {
@@ -260,11 +267,11 @@ const MCP_RESOURCE_TOOL_INFOS: ToolInfo[] = [
   }
 ]
 
-/** "Scheduled tasks" group selection entry: only this entry shows in the list; it expands into 4 tools before running */
+/** "Scheduled tasks" group selection entry: only this entry shows in the list; it expands into 5 tools before running */
 const SCHEDULE_GROUP_INFO: ToolInfo = {
   name: SCHEDULE_TOOL_GROUP,
   label: 'Schedules',
-  description: 'Create, list, view and edit scheduled tasks',
+  description: 'Create, list, view, edit scheduled tasks and list target conversations',
   icon: 'RiCalendar2Line',
   color: '#722ed1',
   source: 'system'
@@ -526,7 +533,7 @@ function buildScopedResourceTools(toolNames: string[]): StructuredToolInterface[
 
 /**
  * Expand group entries in the selection list → real tool names (deduplicated):
- * - `schedule-tasks` → the 4 `schedule_*` tools;
+ * - `schedule-tasks` → the 5 `schedule_*` tools;
  * - `web-tools` → `web_fetch` + `web_search`;
  * - `materials-tools` → the 4 `materials_*` tools (documents / to-dos / knowledge bases / graph);
  * - `mcp@<server>` → that server's tools; plus 3 resource tools when the server declares

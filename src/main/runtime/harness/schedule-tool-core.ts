@@ -269,13 +269,26 @@ function normalizeScope(raw: unknown): string | null {
   return pluginId ? `plugin:${pluginId}` : null
 }
 
+/**
+ * Mode of a workspace / memory scope, shared by target derivation and the target list.
+ *
+ * The two inputs are passed separately (instead of a conversation object) because
+ * `schedule-target-core.ts` formats list entries that were read without a full conversation row.
+ */
+export function scheduleModeOf(
+  workspaceKind: string | null,
+  memoryScope: string | null
+): ScheduleTargetMode {
+  if (workspaceKind === 'chat') return 'chat'
+  if (workspaceKind === 'plugin') return 'plugin'
+  if (isChatScope(memoryScope)) return 'chat'
+  if (pluginIdOf(memoryScope)) return 'plugin'
+  return 'work'
+}
+
 /** Conversation mode from the workspace kind (memory scope is the fallback for legacy rows) */
 function modeOf(info: ScheduleConversationInfo): ScheduleTargetMode {
-  if (info.workspaceKind === 'chat') return 'chat'
-  if (info.workspaceKind === 'plugin') return 'plugin'
-  if (isChatScope(info.memoryScope)) return 'chat'
-  if (pluginIdOf(info.memoryScope)) return 'plugin'
-  return 'work'
+  return scheduleModeOf(info.workspaceKind, info.memoryScope)
 }
 
 /**

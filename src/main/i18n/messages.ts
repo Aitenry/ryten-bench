@@ -210,9 +210,13 @@ export const zhCN = {
     schedule_list: { label: '定时任务列表', description: '查看全部定时任务' },
     schedule_view: { label: '定时任务详情', description: '查看单个定时任务' },
     schedule_edit: { label: '修改定时任务', description: '更新/暂停/恢复/删除定时任务' },
+    schedule_targets: {
+      label: '目标会话列表',
+      description: '列出所有工作区里可作为定时任务目标的会话'
+    },
     'schedule-tasks': {
       label: '定时任务',
-      description: '创建、查看、修改、暂停/删除定时任务（合并为一个选择）'
+      description: '创建、查看、修改、暂停/删除定时任务，并查看可作为目标的会话（合并为一个选择）'
     },
     mcp: { label: 'MCP 服务器', description: '使用所有已连接 MCP 服务器提供的工具与资源' },
     terminal_open: { label: '打开终端', description: '开启一条持久 shell 会话（仅完全权限档）' },
@@ -482,13 +486,17 @@ export const enUS: typeof zhCN = {
     },
     schedule_list: { label: 'List schedules', description: 'List the scheduled tasks' },
     schedule_view: { label: 'View schedule', description: 'Show one scheduled task in full' },
+    schedule_targets: {
+      label: 'Target conversations',
+      description: 'List conversations across workspaces that a task can target'
+    },
     schedule_edit: {
       label: 'Edit schedule',
       description: 'Update, pause, resume or delete a scheduled task'
     },
     'schedule-tasks': {
       label: 'Schedules',
-      description: 'Create, list, view and edit scheduled tasks (one selection)'
+      description: 'Create, list, view and edit schedules, and list target conversations (one selection)'
     },
     mcp: {
       label: 'MCP servers',
