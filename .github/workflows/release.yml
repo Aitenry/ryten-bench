@@ -383,8 +383,10 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          # Author the version write-back as the repository owner, not the Actions bot:
+          # bot-authored commits created a github-actions[bot] contributor row.
+          git config user.name 'Aitenry'
+          git config user.email '3054056735@qq.com'
           node -e "
             const fs = require('fs')
             const file = 'package.json'
