@@ -10,7 +10,8 @@ import type { QueuedMessage } from './queue-store'
  *  - No preemption: if the topic still has a running turn, or a goal auto-continuation is running, do not
  *    continue (leave it to whoever is finishing);
  *  - User abort: queued messages after that turn stay in the queue and are not continued automatically (avoiding
- *    "it starts running again after stop");
+ *    "it starts running again after stop"). The caller may start a further pass restricted to the stop instant,
+ *    for messages the user wrote *after* pressing stop (see `drainPendingQueue`'s stop window);
  *  - Turn start failure: record an error and stop, without infinite retries (the queue content is still there,
  *    visible to and deletable by the user).
  *

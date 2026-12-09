@@ -118,8 +118,12 @@ from the hub or from a local package, and both paths end in the same host instal
 - **Input & attachments** — file reference chips, drag-and-drop or pasted images (with a vision
   capability check against the selected model) and a message queue: sending while a turn is
   running parks the message in a dock where it can be edited, removed or injected into the running
-  turn immediately. When the conversation column is narrow the permission selector collapses to its
-  shield icon and the model name truncates, so the toolbar never wraps onto a second line.
+  turn immediately. The composer remembers the **model, permission mode and Agent Teams switch per
+  conversation**, like its tool / skill / MCP selections: choosing them in one session leaves the
+  others untouched, reopening a session restores what it used, and a new session starts from the
+  configured default model / permission mode with teamwork off. When the conversation column is
+  narrow the permission selector collapses to its shield icon and the model name truncates, so the
+  toolbar never wraps onto a second line.
 - **Goals** — a long-running objective can be persisted on the topic; the goal bar shows phase
   (active / paused / blocked / complete) and round progress, and automatic continuations are
   rendered as their own rounds in the transcript. Typing `/` as the first character of the
@@ -271,11 +275,13 @@ from the hub or from a local package, and both paths end in the same host instal
   More → Memory.
 - **Skills** — a local directory of skills, where every sub-directory containing a `SKILL.md`
   (YAML frontmatter with `name` / `description`) is a skill. Skills are **never enabled by default**:
-  pick them under the chat input (or in a scheduled task); only picked skills enter the system
-  prompt as a short name/description index, and their full instructions load on demand through a
-  `skill` tool, so the prompt never carries every skill body at once. More → Skills lists every
-  skill with search; click a card to read the skill body (frontmatter stripped), or use its
-  edit/delete actions to manage the raw `SKILL.md` file.
+  pick them under the chat input (or in a scheduled task). The prompt carries only a short
+  name/description index plus a compact `## Experience` digest for enabled skills; `skill` returns
+  a table of contents and one section at a time, and `skill_search` returns matching snippets, so a
+  long body is never dumped into the context. If no skill is selected, the model is told to discover
+  one through `tool_search` / `tool_load` (the selection applies on the next turn) or to ask the
+  user to pick one. More → Skills lists every skill with search; click a card to read the skill body
+  (frontmatter stripped), or use its edit/delete actions to manage the raw `SKILL.md` file.
   In tool pickers the four scheduled-task tools appear as one **Schedules** choice and the MCP
   tools/resources as one **MCP** choice; selecting a choice expands to the underlying tools at run
   time, so the lists stay short and readable.
@@ -330,7 +336,9 @@ from the hub or from a local package, and both paths end in the same host instal
   are shown for approval first, and a denied call can be retried once through the narrowly wider
   mode with an explicit prompt. The approval panel's Deny / Allow-once buttons drop their text and
   keep only the icons when the panel gets narrow; tooltips and screen-reader labels keep the full
-  wording.
+  wording. The mode is stored **per conversation**: switching sessions restores their own mode, a
+  new conversation starts from the default configured in Settings → Agent, and the selector in a
+  blank conversation only affects the conversation it is about to create.
 - **Failure recovery** — when a model request fails, a recovery dialog lets you switch to another
   configured model and resume from the interruption point: the prompt is not resent and completed
   tool calls are not re-run.

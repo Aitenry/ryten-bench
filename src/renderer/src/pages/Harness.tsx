@@ -93,7 +93,7 @@ const Harness: React.FC = () => {
      */
     currentTopicArchived,
     selectedProviderId,
-    setSelectedProviderId,
+    handleSelectProvider,
     attachments,
     setAttachments,
     providers,
@@ -137,6 +137,12 @@ const Harness: React.FC = () => {
      */
     pendingTeamMode,
     setPendingTeamMode,
+    /**
+     * Permission-mode draft for a blank conversation (persisted onto the topic when the first
+     * message creates it)
+     */
+    pendingPermissionMode,
+    setPendingPermissionMode,
     /**
      * Message to jump to after a conversation search hit (sidebar search → open topic and scroll to
      * it)
@@ -1033,7 +1039,7 @@ const Harness: React.FC = () => {
         onAttachmentsChange={setAttachments}
         isLoading={isLoading}
         selectedProviderId={selectedProviderId}
-        onSelectProvider={(value) => setSelectedProviderId(value)}
+        onSelectProvider={handleSelectProvider}
         groupedProviderOptions={groupedProviderOptions}
         modelSupportsTools={modelSupportsTools}
         modelSupportsVision={modelSupportsVision}
@@ -1062,6 +1068,8 @@ const Harness: React.FC = () => {
         onAgentSelectionChange={setAgentSelection}
         pendingTeamMode={pendingTeamMode}
         onPendingTeamModeChange={setPendingTeamMode}
+        pendingPermissionMode={pendingPermissionMode}
+        onPendingPermissionModeChange={setPendingPermissionMode}
       />
     </ConversationFooter>
   )

@@ -110,7 +110,7 @@ export function listPanelPacks(options: PanelPackCatalogOptions = {}): PanelPack
     })
   }
 
-  for (const skill of loadSkills({ skillsPath: options.skillsPath })) {
+  for (const skill of loadSkills({ skillsPath: options.skillsPath, includeContent: false })) {
     packs.push({
       id: `skill:${skill.id}`,
       title: `Skill: ${skill.name}`,

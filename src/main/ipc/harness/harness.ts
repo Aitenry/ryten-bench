@@ -727,6 +727,27 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
     return { topicId: options?.topicId ?? 0, cancelled: true, turnId: 0 }
   }
 
+  /**
+   * Abort controller for this turn: **registered before the first await**.
+   *
+   * It used to be created only after topic/model setup (several database round-trips later), so a
+   * stop pressed in that window found no controller (first turn) or the previous turn's dead one
+   * (goal auto-continuation rounds) and was silently lost: the round kept running and the UI, which
+   * had already cleared its loading state, disagreed with the main process until the app restarted.
+   */
+  const abortController = new AbortController()
+  streamAbortControllers.set(event.sender.id, abortController)
+  /**
+   * Unregister this turn's controller, but only while it is still the registered one: a turn that
+   * is finishing after a stop must never remove the controller of the newer turn that replaced it
+   * (that would make the new turn unstoppable).
+   */
+  const releaseAbortController = (): void => {
+    if (streamAbortControllers.get(event.sender.id) === abortController) {
+      streamAbortControllers.delete(event.sender.id)
+    }
+  }
+
   // Load main agent defaults (electron-store)
   const mainAgentDefaults = settingsStore.get('mainAgent') as MainAgentConfig | undefined
   let harnessSettings = settingsStore.get('harness') as HarnessSettings | undefined
@@ -868,6 +889,9 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
 
   // Unified failure close-out for a chat turn: notify the frontend of the error and reset the loading state (so the UI can stop for a failure in any phase)
   const failTurn = (error: unknown): TurnOutcome => {
+    // No stream was started, so this turn would otherwise leave its controller registered as if it
+    // were still stoppable (a later stop would abort a dead controller).
+    releaseAbortController()
     const errMsg = error instanceof Error ? error.message : String(error)
     logger.error('[Harness] Turn failed:', error)
     safeSend(event.sender, HARNESS_EVENTS.streamError, { error: errMsg, topicId, turnId })
@@ -975,9 +999,8 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
     )
   }
 
-  // Create an AbortController to cancel streaming output
-  const abortController = new AbortController()
-  streamAbortControllers.set(event.sender.id, abortController)
+  // The turn's AbortController was registered at the top of this function (see the stop race note
+  // there); nothing to create here.
 
   // Renderer memory sampling (OOM observability): sample every 5s from the start to the end of this turn;
   // on crash, main-window's render-process-gone handler writes the last snapshot.
@@ -1070,7 +1093,6 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
       maxToolRounds,
       memoryScope,
       modelDescriptor,
-      options?.turnMeta?.source === 'goal-round',
       supportsImageInput,
       // Scheduled runs are unattended: no ask/plan-approval tools, no approval suspension
       options?.turnMeta?.source === 'schedule',
@@ -1082,7 +1104,7 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
     // HarnessService initialization (including sub-agent definition loading) failed: clean up this turn's resources and notify the frontend,
     // so the UI does not sit at "generating..." with no reaction
     logger.error('[Harness] Failed to initialize HarnessService:', err)
-    streamAbortControllers.delete(event.sender.id)
+    releaseAbortController()
     event.sender.removeListener('render-process-gone', onSenderGone)
     event.sender.removeListener('destroyed', onSenderGone)
     return failTurn(err)
@@ -1642,7 +1664,7 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
       const errMsg = error instanceof Error ? error.message : String(error)
       safeSend(event.sender, HARNESS_EVENTS.streamError, { error: errMsg, topicId, turnId })
       // On abnormal stream interruption do not save an incomplete AI reply; jump straight to cleanup
-      streamAbortControllers.delete(event.sender.id)
+      releaseAbortController()
       stopMemSampling()
       safeSend(event.sender, HARNESS_EVENTS.streamDone, {
         topicId,
@@ -1750,6 +1772,10 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
     // items (back to pending) instead of claiming they are done. A normal end keeps the old
     // completion fallback for the model's forgotten final status.
     const interrupted = abortController.signal.aborted || acc.failed
+    // A goal round that ended because plan mode took over is a deliberate pause, not a completed
+    // task: keep its in-progress checklist items pending instead of claiming they are done.
+    const planPausedGoalRound =
+      options?.turnMeta?.source === 'goal-round' && planModeStore.isActive(topicId)
     const decision = await decideCloseOutOnTurnEnd({
       interrupted,
       isGoalRound: options?.turnMeta?.source === 'goal-round',
@@ -1763,7 +1789,7 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
       goalRoundClosed = (await goalStore.load(topicId))?.phase === 'complete'
     }
     if (decision.close) {
-      const mode = interrupted ? 'pause' : 'complete'
+      const mode = interrupted || planPausedGoalRound ? 'pause' : 'complete'
       const closed = closeOutInProgress(todoStore, topicId, mode)
       if (closed) {
         logger.info(
@@ -1823,7 +1849,7 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
   })
 
   // 5. Clean up and notify the renderer that streaming output is complete
-  streamAbortControllers.delete(event.sender.id)
+  releaseAbortController()
   safeSend(event.sender, HARNESS_EVENTS.streamDone, {
     topicId,
     // Turn id for this run: the renderer drops stale close-out events that belong to another turn
@@ -2034,60 +2060,93 @@ function launchTurn(
  *
  * Termination: queue empty / goal driver running (do not preempt) / user aborted some turn (the rest stay queued,
  * decided on the user's next send) / turn start failed (logged, no infinite retry).
+ *
+ * `since` restricts the drain to messages created at/after that instant. It is used after a cancelled
+ * turn: only what the user wrote **after** pressing stop is a new instruction — messages queued
+ * before the stop stay queued (an explicit stop must not immediately run the abandoned turn's
+ * leftovers), but the post-stop send must not be stranded either (see `harness-start-stream`).
  */
 async function drainPendingQueue(
   event: HarnessSenderEvent,
   topicId: number,
   options: StartStreamOptions | undefined,
-  trackTurn: (p: Promise<TurnOutcome>) => Promise<TurnOutcome>
+  trackTurn: (p: Promise<TurnOutcome>) => Promise<TurnOutcome>,
+  drainOptions?: { since?: number | null }
 ): Promise<void> {
-  const drained = await drainPendingTurns({
-    isTurnActive: () => harnessQueue.isTurnActive(topicId),
-    isGoalRunning: () => goalRoundDriver.isRunning(topicId),
-    hasPending: () => harnessQueue.hasPending(topicId),
-    shift: () => harnessQueue.shift(topicId),
-    onContinue: (item) =>
-      logger.info(
-        `[HarnessQueue] Turn ended, continuing with queued message: ${item.text.slice(0, 40)}`
-      ),
-    runTurn: async (item) => {
-      // The queued message now becomes a new user turn: yield a finished previous checklist before
-      // the turn pipeline starts (same rule and same timing as an idle send). An unfinished list
-      // stays visible until the model rewrites it.
-      todoStore.beginTurn(topicId)
-      const outcome = await launchTurn(
-        event,
-        item.text,
-        {
-          ...options,
-          topicId,
-          // Continuation turns do not inherit the "edit and resend" target row or old message ids
-          reuseUserDialogueId: undefined,
-          messageId: undefined,
-          images: item.images,
-          documents: item.documents,
-          // Marker source: runHarnessTurn sends the queueTurn marker at stream start based on it,
-          // so the renderer knows this turn continued from a queued message and mounts the user bubble
-          turnMeta: { source: 'queue', queueItemId: item.id }
-        },
-        trackTurn
-      )
-      if (!outcome.cancelled) {
-        // Goal continuation: after the continuation turn ends, hand control to the driver; then continue with the next queued message
-        await goalRoundDriver.maybeDrive(topicId, (p) =>
-          launchTurn(
-            event,
-            p.question,
-            { ...options, topicId: p.topicId, turnMeta: p.turnMeta },
-            trackTurn
-          )
+  let since = drainOptions?.since ?? null
+  let drained = 0
+  /**
+   * More than one pass is needed when the user stops a *continuation* turn: `drainPendingTurns`
+   * ends its loop on that cancellation (no further turn is started automatically), so messages the
+   * user wrote after that newer stop would otherwise wait for their next send — the same stranding
+   * bug as the root send's cancelled close-out. Each pass is restricted to the stop window it was
+   * started with; a newer stop gets a new pass.
+   */
+  for (let pass = 0; pass < 50; pass++) {
+    const passSince = since
+    drained += await drainPendingTurns({
+      isTurnActive: () => harnessQueue.isTurnActive(topicId),
+      isGoalRunning: () => goalRoundDriver.isRunning(topicId),
+      hasPending: () =>
+        passSince == null
+          ? harnessQueue.hasPending(topicId)
+          : harnessQueue.hasPendingSince(topicId, passSince),
+      shift: () =>
+        passSince == null
+          ? harnessQueue.shift(topicId)
+          : harnessQueue.shiftSince(topicId, passSince),
+      onContinue: (item) =>
+        logger.info(
+          `[HarnessQueue] Turn ended, continuing with queued message: ${item.text.slice(0, 40)}`
+        ),
+      runTurn: async (item) => {
+        // The queued message now becomes a new user turn: yield a finished previous checklist before
+        // the turn pipeline starts (same rule and same timing as an idle send). An unfinished list
+        // stays visible until the model rewrites it.
+        todoStore.beginTurn(topicId)
+        const outcome = await launchTurn(
+          event,
+          item.text,
+          {
+            ...options,
+            topicId,
+            // Continuation turns do not inherit the "edit and resend" target row or old message ids
+            reuseUserDialogueId: undefined,
+            messageId: undefined,
+            images: item.images,
+            documents: item.documents,
+            // Marker source: runHarnessTurn sends the queueTurn marker at stream start based on it,
+            // so the renderer knows this turn continued from a queued message and mounts the user bubble
+            turnMeta: { source: 'queue', queueItemId: item.id }
+          },
+          trackTurn
         )
-      }
-      return outcome
-    },
-    onError: (error) =>
-      logger.error('[HarnessQueue] Failed to continue with queued message:', error)
-  })
+        if (!outcome.cancelled) {
+          // Goal continuation: after the continuation turn ends, hand control to the driver; then continue with the next queued message
+          await goalRoundDriver.maybeDrive(topicId, (p) =>
+            launchTurn(
+              event,
+              p.question,
+              { ...options, topicId: p.topicId, turnMeta: p.turnMeta },
+              trackTurn
+            )
+          )
+        }
+        return outcome
+      },
+      onError: (error) =>
+        logger.error('[HarnessQueue] Failed to continue with queued message:', error)
+    })
+
+    const stoppedAt = harnessQueue.stoppedAt(topicId)
+    if (stoppedAt == null) break
+    // Already restricted to this stop window (or an older one): the cancelled turn's own
+    // close-out owns it now.
+    if (passSince != null && stoppedAt <= passSince) break
+    if (harnessQueue.isTurnActive(topicId) || goalRoundDriver.isRunning(topicId)) break
+    if (!harnessQueue.hasPendingSince(topicId, stoppedAt)) break
+    since = stoppedAt
+  }
   if (drained > 0) {
     logger.info(`[HarnessQueue] Drained ${drained} queued message(s) for topic ${topicId}`)
   }
@@ -2320,7 +2379,6 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
         maxToolRounds,
         syncMemoryScope,
         syncModelDescriptor,
-        false,
         syncSupportsImageInput,
         false,
         normalizeEvolutionConfig(harnessSettings?.evolution),
@@ -2393,6 +2451,20 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
               '[Harness] Turn cancelled by user, goal disarmed, skipping automatic continuation'
             )
             goalStore.disarm(topicId)
+            /**
+             * Continue only the messages the user wrote **after** pressing stop.
+             *
+             * A send issued while the cancelled turn was still unwinding used to be enqueued and
+             * then never drained (`cancelled` returned before this close-out), so it sat in the
+             * queue forever with its steer button disabled until the app restarted and the
+             * in-memory queue was lost. Post-stop messages are new instructions, not leftovers of
+             * the abandoned turn, so they start as normal turns now; pre-stop messages stay queued
+             * (an explicit stop must not immediately run the abandoned turn's leftovers).
+             */
+            const stoppedAt = harnessQueue.stoppedAt(topicId)
+            if (stoppedAt != null) {
+              await drainPendingQueue(event, topicId, options, trackTurn, { since: stoppedAt })
+            }
             return
           }
           await goalRoundDriver.maybeDrive(topicId, (p) =>
@@ -2403,8 +2475,12 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
               trackTurn
             )
           )
-          // Handle the queue only after all goal continuation ends: send queued messages one by one as new turns
-          await drainPendingQueue(event, topicId, options, trackTurn)
+          // Handle the queue only after all goal continuation ends: send queued messages one by one as new turns.
+          // When the user stopped an automatic round in this chain, only what was written after the
+          // stop is continued (see the cancelled branch above).
+          await drainPendingQueue(event, topicId, options, trackTurn, {
+            since: harnessQueue.stoppedAt(topicId)
+          })
         })
         .catch((err) => {
           chatActivityFailed = true
@@ -3015,18 +3091,41 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
   )
 
   // Cancel streaming output (also aborts pending questions)
-  handle('harness-cancel-stream', () => {
+  handle('harness-cancel-stream', (requestedTopicId?: number) => {
     const sender = primarySender()
     if (!sender) return
+    // The renderer passes the conversation it is showing: `senderTopic` is cleared between two
+    // goal rounds, and a stop landing in that gap must still target (and disarm) the right topic.
+    const explicitTopicId =
+      Number.isInteger(requestedTopicId) && Number(requestedTopicId) > 0
+        ? Number(requestedTopicId)
+        : null
+    const topicId = explicitTopicId ?? senderTopic.get(sender.id) ?? null
     const controller = streamAbortControllers.get(sender.id)
     if (controller) {
       controller.abort()
-      streamAbortControllers.delete(sender.id)
+      // Only drop this controller: a newer turn may already have replaced the entry.
+      if (streamAbortControllers.get(sender.id) === controller) {
+        streamAbortControllers.delete(sender.id)
+      }
     }
-    // The user pressed stop: abort only the current turn's injection buffer; **queued interjections are kept** —
-    // those are messages the user explicitly wrote and that were not processed yet (after stop, the turn close-out continues them as new turns).
-    const topicId = senderTopic.get(sender.id)
     if (topicId != null) {
+      /**
+       * Remember *when* the user stopped, so the cancelled turn's close-out can tell the two
+       * intents apart: messages queued before this instant belonged to the abandoned turn and stay
+       * queued until the user's next send, while a message the user writes **after** pressing stop
+       * is a new instruction and must not be stranded behind the turn that is still unwinding
+       * (previously every message enqueued in that window waited forever).
+       */
+      const stoppedAt = harnessQueue.markStopped(topicId)
+      // An explicit stop also pauses autonomous goal continuation. Without this, a stop that lands
+      // between two automatic rounds finds no AbortController and the next round starts anyway.
+      goalStore.disarm(topicId)
+      if (stoppedAt != null) {
+        logger.info(`[Harness] Stop requested for topic ${topicId} at ${stoppedAt}`)
+      }
+      // Abort only the current turn's injection buffer; **queued messages are kept** — they are
+      // messages the user explicitly wrote and that were not processed yet.
       harnessQueue.dropInjections(topicId)
       broadcastQueue(topicId)
     }
@@ -3059,7 +3158,11 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
   // Read the current topic's plan list: the card actively fetches it every time it remounts (page/topic switch);
   // relying on write broadcasts alone would leave the card empty after switching away and back until the model writes the list again.
   // Visible-only: a new turn hides the previous turn's list until the model writes a fresh one.
-  handle('harness-todos-get', async (topicId: number) => todoStore.getVisible(topicId))
+  handle('harness-todos-get', async (topicId: number) => {
+    // Hydrate after a restart before answering the card's first mount.
+    await todoStore.ensure(topicId)
+    return todoStore.getVisible(topicId)
+  })
 
   // Choose the memory storage directory
   handle('harness-select-memory-directory', async () => {

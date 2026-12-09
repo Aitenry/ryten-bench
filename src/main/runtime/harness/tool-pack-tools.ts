@@ -1,8 +1,8 @@
 /**
- * Meta tools for workflow packs: tool_search / tool_load / tool_unload.
+ * Meta tools for workflow packs and panel capabilities: tool_search / tool_load / tool_unload.
  *
- * They operate on the runtime registry only. Panel tools are never loaded here; the panel owns
- * those selections.
+ * Runtime packs bind immediately in the registry. Panel packs (skills / MCP / plugins) write the
+ * session selection and therefore apply on the next turn; `tool_load` reports that explicitly.
  */
 import { z } from 'zod'
 import { tool, type StructuredToolInterface } from '../../ai/tools.ts'
@@ -88,7 +88,7 @@ export function buildToolPackTools(
       {
         name: TOOL_SEARCH_NAME,
         description:
-          'Search runtime workflow packs (ready-made tool sets bound together). Batch several needs in one call. Each result shows the pack id, when to use it, its ordered tool chain, dependencies and the exact tool_load call. Core workflows are already bound and omitted. Panel tools (system tools, plugins, skills, MCP) are not in this catalog.',
+          'Search runtime workflow packs and panel packs. Runtime results show the pack id, when to use it, its ordered tool chain and dependencies. Panel results include `skill:<id>` (and MCP / plugin) packs; load those with tool_load, which updates the session selection for the next turn. Core workflows are already bound and omitted.',
         schema: z.object({
           queries: z
             .array(z.string())
@@ -153,7 +153,7 @@ export function buildToolPackTools(
       {
         name: TOOL_LOAD_NAME,
         description:
-          'Load one or more runtime workflow packs returned by tool_search. The batch is atomic: every member is bound together, dependencies are added, and a missing pack rejects the whole batch. Does not change the composer selection. There is no hard cap; when the bound set grows large, unload packs you no longer need with tool_unload.',
+          'Load runtime workflow packs or panel packs returned by tool_search. Runtime loads bind immediately. Panel loads (including `skill:<id>`) update the session selection and apply on the next turn; tell the user, and do not claim to have read a skill body in the current turn. Mixing runtime and panel packs in one call is rejected.',
         schema: z.object({
           packs: z.array(z.string()).min(1).max(6).describe('1-6 pack ids from tool_search')
         })
@@ -205,7 +205,7 @@ export function buildToolPackTools(
       {
         name: TOOL_UNLOAD_NAME,
         description:
-          'Unload runtime workflow packs that the model loaded. Resident packs cannot be unloaded; the core set stays bound.',
+          'Unload runtime workflow packs or panel packs that the model loaded. Resident runtime packs cannot be unloaded; the core set stays bound. Panel unloads also update the session selection and apply on the next turn.',
         schema: z.object({
           packs: z.array(z.string()).min(1).max(6).describe('Pack ids to unload')
         })

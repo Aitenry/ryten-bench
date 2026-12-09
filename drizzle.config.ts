@@ -42,6 +42,7 @@ export default defineConfig({
   schema: [
     './src/main/database/schema',
     './src/main/database/schema/harness/harness.ts',
+    './src/main/database/schema/harness/topic-todo.ts',
     './src/main/database/schema/harness/file-change.ts',
     './src/main/database/schema/harness/agent.ts',
     './src/main/database/schema/harness/subagent-session.ts',

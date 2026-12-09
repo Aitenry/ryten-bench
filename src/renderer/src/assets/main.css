@@ -1544,6 +1544,58 @@ body.home-resizing * {
 .task-segment-collapse .ant-collapse-header { padding-block: 7px !important; }
 
 /**
+ * Long user prompts: the body is capped at 320px and its clipped edge fades out; the control
+ * sits below that box so it never covers the text. Colors are injected as CSS variables by
+ * UserMessage (theme-aware); the fade itself is a mask, so it follows either bubble background.
+ */
+.harness-user-fold {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  margin-top: 3px;
+}
+.harness-user-fold__button {
+  appearance: none;
+  -webkit-appearance: none;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 27px;
+  padding: 0 11px 0 12px;
+  border: 1px solid var(--user-fold-border);
+  border-radius: 999px;
+  background: var(--user-fold-bg);
+  color: var(--user-fold-text);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color 0.15s ease,
+    background 0.15s ease,
+    border-color 0.15s ease;
+}
+.harness-user-fold__button:hover {
+  border-color: var(--user-fold-border-hover);
+  background: var(--user-fold-bg-hover);
+  color: var(--user-fold-text-hover);
+}
+.harness-user-fold__button:focus-visible {
+  outline: 2px solid var(--user-fold-focus);
+  outline-offset: 2px;
+}
+.harness-user-fold__button svg {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 auto;
+  opacity: 0.86;
+}
+
+/**
  * Suggestion chips under an assistant reply (`suggest_actions`; legacy `propose_action`).
  *
  * One row per reply, after the copy / feedback action bar. Multiple actions wrap instead of

@@ -22,6 +22,10 @@ export interface EvolutionConfig {
   writeMemory: boolean
   /** Allow the reviewer (and the main agent tool) to create or patch skills. */
   writeSkills: boolean
+  /** Inject a compact `## Experience` digest from enabled skills into the system prompt. */
+  injectSkillExperience: boolean
+  /** Hard UTF-8 byte budget for the learned-experience digest (independent of hot-memory caps). */
+  skillExperienceMaxBytes: number
 }
 
 export const DEFAULT_EVOLUTION_CONFIG: EvolutionConfig = {
@@ -31,7 +35,9 @@ export const DEFAULT_EVOLUTION_CONFIG: EvolutionConfig = {
   reviewCooldownMinutes: 15,
   maxReviewsPerDay: 12,
   writeMemory: true,
-  writeSkills: true
+  writeSkills: true,
+  injectSkillExperience: true,
+  skillExperienceMaxBytes: 2048
 }
 
 /** Bounds used by both the normalizer and the settings inputs. */
@@ -39,7 +45,8 @@ export const EVOLUTION_LIMITS = {
   memoryNudgeTurns: { min: 1, max: 200 },
   skillNudgeIterations: { min: 1, max: 200 },
   reviewCooldownMinutes: { min: 1, max: 1440 },
-  maxReviewsPerDay: { min: 1, max: 200 }
+  maxReviewsPerDay: { min: 1, max: 200 },
+  skillExperienceMaxBytes: { min: 256, max: 8192 }
 } as const
 
 function positiveInt(value: unknown, fallback: number): number {
@@ -76,6 +83,14 @@ export function normalizeEvolutionConfig(raw: unknown): EvolutionConfig {
       DEFAULT_EVOLUTION_CONFIG.maxReviewsPerDay
     ),
     writeMemory: booleanOr(value.writeMemory, DEFAULT_EVOLUTION_CONFIG.writeMemory),
-    writeSkills: booleanOr(value.writeSkills, DEFAULT_EVOLUTION_CONFIG.writeSkills)
+    writeSkills: booleanOr(value.writeSkills, DEFAULT_EVOLUTION_CONFIG.writeSkills),
+    injectSkillExperience: booleanOr(
+      value.injectSkillExperience,
+      DEFAULT_EVOLUTION_CONFIG.injectSkillExperience
+    ),
+    skillExperienceMaxBytes: positiveInt(
+      value.skillExperienceMaxBytes,
+      DEFAULT_EVOLUTION_CONFIG.skillExperienceMaxBytes
+    )
   }
 }

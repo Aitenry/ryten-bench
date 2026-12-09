@@ -19,6 +19,7 @@ import {
   forkTopicTx,
   reparentPluginTopicsTx,
   setTopicArchivedTx,
+  setTopicModelTx,
   setTopicPinnedTx,
   setTopicPlanModeTx,
   setTopicTeamModeTx,
@@ -487,6 +488,25 @@ async function setTopicTeamMode(id: number, enabled: boolean): Promise<boolean> 
 }
 
 /**
+ * Write a conversation's model selection (`provider:model`; null = follow the default model).
+ *
+ * Same policy as the plan/team toggles: a read or write failure only degrades this session's
+ * model, and the write does not touch `updated_at` (picking a model is not conversation
+ * activity, so the sidebar order stays put).
+ */
+async function setTopicModel(id: number, model: string | null): Promise<boolean> {
+  return withOrm('setTopicModel', async (db) => {
+    const updated = await setTopicModelTx(db, changeRecorder, id, model, {
+      record: recordingEnabled
+    })
+    logger.info(
+      `Set harness topic ID=${id} model=${model ?? 'default'}, ${updated ? 1 : 0} row(s) affected.`
+    )
+    return updated
+  })
+}
+
+/**
  * Fork a conversation: copy one conversation (topic row + all dialogues) into an
  * **independent** new one.
  *
@@ -779,6 +799,7 @@ export {
   setTopicPlanMode,
   getTopicTeamMode,
   setTopicTeamMode,
+  setTopicModel,
   forkTopic,
   getDialoguesByTopicId,
   getDialoguesByTopicIdPaginated,

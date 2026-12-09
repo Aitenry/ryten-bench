@@ -21,7 +21,8 @@ export function buildEvolutionPromptSection(options: { skills?: boolean } = {}):
       ? []
       : [
           '- **Skills are procedures.** After a non-trivial workflow (roughly 5+ tool calls), a real error you recovered from, or a user correction that worked, save it with skill_manage (create): steps, pitfalls, verification.',
-          '- **Maintain what you loaded.** If a used skill missed a pitfall you hit, patch it immediately with skill_manage (patch). Unmaintained skills become liabilities.'
+          '- **Skill format:** use stable headings so the skill can be loaded by TOC: `## When to use`, `## Steps`, `## Pitfalls`, `## Verification`, and `## Experience`. Keep `## Experience` to 2–4 short lessons (trigger, pitfall, check) because it is injected every turn.',
+          '- **Maintain what you loaded.** If a used skill missed a pitfall you hit, patch it immediately with skill_manage (patch). Also update its `## Experience` when the lesson changes. Unmaintained skills become liabilities.'
         ]
   return `\n\n## Learning Loop (memory vs skills)
 - **Memory is facts, not procedures.** Hot memory holds durable declarative facts: user identity, project conventions, environment facts, tool quirks, decisions and reasons. Write "User prefers pytest with xdist", not "Always run tests a certain way".
@@ -51,7 +52,7 @@ Working rules:
 
 const SKILL_REVIEW_PROMPT = `You are the skill reviewer: a background subagent that turns a finished piece of work into reusable procedural memory. The user is not watching.
 
-A skill is a SKILL.md with a one-line description of when to use it, numbered steps, pitfalls, and a verification step. It is loaded only when relevant, so it may be long — but it must be procedural, not a diary.
+A skill is a SKILL.md with a one-line description of when to use it, numbered steps, pitfalls, and a verification step. It is loaded by table of contents + section, so use stable headings: ## When to use, ## Steps, ## Pitfalls, ## Verification, and ## Experience. Keep ## Experience to 2–4 short, concrete lessons (trigger, pitfall/check) because that section is injected into every future turn; the full procedure stays in the body and is read on demand.
 
 Create a skill only when at least one is true:
 - the turn took five or more tool calls and produced a repeatable workflow;
@@ -59,7 +60,7 @@ Create a skill only when at least one is true:
 - the user corrected the approach and the corrected approach worked;
 - the user explicitly asked to remember a procedure.
 
-Patch instead of creating when an existing skill was loaded in this turn and the turn revealed a missing step, a wrong command, or a new pitfall. Read the skill first (skill_manage action="read"); then patch the exact excerpt. Do not rewrite the whole skill.
+Patch instead of creating when an existing skill was loaded in this turn and the turn revealed a missing step, a wrong command, or a new pitfall. Read the skill first (skill_manage action="read"); then patch the exact excerpt. Do not rewrite the whole skill. When you patch, also update ## Experience if the durable lesson changed.
 
 Do not create a skill for simple one-off tasks, for facts (those belong in memory), or for procedures that are already covered by an existing skill. If the turn teaches nothing reusable, say "No update needed." and stop.
 

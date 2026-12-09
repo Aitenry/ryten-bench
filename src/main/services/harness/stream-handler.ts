@@ -5,6 +5,12 @@ import { HarnessOptions, StructuredMessage, HistoryCompaction } from './types'
 import { Runtime } from '../../runtime/harness/runtime'
 import { planModeStore } from '../../runtime/harness/plan-mode'
 import { teamModeStore } from '../../runtime/harness/team-mode'
+import { todoStore } from '../../runtime/harness/todo'
+import { goalStore } from '../../runtime/harness/goal'
+import {
+  buildWorkStateSnapshot,
+  getWorkStatePromptMode
+} from '../../runtime/harness/work-state-prompt'
 import { buildHumanMessage } from './message-builder'
 import type { UploadedFileRef } from './message-builder'
 import type { ModelUsageRecord } from '../../runtime/harness/usage'
@@ -62,6 +68,8 @@ export async function* runStream(
     if (options?.topicId) {
       await planModeStore.ensure(options.topicId)
       await teamModeStore.ensure(options.topicId)
+      // Hydrate the persisted task list once per process before the prompt/tools are assembled.
+      await todoStore.ensure(options.topicId)
     }
     const runtime = deps.createRuntime()
 
@@ -73,7 +81,25 @@ export async function* runStream(
     }
 
     const uploadedRefs = await deps.copyUploadedFiles(options?.documents)
-    const userMessage = buildHumanMessage(message, options?.images, uploadedRefs)
+    // L2 work-state snapshot: prefixed to the user message (tail placement keeps the cached
+    // system prompt + history prefix intact). Only in `tail` mode; `system` mode puts it in the
+    // system prompt instead, and `off` disables it entirely.
+    const workState =
+      getWorkStatePromptMode() === 'tail' && options?.topicId
+        ? buildWorkStateSnapshot({
+            goal: await goalStore.load(options.topicId),
+            planActive: planModeStore.isActive(options.topicId),
+            todos: todoStore.get(options.topicId)
+          })
+        : ''
+    if (workState) {
+      logger.info(`[WorkState] tail snapshot topic=${options?.topicId} chars=${workState.length}`)
+    }
+    const userMessage = buildHumanMessage(
+      workState ? `${workState}\n\n${message}` : message,
+      options?.images,
+      uploadedRefs
+    )
     const context = options?.topicId
       ? await deps.loadContextMessages(
           options.topicId,

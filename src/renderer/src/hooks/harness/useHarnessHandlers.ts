@@ -28,10 +28,12 @@ import {
 } from '../../utils/harness/stream-target'
 import type {
   HarnessTopicRow,
+  PermissionMode,
   QueuedMessageView,
   StreamChunk
 } from '../../../../shared/harness/types'
 import { closeInProgressToolBlocks } from '../../../../shared/harness/tool-closeout'
+import { modelSpecOf, resolveModelSpecProviderId } from '../../../../shared/harness/model-spec'
 import type { Attachment, HarnessToolInfo, Message } from '../../types/harness/types'
 import type { LlmProviderConfig } from '../../../../main/database/mapper/provider'
 import { harnessApi, type AgentSelectionView } from '../../api/harness'
@@ -93,7 +95,8 @@ export interface UseHarnessHandlersReturn {
   setSidebarOpen: React.Dispatch<React.SetStateAction<boolean>>
   providers: LlmProviderConfig[]
   selectedProviderId: number | null
-  setSelectedProviderId: React.Dispatch<React.SetStateAction<number | null>>
+  /** Select the model for this session (a blank session keeps it as a draft for the INSERT) */
+  handleSelectProvider: (providerId: number) => void
   attachments: Attachment[]
   setAttachments: React.Dispatch<React.SetStateAction<Attachment[]>>
   isLoading: boolean
@@ -206,6 +209,25 @@ export interface UseHarnessHandlersReturn {
   pendingTeamMode: boolean
   setPendingTeamMode: React.Dispatch<React.SetStateAction<boolean>>
   /**
+   * The model this conversation uses, as a portable `provider:model` spec (`harness_topic.model`);
+   * null = no choice yet.
+   *
+   * Same lifecycle as the team switch: an existing session reads it from its topic row and writes
+   * a new choice immediately, while a blank session keeps the choice here as a draft and persists
+   * it with the INSERT on the first message. `null` therefore means "follow the default model",
+   * which is what a new conversation starts from.
+   */
+  sessionModel: string | null
+  /**
+   * **Draft permission mode** for a blank session (null = follow the new-session default).
+   *
+   * The selector in a blank conversation must not change the global "new session default": the
+   * choice belongs to the conversation that is about to be created, so it is held here and
+   * written onto the topic once the first message creates it.
+   */
+  pendingPermissionMode: PermissionMode | null
+  setPendingPermissionMode: React.Dispatch<React.SetStateAction<PermissionMode | null>>
+  /**
    * Dialogue row id to jump to for a session-search hit (sidebar search → open the session and
    * scroll to that message with a highlight). HarnessMessageArea clears it via
    * `clearPendingJumpDialogueId` after consuming it, so switching topics again does not re-jump.
@@ -297,6 +319,15 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
    * message creates the topic, then discarded.
    */
   const [pendingTeamMode, setPendingTeamMode] = useState(false)
+  /**
+   * Permission-mode draft value in a blank session (see
+   * `UseHarnessHandlersReturn.pendingPermissionMode`): the selector in a blank conversation must
+   * not rewrite the global "new session default", so the choice lives here until the topic is
+   * created and is then written to that topic.
+   */
+  const [pendingPermissionMode, setPendingPermissionMode] = useState<PermissionMode | null>(null)
+  const pendingPermissionModeRef = useRef<PermissionMode | null>(pendingPermissionMode)
+  pendingPermissionModeRef.current = pendingPermissionMode
   /**
    * Memory scope for the next **new topic** (`plugin:<id>` passed in from a plugin row's "+",
    * `chat` passed in from "chat" mode).
@@ -425,6 +456,22 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [providers, setProviders] = useState<LlmProviderConfig[]>([])
   const [selectedProviderId, setSelectedProviderId] = useState<number | null>(null)
+  /** Default model of a new conversation (Settings → Models); resolved whenever providers reload */
+  const [defaultProviderId, setDefaultProviderId] = useState<number | null>(null)
+  const defaultProviderIdRef = useRef<number | null>(defaultProviderId)
+  defaultProviderIdRef.current = defaultProviderId
+  /**
+   * The model the open conversation uses, as a portable `provider:model` spec
+   * (`harness_topic.model`). null = no saved choice yet (a blank session follows the default).
+   */
+  const [sessionModel, setSessionModel] = useState<string | null>(null)
+  /** Mirrors for callbacks that must keep a stable identity while reading the latest value */
+  const sessionModelRef = useRef<string | null>(sessionModel)
+  sessionModelRef.current = sessionModel
+  const providersRef = useRef<LlmProviderConfig[]>(providers)
+  providersRef.current = providers
+  const selectedProviderIdRef = useRef<number | null>(selectedProviderId)
+  selectedProviderIdRef.current = selectedProviderId
   const [attachments, setAttachments] = useState<Attachment[]>([])
   /**
    * Latest composer draft / attachments, readable from callbacks that must keep a **stable
@@ -577,13 +624,13 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
         const chatModels = list.filter((p) => !isEmbeddingProvider(p))
         setProviders(chatModels)
 
-        // Model: prefer the default provider
+        // Default model of a new conversation: the provider marked default, else the first one.
+        // The open conversation's own model is applied by the resolution effect below once the
+        // list is known (a session may have a saved model that is not the default).
         const defaultProvider = await window.api.providers.getDefault()
-        if (defaultProvider && !isEmbeddingProvider(defaultProvider)) {
-          setSelectedProviderId(defaultProvider.id)
-        } else if (chatModels.length > 0) {
-          setSelectedProviderId(chatModels[0].id)
-        }
+        const defaultChat =
+          defaultProvider && !isEmbeddingProvider(defaultProvider) ? defaultProvider : null
+        setDefaultProviderId(defaultChat?.id ?? chatModels[0]?.id ?? null)
       } catch (err) {
         console.error('Failed to load providers:', err)
       }
@@ -594,6 +641,56 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
     })
     return unsubscribe
   }, [])
+
+  /**
+   * Apply the open conversation's model to the picker.
+   *
+   * The session stores a portable `provider:model` spec while the picker works on the local
+   * provider row id, so the spec is re-resolved whenever the session, the saved value or the
+   * provider list changes. A spec whose provider was deleted or disabled falls back to the default
+   * model for this run; the stored value is kept, so the session recovers if the provider returns.
+   */
+  useEffect(() => {
+    setSelectedProviderId((current) => {
+      const currentProvider = providers.find((item) => item.id === current) ?? null
+      // Keep an explicit choice that still matches the session's spec: two provider rows may share
+      // the same protocol + model (e.g. two accounts), and re-resolving would silently switch to
+      // the first one.
+      if (currentProvider && modelSpecOf(currentProvider) === sessionModel) return current
+      return resolveModelSpecProviderId(providers, sessionModel) ?? defaultProviderId
+    })
+  }, [providers, sessionModel, defaultProviderId])
+
+  /**
+   * Select the model for this conversation.
+   *
+   * A blank session keeps the choice as a draft (it is persisted with the topic INSERT on the
+   * first message); an existing session writes `harness_topic.model` immediately, so switching
+   * away and back restores it. The write goes through a model-only channel that does not refresh
+   * the session's activity time.
+   */
+  const handleSelectProvider = useCallback(
+    (providerId: number): void => {
+      const provider = providersRef.current.find((item) => item.id === providerId) ?? null
+      const spec = modelSpecOf(provider)
+      const previous = sessionModelRef.current
+      setSelectedProviderId(providerId)
+      selectedProviderIdRef.current = providerId
+      setSessionModel(spec)
+      sessionModelRef.current = spec
+      const topicId = currentTopicIdRef.current
+      if (topicId == null || !spec || previous === spec) return
+      // Keep the in-memory row in sync: the sidebar hands this row back on reselect, so without
+      // this an immediate switch away and back would restore the previous model.
+      setTopics((prev) => prev.map((t) => (t.id === topicId ? { ...t, model: spec } : t)))
+      void harnessApi.harness
+        .setTopicModel(topicId, spec)
+        .catch(() =>
+          viewMessage('harness-model', 'error', t('harness.input.pickerSaveFailed'), 3)
+        )
+    },
+    [t, viewMessage]
+  )
 
   const refreshTopics = useCallback(async (): Promise<void> => {
     const seq = ++topicsRefreshSeqRef.current
@@ -1382,6 +1479,16 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
     setIsLoading(false)
     // A new session resets to "off by default": the draft only served the previous session and is not inherited
     setPendingTeamMode(false)
+    // Model and permission follow the same rule: a new conversation starts from the app defaults,
+    // not from the previous conversation's choices (each session remembers its own). The model is
+    // switched immediately so the welcome screen never shows the previous session's model; the
+    // refs are synced too, so a send in the same tick already reads the new values.
+    setSessionModel(null)
+    sessionModelRef.current = null
+    setSelectedProviderId(defaultProviderIdRef.current)
+    selectedProviderIdRef.current = defaultProviderIdRef.current
+    setPendingPermissionMode(null)
+    pendingPermissionModeRef.current = null
     // Abandon in-bubble editing when switching / creating a session (that question does not belong to the new session)
     setEditingOrphanId(null)
     // A new session has no steering queue; reset the current segment pointer as well
@@ -1395,6 +1502,29 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
     // "+" is dispatched synchronously right after and overwrites it immediately)
     setMemoryScope(null)
   }, [saveSessionToCache])
+
+  /**
+   * Pin the permission mode of a conversation that was just created.
+   *
+   * The blank-session selector is only a draft: it must not rewrite the global "new session
+   * default" (doing so also changed the mode of older conversations that had no record of their
+   * own). The draft is written onto the new topic here, so this conversation keeps its mode even
+   * after the default changes later; with no draft the current default is snapshotted instead.
+   */
+  const pinNewTopicPermission = useCallback(async (topicId: number): Promise<void> => {
+    let mode = pendingPermissionModeRef.current
+    if (mode == null) {
+      try {
+        mode = (await harnessApi.harness.getPermission(null)).defaultMode
+      } catch {
+        return
+      }
+    }
+    if (mode == null) return
+    await harnessApi.harness
+      .setPermission({ topicId, mode, scope: 'topic' })
+      .catch(() => undefined)
+  }, [])
 
   /**
    * In-flight promise for the on-demand topic creation below: two quick command clicks must share
@@ -1430,11 +1560,16 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
           pendingMemoryScopeRef.current !== undefined
             ? pendingMemoryScopeRef.current
             : getMemoryScope()
+        // Model chosen in the blank session (or the default): stored on the topic so this session
+        // keeps it independently of later choices in other sessions.
+        const modelSpec = modelSpecOf(
+          providersRef.current.find((item) => item.id === selectedProviderIdRef.current)
+        )
         const topicId = await harnessApi.harness.createTopic(
           workspaceId,
           // Keep sidebar rows single-line: a goal objective may contain line breaks.
           title.replace(/\s+/g, ' ').trim().slice(0, 50),
-          undefined,
+          modelSpec ?? undefined,
           undefined,
           memoryScope,
           pendingTeamMode
@@ -1447,6 +1582,8 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
             .setTopicAgentSelection(topicId, agentSelectionRef.current)
             .catch(() => undefined)
         }
+        // The blank session's permission choice becomes this topic's own mode (not the default)
+        await pinNewTopicPermission(topicId)
         // Entering plan mode from a blank session: set it before the UI switches, so the tray's
         // first read already sees the active state instead of racing a stale false.
         if (options?.planMode) {
@@ -1456,6 +1593,10 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
         setCurrentTopicId(topicId)
         messagesBelongToTopicRef.current = topicId
         setPendingTeamMode(false)
+        setSessionModel(modelSpec)
+        sessionModelRef.current = modelSpec
+        setPendingPermissionMode(null)
+        pendingPermissionModeRef.current = null
         if (isChatScope(memoryScope)) notifyChatTopicActivated(workspaceId)
         refreshTopics().then()
         return topicId
@@ -1475,6 +1616,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
       getActiveWorkspaceId,
       notifyChatTopicActivated,
       pendingTeamMode,
+      pinNewTopicPermission,
       refreshTopics
     ]
   )
@@ -1544,6 +1686,23 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
 
       currentTopicIdRef.current = topic.id
       setCurrentTopicId(topic.id)
+      // Restore this conversation's own model / permission draft. A topic without a stored model
+      // (all conversations created before per-session models) follows the default until the user
+      // picks one; the first send then pins that choice on the topic (see startTurn). The picker is
+      // updated synchronously so the previous topic's model is not shown for a frame.
+      const selectedModelSpec = topic.model?.trim() || null
+      setSessionModel(selectedModelSpec)
+      sessionModelRef.current = selectedModelSpec
+      const selectedModelId =
+        resolveModelSpecProviderId(providersRef.current, selectedModelSpec) ??
+        defaultProviderIdRef.current
+      setSelectedProviderId(selectedModelId)
+      selectedProviderIdRef.current = selectedModelId
+      setPendingPermissionMode(null)
+      pendingPermissionModeRef.current = null
+      // The team switch draft belongs to the previous blank session; an existing topic reads its
+      // own team mode from the database instead.
+      setPendingTeamMode(false)
       // Archived sessions are read-only: opening only browses history (input hidden, sending rejected)
       markTopicArchived(Boolean(topic.archived_at))
 
@@ -1695,15 +1854,32 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
                 .then((view) => view.enabled)
                 .catch(() => false)
             : false
+        // The branch keeps the model and permission mode it was using: a new session created from
+        // this one should not silently fall back to the defaults.
+        const branchModelSpec = modelSpecOf(
+          providersRef.current.find((item) => item.id === selectedProviderIdRef.current)
+        )
+        const branchPermissionMode =
+          sourceTopicId != null
+            ? await harnessApi.harness
+                .getPermission(sourceTopicId)
+                .then((state) => state.mode)
+                .catch(() => null)
+            : pendingPermissionModeRef.current
         const newTopicId = await harnessApi.harness.createTopic(
           workspaceId,
           title,
-          undefined,
+          branchModelSpec ?? undefined,
           undefined,
           // The branched session uses the **same memory** as the source (otherwise a branch from a plugin session would fall back to workspace memory)
           branchScope,
           branchTeamMode
         )
+        if (branchPermissionMode != null) {
+          await harnessApi.harness
+            .setPermission({ topicId: newTopicId, mode: branchPermissionMode, scope: 'topic' })
+            .catch(() => undefined)
+        }
         // A "chat" mode branch is **another session**: it has its own directory, already switched
         // to by the main process when creating the topic. Sync the active path here, otherwise the
         // new branch would still read/write files in the parent session's directory.
@@ -1762,7 +1938,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
       try {
         // If the deleted topic is streaming, cancel the backend stream first
         if (isLoadingMapRef.current.has(topicId)) {
-          harnessApi.harness.cancelStream()
+          harnessApi.harness.cancelStream(topicId)
         }
 
         await harnessApi.harness.deleteTopic(topicId)
@@ -1875,6 +2051,12 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
       // Selection as of this send (see agentSelectionRef): tools/skills/MCP ticked in the blank
       // session must reach the turn even though no topic existed when they were ticked.
       const agentSelectionNow = agentSelectionRef.current
+      // Model as of this send: the turn and the topic's stored choice must agree, so both read the
+      // same provider id.
+      const selectedProviderNow = selectedProviderIdRef.current
+      const modelSpecNow = modelSpecOf(
+        providersRef.current.find((item) => item.id === selectedProviderNow)
+      )
 
       const aiMessageId = `${Date.now()}_${currentTopicIdRef.current ?? 'new'}_${Math.random().toString(36).slice(2, 8)}`
       const initialAiMessage: Message = {
@@ -1927,7 +2109,9 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
           topicId = await harnessApi.harness.createTopic(
             workspaceId,
             title,
-            undefined,
+            // The model chosen in the blank session (or the default) is stored on the topic, so
+            // this conversation keeps it even after other sessions or the default change.
+            modelSpecNow ?? undefined,
             undefined,
             memoryScope,
             // Team collaboration draft flipped in the blank session: persisted together with the
@@ -1960,16 +2144,32 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
               .setTopicAgentSelection(topicId, agentSelectionNow)
               .catch(() => undefined)
           }
+          // The blank session's permission choice becomes this topic's own mode, not the global
+          // new-session default (see pinNewTopicPermission).
+          await pinNewTopicPermission(topicId)
           currentTopicIdRef.current = topicId
           setCurrentTopicId(topicId)
-          // The draft was already written into team_mode with the topic (the createTopic call
-          // above); just reset it here so it does not leak into the next new session
+          // The drafts were written with/onto the topic above; reset them so they do not leak into
+          // the next new session
           setPendingTeamMode(false)
+          setPendingPermissionMode(null)
+          pendingPermissionModeRef.current = null
+          setSessionModel(modelSpecNow)
+          sessionModelRef.current = modelSpecNow
           // "Chat" mode session directories are per topic id: the main process already switched
           // the active directory when creating the topic, so broadcast once here so the explorer /
           // file path mapping catch up (see notifyChatTopicActivated)
           if (isChatScope(memoryScope)) notifyChatTopicActivated(workspaceId)
           refreshTopics().then()
+        } else if (sessionModelRef.current == null && modelSpecNow) {
+          /**
+           * Conversation created before per-session models: pin the model this turn actually uses,
+           * so from now on switching away and back restores it. One write on the first send is
+           * enough; the model picker persists later choices itself.
+           */
+          setSessionModel(modelSpecNow)
+          sessionModelRef.current = modelSpecNow
+          void harnessApi.harness.setTopicModel(topicId, modelSpecNow).catch(() => undefined)
         }
 
         // Record this turn's input in the global input history (browsed with Up/Down, persisted in localStorage, max 100)
@@ -2032,7 +2232,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
           images: currentImages.length > 0 ? currentImages : undefined,
           documents: currentDocuments.length > 0 ? currentDocuments : undefined,
           topicId,
-          providerId: selectedProviderId ?? undefined,
+          providerId: selectedProviderNow ?? undefined,
           // Tools/skills/MCP selected below the input: the main process assembles this turn from it and writes it back to the session config
           agentConfig: agentSelectionNow ?? undefined,
           // Frontend temporary id of the first assistant segment: steering can split segments, and the main process returns the DB row id per segment
@@ -2093,7 +2293,6 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
     },
     [
       messages,
-      selectedProviderId,
       startStreamListener,
       syncLoadingTopics,
       getActiveWorkspaceId,
@@ -2102,6 +2301,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
       beginTopicTurn,
       // Team collaboration draft flipped in the blank session: passed to createTopic when creating the topic
       pendingTeamMode,
+      pinNewTopicPermission,
       t
     ]
   )
@@ -2421,7 +2621,9 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
   )
 
   const handleStop = useCallback((): void => {
-    harnessApi.harness.cancelStream()
+    // Target the conversation on screen: messages queued and the goal state live under this id,
+    // and the main process's "last streamed topic" is empty between two automatic goal rounds.
+    harnessApi.harness.cancelStream(currentTopicIdRef.current)
 
     const topicId = currentTopicIdRef.current
     if (topicId != null) {
@@ -2507,7 +2709,10 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
     setSidebarOpen,
     providers,
     selectedProviderId,
-    setSelectedProviderId,
+    handleSelectProvider,
+    sessionModel,
+    pendingPermissionMode,
+    setPendingPermissionMode,
     attachments,
     setAttachments,
     isLoading,

@@ -820,8 +820,14 @@ export const harnessApi = {
     getApproval: (topicId: number) =>
       invoke('harness:harness-approval-get', topicId) as Promise<ApprovalRequestView | null>,
 
-    cancelStream: () => {
-      void invoke('harness:harness-cancel-stream')
+    /**
+     * Stop the running turn. Pass the conversation the user is looking at: the main process keeps
+     * only one "last streamed topic" per window, and it is empty in the gap between two automatic
+     * goal rounds — a stop pressed right then must still reach the right topic (the queued-message
+     * and goal state are keyed by it).
+     */
+    cancelStream: (topicId?: number | null) => {
+      void invoke('harness:harness-cancel-stream', topicId ?? undefined)
     },
     selectSkillsDirectory: () =>
       invoke('harness:harness-select-skills-directory') as Promise<string | null>,
@@ -993,6 +999,12 @@ export const harnessApi = {
       id: number,
       updates: Partial<Pick<HarnessTopicRow, 'title' | 'model' | 'selected_tools'>>
     ) => invoke('harness:harness-topic-update', id, updates) as Promise<boolean>,
+    /**
+     * Persist this conversation's model choice (`provider:model` spec; null = follow the default).
+     * Unlike `updateTopic`, this does not refresh the session's activity time.
+     */
+    setTopicModel: (id: number, model: string | null) =>
+      invoke('harness:harness-topic-set-model', id, model) as Promise<boolean>,
     /** Pin / unpin (only changes pinned_at: does not refresh activity time, so unpinning returns
      * it to its original position) */
     setTopicPinned: (id: number, pinned: boolean) =>

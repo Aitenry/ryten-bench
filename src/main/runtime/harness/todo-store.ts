@@ -13,6 +13,9 @@
  * - Visibility is turn-scoped for **finished** work: `beginTurn` hides a fully completed previous
  *   checklist from the card without discarding it, and a new write makes it visible again. A list
  *   with pending / in-progress items stays visible because it is still outstanding work.
+ * - Persistence is injected (`attachPersistence`): the store itself stays Electron-free, and the
+ *   main process wires the database port at startup. `ensure(topicId)` hydrates from storage once
+ *   per process; writes are debounced, and a storage failure never blocks a turn.
  */
 
 export interface TodoItem {
@@ -22,6 +25,16 @@ export interface TodoItem {
 }
 
 export type TodoUpdateListener = (topicId: number, todos: TodoItem[]) => void
+
+/** Storage port used to make the list survive a restart (implemented by the main process). */
+export interface TodoPersistencePort {
+  /** Read a topic's stored list; `null` when the topic has none. */
+  load(topicId: number): Promise<TodoItem[] | null>
+  /** Persist the whole list (last write wins). */
+  save(topicId: number, todos: TodoItem[]): Promise<void> | void
+  /** Remove a topic's stored list. */
+  remove(topicId: number): Promise<void> | void
+}
 
 /** Options for one list write */
 export interface TodoWriteOptions {
@@ -47,8 +60,61 @@ export class TodoStore {
    */
   private readonly staleTopics = new Set<number>()
 
+  /** Injected storage port; absent means the list is process-only (tests, headless). */
+  private persistence?: TodoPersistencePort
+  /** Topics already hydrated (or written before hydration finished). */
+  private readonly loaded = new Set<number>()
+  /** Topics written in this process; a write always wins over a late hydration read. */
+  private readonly written = new Set<number>()
+  /** In-flight hydration per topic (one read, shared by concurrent callers). */
+  private readonly loads = new Map<number, Promise<void>>()
+  /** Pending debounced persistence writes per topic. */
+  private readonly saveTimers = new Map<number, ReturnType<typeof setTimeout>>()
+
+  /** Debounce before a write reaches storage (milliseconds). */
+  saveDelayMs = 500
+
   /** Change callback (injected by the main process to broadcast to the renderer) */
   onChange?: TodoUpdateListener
+
+  /**
+   * Attach the storage port (main process startup).
+   * @param port - database-backed persistence.
+   */
+  attachPersistence(port: TodoPersistencePort): void {
+    this.persistence = port
+  }
+
+  /**
+   * Hydrate a topic's persisted list once per process.
+   *
+   * A write that landed before the read finishes wins: `set` marks the topic `written`, and the
+   * hydration result is discarded for it. Read failures leave the in-memory state untouched (the
+   * model can still use the list for this session); they never throw into a turn.
+   * @param topicId - topic to hydrate.
+   */
+  async ensure(topicId: number): Promise<void> {
+    if (topicId <= 0 || !this.persistence) return
+    if (this.loaded.has(topicId) || this.written.has(topicId)) return
+    const inflight = this.loads.get(topicId)
+    if (inflight) return inflight
+    const run = (async () => {
+      try {
+        const items = await this.persistence?.load(topicId)
+        if (items && !this.written.has(topicId)) {
+          this.itemsByTopic.set(topicId, items)
+          this.loaded.add(topicId)
+          this.onChange?.(topicId, this.getVisible(topicId))
+          return
+        }
+      } catch {
+        // Best effort: an unavailable database must not break the turn.
+      }
+      this.loaded.add(topicId)
+    })().finally(() => this.loads.delete(topicId))
+    this.loads.set(topicId, run)
+    return run
+  }
 
   /**
    * Write a list.
@@ -61,8 +127,10 @@ export class TodoStore {
     const wasStale = this.staleTopics.has(topicId)
     const reveal = options?.reveal ?? true
     this.itemsByTopic.set(topicId, todos)
+    this.written.add(topicId)
     if (reveal) this.staleTopics.delete(topicId)
     if (reveal || !wasStale) this.onChange?.(topicId, todos)
+    this.scheduleSave(topicId)
     return todos
   }
 
@@ -104,6 +172,15 @@ export class TodoStore {
   clear(topicId: number): void {
     this.itemsByTopic.delete(topicId)
     this.staleTopics.delete(topicId)
+    this.loaded.delete(topicId)
+    this.written.delete(topicId)
+    this.cancelSave(topicId)
+    if (!this.persistence) return
+    try {
+      void Promise.resolve(this.persistence.remove(topicId)).catch(() => {})
+    } catch {
+      // Best effort: the row cascades away with the topic anyway.
+    }
   }
 
   /**
@@ -114,8 +191,60 @@ export class TodoStore {
    * would be shown on the new account's conversation.
    */
   reset(): void {
+    for (const topicId of [...this.saveTimers.keys()]) this.cancelSave(topicId)
     this.itemsByTopic.clear()
     this.staleTopics.clear()
+    this.loaded.clear()
+    this.written.clear()
+    this.loads.clear()
+  }
+
+  /**
+   * Write every pending debounced save now (shutdown and tests).
+   * @param topicId - one topic, or all pending topics when omitted.
+   */
+  async flush(topicId?: number): Promise<void> {
+    const ids = topicId === undefined ? [...this.saveTimers.keys()] : [topicId]
+    await Promise.all(
+      ids.map(async (id) => {
+        if (!this.saveTimers.has(id)) return
+        this.cancelSave(id)
+        await this.persist(id)
+      })
+    )
+  }
+
+  /** Debounce one persistence write. */
+  private scheduleSave(topicId: number): void {
+    if (!this.persistence || this.saveDelayMs <= 0) {
+      if (this.persistence) void this.persist(topicId)
+      return
+    }
+    this.cancelSave(topicId)
+    const timer = setTimeout(() => {
+      this.saveTimers.delete(topicId)
+      void this.persist(topicId)
+    }, this.saveDelayMs)
+    ;(timer as { unref?: () => void }).unref?.()
+    this.saveTimers.set(topicId, timer)
+  }
+
+  /** Cancel a pending debounced write. */
+  private cancelSave(topicId: number): void {
+    const timer = this.saveTimers.get(topicId)
+    if (!timer) return
+    clearTimeout(timer)
+    this.saveTimers.delete(topicId)
+  }
+
+  /** Best-effort persistence of the current list. */
+  private async persist(topicId: number): Promise<void> {
+    if (!this.persistence) return
+    try {
+      await this.persistence.save(topicId, this.get(topicId))
+    } catch {
+      // The port logs; a storage failure must never surface as a turn failure.
+    }
   }
 }
 

@@ -253,6 +253,35 @@ export async function setTopicTeamModeTx(
 }
 
 /**
+ * Session model selection (a portable `provider:model` spec; null = follow the default model).
+ *
+ * Does not touch `updated_at`: picking a model is a session preference, not conversation
+ * activity, and must not push the session to the top of the sidebar.
+ */
+export async function setTopicModelTx(
+  db: Orm,
+  recorder: ChangeRecorder,
+  id: number,
+  model: string | null,
+  options: TopicWriteOptions = {}
+): Promise<boolean> {
+  let recorded = false
+  const updated = await db.transaction(async (tx) => {
+    const result = await tx.execute(sql`
+      update harness_topic set model = ${model} where id = ${id} returning id
+    `)
+    if (result.rows.length === 0) return false
+    if (options.record !== false) {
+      await recordTopicUpsertInTransaction(tx, recorder, id)
+      recorded = true
+    }
+    return true
+  })
+  if (recorded) notifyLocalChange()
+  return updated
+}
+
+/**
  * Deletes a topic row (its dialogues and their usage rows cascade) and records the tombstone.
  *
  * `harness_goals` and `topic_compactions` have no foreign key to the topic, so they are deleted

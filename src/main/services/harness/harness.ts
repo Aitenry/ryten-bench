@@ -28,8 +28,11 @@ import { summarizeDialoguesWithRecovery } from '../../runtime/harness/compaction
 import { consumeTopicOverflow, markTopicOverflow } from '../../runtime/harness/context-overflow'
 import { readVirtualTextFile } from '../../runtime/harness/fs-backend'
 import { todoStore } from '../../runtime/harness/todo'
-import { mainFormat } from '../../i18n'
-import { getFsToolTexts } from '../../i18n/tool-results-fs'
+import { goalStore, type GoalView } from '../../runtime/harness/goal'
+import {
+  buildWorkStateSnapshot,
+  getWorkStatePromptMode
+} from '../../runtime/harness/work-state-prompt'
 import { getCompactionByTopic, upsertCompaction } from '../../database/mapper/harness/compaction'
 import { getLastUsageByTopic } from '../../database/mapper/harness/harness'
 import type { HistoryDialogue, LoadHistoryFn } from './history'
@@ -60,8 +63,6 @@ class HarnessService {
   private readonly maxToolRounds: number
   /** Main model descriptor at spawn time (provider row + model name): background subagent sessions persist it so cold recovery returns to the same model */
   private readonly modelDescriptor?: SubAgentMainModelDescriptor
-  /** Goal auto-continuation rounds: skip plan-mode tools/prompts */
-  private readonly suppressPlanMode: boolean
   /** Unattended turn (scheduled task): no interactive tools, no approval waits */
   private readonly nonInteractive: boolean
   /** Whether the model routed for this turn declares image input support (runtime gate for read_image) */
@@ -86,7 +87,6 @@ class HarnessService {
    * @param maxToolRounds Total tool-call limit (model setting "tool call rounds"; defaults to the project default)
    * @param memoryScope Memory scope of this session; default = workspace scope by workspaceId
    * @param modelDescriptor Main model descriptor at spawn time (optional; for background subagent cold recovery)
-   * @param suppressPlanMode Goal auto-continuation rounds: ignore plan mode
    * @param supportsImageInput Whether the current model profile declares image input support (false = read_image refuses to execute)
    * @param nonInteractive Unattended turn (scheduled task): omit interactive tools and never wait for approvals
    */
@@ -103,7 +103,6 @@ class HarnessService {
     maxToolRounds: number = DEFAULT_MAX_TOOL_ROUNDS,
     memoryScope?: MemoryScope,
     modelDescriptor?: SubAgentMainModelDescriptor,
-    suppressPlanMode = false,
     supportsImageInput = false,
     nonInteractive = false,
     evolution?: EvolutionConfig,
@@ -122,7 +121,6 @@ class HarnessService {
     this.memoryScope = memoryScope ?? workspaceScope(workspaceId)
     this.maxToolRounds = maxToolRounds
     this.modelDescriptor = modelDescriptor
-    this.suppressPlanMode = suppressPlanMode
     this.supportsImageInput = supportsImageInput
     this.nonInteractive = nonInteractive
     this.evolution = evolution
@@ -155,7 +153,6 @@ class HarnessService {
       workspaceId: this.workspaceId,
       maxToolCalls: this.maxToolRounds,
       modelDescriptor: this.modelDescriptor,
-      suppressPlanMode: this.suppressPlanMode,
       supportsImageInput: this.supportsImageInput,
       nonInteractive: this.nonInteractive,
       evolution: this.evolution,
@@ -250,17 +247,20 @@ class HarnessService {
   }
 
   /**
-   * Todo list text re-injected after compaction (empty string when there are no todos).
+   * Work-state text re-injected after compaction, and on every turn that reuses a checkpoint.
    *
-   * The todo list is the "working memory" the model maintains itself; compaction only touches
-   * historical messages and never this process-level list, but the summary may not remember every
-   * item, so it is re-injected along with the file contents after compaction.
+   * The summary is lossy: the model may no longer see the task list, and a goal objective can be
+   * folded away. Both are cheap to re-state and expensive to lose, so the same builder that feeds
+   * the turn snapshot feeds this note. Full todo items are included (clipped) because the model
+   * needs the actual next steps after a compaction, not just counts.
    */
-  private buildRestoreNote(topicId: number): string {
+  private buildRestoreNote(topicId: number, goal: GoalView | null): string {
     const todos = todoStore.get(topicId)
-    if (todos.length === 0) return ''
-    const header = mainFormat(getFsToolTexts().compaction.restoredTodos, {})
-    return [header, ...todos.map((todo) => `- [${todo.status}] ${todo.content}`)].join('\n')
+    if (todos.length === 0 && goal === null) return ''
+    return buildWorkStateSnapshot(
+      { goal, planActive: false, todos },
+      { parts: { goal: true, todos: true }, includeTodoItems: true }
+    )
   }
 
   /**
@@ -309,6 +309,8 @@ class HarnessService {
       // Consume the overflow marker only now: if compaction below fails, the catch re-marks the
       // topic so the next turn tries again instead of silently leaving the history over budget.
       forceCompaction = consumeTopicOverflow(topicId)
+      // Goal text for the post-compaction note (cached after the first read of the topic).
+      const restoreGoal = topicId > 0 ? await goalStore.load(topicId) : null
       const context = await convertDialoguesToMessages(historyDialogues, {
         // Summary compaction: when pressure is reached, compact the oldest dialogues into a
         // checkpoint (persisted and reused, incrementally merged); the compaction model request
@@ -339,7 +341,7 @@ class HarnessService {
           ),
         // Bring the current todos back after compaction (the list lives in the process;
         // compaction itself does not touch it)
-        restoreNote: () => this.buildRestoreNote(topicId),
+        restoreNote: () => this.buildRestoreNote(topicId, restoreGoal),
         summarizer: (transcript, priorSummary) =>
           summarizeDialoguesWithRecovery(this.model, transcript, priorSummary, {
             topicId,
@@ -391,12 +393,25 @@ class HarnessService {
       if (options?.topicId && options.topicId > 0) {
         await planModeStore.ensure(options.topicId)
         await teamModeStore.ensure(options.topicId)
+        await todoStore.ensure(options.topicId)
       }
       const runtime = this.createRuntime()
 
       // Copy uploaded files into a workspace directory the agent can access
       const uploadedRefs = await this.copyUploadedFiles(options?.documents)
-      const userMessage = buildHumanMessage(message, options?.images, uploadedRefs)
+      const workState =
+        getWorkStatePromptMode() === 'tail' && options?.topicId && options.topicId > 0
+          ? buildWorkStateSnapshot({
+              goal: await goalStore.load(options.topicId),
+              planActive: planModeStore.isActive(options.topicId),
+              todos: todoStore.get(options.topicId)
+            })
+          : ''
+      const userMessage = buildHumanMessage(
+        workState ? `${workState}\n\n${message}` : message,
+        options?.images,
+        uploadedRefs
+      )
       const context = options?.topicId
         ? await this.loadContextMessages(
             options.topicId,

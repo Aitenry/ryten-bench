@@ -46,7 +46,11 @@ import FileRef from './FileRefNode'
 import HarnessUsageMeter from './HarnessUsageMeter'
 import HarnessSlashMenu from './HarnessSlashMenu'
 import HarnessFileMentionMenu from './HarnessFileMentionMenu'
-import { parseMentionQuery, rankWorkspaceFiles } from '../../utils/harness/file-mention'
+import {
+  mentionTextBeforeCaret,
+  parseMentionQuery,
+  rankWorkspaceFiles
+} from '../../utils/harness/file-mention'
 import ToolSourceTag from './ToolSourceTag'
 import {
   filterSlashCommands,
@@ -233,9 +237,9 @@ interface HarnessInputProps {
   modelSupportsTools: boolean
   modelSupportsVision: boolean
   /**
-   * Current topic id (permission mode is stored per topic):
-   * null = no conversation yet (first turn of a new chat); switching modes then equals changing the
-   * "new session default".
+   * Current topic id (model / permission mode / team switch are stored per conversation):
+   * null = no conversation yet (the first turn of a new chat). A choice made in that state is a
+   * draft for the conversation about to be created and does not change the app defaults.
    */
   currentTopicId: number | null
   /**
@@ -246,6 +250,16 @@ interface HarnessInputProps {
   pendingTeamMode?: boolean
   /** Draft value change callback: the switch in a blank session calls this and no IPC is sent */
   onPendingTeamModeChange?: (enabled: boolean) => void
+  /**
+   * **Draft** permission mode for a blank session.
+   *
+   * The selector must not rewrite the global "new session default" (that used to leak into other,
+   * older sessions without a record of their own). A choice made before the topic exists is kept
+   * by the page and written onto the topic when the first message creates it.
+   */
+  pendingPermissionMode?: PermissionMode | null
+  /** Draft value change callback: the selector in a blank session calls this and sends no IPC */
+  onPendingPermissionModeChange?: (mode: PermissionMode) => void
   /**
    * Whether to show the assistant mascot at the top-right of the input.
    *
@@ -333,6 +347,8 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
   currentTopicId,
   pendingTeamMode = false,
   onPendingTeamModeChange,
+  pendingPermissionMode = null,
+  onPendingPermissionModeChange,
   showMascot = false,
   modelContextWindow = null,
   isDarkMode,
@@ -466,13 +482,22 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
   )
 
   // ── Permission mode (sandbox): read-only / workspace write / full access ──────────────────
-  // The mode is stored per topic in the main process (electron-store); the value here is only a
-  // cached copy for display. Switching to "full access" requires a risk confirmation first; the
-  // other modes take effect immediately.
+  // The mode is stored per conversation in the main process (electron-store); the value here is
+  // only a cached copy for display. Switching to "full access" requires a risk confirmation first;
+  // the other modes take effect immediately. In a blank conversation the selector edits a draft
+  // (see `pendingPermissionMode`) that is written onto the topic created by the first message.
   const [permissionMode, setPermissionMode] = useState<PermissionMode | null>(null)
   const [permissionOpen, setPermissionOpen] = useState(false)
   const [confirmFullAccess, setConfirmFullAccess] = useState(false)
   const [savingPermission, setSavingPermission] = useState(false)
+  /**
+   * Last known "new session default" mode.
+   *
+   * Kept separately from `permissionMode` (the open topic's mode) so a blank session can render the
+   * default immediately after switching away from a session with a different mode, before its own
+   * fetch resolves.
+   */
+  const defaultPermissionModeRef = useRef<PermissionMode | null>(null)
 
   // ── Tools / skills: main-agent defaults (moved below the input after leaving settings) ──────
   const [toolsOpen, setToolsOpen] = useState(false)
@@ -560,7 +585,9 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
     void harnessApi.harness
       .getPermission(currentTopicId)
       .then((state) => {
-        if (!cancelled) setPermissionMode(state.mode)
+        if (cancelled) return
+        defaultPermissionModeRef.current = state.defaultMode
+        setPermissionMode(state.mode)
       })
       .catch(() => {
         // Silent when the plugin is disabled / the channel is unavailable: the rest of the input works
@@ -710,10 +737,12 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
   }, [isLoading, currentTopicId, emitSelection])
 
   // Permission mode broadcast (default changed in settings, or switched in another window) →
-  // sync the displayed value
+  // sync the displayed value. The default is tracked even while a topic is open: switching to a
+  // blank session must show the default, not the previous topic's mode.
   useEffect(() => {
     try {
       return harnessApi.harness.onPermissionUpdated((state) => {
+        defaultPermissionModeRef.current = state.defaultMode
         if (state.topicId === (currentTopicIdRef.current ?? 0)) setPermissionMode(state.mode)
       })
     } catch (err) {
@@ -724,8 +753,24 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
     }
   }, [])
 
+  /**
+   * Mode shown in the selector: in a blank session the draft (falling back to the last known
+   * default), otherwise the topic's own mode.
+   */
+  const effectivePermissionMode =
+    currentTopicId == null
+      ? (pendingPermissionMode ?? defaultPermissionModeRef.current ?? permissionMode)
+      : permissionMode
+
   const applyPermissionMode = useCallback(
     async (mode: PermissionMode): Promise<void> => {
+      if (currentTopicIdRef.current == null) {
+        // Blank session: keep the choice as a draft. The page writes it onto the topic it creates
+        // on the first send; the global "new session default" is set only in Settings → Agent.
+        onPendingPermissionModeChange?.(mode)
+        setPermissionOpen(false)
+        return
+      }
       setSavingPermission(true)
       try {
         const state = await harnessApi.harness.setPermission({
@@ -741,13 +786,13 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
         setSavingPermission(false)
       }
     },
-    [message, t]
+    [message, t, onPendingPermissionModeChange]
   )
 
   /** Select a mode: full access needs an explicit risk confirmation, others switch directly */
   const selectPermissionMode = useCallback(
     (mode: PermissionMode): void => {
-      if (mode === permissionMode) {
+      if (mode === effectivePermissionMode) {
         setPermissionOpen(false)
         return
       }
@@ -758,7 +803,7 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
       }
       void applyPermissionMode(mode)
     },
-    [permissionMode, applyPermissionMode]
+    [effectivePermissionMode, applyPermissionMode]
   )
 
   /** Persist a session-level selection: saved immediately for an existing session; for a new session the main process writes it with the first turn */
@@ -1209,7 +1254,7 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
     }
     let before = ''
     try {
-      before = ed.state.doc.textBetween(0, ed.state.selection.from, '\n')
+      before = mentionTextBeforeCaret(ed.state.doc, ed.state.selection.from)
     } catch {
       setFileMenuOpen(false)
       return
@@ -1987,7 +2032,7 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
       previousFileQueryRef.current = ''
       if (!ed || ed.isDestroyed) return
       const { from } = ed.state.selection
-      const liveQuery = parseMentionQuery(ed.state.doc.textBetween(0, from, '\n'))
+      const liveQuery = parseMentionQuery(mentionTextBeforeCaret(ed.state.doc, from))
       const query = liveQuery ?? fileStateRef.current.query
       const start = Math.max(0, from - query.length - 1)
       insertFileRef(
@@ -2014,7 +2059,7 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
       const ed = editorRef.current
       if (!ed || ed.isDestroyed) return
       const { from } = ed.state.selection
-      const liveQuery = parseMentionQuery(ed.state.doc.textBetween(0, from, '\n'))
+      const liveQuery = parseMentionQuery(mentionTextBeforeCaret(ed.state.doc, from))
       const query = liveQuery ?? fileStateRef.current.query
       const start = Math.max(0, from - query.length - 1)
       const next = `@${entry.relPath}/`
@@ -2292,7 +2337,8 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
         : token.colorTextTertiary
 
   const activePermission =
-    PERMISSION_OPTIONS.find((option) => option.mode === permissionMode) ?? PERMISSION_OPTIONS[1]
+    PERMISSION_OPTIONS.find((option) => option.mode === effectivePermissionMode) ??
+    PERMISSION_OPTIONS[1]
   const ActivePermissionIcon = activePermission.icon
 
   /** Permission mode panel: three items plus a one-line description of the current mode (no group title, no badges) */
@@ -2300,7 +2346,7 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
     <div className="harness-model-menu harness-permission-menu" style={menuVars}>
       <div className="hmm-list">
         {PERMISSION_OPTIONS.map((option) => {
-          const active = option.mode === permissionMode
+          const active = option.mode === effectivePermissionMode
           const Icon = option.icon
           return (
             <button

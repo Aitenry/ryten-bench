@@ -1,23 +1,8 @@
 import logger from 'electron-log'
 import type { BaseChatModel } from '../../ai/chat-model'
-
-/**
- * Parses a `provider:model` spec into its two halves.
- *
- * Splits on the first colon only (the model name itself may contain colons, e.g. ollama's
- * "qwen2.5:7b"); a malformed spec yields null.
- */
-function parseModelSpec(spec: string): { providerType: string; modelName: string } | null {
-  const sep = spec.indexOf(':')
-  if (sep <= 0) return null
-  const providerType = spec.slice(0, sep).trim().toLowerCase()
-  const modelName = spec
-    .slice(sep + 1)
-    .trim()
-    .toLowerCase()
-  if (!providerType || !modelName) return null
-  return { providerType, modelName }
-}
+import {
+  resolveModelSpecProviderId as resolveSpecProviderId
+} from '../../../shared/harness/model-spec'
 
 /**
  * Resolves a `provider:model` spec to the matching **enabled provider row id**.
@@ -31,17 +16,10 @@ export async function resolveModelSpecProviderId(
   spec: string | undefined
 ): Promise<number | undefined> {
   if (!spec) return undefined
-  const parsed = parseModelSpec(spec)
-  if (!parsed) return undefined
   try {
     const { getEnabledProviders } = await import('../../database/mapper/provider')
     const providers = await getEnabledProviders()
-    const match = providers.find(
-      (provider) =>
-        provider.provider.trim().toLowerCase() === parsed.providerType &&
-        provider.model.trim().toLowerCase() === parsed.modelName
-    )
-    return match?.id
+    return resolveSpecProviderId(providers, spec) ?? undefined
   } catch (err) {
     logger.warn(`[SubagentModel] Failed to resolve "${spec}":`, err)
     return undefined

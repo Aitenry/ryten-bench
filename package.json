@@ -28,6 +28,7 @@
     "test:data-platform-ipc": "node --no-warnings tests/data-platform-ipc.test.mts",
     "test:queue": "node --no-warnings tests/queue-store.test.mts",
     "test:drain": "node --no-warnings tests/turn-drain.test.mts",
+    "test:post-stop": "node --no-warnings tests/post-stop-queue.test.mts",
     "test:turn-guard": "node --no-warnings tests/turn-guard.test.mts",
     "test:subagent": "node --no-warnings tests/subagent-draft.test.mts",
     "test:usage": "node --no-warnings tests/usage-summary.test.mts",

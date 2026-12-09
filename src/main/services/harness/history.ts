@@ -483,9 +483,13 @@ async function compactWithSummarizer(
       `[History] Reusing existing compaction summary topicId=${topicId} (boundary ${prior.boundaryId}, uncompacted ${pending.length} messages / ${pendingChars} chars, summary + uncompacted ${prior.summary.length + pendingChars} <= ${maxChars})`
     )
     const messages: BaseMessage[] = [buildCheckpointMessage(prior.summary)]
+    // A reused checkpoint still needs the **live** work state: the task list and an open goal are
+    // cheap to re-state and clipped, while the old files are deliberately not re-injected again
+    // (that would add ~25K chars on every turn). Without this, the model loses the list on the
+    // turn after the compaction that produced it.
+    const note = options.restoreNote?.().trim() ?? ''
+    if (note.length > 0) messages.push(new SystemMessage(note))
     appendDialogueMessages(messages, pending, topicId)
-    // Reuse is not a new compaction event: do not re-inject again (otherwise every turn would
-    // carry an extra 25K chars of old files)
     return { messages, truncated: false, compacted: true }
   }
   if (!forced && pressure.tokenBased && prior.summary.length + pendingChars <= maxChars) {

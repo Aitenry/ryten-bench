@@ -1,9 +1,26 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { App, Image, Tag, Tooltip, theme } from 'antd'
-import { RiAttachment2, RiPencilLine, RiDeleteBin6Line } from '@remixicon/react'
+import {
+  RiArrowDownSLine,
+  RiArrowUpSLine,
+  RiAttachment2,
+  RiPencilLine,
+  RiDeleteBin6Line
+} from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
 import GoalRoundBanner from './GoalRoundBanner'
 import type { Message } from '../../../types/harness/types'
+
+/**
+ * Collapsed height of a long user prompt (px) and the fade that hints at the hidden part.
+ *
+ * The 320px cap matches the existing task-segment fold height, so one screen does not use two
+ * different "long content" thresholds. The 56px fade only softens the clipped edge; the control
+ * itself lives below the capped box and never covers the text.
+ */
+const USER_MESSAGE_FOLD_MAX_HEIGHT = 320
+const USER_MESSAGE_FOLD_FADE = 56
+const USER_MESSAGE_FOLD_MASK = `linear-gradient(to bottom, #000 0, #000 calc(100% - ${USER_MESSAGE_FOLD_FADE}px), transparent 100%)`
 
 interface UserMessageProps {
   message: Message
@@ -56,6 +73,12 @@ const UserMessage: React.FC<UserMessageProps> = ({
   /** Draft for in-bubble editing */
   const [draft, setDraft] = useState(message.content)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  /** Whether the long body is expanded (only meaningful when the body actually overflows) */
+  const [expanded, setExpanded] = useState(false)
+  /** Whether the body is taller than the collapse cap; measured from the uncapped text itself */
+  const [overflowing, setOverflowing] = useState(false)
+  const contentRef = useRef<HTMLParagraphElement>(null)
+  const contentId = useId()
 
   // Enter edit mode: the draft starts from the current body and focus lands at the end (matches the
   // "keep editing where I left off" intuition)
@@ -79,6 +102,31 @@ const UserMessage: React.FC<UserMessageProps> = ({
     el.focus()
     el.setSelectionRange(el.value.length, el.value.length)
   }, [editing])
+
+  /**
+   * Measure the **uncapped** paragraph, not the clipped wrapper: the paragraph keeps its full
+   * layout height inside the capped box, so resizing the window can add or remove the fold without
+   * first expanding it. A ResizeObserver also covers width changes and later font swaps.
+   */
+  useLayoutEffect(() => {
+    if (editing) return
+    const el = contentRef.current
+    if (!el) return
+    const measure = (): void => {
+      const next = el.getBoundingClientRect().height > USER_MESSAGE_FOLD_MAX_HEIGHT + 1
+      setOverflowing((prev) => (prev === next ? prev : next))
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [message.content, editing])
+
+  /** A body that no longer overflows must return to the default (collapsed) state */
+  useEffect(() => {
+    if (!overflowing) setExpanded(false)
+  }, [overflowing])
 
   /**
    * In-bubble keyboard convention: Enter sends, Shift+Enter inserts a newline, Esc cancels.
@@ -115,6 +163,21 @@ const UserMessage: React.FC<UserMessageProps> = ({
       />
     )
   }
+
+  /** Whether the fold control exists for this body (editing always shows the complete draft) */
+  const foldable = !editing && overflowing
+  /** Only the capped state gets the fade; the expanded body is clean text */
+  const folded = foldable && !expanded
+  /** Theme values for the fold control; kept on the button so the CSS stays theme-agnostic */
+  const foldButtonStyle = {
+    '--user-fold-bg': isDarkMode ? 'rgba(255, 255, 255, 0.055)' : 'rgba(0, 0, 0, 0.035)',
+    '--user-fold-bg-hover': isDarkMode ? 'rgba(255, 255, 255, 0.11)' : 'rgba(0, 0, 0, 0.07)',
+    '--user-fold-border': isDarkMode ? 'rgba(255, 255, 255, 0.10)' : 'rgba(0, 0, 0, 0.09)',
+    '--user-fold-border-hover': isDarkMode ? 'rgba(255, 255, 255, 0.18)' : 'rgba(0, 0, 0, 0.16)',
+    '--user-fold-text': isDarkMode ? 'rgba(255, 255, 255, 0.64)' : 'rgba(0, 0, 0, 0.54)',
+    '--user-fold-text-hover': colorText,
+    '--user-fold-focus': token.colorPrimary
+  } as React.CSSProperties
 
   /** Action buttons for an orphan question: same as the assistant message action bar (icon + Tooltip, background darkens on hover) */
   const actionButton = (
@@ -194,12 +257,53 @@ const UserMessage: React.FC<UserMessageProps> = ({
               }}
             />
           ) : (
-            <p
-              className="whitespace-pre-wrap"
-              style={{ overflowWrap: 'anywhere', wordBreak: 'break-word' }}
-            >
-              {message.content}
-            </p>
+            <>
+              <div
+                id={contentId}
+                data-user-message-content
+                style={{
+                  maxHeight: folded ? USER_MESSAGE_FOLD_MAX_HEIGHT : undefined,
+                  overflow: folded ? 'hidden' : undefined,
+                  // Fade the clipped edge instead of ending on a hard half-line; a mask works for
+                  // both theme backgrounds without guessing the bubble color.
+                  WebkitMaskImage: folded ? USER_MESSAGE_FOLD_MASK : undefined,
+                  maskImage: folded ? USER_MESSAGE_FOLD_MASK : undefined
+                }}
+              >
+                <p
+                  ref={contentRef}
+                  className="whitespace-pre-wrap"
+                  style={{ overflowWrap: 'anywhere', wordBreak: 'break-word' }}
+                >
+                  {message.content}
+                </p>
+              </div>
+              {foldable ? (
+                <div className="harness-user-fold">
+                  <button
+                    type="button"
+                    className="harness-user-fold__button"
+                    data-user-message-fold
+                    data-folded={folded ? 'true' : 'false'}
+                    aria-expanded={expanded}
+                    aria-controls={contentId}
+                    onClick={() => setExpanded((prev) => !prev)}
+                    style={foldButtonStyle}
+                  >
+                    <span>
+                      {folded
+                        ? t('harness.userMessage.foldExpand')
+                        : t('harness.userMessage.foldCollapse')}
+                    </span>
+                    {folded ? (
+                      <RiArrowDownSLine size={13} aria-hidden="true" />
+                    ) : (
+                      <RiArrowUpSLine size={13} aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
+              ) : null}
+            </>
           )}
         </div>
         {imageBlocks.length > 0 && (

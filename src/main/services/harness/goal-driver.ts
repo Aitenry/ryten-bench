@@ -1,5 +1,6 @@
 import logger from 'electron-log'
 import { goalStore, MIN_ROUNDS_FOR_BLOCK } from '../../runtime/harness/goal'
+import { planModeStore } from '../../runtime/harness/plan-mode'
 import type { TurnMeta } from './types'
 import { mainFormat } from '../../i18n'
 import { getAgentToolTexts } from '../../i18n/tool-results-agent'
@@ -19,6 +20,8 @@ import { getAgentToolTexts } from '../../i18n/tool-results-agent'
  *   count consistent;
  * - Per-topic mutual exclusion: at most one auto round runs per topic at a time (user messages are
  *   serialized by the UI layer, so they do not actually overlap);
+ * - Plan mode is a hard stop for autonomous work: while it is active, no auto round is dispatched,
+ *   so a goal can never run past the user's "plan first" gate;
  * - User cancels an auto round → goal disarm (stops auto-continuation; waits for the user to ask
  *   "continue" → resume re-arms);
  * - Round limit reached → blocked(round-limit) and stop.
@@ -92,9 +95,29 @@ export class GoalRoundDriver {
       return false
     }
 
+    // Plan mode means "present a plan and wait for approval": an automatic round must not bypass
+    // it. Check before incrementRound so pausing never consumes a round; the goal stays active and
+    // armed, and the loop resumes after plan mode ends.
+    if (await planModeStore.ensure(topicId)) {
+      logger.info(
+        `[GoalDriver] topicId=${topicId} plan mode is active, automatic continuation paused`
+      )
+      return false
+    }
+
     // Settle at dispatch: roundsStarted + 1 (round = the round number after settlement)
     const updated = await goalStore.incrementRound(topicId)
     if (!updated || updated.phase !== 'active') return false
+    // A stop pressed while the round was being settled must cancel the dispatch: the user hit stop
+    // in the gap between two automatic rounds, where no AbortController exists yet, so the cancel
+    // handler can only disarm the goal. Re-check right before dispatching (no await in between), or
+    // the round the user tried to stop would start anyway.
+    if (!goalStore.isArmed(topicId)) {
+      logger.info(
+        `[GoalDriver] topicId=${topicId} goal was disarmed while settling round ${updated.roundsStarted}, not dispatching`
+      )
+      return false
+    }
 
     const round = updated.roundsStarted
     const question = `<goal_round>

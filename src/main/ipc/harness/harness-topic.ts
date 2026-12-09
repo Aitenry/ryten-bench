@@ -40,6 +40,7 @@ import {
   getTopicById,
   createTopic,
   updateTopic,
+  setTopicModel,
   deleteTopic,
   getDialoguesByTopicId,
   getDialoguesByTopicIdPaginated,
@@ -254,6 +255,22 @@ export function harnessTopicIpcHandlers(): IpcHandlerMap {
       }
     }
   )
+
+  /**
+   * Persist this conversation's model selection (`provider:model`; null clears it).
+   *
+   * A dedicated channel instead of `harness-topic-update`: the update path refreshes
+   * `updated_at` (activity time), while picking a model must not reorder the sidebar.
+   */
+  handle('harness-topic-set-model', async (id: number, model: string | null) => {
+    try {
+      clearTopicCache()
+      return await setTopicModel(id, typeof model === 'string' ? model.trim() || null : null)
+    } catch (error) {
+      logger.error('Error in harness-topic-set-model:', error)
+      throw error
+    }
+  })
 
   /** Pin / unpin (only touches pinned_at, not updated_at, so it keeps its active slot) */
   handle('harness-topic-set-pinned', async (id: number, pinned: boolean) => {

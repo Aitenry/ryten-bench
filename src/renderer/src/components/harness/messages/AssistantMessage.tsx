@@ -1253,7 +1253,8 @@ const AssistantMessage: React.FC<AssistantMessageProps> = React.memo(
         // Hot memory injected this turn (top of the message, collapsed by default)
         if (block.type === 'memoryInjected' && block.memory) {
           const mem = block.memory
-          const total = mem.user.length + mem.memory.length
+          const experience = mem.experience ?? []
+          const total = mem.user.length + mem.memory.length + experience.length
           return (
             <Collapse
               styles={COLLAPSE_HEADER_CENTERED}
@@ -1277,13 +1278,22 @@ const AssistantMessage: React.FC<AssistantMessageProps> = React.memo(
                               values={{ user: mem.user.length, memory: mem.memory.length }}
                               components={{ mono: <span style={{ fontFamily: MONO_FONT }} /> }}
                             />
-                          ) : (
+                          ) : mem.memory.length > 0 ? (
                             <Trans
                               i18nKey="harness.assistantMessage.memoryInjectedProject"
                               values={{ count: mem.memory.length }}
                               components={{ mono: <span style={{ fontFamily: MONO_FONT }} /> }}
                             />
-                          )}
+                          ) : null}
+                          {experience.length > 0 ? (
+                            <span style={{ marginLeft: 4 }}>
+                              <Trans
+                                i18nKey="harness.assistantMessage.memoryInjectedSkills"
+                                values={{ count: experience.length }}
+                                components={{ mono: <span style={{ fontFamily: MONO_FONT }} /> }}
+                              />
+                            </span>
+                          ) : null}
                         </span>
                       </span>
                     </span>
@@ -1323,6 +1333,31 @@ const AssistantMessage: React.FC<AssistantMessageProps> = React.memo(
                             {mem.memory.map((entry, i) => (
                               <li key={i} className="mb-0.5 break-words">
                                 {entry}
+                              </li>
+                            ))}
+                          </ul>
+                        </>
+                      ) : null}
+                      {experience.length > 0 ? (
+                        <>
+                          <div
+                            style={{ color: colorTextSecondary }}
+                            className="font-medium mb-1 mt-2"
+                          >
+                            <Trans
+                              i18nKey="harness.assistantMessage.skillExperienceBytes"
+                              values={{ bytes: mem.usage.experience ?? '0/0' }}
+                              components={{ mono: <span style={{ fontFamily: MONO_FONT }} /> }}
+                            />
+                          </div>
+                          <ul className="list-disc pl-4" style={{ color: colorText }}>
+                            {experience.map((entry, i) => (
+                              <li key={`${entry.skillId}-${i}`} className="mb-0.5 break-words">
+                                <span style={{ color: colorTextSecondary }}>
+                                  {entry.skillId}
+                                </span>
+                                {' — '}
+                                {entry.text}
                               </li>
                             ))}
                           </ul>

@@ -163,14 +163,22 @@ export interface ToolCallDetail {
   images?: ToolImageData[]
 }
 
-/** Hot memory content injected into the system prompt each turn (shown by the frontend as "injected memory") */
+/** Hot memory + learned skill experience injected into the system prompt each turn */
+export interface MemoryInjectionExperience {
+  skillId: string
+  skillName: string
+  text: string
+}
+
 export interface MemoryInjection {
   /** User profile entries (target=user) */
   user: string[]
   /** Project memory entries (target=memory) */
   memory: string[]
-  /** Capacity info (display strings for user/memory used/limit, e.g. "512/4096") */
-  usage: { user: string; memory: string }
+  /** Compact `## Experience` lines from enabled skills */
+  experience: MemoryInjectionExperience[]
+  /** Capacity info (display strings; experience is its own independent byte budget) */
+  usage: { user: string; memory: string; experience: string }
 }
 
 /** Early-conversation summary compaction that happened this turn (shown by the frontend as a "context compacted" card) */

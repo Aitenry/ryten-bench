@@ -60,7 +60,7 @@ function skillEntries(): CapabilityEntry[] {
   const harness = settingsStore.get('harness') as { skillsPath?: string } | undefined
   const skillsPath = typeof harness?.skillsPath === 'string' ? harness.skillsPath : ''
   if (!skillsPath) return []
-  return loadSkills({ skillsPath }).map((skill) => ({
+  return loadSkills({ skillsPath, includeContent: false }).map((skill) => ({
     value: skill.id,
     name: skill.name,
     description: skill.description

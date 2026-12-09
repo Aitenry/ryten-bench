@@ -8,6 +8,7 @@ import {
   deleteGoalByTopic,
   type GoalRow
 } from '../../database/mapper/harness/goal'
+import { planModeStore } from './plan-mode'
 import { mainFormat } from '../../i18n'
 import { getAgentToolTexts } from '../../i18n/tool-results-agent'
 
@@ -141,18 +142,23 @@ export class GoalStore {
    * After this round ends, will the driver automatically dispatch another round? (Basis for the
    * round-finalization fallback decision)
    *
-   * This mirrors the dispatch gates in GoalRoundDriver.driveOnce one by one — those three gates are
-   * "phase === 'active'", "isArmed", and "roundsStarted < maxGoalRounds (otherwise mark blocked and
-   * stop)", which are equivalent to the three lines below. Deliberately kept inside the store rather
-   * than scattered across call sites: once the goal stops, nobody closes out the checklist's
-   * "in progress" item (this is exactly how the user-reported bug of 2026-09-23 — "everything is
-   * done but the last item still shows as unfinished" — happened), and getting this decision wrong
-   * leaves the frontend spinning forever, so there must be only one place for it. The
-   * tests/manual/verify-todo-closeout.mjs harness calls this method directly.
+   * This mirrors the dispatch gates in GoalRoundDriver.driveOnce one by one — those gates are
+   * "phase === 'active'", "isArmed", "plan mode is not active", and
+   * "roundsStarted < maxGoalRounds (otherwise mark blocked and stop)", which are equivalent to the
+   * lines below. Deliberately kept inside the store rather than scattered across call sites: once
+   * the goal stops, nobody closes out the checklist's "in progress" item (this is exactly how the
+   * user-reported bug of 2026-09-23 — "everything is done but the last item still shows as
+   * unfinished" — happened), and getting this decision wrong leaves the frontend spinning forever,
+   * so there must be only one place for it. The tests/manual/verify-todo-closeout.mjs harness calls
+   * this method directly.
    */
   async willContinue(topicId: number): Promise<boolean> {
     const goal = await this.load(topicId)
     if (goal?.phase !== 'active' || !this.isArmed(topicId)) return false
+    // Plan mode pauses autonomous rounds; consuming the next round while the user is still
+    // reviewing a plan would bypass the gate the mode exists for. `ensure` also covers callers
+    // that reach this method before the first turn has warmed the cache.
+    if (await planModeStore.ensure(topicId)) return false
     return goal.roundsStarted < goal.maxGoalRounds
   }
 

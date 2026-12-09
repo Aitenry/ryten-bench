@@ -443,14 +443,23 @@ export interface SubAgentEvent {
   subagentId?: string
 }
 
+/** Learned-experience line derived from an enabled skill's `## Experience` section. */
+export interface SkillExperienceBlock {
+  skillId: string
+  skillName: string
+  text: string
+}
+
 /** Memory injection block data (relayed from the main-process MemoryInjection) */
 export interface MemoryInjectionBlock {
   /** User profile entries (USER) */
   user: string[]
   /** Project memory entries (MEMORY) */
   memory: string[]
-  /** Capacity info display string */
-  usage: { user: string; memory: string }
+  /** Learned skill experience (optional for blocks persisted before this field existed) */
+  experience?: SkillExperienceBlock[]
+  /** Capacity info display string; experience is optional for old persisted blocks */
+  usage: { user: string; memory: string; experience?: string }
 }
 
 /** Early conversation summary compaction block data (relayed from the main-process HistoryCompaction) */

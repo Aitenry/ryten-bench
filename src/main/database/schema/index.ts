@@ -28,6 +28,7 @@ export * from './workspace'
 // System feature tables (AI assistant / knowledge base): ordered by foreign key dependency
 // AI assistant (file-change depends on harness_topic, agent depends on workspace)
 export * from './harness/harness'
+export * from './harness/topic-todo'
 export * from './harness/file-change'
 export * from './harness/agent'
 export * from './harness/subagent-session'

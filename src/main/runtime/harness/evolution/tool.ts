@@ -73,7 +73,7 @@ export function buildSkillManageTool(options: SkillManageToolOptions): Structure
     {
       name: 'skill_manage',
       description:
-        'Manage procedural memory (skills): a SKILL.md with when-to-use, steps, pitfalls and verification. Actions: read (full body; do this before patching), create, patch, delete, list. Create after a non-trivial task succeeds (roughly 5+ tool calls), an error is overcome, a user correction works, or the user asks to remember a procedure; patch immediately when a loaded skill missed a step or pitfall (pass an exact excerpt as old_text). Do not create skills for one-offs or facts (facts belong in memory).',
+        'Manage procedural memory (skills): a SKILL.md with when-to-use, steps, pitfalls and verification. Use stable headings (## When to use / ## Steps / ## Pitfalls / ## Verification / ## Experience) so the skill can be loaded by table of contents; keep ## Experience to 2–4 short lessons because it is injected every turn. Actions: read (full body; do this before patching), create, patch, delete, list. Create after a non-trivial task succeeds (roughly 5+ tool calls), an error is overcome, a user correction works, or the user asks to remember a procedure; patch immediately when a loaded skill missed a step or pitfall (pass an exact excerpt as old_text). Do not create skills for one-offs or facts (facts belong in memory).',
       schema: z.object({
         action: z
           .enum(['create', 'patch', 'delete', 'list', 'read'])

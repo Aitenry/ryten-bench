@@ -98,6 +98,7 @@ export function applyChunkToMessages(
           memory: {
             user: chunk.memoryInjected.user,
             memory: chunk.memoryInjected.memory,
+            experience: chunk.memoryInjected.experience ?? [],
             usage: chunk.memoryInjected.usage
           }
         })

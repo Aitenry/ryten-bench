@@ -910,6 +910,16 @@ const MemorySettings: React.FC = () => {
                 unit={translate('memorySettings.evolution.reviewsUnit')}
                 onChange={(value) => void handleUpdateEvolution({ maxReviewsPerDay: value })}
               />
+              <EvolutionNumberField
+                label={translate('memorySettings.evolution.skillExperienceBudget')}
+                value={evolution.skillExperienceMaxBytes}
+                min={EVOLUTION_LIMITS.skillExperienceMaxBytes.min}
+                max={EVOLUTION_LIMITS.skillExperienceMaxBytes.max}
+                unit={translate('memorySettings.evolution.bytesUnit')}
+                onChange={(value) =>
+                  void handleUpdateEvolution({ skillExperienceMaxBytes: value })
+                }
+              />
             </div>
 
             <div
@@ -931,6 +941,16 @@ const MemorySettings: React.FC = () => {
                   onChange={(checked) => void handleUpdateEvolution({ writeSkills: checked })}
                 />
                 {translate('memorySettings.evolution.allowSkills')}
+              </label>
+              <label className="flex items-center gap-2" style={{ cursor: 'pointer' }}>
+                <Switch
+                  size="small"
+                  checked={evolution.injectSkillExperience}
+                  onChange={(checked) =>
+                    void handleUpdateEvolution({ injectSkillExperience: checked })
+                  }
+                />
+                {translate('memorySettings.evolution.injectSkillExperience')}
               </label>
             </div>
           </>

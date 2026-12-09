@@ -13,6 +13,11 @@
  *
  * The queue is in-memory state (same lifetime as the in-flight stream): steering messages that were
  * never sent are not retained across an app restart.
+ *
+ * Stop semantics: pressing stop abandons the running turn, so messages queued **before** it stay
+ * queued until the user's next send, while a message written **after** the stop is a new
+ * instruction and is continued as soon as the cancelled turn settles (the stop instant is kept by
+ * {@link HarnessQueueStore.markStopped} and used as the drain filter).
  */
 
 /** Attachments carried by a steering message (same fields as HarnessOptions; passed through as-is when steering starts a new turn) */
@@ -118,15 +123,52 @@ class HarnessQueueStore {
   private readonly turnByTopic = new Map<number, number>()
   /** Turn id counter (monotonic within the process; only used to distinguish turns, not persisted) */
   private turnSeq = 0
+  /**
+   * topicId → the instant the user pressed "stop" on that topic's running turn.
+   *
+   * A stop is the boundary between two intents: messages queued **before** it belong to the turn
+   * the user just abandoned and stay queued until their next send, while messages enqueued
+   * **after** it are new instructions and must not be stranded when the cancelled turn finally
+   * settles (see the cancelled branch in `harness-start-stream`). Cleared as soon as a new turn
+   * begins, so a later drain is not filtered by a stop that has already been handled.
+   */
+  private readonly stoppedAtByTopic = new Map<number, number>()
 
   /** Begin a turn: register the topic's current turn id and return it */
   beginTurn(topicId: number): number {
     this.turnSeq += 1
     this.turnByTopic.set(topicId, this.turnSeq)
+    // A new turn supersedes the previous stop window; messages queued from now on are not
+    // "after the stop" of a turn that is already gone.
+    this.stoppedAtByTopic.delete(topicId)
     return this.turnSeq
   }
 
-  /** End a turn: clear only if the currently registered turn is still this one, so an old turn's cleanup never wipes a new turn */
+  /**
+   * Record that the user stopped this topic's running turn.
+   *
+   * Returns the stop instant used as the queue filter, or null when no turn is running (a stop
+   * with nothing to stop must not leave a window behind for the next turn to interpret).
+   */
+  markStopped(topicId: number): number | null {
+    if (!this.turnByTopic.has(topicId)) return null
+    const at = Date.now()
+    this.stoppedAtByTopic.set(topicId, at)
+    return at
+  }
+
+  /** When the user stopped this topic's turn, or null while no stop is pending (cleared by beginTurn) */
+  stoppedAt(topicId: number): number | null {
+    return this.stoppedAtByTopic.get(topicId) ?? null
+  }
+
+  /**
+   * End a turn: clear only if the currently registered turn is still this one, so an old turn's
+   * cleanup never wipes a new turn.
+   *
+   * The stop window deliberately survives: the cancelled turn's close-out runs right after this
+   * and needs the stop instant to drain only the messages queued after it.
+   */
   endTurn(topicId: number, turnId: number): void {
     if (this.turnByTopic.get(topicId) === turnId) this.turnByTopic.delete(topicId)
   }
@@ -152,6 +194,7 @@ class HarnessQueueStore {
     this.injections.clear()
     this.holds.clear()
     this.turnByTopic.clear()
+    this.stoppedAtByTopic.clear()
   }
 
   private nextId(): string {
@@ -202,11 +245,34 @@ class HarnessQueueStore {
     return (this.pending.get(topicId)?.length ?? 0) > 0
   }
 
+  /** Whether a message created at/after `since` is waiting (stop-window drain, see {@link shiftSince}) */
+  hasPendingSince(topicId: number, since: number): boolean {
+    return (this.pending.get(topicId) ?? []).some((item) => item.createdAt >= since)
+  }
+
   /** Remove one entry from the head (for automatic continuation after a turn ends); returns null if none */
   shift(topicId: number): QueuedMessage | null {
     const list = this.pending.get(topicId)
     if (!list || list.length === 0) return null
     const item = list.shift()!
+    this.emitChanged(topicId)
+    return item
+  }
+
+  /**
+   * Remove (and return) the oldest entry created at/after `since`; null when none matches.
+   *
+   * Used after a cancelled turn: only messages the user wrote *after* pressing stop are continued
+   * as new turns. Messages queued before the stop stay in the queue (FIFO order among the
+   * post-stop ones is preserved), so an explicit stop never silently runs the abandoned turn's
+   * leftovers, while the user's next instruction is not stranded either.
+   */
+  shiftSince(topicId: number, since: number): QueuedMessage | null {
+    const list = this.pending.get(topicId)
+    if (!list || list.length === 0) return null
+    const index = list.findIndex((item) => item.createdAt >= since)
+    if (index < 0) return null
+    const [item] = list.splice(index, 1)
     this.emitChanged(topicId)
     return item
   }
@@ -330,6 +396,7 @@ class HarnessQueueStore {
   clear(topicId: number): void {
     this.injections.delete(topicId)
     this.holds.delete(topicId)
+    this.stoppedAtByTopic.delete(topicId)
     if (this.pending.delete(topicId)) logger.info(`[HarnessQueue] Topic ${topicId} queue cleared`)
   }
 

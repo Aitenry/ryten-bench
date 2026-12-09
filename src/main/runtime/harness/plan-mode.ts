@@ -26,6 +26,8 @@ import { questionService } from './ask'
  *   PlanReviewModal): "approve" → leave plan mode and the model continues; "keep planning" →
  *   stay active, the feedback (optional free text) is returned to the model verbatim, and the
  *   model revises and calls again;
+ * - Goal auto-continuation is paused while plan mode is active: the round driver checks this store
+ *   before every dispatch, so autonomous work cannot bypass the approval gate;
  * - Plan mode only constrains the prompt and tool list and **does not change the permission
  *   mode**: the sandbox and approvals work as usual (it is a "soft layer"; use permission modes
  *   for hard enforcement).
@@ -67,8 +69,25 @@ export type PlanModeListener = (topicId: number, active: boolean) => void
 export class PlanModeStore {
   private readonly cache = new Map<number, boolean>()
 
+  /**
+   * Topics that entered plan mode at least once in this process.
+   *
+   * Why: `exit_plan_mode` is only useful in plan mode, but mounting it per toggle changes the tool
+   * declaration list on every entry/exit, which invalidates the provider's cached prefix and turns
+   * a late call into an `UNKNOWN_TOOL` hard failure. Mounting it from the first entry for the rest
+   * of the process keeps the declarations stable; the tool handler rejects calls while plan mode
+   * is off. Deliberately in-memory: a topic that never plans never pays the schema, and a restart
+   * re-mounts on the next entry.
+   */
+  private readonly entered = new Set<number>()
+
   /** Change callback (injected by the main process to broadcast harness-plan-updated to the plan mode badge in the UI) */
   onChange?: PlanModeListener
+
+  /** Whether this topic has entered plan mode since the process started (drives tool residency). */
+  everEntered(topicId: number): boolean {
+    return this.entered.has(topicId)
+  }
 
   /** Backfills a topic's plan mode from the database (returns the cache when present; read failures are treated as inactive) */
   async ensure(topicId: number): Promise<boolean> {
@@ -95,6 +114,7 @@ export class PlanModeStore {
     if (topicId <= 0) return false
     await setTopicPlanMode(topicId, active)
     this.cache.set(topicId, active)
+    if (active) this.entered.add(topicId)
     logger.info(`[PlanMode] Plan mode ${active ? 'enabled' : 'disabled'} for topic ${topicId}`)
     try {
       this.onChange?.(topicId, active)
@@ -108,11 +128,13 @@ export class PlanModeStore {
   /** Drops the cache when a topic is deleted (rows are cascade-deleted with the topic) */
   forget(topicId: number): void {
     this.cache.delete(topicId)
+    this.entered.delete(topicId)
   }
 
   /** Drops all in-memory state (used when switching account data spaces; same convention as GoalStore.reset) */
   reset(): void {
     this.cache.clear()
+    this.entered.clear()
   }
 }
 

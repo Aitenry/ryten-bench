@@ -28,6 +28,7 @@ import { clearSubAgentCache } from '../services/harness/subagents'
 import { clearProviderCache } from '../provider/cache'
 import { todoStore } from '../runtime/harness/todo'
 import { goalStore } from '../runtime/harness/goal'
+import { installTodoPersistence } from '../services/harness/todo-persistence'
 import { harnessQueue } from '../services/harness/queue-store'
 import { goalRoundDriver } from '../services/harness/goal-driver'
 import { jobsRegistry } from '../runtime/harness/jobs'
@@ -114,6 +115,10 @@ export function startHarness(): void {
   // Cold resume wiring: a restored inactive session rebuilds its runtime from the topic/config
   // on the first send
   subagentSessions.setRuntimeFactory(buildResumedSubagentRuntime)
+
+  // Conversation task-list persistence: the store stays Electron-free; the database port is
+  // assembled here and hydrated lazily on the first turn of each topic.
+  installTodoPersistence()
 
   // Task board persistence wiring: the runtime depends only on the TeamBoardPersistence
   // interface; the DB implementation is assembled here. A whole-board JSON snapshot (including
@@ -448,6 +453,10 @@ export function dumpHarnessMemory(reason: string, exitCode: number): void {
 
 /** Release before quit: neither Mnemon sessions nor MCP stdio subprocesses may be left in the system */
 export function closeHarnessResources(): void {
+  // A debounced task-list write must reach storage before the database closes; firing the flush
+  // here gives it the remainder of the quit sequence to land (a failed write only loses the
+  // last few hundred milliseconds, never the turn).
+  void todoStore.flush()
   // Background execute runs real system processes (dev server / watcher): not cancelling them at
   // quit would leave orphan processes
   jobsRegistry.clearAll()

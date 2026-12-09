@@ -158,8 +158,9 @@ const READ_TOOLS = new Set([
   'list_mcp_resources',
   'list_mcp_resource_templates',
   'read_mcp_resource',
-  // Skill loading (reads the skill directory, does not write user data)
+  // Skill loading / search (reads the skill directory, does not write user data)
   'skill',
+  'skill_search',
   // Deliverable declaration: only checks that files exist, does not modify files
   'present',
   // Scheduled tasks: write the app's own scheduling data, not user files

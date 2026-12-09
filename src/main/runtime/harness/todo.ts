@@ -38,14 +38,65 @@ export function buildTodoTools(store: TodoStore, topicId: number): StructuredToo
       .describe('Present-tense phrasing of the work in progress (the action being performed now)')
   })
 
+  /**
+   * Validate a submitted list: non-empty trimmed content and no duplicate lines.
+   *
+   * The list is rendered verbatim in the task card and re-injected after compaction, so an empty
+   * or duplicated line would be repeated state the model cannot tell apart. Unknown statuses are
+   * already rejected by the schema.
+   */
+  const validate = (todos: { content: string; status?: TodoItem['status']; activeForm?: string }[]): TodoItem[] => {
+    const seen = new Set<string>()
+    const validated: TodoItem[] = []
+    for (const item of todos) {
+      const content = item.content.trim()
+      if (content.length === 0) {
+        throw new Error('invalid todo: `content` must be a non-empty string')
+      }
+      if (seen.has(content)) {
+        throw new Error(`invalid todos: duplicate content ${JSON.stringify(content)}`)
+      }
+      seen.add(content)
+      validated.push({
+        content,
+        status: item.status ?? 'pending',
+        ...(item.activeForm !== undefined ? { activeForm: item.activeForm } : {})
+      })
+    }
+    return validated
+  }
+
+  /** Cap for `read_todos`: a pathological list must not flood the context. */
+  const MAX_READ_CHARS = 8_000
+
+  /**
+   * Render the current list for the model, keeping the payload bounded.
+   * @param todos - current list.
+   * @returns JSON text under the cap (with an explicit omission marker when clipped).
+   */
+  const renderRead = (todos: TodoItem[]): string => {
+    const full = JSON.stringify({ todos })
+    if (full.length <= MAX_READ_CHARS) return full
+    const kept: TodoItem[] = []
+    let size = 0
+    for (const todo of todos) {
+      const itemChars = JSON.stringify(todo).length + 1
+      if (size + itemChars > MAX_READ_CHARS - 400) break
+      kept.push(todo)
+      size += itemChars
+    }
+    return JSON.stringify({
+      todos: kept,
+      truncated: true,
+      omitted: todos.length - kept.length,
+      note: 'Todo items outside this excerpt were omitted; rewrite the whole list with write_todos instead of guessing their contents.'
+    })
+  }
+
   return [
     tool(
       async ({ todos }) => {
-        const normalized: TodoItem[] = todos.map((t) => ({
-          content: t.content,
-          status: t.status ?? 'pending',
-          activeForm: t.activeForm
-        }))
+        const normalized = validate(todos)
         store.set(topicId, normalized)
         return JSON.stringify({ todos: store.get(topicId) })
       },
@@ -59,9 +110,7 @@ export function buildTodoTools(store: TodoStore, topicId: number): StructuredToo
       }
     ),
     tool(
-      async () => {
-        return JSON.stringify({ todos: store.get(topicId) })
-      },
+      async () => renderRead(store.get(topicId)),
       {
         name: 'read_todos',
         description:

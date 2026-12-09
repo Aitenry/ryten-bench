@@ -21,8 +21,19 @@ import { buildSubagentControlTools, subagentSessions } from './subagent-sessions
 import { SUBAGENT_CORE_TOOL_NAME_SET } from './subagent-core-tools.ts'
 import { buildTeamTools, teamStore } from './team'
 import { buildWorkflowTool } from './workflow'
-import { buildSkillsPromptSection, loadSkills, type SkillInfo } from './skills-core'
+import {
+  buildSkillsPromptSection,
+  hasSkillFiles,
+  loadSkills,
+  type SkillInfo
+} from './skills-core'
 import { buildSkillTool } from './skill-tool'
+import { buildSkillSearchTool } from './skill-search-tool'
+import { buildSkillLoadingSection } from './skill-loading'
+import {
+  buildSkillExperienceSection,
+  type SkillExperienceResult
+} from './skill-experience'
 import { buildSessionSearchTools } from './session-search'
 import { buildTerminalTools } from './terminal-tools'
 import { buildRunCodeTool } from './run-code-tool'
@@ -39,6 +50,12 @@ import { createTaskTool } from './subagent'
 import { createAgentAuthoringTool } from './subagent-authoring'
 import { resolveSubAgentModelSpec } from './subagent-model'
 import { teamModePromptSection, teamModeStore } from './team-mode'
+import {
+  buildWorkStateSection,
+  buildWorkStateSnapshot,
+  getWorkStatePromptMode,
+  recordWorkStateMetrics
+} from './work-state-prompt'
 import { listEnabledSubAgents } from '../../services/harness/subagents'
 import { permissionGate } from './permission-gate'
 import { guardTools } from './permission-guard'
@@ -109,8 +126,6 @@ export interface AgentRuntimeOptions {
   workspaceId: number
   /** Main model descriptor at spawn time (persisting background subagent sessions, cold resume; default = current default provider) */
   modelDescriptor?: SubAgentMainModelDescriptor
-  /** Goal auto-continuation round: ignore plan mode (planning is only for the first user-started round, to avoid a review prompt every round) */
-  suppressPlanMode?: boolean
   /**
    * Unattended turn (scheduled task): no human is present to answer or approve anything.
    *
@@ -189,6 +204,10 @@ export class Runtime {
   private readonly systemPrompt: string
   /** Skills enabled this turn (the system prompt only indexes them; the skill tool loads bodies on demand) */
   private readonly skills: SkillInfo[]
+  /** Whether any SKILL.md exists on disk (drives the no-selection dynamic-loading prompt) */
+  private readonly skillsOnDisk: boolean
+  /** Cached per-turn experience digest (prompt + memoryInjection must show the same content) */
+  private skillExperienceCache?: SkillExperienceResult
   /** Agent-managed skill store (only when a skills root is configured) */
   private readonly skillStore?: SkillStore
   private readonly mnemon?: MnemonComponent
@@ -236,6 +255,7 @@ export class Runtime {
       // Vision gate: read_image only runs when the model declares image input support
       supportsImageInput: opts.supportsImageInput
     })
+    this.skillsOnDisk = hasSkillFiles(opts.skillsPath)
     this.skills = loadSkills({
       skillsPath: opts.skillsPath,
       enabledSkills: opts.enabledSkills
@@ -273,7 +293,10 @@ export class Runtime {
         availableToolNames: opts.tools.map((tool) => tool.name),
         // Validation source for agent_create.skills: every skill on disk, not only the main agent's
         // enabled subset (a subagent's skill list is independent of the session selection)
-        availableSkillIds: loadSkills({ skillsPath: opts.skillsPath }).map((skill) => skill.id)
+        availableSkillIds: loadSkills({
+          skillsPath: opts.skillsPath,
+          includeContent: false
+        }).map((skill) => skill.id)
       })
     }
 
@@ -317,11 +340,12 @@ export class Runtime {
       ...buildTerminalTools({ workspacePath: this.opts.workspacePath }),
       ...buildTodoTools(todoStore, topicId),
       ...buildGoalTools(goalStore, topicId),
-      // Plan mode: the exit tool is only exposed while active (it appears with the planning guidance).
-      // Unattended turns never expose it: nobody can approve the plan.
-      ...(!this.opts.suppressPlanMode &&
-      !this.opts.nonInteractive &&
-      planModeStore.isActive(topicId)
+      // Plan mode: the exit tool is exposed while active, and stays mounted after the first entry
+      // for the rest of the process so the tool declarations stop changing on every toggle
+      // (`everEntered`). Unattended turns never expose it: nobody can approve the plan. Autonomous
+      // goal rounds obey the same gate; when plan mode is on, the goal driver does not dispatch them.
+      ...(!this.opts.nonInteractive &&
+      (planModeStore.isActive(topicId) || planModeStore.everEntered(topicId))
         ? [buildExitPlanModeTool(topicId)]
         : []),
       ...buildJobTools(jobsRegistry, topicId),
@@ -332,15 +356,16 @@ export class Runtime {
       ...(teamModeStore.isEnabled(topicId) ? buildTeamTools(teamStore, topicId) : []),
       this.workflowTool,
       ...(this.mnemon ? this.mnemon.tools : []),
-      // Skills: the system prompt only indexes them, the skill tool loads bodies on demand (not
-      // mounted when there are none). Loading a skill records a use so the status tool can show
-      // which procedural memory is actually earning its place.
+      // Skills: the system prompt only indexes them. The `skill` tool exposes a TOC / section view;
+      // `skill_search` returns snippets. The full body is never dumped for long skills. A use is
+      // recorded only when a section/full body is actually read (not on TOC or search).
       ...(this.skills.length > 0
         ? [
             buildSkillTool(this.skills, (id) => {
               if (this.mnemon)
                 getEvolutionStateStore(this.mnemon.service.storageRoot).recordSkillUse(id)
-            })
+            }),
+            buildSkillSearchTool(this.skills)
           ]
         : []),
       // Agent-managed procedural memory: create/patch/delete skills from experience
@@ -463,7 +488,7 @@ export class Runtime {
     registry.attachTools(meta, 'runtime:meta')
     builtins.push(...meta)
 
-    // Feature-only tools (plan exit, skill loader, team board) are outside the catalog; keep them
+    // Feature-only tools (plan exit, skill loader/search, team board) are outside the catalog; keep them
     // bound. suggest_actions is in the lazy ui pack but remains mounted for the existing UX.
     const featureOnly = builtins
       .filter((tool) => !ALL_PACK_TOOL_NAMES.has(tool.name))
@@ -543,8 +568,42 @@ export class Runtime {
   }
 
   /**
-   * Build the system prompt: Rita persona + subagent guidance + skills section + Mnemon sections
-   * (hot memory is injected by Mnemon).
+   * Build the compact always-on experience digest from enabled skills.
+   *
+   * Cached for the Runtime's lifetime: the system prompt and the first `memoryInjected` chunk must
+   * describe exactly the same entries. The cache is never invalidated mid-turn because skills
+   * themselves are a turn-start snapshot (new skills appear next turn).
+   */
+  private buildSkillExperience(): SkillExperienceResult {
+    if (this.skillExperienceCache) return this.skillExperienceCache
+    const empty: SkillExperienceResult = {
+      text: '',
+      entries: [],
+      usedBytes: 0,
+      limitBytes: this.evolution.skillExperienceMaxBytes
+    }
+    if (
+      !this.mnemon ||
+      !this.evolution.injectSkillExperience ||
+      this.skills.length === 0
+    ) {
+      this.skillExperienceCache = empty
+      return empty
+    }
+    const usageBySkill = getEvolutionStateStore(this.mnemon.service.storageRoot).snapshot()
+      .skills
+    const hotMemory = this.mnemon.runtimeMemory.snapshot().entries.map((entry) => entry.content)
+    this.skillExperienceCache = buildSkillExperienceSection(this.skills, {
+      limitBytes: this.evolution.skillExperienceMaxBytes,
+      usageBySkill,
+      hotMemory
+    })
+    return this.skillExperienceCache
+  }
+
+  /**
+   * Build the system prompt: Rita persona + subagent guidance + dynamic skill loading + skills
+   * index + learned experience + Mnemon sections (hot memory is injected by Mnemon).
    */
   private buildSystemPrompt(): string {
     let prompt = RITA_BASE_PROMPT
@@ -567,11 +626,19 @@ ${list}
 If none fits, create a reusable one with agent_create (lowercase kebab-case name, precise description, complete system_prompt, optional tools/model). It persists for this workspace (Settings → Agents) and is usable immediately with task, even later this turn. Do not duplicate an existing subagent.${this.opts.toolPacks ? ' Delegation tools are loaded on demand: call tool_search("delegate") and tool_load the returned pack before task/agent_create.' : ''}
 task is non-blocking: it returns a session id immediately and runs in the top-bar list. Call job_output(job_id, wait=true) when the next step depends on the result; otherwise keep working and poll later. The user sees the subagent's full output in its session view, so your final answer only needs a brief summary — do not restate its detail.`
     }
+    prompt += buildSkillLoadingSection({
+      hasSkillsOnDisk: this.skillsOnDisk,
+      selectedCount: this.skills.length,
+      toolPacks: !!this.opts.toolPacks,
+      nonInteractive: !!this.opts.nonInteractive
+    })
     const skillsSection = buildSkillsPromptSection(this.skills)
     if (skillsSection) {
       prompt += skillsSection
     }
     if (this.mnemon) {
+      const experience = this.buildSkillExperience()
+      if (experience.text) prompt += experience.text
       for (const section of this.mnemon.promptSections) {
         prompt += section
       }
@@ -592,18 +659,41 @@ task is non-blocking: it returns a session id immediately and runs in the top-ba
    * same Runtime config uses different modes in different topics; the mode description must match
    * the interception behavior that actually applies, word for word.
    */
-  private promptFor(topicId: number): string {
-    return (
+  private promptFor(topicId: number, visibleTools: ReadonlySet<string>): string {
+    const base =
       this.systemPrompt +
       sandboxPromptSection(permissionGate.modeFor(topicId)) +
       // Plan mode: append planning guidance only while active (no extra tokens when inactive);
       // unattended turns skip it entirely (there is no plan-approval tool mounted)
-      planModePromptSection(
-        !this.opts.suppressPlanMode && !this.opts.nonInteractive && planModeStore.isActive(topicId)
-      ) +
+      planModePromptSection(!this.opts.nonInteractive && planModeStore.isActive(topicId)) +
       // Team collaboration: opt-in (persisted per topic); nothing is appended when off
       teamModePromptSection(teamModeStore.isEnabled(topicId))
+    const mode = getWorkStatePromptMode()
+    if (mode === 'off') return base
+    const goal = goalStore.peek(topicId)
+    const planActive = !this.opts.nonInteractive && planModeStore.isActive(topicId)
+    const todos = todoStore.get(topicId)
+    const section = buildWorkStateSection({
+      goal,
+      planActive,
+      todos,
+      visibleTools,
+      nonInteractive: !!this.opts.nonInteractive
+    })
+    // `system` keeps the old placement for one release (L2 inside the system prompt); `tail`
+    // leaves L2 to the turn entry points so the cached prefix is never rewritten.
+    const snapshot = mode === 'system' ? buildWorkStateSnapshot({ goal, planActive, todos }) : ''
+    const stateMetrics = recordWorkStateMetrics(topicId, section, snapshot.length)
+    if (!section && !snapshot) return base
+    logger.info(
+      `[WorkState] topic=${topicId} mode=${mode} goal=${goal ? `${goal.phase}/${goal.activation}` : 'none'} ` +
+        `plan=${planActive ? 'on' : 'off'} todos=${todos.length} l1=${section.length} l2=${snapshot.length} ` +
+        `changes=${stateMetrics.sectionChanges}`
     )
+    let prompt = base
+    if (section) prompt += `\n\n${section}`
+    if (snapshot) prompt += `\n\n${snapshot}`
+    return prompt
   }
 
   /** Graph execution options (when the recursion cap is hit, the graph layer wraps up gracefully) */
@@ -636,9 +726,9 @@ task is non-blocking: it returns a session id immediately and runs in the top-ba
   }
 
   /**
-   * Hot memory (USER / MEMORY entries) injected into the system prompt this turn.
-   * Returns null when Mnemon is disabled or hot memory is empty — the frontend uses that to decide
-   * whether to show the "injected memory" badge.
+   * Hot memory (USER / MEMORY entries) plus the learned-skill experience digest injected into the
+   * system prompt this turn. Returns null when Mnemon is disabled or all three groups are empty —
+   * the frontend uses that to decide whether to show the "injected memory" badge.
    */
   /** Real usage reported by each model call this turn (cleared at the start of stream/invoke, read at the end) */
   get usage(): ModelUsageRecord[] {
@@ -663,13 +753,16 @@ task is non-blocking: it returns a session id immediately and runs in the top-ba
     const snapshot = this.mnemon.runtimeMemory.snapshot()
     const user = snapshot.entries.filter((e) => e.target === 'user').map((e) => e.content)
     const memory = snapshot.entries.filter((e) => e.target === 'memory').map((e) => e.content)
-    if (user.length === 0 && memory.length === 0) return null
+    const experience = this.buildSkillExperience()
+    if (user.length === 0 && memory.length === 0 && experience.entries.length === 0) return null
     return {
       user,
       memory,
+      experience: experience.entries,
       usage: {
         user: `${snapshot.targets.user.used}/${snapshot.targets.user.limit}`,
-        memory: `${snapshot.targets.memory.used}/${snapshot.targets.memory.limit}`
+        memory: `${snapshot.targets.memory.used}/${snapshot.targets.memory.limit}`,
+        experience: `${experience.usedBytes}/${experience.limitBytes}`
       }
     }
   }
@@ -706,11 +799,12 @@ task is non-blocking: it returns a session id immediately and runs in the top-ba
     this.forcedRuntimePacks =
       turnMeta?.source === 'goal-round' || turnMeta?.goalId ? ['runtime:goals'] : []
     const tools = this.buildAllTools(topicId)
+    const visibleTools = new Set(tools.map((tool) => tool.name))
     const registry = this.toolRegistry
     const graph = buildAgentGraph({
       model: this.opts.model,
       tools,
-      systemPrompt: this.promptFor(topicId),
+      systemPrompt: this.promptFor(topicId, visibleTools),
       queue: this.queueRef,
       spill: this.spillRef.current,
       usageSink: { push: (record) => this.recordUsage(record) },
@@ -749,11 +843,12 @@ task is non-blocking: it returns a session id immediately and runs in the top-ba
     this.forcedRuntimePacks =
       turnMeta?.source === 'goal-round' || turnMeta?.goalId ? ['runtime:goals'] : []
     const tools = this.buildAllTools(topicId)
+    const visibleTools = new Set(tools.map((tool) => tool.name))
     const registry = this.toolRegistry
     const graph = buildAgentGraph({
       model: this.opts.model,
       tools,
-      systemPrompt: this.promptFor(topicId),
+      systemPrompt: this.promptFor(topicId, visibleTools),
       queue: this.queueRef,
       spill: this.spillRef.current,
       usageSink: { push: (record) => this.recordUsage(record) },
