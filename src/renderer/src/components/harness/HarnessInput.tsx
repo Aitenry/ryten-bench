@@ -44,6 +44,7 @@ import type { EditorView } from '@tiptap/pm/view'
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
 import FileRef from './FileRefNode'
 import { fileRefText } from '../../utils/harness/file-ref'
+import { ImageCoverLabel } from './ImageCoverLabel'
 import HarnessUsageMeter from './HarnessUsageMeter'
 import HarnessSlashMenu from './HarnessSlashMenu'
 import HarnessFileMentionMenu from './HarnessFileMentionMenu'
@@ -3283,6 +3284,9 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
                   <Image
                     src={att.dataUrl}
                     alt={att.fileName || `upload-${idx}`}
+                    // The cover clamps the name to the 64px tile, so the full name needs another
+                    // surface; the native title is the same fallback the file chips use.
+                    title={att.fileName || undefined}
                     width={64}
                     height={64}
                     style={{
@@ -3294,7 +3298,7 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
                     }}
                     preview={{
                       src: att.dataUrl,
-                      mask: <span style={{ fontSize: 12 }}>{att.fileName}</span>
+                      cover: <ImageCoverLabel text={att.fileName} />
                     }}
                   />
                   <button

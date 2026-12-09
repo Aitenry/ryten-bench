@@ -13,6 +13,7 @@ import { Image } from 'antd'
 import { useWorkspaceBridge, type WorkspaceBridge } from '../../../contexts/harness/workspace-bridge'
 import { formatBytes, TOOL_CARD_ICONS, toolIconFor } from '../../../utils/harness/toolIcons'
 import { MONO_FONT, TruncatedTooltipText } from './TruncatedTooltipText'
+import { ImageCoverLabel } from '../ImageCoverLabel'
 import type {
   ToolCall,
   ToolCard,
@@ -786,6 +787,7 @@ export const ToolImageStrip: React.FC<{
           key={`${image.path}-${index}`}
           src={image.dataUrl}
           alt={image.path}
+          title={image.path}
           width={size}
           height={size}
           style={{
@@ -796,7 +798,7 @@ export const ToolImageStrip: React.FC<{
           }}
           preview={{
             src: image.dataUrl,
-            mask: <span style={{ fontSize: 12 }}>{image.path}</span>
+            cover: <ImageCoverLabel text={image.path} />
           }}
         />
       ))}
