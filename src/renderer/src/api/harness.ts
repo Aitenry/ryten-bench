@@ -1346,6 +1346,20 @@ export const harnessApi = {
     readFile: (filePath: string) =>
       invoke('harness:workspace-read-file', filePath) as Promise<string>,
     /**
+     * Load an image that a Markdown reply references by workspace path.
+     *
+     * Returns a `data:` URL (the renderer CSP allows it) plus the resolved absolute path used as
+     * the cache key. `null` means "not a readable image inside the workspace"; the Markdown
+     * renderer shows a placeholder instead of a broken image icon.
+     */
+    readImage: (filePath: string) =>
+      invoke('harness:workspace-read-image', filePath) as Promise<{
+        path: string
+        dataUrl: string
+        mimeType: string
+        bytes: number
+      } | null>,
+    /**
      * Open a workspace file with the system default app instead of the text editor: images,
      * video, audio and binary documents cannot be shown as text.
      *

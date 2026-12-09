@@ -20,6 +20,7 @@ import type { Pluggable, PluggableList } from 'unified'
 import remarkMdxSource from './remarkMdxSource'
 import remarkMathBridge from './remarkMathBridge'
 import MermaidDiagram from './MermaidDiagram'
+import { MarkdownImage } from './WorkspaceImage'
 import { rehypeMediaSrcGuard } from './media-safety'
 import 'katex/dist/katex.min.css'
 import {
@@ -64,7 +65,10 @@ const sanitizeSchema = {
   // iframes, which are the dangerous case.
   protocols: {
     ...(defaultSchema.protocols ?? {}),
-    src: [...(defaultSchema.protocols?.src ?? []), 'data']
+    // `data:` renders pasted screenshots. `file:` is kept so the image component can resolve it
+    // **inside the workspace** and replace it with a data URL; a file outside the workspace is
+    // refused by the main process, and non-image media still cannot load it under the CSP.
+    src: [...(defaultSchema.protocols?.src ?? []), 'data', 'file']
   },
   attributes: {
     ...(defaultSchema.attributes ?? {}),
@@ -593,7 +597,8 @@ const MarkdownView = React.memo(
         h5: (props) => HeadingBlock('h5', props),
         h6: (props) => HeadingBlock('h6', props),
         pre: PreBlock,
-        table: TableBlock
+        table: TableBlock,
+        img: MarkdownImage
       }
     }, [isDarkMode, headingFlatIds])
 

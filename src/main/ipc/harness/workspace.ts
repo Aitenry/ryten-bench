@@ -14,6 +14,11 @@ import { pickUiWindow } from '../../windows/ui-window'
 import { visibleChatRootEntries } from '../../services/harness/chat/listing'
 import { openFileWithTarget, listFileOpenTargets } from '../../services/harness/file-open'
 import {
+  MAX_WORKSPACE_IMAGE_BYTES,
+  resolveWorkspaceImagePath,
+  workspaceImageDataUrl
+} from '../../services/harness/workspace-image'
+import {
   applyReviewChange,
   keepFileChanges,
   listFileChangeHistory,
@@ -147,6 +152,45 @@ export function workspaceIpcHandlers(): IpcHandlerMap {
     } catch (error) {
       logger.error('Error in workspace-read-file:', error)
       throw error
+    }
+  })
+
+  /**
+   * Read an image referenced by a Markdown reply inside the active workspace.
+   *
+   * The chat renderer cannot load `file://` paths (production runs from `file://` too, but a
+   * root-relative `/shot.png` then means the **drive** root) and the CSP only allows `data:`
+   * images. This channel bridges the gap: resolve the path against the workspace, prove it stays
+   * inside it, verify the bytes are a raster image, and return a data URL.
+   *
+   * Returns `null` for "not an image / outside the workspace / too large" instead of throwing:
+   * a broken image in a reply is content, not an app failure, and the renderer shows its own
+   * placeholder for it.
+   */
+  handle('workspace-read-image', async (inputPath: string) => {
+    try {
+      const harnessSettings = settingsStore.get('harness') as
+        | { workspacePath?: string }
+        | undefined
+      const root = harnessSettings?.workspacePath ?? ''
+      const candidate = resolveWorkspaceImagePath(inputPath, root)
+      if (!candidate) return null
+      const safePath = assertInsideWorkspace(candidate)
+      const stat = await fs.promises.stat(safePath)
+      if (!stat.isFile() || stat.size <= 0 || stat.size > MAX_WORKSPACE_IMAGE_BYTES) return null
+      const bytes = await fs.promises.readFile(safePath)
+      const image = workspaceImageDataUrl(bytes)
+      if (!image) return null
+      return {
+        path: safePath,
+        dataUrl: image.dataUrl,
+        mimeType: image.mimeType,
+        bytes: image.bytes
+      }
+    } catch (error) {
+      // Expected for a missing/outside/oversized path; debug keeps logs usable on every screenshot.
+      logger.debug('workspace-read-image skipped:', error)
+      return null
     }
   })
 

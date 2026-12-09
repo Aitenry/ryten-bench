@@ -279,6 +279,53 @@ mark.search-highlight-current {
   color: var(--md-pre-code-color);
 }
 
+/* ── Images referenced from a reply ── */
+
+/*
+ * Screenshots are often wider than the message column. Without this a 1498px-wide image either
+ * overflows or is shrunk by an unrelated ancestor; constraining it here is what keeps the caption
+ * and the text flow in one column.
+ */
+.markdown-body img {
+  max-width: 100%;
+  height: auto;
+}
+
+/* Neutral placeholder while a workspace image is read (prevents a layout jump / broken icon). */
+.markdown-body .markdown-image-pending {
+  display: inline-block;
+  min-width: 160px;
+  min-height: 90px;
+  max-width: 100%;
+  margin: 1em 0;
+  border-radius: 8px;
+  background: rgba(127, 127, 127, 0.12);
+  vertical-align: top;
+}
+
+/*
+ * The file was not readable (missing / outside the workspace / not a raster image). Showing the
+ * alt text in a quiet box is more useful than the browser's broken-image glyph, and it never
+ * pretends the image loaded.
+ */
+.markdown-body .markdown-image-fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 160px;
+  min-height: 44px;
+  max-width: 100%;
+  margin: 1em 0;
+  padding: 0.6em 0.9em;
+  border: 1px dashed var(--mb-border, rgba(127, 127, 127, 0.35));
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  opacity: 0.75;
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+
 /* ── Media blocks (video / audio / embed) ── */
 .markdown-body video,
 .markdown-body audio,

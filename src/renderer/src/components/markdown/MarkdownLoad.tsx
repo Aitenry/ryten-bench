@@ -13,6 +13,7 @@ import { visit } from 'unist-util-visit'
 import remarkMdxSource from './remarkMdxSource'
 import remarkMathBridge from './remarkMathBridge'
 import MermaidDiagram from './MermaidDiagram'
+import { MarkdownImage } from './WorkspaceImage'
 import 'katex/dist/katex.min.css'
 import { RiCheckLine, RiFileCopyLine } from '@remixicon/react'
 import { extractTextFromChildren } from '@renderer/utils/markdown'
@@ -42,7 +43,10 @@ const sanitizeSchema = {
   ],
   protocols: {
     ...(defaultSchema.protocols ?? {}),
-    src: [...(defaultSchema.protocols?.src ?? []), 'data']
+    // `data:` renders pasted screenshots. `file:` is kept so the image component can resolve it
+    // **inside the workspace** and replace it with a data URL; a file outside the workspace is
+    // refused by the main process, and non-image media still cannot load it under the CSP.
+    src: [...(defaultSchema.protocols?.src ?? []), 'data', 'file']
   },
   attributes: {
     ...(defaultSchema.attributes ?? {}),
@@ -329,7 +333,8 @@ const MarkdownLoad = React.memo(
         a: ABlock,
         code: CodeBlock,
         pre: PreBlock,
-        table: TableBlock
+        table: TableBlock,
+        img: MarkdownImage
       }
     }, [isDarkMode])
 
