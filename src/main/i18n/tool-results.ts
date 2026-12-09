@@ -39,6 +39,10 @@ export const zhCNToolResults = {
     replaced: '已替换记忆条目。',
     removed: '已移除记忆条目。',
 
+    /** Approval dialog for a durable memory write (the user decides; see permission-guard) */
+    writeConfirmReason: '允许把这条写入记忆吗？写入后会出现在之后每一轮的上下文里。',
+    writeDeclined: '未写入记忆：本次写入未获批准。如果仍然需要，请先征得同意。',
+
     /** RuntimeMemoryController.mutate result message (returned verbatim by the tool on failure) */
     runtimeMemory: {
       added: '已添加记忆',
@@ -157,6 +161,12 @@ export const enUSToolResults: typeof zhCNToolResults = {
       'Added to {{target}} ({{used}}/{{limit}} bytes, {{entryCount}}). Capacity maintenance triggered: {{summary}}',
     replaced: 'Memory entry replaced.',
     removed: 'Memory entry removed.',
+
+    /** Approval dialog for a durable memory write (the user decides; see permission-guard) */
+    writeConfirmReason:
+      'Allow this entry to be saved to memory? It will be part of the context of every later turn.',
+    writeDeclined:
+      'Not saved to memory: this write was not approved. Ask before storing it if it still matters.',
 
     runtimeMemory: {
       added: 'Memory entry added',

@@ -138,6 +138,7 @@ const BrowserTabView: React.FC<{
   onWebviewReady: (tabId: string, element: ElectronWebviewElement | null) => void
   onUpdate: (tabId: string, patch: Partial<BrowserTab>) => void
 }> = ({ tab, active, onWebviewReady, onUpdate }) => {
+  const { t } = useTranslation()
   const webviewRef = useRef<ElectronWebviewElement | null>(null)
 
   useEffect(() => {
@@ -183,7 +184,9 @@ const BrowserTabView: React.FC<{
       if (detail.isMainFrame === false || detail.errorCode === -3) return
       onUpdate(tab.id, {
         loading: false,
-        error: detail.errorDescription || `加载失败（${detail.errorCode ?? 'unknown'}）`
+        error: t('harness.browserPanel.loadFailed', {
+          reason: detail.errorDescription || `HTTP ${detail.errorCode ?? 'unknown'}`
+        })
       })
     }
     const onNewWindow = (event: Event): void => {
@@ -209,7 +212,7 @@ const BrowserTabView: React.FC<{
       view.removeEventListener('new-window', onNewWindow)
       onWebviewReady(tab.id, null)
     }
-  }, [onUpdate, onWebviewReady, tab.id, tab.url])
+  }, [onUpdate, onWebviewReady, tab.id, tab.url, t])
 
   if (!tab.url) return null
   return (

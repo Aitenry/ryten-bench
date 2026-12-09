@@ -6,7 +6,6 @@ import type { MnemonService } from './service'
 import type { RuntimeMemoryController } from './runtime-memory'
 import type { DocumentController } from './documents'
 import { formatSecurityFindings, scanContent } from '../evolution/security'
-import { assessMemoryWrite, type MemoryWriteReason } from './memory-write-policy'
 import {
   MNEMON_CATEGORIES,
   MNEMON_EDGE_TYPES,
@@ -38,21 +37,6 @@ const categoryEnum = z.enum(MNEMON_CATEGORIES)
 const sourceEnum = z.enum(MNEMON_SOURCES)
 const edgeTypeEnum = z.enum(MNEMON_EDGE_TYPES)
 const targetEnum = z.enum(['user', 'memory'])
-const memoryWriteReasonEnum = z.enum([
-  'user-request',
-  'stable-preference',
-  'project-convention',
-  'environment-fact',
-  'task-result',
-  'test-result'
-]) satisfies z.ZodType<MemoryWriteReason>
-
-/** The graph injects the current user text into tool config so memory writes can be gated. */
-function turnTextOf(config: unknown): string | undefined {
-  const value = (config as { configurable?: { turnText?: unknown } } | undefined)?.configurable
-    ?.turnText
-  return typeof value === 'string' ? value : undefined
-}
 
 /** Builds all mnemon tools */
 export function buildMnemonTools(ctx: MnemonToolContext): StructuredToolInterface[] {
@@ -222,15 +206,8 @@ export function buildMnemonTools(ctx: MnemonToolContext): StructuredToolInterfac
     // ========================================================================
 
     tool(
-      async ({ action, target, content, old_text, importance, reason }, config) => {
+      async ({ action, target, content, old_text, importance }) => {
         const tm = mainToolMessages().mnemon
-        const decision = assessMemoryWrite({
-          action,
-          content,
-          reason: reason as MemoryWriteReason | undefined,
-          turnText: turnTextOf(config)
-        })
-        if (!decision.ok) return decision.message ?? 'Memory write refused.'
         if (action === 'add') {
           const result = await runtimeMemory.mutate({
             action: 'add',
@@ -276,15 +253,10 @@ export function buildMnemonTools(ctx: MnemonToolContext): StructuredToolInterfac
       {
         name: 'memory_hot',
         description:
-          'Maintain runtime hot memory, injected into the prompt every turn: user = user profile (identity/preferences/habits, 4 KiB), memory = project memory (decisions/conventions/environment facts/lessons, 10 KiB). add stores one independent fact (no verbatim duplicates); replace/remove locate an entry by a unique substring. Write ONLY when the user explicitly asks in the current turn (e.g. "remember this"); a stable-sounding observation alone is not consent. Do NOT store task results, test observations, temporary progress, or one-off conclusions; those belong in the answer or a project document.',
+          'Maintain runtime hot memory, injected into the prompt every turn: user = user profile (identity/preferences/habits, 4 KiB), memory = project memory (decisions/conventions/environment facts/lessons, 10 KiB). add stores one independent fact (no verbatim duplicates); replace/remove locate an entry by a unique substring. Every add/replace asks the user for approval before it is stored, so attempt the write whenever the user asked to remember something. Do NOT store task results, test observations, temporary progress, or one-off conclusions; those belong in the answer or a project document.',
         schema: z.object({
           action: z.enum(['add', 'replace', 'remove']).describe('Operation to perform'),
           target: targetEnum.describe('user = user profile, memory = project memory'),
-          reason: memoryWriteReasonEnum
-            .optional()
-            .describe(
-              'Why this is durable: user-request, stable-preference, project-convention, environment-fact. task-result/test-result are always refused.'
-            ),
           content: z.string().optional().describe('New content for add/replace'),
           old_text: z
             .string()
@@ -356,17 +328,7 @@ export function buildMnemonTools(ctx: MnemonToolContext): StructuredToolInterfac
     ),
 
     tool(
-      async (
-        { content, category, importance, tags, entities, source, memory_body_id, reason },
-        config
-      ) => {
-        const decision = assessMemoryWrite({
-          action: 'add',
-          content,
-          reason: reason as MemoryWriteReason | undefined,
-          turnText: turnTextOf(config)
-        })
-        if (!decision.ok) return decision.message ?? 'Memory write refused.'
+      async ({ content, category, importance, tags, entities, source, memory_body_id }) => {
         try {
           // Write-time scan (model-authored content only): the archive hook calls the service
           // directly, so overflow archiving of pre-existing entries is never blocked by this.
@@ -398,14 +360,9 @@ export function buildMnemonTools(ctx: MnemonToolContext): StructuredToolInterfac
       {
         name: 'memory_remember',
         description:
-          'Archive one insight into a long-term Memory Space: stable insights that must persist across tasks or benefit from graph relations and deep recall. Exact-content duplicates are ignored. Write only when the user explicitly asks in the current turn. Do not store questions, guesses, temporary progress, completed-work logs, secrets, or easily rediscovered repository facts.',
+          'Archive one insight into a long-term Memory Space: stable insights that must persist across tasks or benefit from graph relations and deep recall. Exact-content duplicates are ignored. Every write asks the user for approval before it is stored, so attempt it whenever the user asked to remember something. Do not store questions, guesses, temporary progress, completed-work logs, secrets, or easily rediscovered repository facts.',
         schema: z.object({
           content: z.string().describe('Insight content to archive (self-contained, one entry)'),
-          reason: memoryWriteReasonEnum
-            .optional()
-            .describe(
-              'Why this is durable: user-request, stable-preference, project-convention, environment-fact. task-result/test-result are always refused.'
-            ),
           category: categoryEnum
             .optional()
             .describe('Category: preference, decision, fact, insight, context, or general'),

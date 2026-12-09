@@ -213,7 +213,10 @@ const ScheduleEditorModal: React.FC<Props> = ({ open, task, onClose, onSaved }) 
             .filter((provider) => provider.provider?.trim() && provider.model?.trim())
             .map((provider) => ({
               value: `${provider.provider.trim()}:${provider.model.trim()}`,
-              label: `${provider.name}（${provider.provider.trim()}:${provider.model.trim()}）`
+              label: t('schedulesPage.modelOptionLabel', {
+                name: provider.name,
+                model: `${provider.provider.trim()}:${provider.model.trim()}`
+              })
             }))
         )
 
@@ -662,7 +665,7 @@ const ScheduleEditorModal: React.FC<Props> = ({ open, task, onClose, onSaved }) 
           <span style={{ fontSize: 11, color: token.colorTextTertiary }}>
             {nextPreview
               ? t('schedulesPage.previewNext', {
-                  time: formatRelativeDay(nextPreview.toISOString())
+                  time: formatRelativeDay(nextPreview.toISOString(), t)
                 })
               : t('schedulesPage.nextExpired')}
           </span>

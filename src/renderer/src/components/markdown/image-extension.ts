@@ -30,6 +30,23 @@ export const MarkdownImage = TiptapImage.extend({
         // The figure rule below reads the figcaption; a bare <img> has no caption.
         parseHTML: () => null,
         renderHTML: () => ({})
+      },
+      align: {
+        default: null,
+        parseHTML: (element: HTMLElement) => element.getAttribute('data-align'),
+        renderHTML: (attributes: Record<string, unknown>) => {
+          const align = attributes.align
+          if (!align) return {}
+          return {
+            'data-align': align,
+            style:
+              align === 'center'
+                ? 'display:block;margin-left:auto;margin-right:auto'
+                : align === 'right'
+                  ? 'display:block;margin-left:auto'
+                  : 'display:block'
+          }
+        }
       }
     }
   },
@@ -48,7 +65,8 @@ export const MarkdownImage = TiptapImage.extend({
             title: image.getAttribute('title'),
             width: image.getAttribute('width'),
             height: image.getAttribute('height'),
-            caption: element.querySelector('figcaption')?.textContent?.trim() ?? null
+            caption: element.querySelector('figcaption')?.textContent?.trim() ?? null,
+            align: element.getAttribute('data-align') ?? image.getAttribute('data-align')
           }
         }
       },
@@ -63,7 +81,19 @@ export const MarkdownImage = TiptapImage.extend({
     ]
     const caption = node.attrs.caption ? String(node.attrs.caption) : ''
     if (!caption) return image
-    return ['figure', {}, image, ['figcaption', {}, caption]]
+    const align = node.attrs.align ? String(node.attrs.align) : ''
+    const figureAttrs = align
+      ? {
+          'data-align': align,
+          style:
+            align === 'center'
+              ? 'text-align:center'
+              : align === 'right'
+                ? 'text-align:right'
+                : 'text-align:left'
+        }
+      : {}
+    return ['figure', figureAttrs, image, ['figcaption', {}, caption]]
   },
 
   addStorage() {

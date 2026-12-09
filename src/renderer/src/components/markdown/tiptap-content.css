@@ -995,7 +995,14 @@
   color: var(--ed-text);
 }
 
+.tiptap-media-btn.is-active {
+  color: var(--ed-accent);
+  background: var(--ed-hover-bg);
+}
+
 .tiptap-media-frame {
+  display: flex;
+  flex-direction: column;
   padding: 8px;
 }
 
@@ -1066,8 +1073,26 @@
   text-align: center;
 }
 
+.tiptap-editor figure[data-align='left'] {
+  text-align: left;
+}
+
+.tiptap-editor figure[data-align='right'] {
+  text-align: right;
+}
+
+.tiptap-editor img[data-align='center'] {
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.tiptap-editor img[data-align='right'] {
+  margin-left: auto;
+  margin-right: 0;
+}
+
 .tiptap-editor figure img {
-  margin: 0 auto 6px;
+  margin-bottom: 6px;
 }
 
 .tiptap-editor figcaption {

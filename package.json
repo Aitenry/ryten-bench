@@ -146,6 +146,7 @@
     "rehype-sanitize": "^6.0.0",
     "remark-gfm": "^4.0.1",
     "remark-math": "^6.0.0",
+    "simple-git": "4.3.0",
     "strsimkit": "^0.1.0",
     "tailwindcss": "^4.3.3",
     "tiptap-markdown": "^0.9.0",

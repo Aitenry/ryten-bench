@@ -22,6 +22,9 @@ import { OPEN_WIKI_GRAPH_EVENT } from '../../providers/notes/build-progress'
 import { consumePendingDocument } from '../../utils/notes/open-doc-request'
 import { pickArchiveDirectory, toDocSource } from '../../utils/notes/doc-location'
 
+/** How long the create-document guard stays armed after a creation finishes (see handleCreateDoc). */
+const CREATE_COOLDOWN_MS = 500
+
 const NotesView: React.FC = () => {
   const { token } = theme.useToken()
   const { viewMessage } = useMessage()
@@ -37,6 +40,17 @@ const NotesView: React.FC = () => {
   const [wikis, setWikis] = useState<WikiRow[]>([])
   const [loading, setLoading] = useState(true)
   const [treeRefreshKey, setTreeRefreshKey] = useState(0)
+  /**
+   * In-flight guards for the two "create document" entry points.
+   *
+   * A habitual double-click on "New document" fired the handler twice before the first IPC call
+   * returned, creating two empty documents (observed in the GUI habit test). The guard is held for
+   * a short cooldown after the work finishes because the dashboard button is still painted for a
+   * frame after the editor selection commits: resetting the flag immediately let a fast second
+   * click slip through against the stale button.
+   */
+  const createDocLockRef = useRef(false)
+  const createDocInDirectoryLockRef = useRef(false)
 
   /* ── Selection state ── */
   const [selection, setSelection] = useState<Selection>(null)
@@ -231,6 +245,8 @@ const NotesView: React.FC = () => {
 
   /* ── New doc: create it and open the editor directly (no dialog) ── */
   const handleCreateDoc = useCallback(async (): Promise<void> => {
+    if (createDocLockRef.current) return
+    createDocLockRef.current = true
     const messageKey = 'notes-new-doc'
     try {
       viewMessage(messageKey, 'loading', t('notes.doc.creating'))
@@ -248,12 +264,18 @@ const NotesView: React.FC = () => {
     } catch (error) {
       console.error('Failed to create doc:', error)
       viewMessage(messageKey, 'error', t('notes.doc.createFailed'))
+    } finally {
+      window.setTimeout(() => {
+        createDocLockRef.current = false
+      }, CREATE_COOLDOWN_MS)
     }
   }, [viewMessage, loadAll, t])
 
   /* ── Create a doc inside a wiki directory (opens the editor directly) ── */
   const handleCreateDocInDirectory = useCallback(
     async (directoryId: number, context?: { wikiId: number; dirName: string }): Promise<void> => {
+      if (createDocInDirectoryLockRef.current) return
+      createDocInDirectoryLockRef.current = true
       const messageKey = 'notes-new-doc-dir'
       try {
         viewMessage(messageKey, 'loading', t('notes.doc.creating'))
@@ -284,6 +306,10 @@ const NotesView: React.FC = () => {
       } catch (error) {
         console.error('Failed to create doc in directory:', error)
         viewMessage(messageKey, 'error', t('notes.doc.createFailed'))
+      } finally {
+        window.setTimeout(() => {
+          createDocInDirectoryLockRef.current = false
+        }, CREATE_COOLDOWN_MS)
       }
     },
     [viewMessage, loadAll, wikis, t]

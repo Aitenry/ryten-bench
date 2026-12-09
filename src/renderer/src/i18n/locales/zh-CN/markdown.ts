@@ -53,6 +53,10 @@ export const zhCNMarkdown = {
     clearFormat: '清除格式'
   },
   image: {
+    align: '对齐',
+    alignLeft: '左对齐',
+    alignCenter: '居中',
+    alignRight: '右对齐',
     width: '宽度',
     auto: '自动宽度',
     autoShort: '自动',

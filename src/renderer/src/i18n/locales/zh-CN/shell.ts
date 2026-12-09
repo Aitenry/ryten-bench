@@ -73,6 +73,8 @@ export const zhCNShell = {
     disableFailed: '停用失败：{{error}}',
     unavailable: '插件暂时不可用'
   },
+  /** A plugin route whose renderer chunk failed to load (shown in the route host) */
+  pluginPageLoadFailed: '插件页面加载失败：{{reason}}',
   windowTitle: {
     library: '资料库',
     pluginRepo: '插件仓库',

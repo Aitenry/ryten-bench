@@ -28,7 +28,12 @@ export const getIp = async (): Promise<IpApiResponse | null> => {
     })
     return response.data
   } catch (error) {
-    logger.error('Error fetching IP data:', (error as Error).message)
+    // Offline machines are a normal case for this optional lookup: warn (not error) with a concise
+    // reason. Passing the raw AxiosError serializes its entire request config into the log (tens of
+    // KB on every start), which buries the startup diagnostics this line is supposed to help with.
+    const name = error instanceof Error ? error.name : 'Error'
+    const message = error instanceof Error ? error.message : String(error)
+    logger.warn('IP geolocation lookup failed (offline is expected):', name, message)
     return null
   }
 }

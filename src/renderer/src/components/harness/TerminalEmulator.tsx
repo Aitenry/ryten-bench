@@ -8,6 +8,7 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import { harnessApi } from '../../api/harness'
+import { i18n } from '@renderer/i18n'
 
 /**
  * Terminal component: open-source xterm.js (MIT) + main-process node-pty (a real PTY).
@@ -106,10 +107,12 @@ const TerminalEmulator = forwardRef<TerminalEmulatorHandle, TerminalEmulatorProp
       const unsubscribeExit = harnessApi.ptyTerminal.onExit((payload) => {
         if (payload.sessionId !== sessionId) return
         const code = payload.exitCode
+        // Read the translation at exit time (not mount time) so the banner follows the current UI
+        // language; the earlier hardcoded Chinese leaked into the English UI.
         write(
           code == null
-            ? '\r\n\x1b[33m[终端已关闭]\x1b[0m\r\n'
-            : `\r\n\x1b[33m[进程已退出，退出码 ${code}]\x1b[0m\r\n`
+            ? `\r\n\x1b[33m[${i18n.t('harness.terminalPanel.closed')}]\x1b[0m\r\n`
+            : `\r\n\x1b[33m[${i18n.t('harness.terminalPanel.exited', { code })}]\x1b[0m\r\n`
         )
         onExitedRef.current?.(code)
       })

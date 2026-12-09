@@ -149,6 +149,11 @@ export const harnessEnUS: typeof harnessZhCN = {
     input: {
       placeholder: 'Send a message to Rita',
       attachTooltip: 'Upload attachment',
+      /** Quote strip above the editor (selected conversation text) */
+      quotePreviewAria: 'Quoted content',
+      quoteRemove: 'Remove quote',
+      /** Fallback topic title for an attachment-only first message */
+      attachmentTitle: 'Attachment',
       modelPlaceholder: 'Select a model',
       modelLabel: 'Model',
       modelSearchPlaceholder: 'Search models',
@@ -301,7 +306,8 @@ export const harnessEnUS: typeof harnessZhCN = {
       savePlan: 'Save changes',
       cancel: 'Cancel',
       feedbackPlaceholder: 'Want changes? Add feedback here — the composer stays free…',
-      editedNote: 'Plan edited; approving sends the revised plan as the final one.'
+      editedNote: 'Plan edited; approving sends the revised plan as the final one.',
+      editedPlanPrefix: 'Revised plan:'
     },
     /** Plan review dialog (exit_plan_mode): full plan + approve / keep planning */
     planReview: {
@@ -367,6 +373,9 @@ export const harnessEnUS: typeof harnessZhCN = {
       inlineSubtitle: 'This call exceeds the current permission — waiting for your decision',
       inlineHint:
         'Applies to this call only; change the persistent mode from the composer permission selector.',
+      memorySubtitle: 'This entry will be saved to memory and included in later turns',
+      memoryDetailLabel: 'Entry',
+      memoryHint: 'Allowing stores it now; denying keeps it out of memory.',
       deciding: 'Deciding…'
     },
     queue: {
@@ -397,7 +406,9 @@ export const harnessEnUS: typeof harnessZhCN = {
       loading: 'Loading terminal sessions…',
       tooMany: 'At most 3 terminals per conversation',
       noShell: 'No usable shell found (pwsh / cmd / bash)',
-      failed: 'Terminal operation failed, please retry'
+      failed: 'Terminal operation failed, please retry',
+      closed: 'Terminal closed',
+      exited: 'Process exited with code {{code}}'
     },
     /** Start page: tool launcher (sidebar "Start") */
     startPage: {
@@ -418,6 +429,68 @@ export const harnessEnUS: typeof harnessZhCN = {
       more: {
         title: 'More tools',
         description: 'Skills, MCP, memory and agent settings'
+      },
+      git: {
+        title: 'Git',
+        description: 'Uncommitted changes, branches and history',
+        back: 'Back to Start',
+        resize: 'Drag to resize the panes',
+        switchRepository: 'Switch Git repository',
+        workspaceRoot: 'Workspace root',
+        branchesTitle: 'Branches',
+        changesTitle: 'Uncommitted',
+        staged: 'Staged',
+        unstaged: 'Unstaged',
+        untracked: 'Untracked',
+        changesClean: 'No uncommitted changes',
+        unpushed: 'Unpushed {{count}}',
+        aheadOf: 'Ahead of {{upstream}}',
+        pushed: 'Pushed',
+        searchPlaceholder: 'Branch or tag',
+        headCurrent: 'HEAD (Current Branch)',
+        headDetached: 'HEAD (detached)',
+        local: 'Local',
+        remote: 'Remote',
+        tags: 'Tags',
+        history: 'History',
+        commitCount: '{{count}} recent',
+        refresh: 'Refresh',
+        more: 'More',
+        copyBranch: 'Copy branch name',
+        copyRepo: 'Copy repository path',
+        copied: 'Copied',
+        copyFailed: 'Copy failed',
+        loading: 'Reading Git information…',
+        emptyRepo: 'This repository has no commits yet',
+        emptyRepoHint: 'Branches and history will appear after the first commit.',
+        emptyHistory: 'No commits to show',
+        noRefs: 'No matching branches or tags',
+        noCommits: 'No matching commits',
+        notRepo: 'This workspace is not a Git repository',
+        notRepoHint: 'Choose a Git repository as the workspace, or run git init in the terminal first.',
+        gitMissing: 'git was not found',
+        gitMissingHint: 'Install Git and make sure it is on PATH.',
+        noWorkspace: 'No workspace selected',
+        noWorkspaceHint: 'Choose or create a workspace in the sidebar first.',
+        timeout: 'Reading Git information timed out',
+        timeoutHint: 'The repository may be large or git may be unresponsive. Try again.',
+        failed: 'Could not read Git information',
+        failedHint: 'Check that the workspace is accessible and try again.',
+        retry: 'Retry',
+        ahead: '{{count}} commits ahead',
+        behind: '{{count}} commits behind',
+        searchCommits: 'Search commits',
+        sortNewest: 'Newest first',
+        sortOldest: 'Oldest first',
+        clearScope: 'Back to HEAD',
+        noAuthor: 'Unknown author',
+        files: '{{count}} files',
+        loadingCommit: 'Loading commit details…',
+        commitDetailFailed: 'Could not load commit details',
+        filesTruncated: 'Showing the first {{count}} files',
+        noFileChanges: 'No file changes',
+        relativeToday: 'Today {{time}}',
+        relativeYesterday: 'Yesterday {{time}}'
       }
     },
     /** In-app browser panel (Electron webview) */
@@ -443,7 +516,9 @@ export const harnessEnUS: typeof harnessZhCN = {
     },
     messageArea: {
       scrollToBottom: 'Back to bottom',
-      showEarlier: 'Show {{count}} earlier messages'
+      showEarlier: 'Show {{count}} earlier messages',
+      /** Floating action next to a text selection in the conversation */
+      quoteSelection: 'Quote text'
     },
     messageLocator: {
       jumpToRound: 'Jump to turn {{round}}',
@@ -467,6 +542,8 @@ export const harnessEnUS: typeof harnessZhCN = {
     },
     assistantMessage: {
       toolCallFallback: 'Tool call',
+      /** Search query chip in the reasoning / web-search card header */
+      queryQuote: '“{{query}}”',
       toolPreparing: 'Building arguments…',
       toolExecuting: 'Running…',
       thinkingInProgress: 'Thinking…',
@@ -886,6 +963,7 @@ export const harnessEnUS: typeof harnessZhCN = {
       confirmDeleteCreateBody: 'This change created the file; reverting deletes it.',
       applyAndKeep: 'Write review result and keep',
       reviewedPartial: 'Some changes kept; {{count}} still pending',
+      reviewedAll: 'All changes decided; save to apply',
       reverted: 'Change reverted',
       kept: 'Kept {{count}} change(s)',
       revertConflict:
@@ -1408,6 +1486,16 @@ export const harnessEnUS: typeof harnessZhCN = {
     runInfo: 'tools {{tools}} · skills {{skills}} · MCP {{mcp}}',
     followConversation: 'follows the conversation',
     nextPrefix: 'Next',
+    /* Relative day labels for the next-run preview (were hardcoded Chinese and leaked into the English UI) */
+    relativeToday: 'Today {{time}}',
+    relativeTomorrow: 'Tomorrow {{time}}',
+    relativeYesterday: 'Yesterday {{time}}',
+    /* Summary line: next run plus the task title, with locale-appropriate parentheses */
+    nextWithTitle: '{{time}} ({{title}})',
+    /* Duplicate action appends this suffix to the copied task's title */
+    copyTitle: '{{title}} copy',
+    /* Model option in the schedule editor: provider name plus provider:model */
+    modelOptionLabel: '{{name}} ({{model}})',
     remainingDays: 'in {{days}}d {{hours}}h',
     remainingHours: 'in {{hours}}h {{minutes}}m',
     remainingMinutes: 'in {{minutes}}m',

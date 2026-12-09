@@ -638,7 +638,7 @@ const AssistantMessage: React.FC<AssistantMessageProps> = React.memo(
                 className="truncate text-right"
                 title={query}
               >
-                「{clampText(query, 60)}」
+                {t('harness.assistantMessage.queryQuote', { query: clampText(query, 60) })}
               </span>
             ) : null}
           </div>

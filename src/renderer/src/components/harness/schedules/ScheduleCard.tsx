@@ -58,7 +58,7 @@ const ScheduleCard: React.FC<{ task: ScheduleView; topicTitle?: string } & Sched
 
   const nextText = task.enabled
     ? task.nextRunAt
-      ? formatRelativeDay(task.nextRunAt)
+      ? formatRelativeDay(task.nextRunAt, t)
       : t('schedulesPage.nextExpired')
     : t('schedulesPage.nextNone')
 

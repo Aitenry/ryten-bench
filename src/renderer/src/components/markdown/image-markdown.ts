@@ -30,8 +30,9 @@ export function serializeImageMarkdown(state: ImageMarkdownState, node: ImageMar
   const alt = String(node.attrs.alt ?? '')
   const title = node.attrs.title ? String(node.attrs.title) : ''
   const caption = node.attrs.caption ? String(node.attrs.caption) : ''
+  const align = node.attrs.align ? String(node.attrs.align) : ''
 
-  if (caption || node.attrs.width || node.attrs.height) {
+  if (caption || node.attrs.width || node.attrs.height || align) {
     const attr = (name: string, value: unknown): string =>
       value == null || value === '' ? '' : ` ${name}="${escapeHtmlAttribute(value)}"`
     const image =
@@ -39,9 +40,12 @@ export function serializeImageMarkdown(state: ImageMarkdownState, node: ImageMar
       (title ? ` title="${escapeHtmlAttribute(title)}"` : '') +
       attr('width', node.attrs.width) +
       attr('height', node.attrs.height) +
+      attr('data-align', align) +
       '>'
     if (caption) {
-      state.write(`<figure>${image}<figcaption>${escapeHtmlText(caption)}</figcaption></figure>`)
+      state.write(
+        `<figure${attr('data-align', align)}>${image}<figcaption>${escapeHtmlText(caption)}</figcaption></figure>`
+      )
     } else {
       state.write(image)
     }

@@ -18,6 +18,7 @@ import { useTranslation } from '@renderer/i18n'
 import SpinningIcon from '@renderer/components/SpinningIcon'
 import { notesApi } from '../../api/notes'
 import { subscribeDocChanged } from '../../events/doc-changed'
+import { countCharacters } from '../../utils/notes/word-count'
 import dayjs from 'dayjs'
 
 interface DocEditorPaneProps {
@@ -99,8 +100,27 @@ const DocEditorPane: React.FC<DocEditorPaneProps> = ({
   contentRef.current = content
   const lastSavedRef = useRef<{ title: string; content: string } | null>(null)
   const metaRef = useRef<DocMeta | null>(null)
+  /** Live editor instance: the visible-character count is defined on its rendered text. */
+  const editorRef = useRef<Editor | null>(null)
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const savingRef = useRef(false)
+
+  /**
+   * Publish the visible-character count of the editor text.
+   *
+   * The properties panel must agree with the editor status bar; previously it showed the persisted
+   * `doc.word_count` (SQL `LENGTH(content)`, which counts markdown markers and whitespace) until
+   * the next save replaced it with a different definition, so the number changed just by reopening
+   * the document.
+   */
+  const publishWordCount = useCallback((text: string): void => {
+    const current = metaRef.current
+    if (!current) return
+    const wordCount = countCharacters(text)
+    if (current.wordCount === wordCount) return
+    metaRef.current = { ...current, wordCount }
+    onMetaChangeRef.current(metaRef.current)
+  }, [])
 
   /* ── Load document ── */
   useEffect(() => {
@@ -232,7 +252,7 @@ const DocEditorPane: React.FC<DocEditorPaneProps> = ({
       metaRef.current = metaRef.current
         ? {
             ...metaRef.current,
-            wordCount: (c.match(/[^\s]/g) ?? []).length,
+            wordCount: countCharacters(editorRef.current?.state.doc.textContent ?? c),
             updatedAt: new Date().toISOString()
           }
         : null
@@ -296,9 +316,11 @@ const DocEditorPane: React.FC<DocEditorPaneProps> = ({
 
   const handleEditorReady = useCallback(
     (editor: Editor) => {
+      editorRef.current = editor
+      publishWordCount(editor.state.doc.textContent)
       onEditorReady(editor)
     },
-    [onEditorReady]
+    [onEditorReady, publishWordCount]
   )
 
   /* ── Save document properties (tags/summary/cover) ── */
@@ -334,7 +356,10 @@ const DocEditorPane: React.FC<DocEditorPaneProps> = ({
 
   /* Clear onEditorReady on unmount */
   useEffect(() => {
-    return () => onEditorReady(null)
+    return () => {
+      editorRef.current = null
+      onEditorReady(null)
+    }
   }, [onEditorReady])
 
   if (loading) {

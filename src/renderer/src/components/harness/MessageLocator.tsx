@@ -3,6 +3,7 @@ import { theme } from 'antd'
 import type { TFunction } from 'i18next'
 import { useTranslation } from '@renderer/i18n'
 import { tailContentIndices } from '../../utils/harness/harnessHelpers'
+import { messageTitleText } from '../../utils/harness/quote'
 import { resolveActiveTurn } from '../../utils/harness/message-locator'
 import type { Message } from '../../types/harness/types'
 
@@ -198,7 +199,8 @@ const MessageLocator: React.FC<MessageLocatorProps> = ({
       }
       list.push({
         index,
-        question: plainText(t, lang, message.content),
+        // A quoted question is labelled with its typed body, not with the quote's `>` markers
+        question: plainText(t, lang, messageTitleText(message.content)),
         // Blank-line separated: the hover card uses whiteSpace: pre-wrap, so parts break apart
         // instead of gluing together
         answer: parts.join('\n\n')

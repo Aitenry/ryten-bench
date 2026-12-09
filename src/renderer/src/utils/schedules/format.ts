@@ -9,6 +9,7 @@
  * - daily: if that time today has passed → tomorrow.
  * The page only **previews**; actual scheduling is still computed by the main process.
  */
+import type { TFunction } from 'i18next'
 import type { ScheduleView } from '../../api/harness'
 
 /** Zero-pad to two digits */
@@ -31,8 +32,13 @@ export function formatClock(iso: string): string {
   return `${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
-/** Relative to today: today / tomorrow / an explicit date */
-export function formatRelativeDay(iso: string | null, now = new Date()): string {
+/**
+ * Relative to today: today / tomorrow / yesterday / an explicit date.
+ *
+ * The label is translated by the caller (`schedulesPage.relativeToday|Tomorrow|Yesterday`); the
+ * earlier version returned hardcoded Chinese, so the English UI previewed "Next run: 明天 09:00".
+ */
+export function formatRelativeDay(iso: string | null, t: TFunction, now = new Date()): string {
   if (!iso) return ''
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return ''
@@ -40,9 +46,9 @@ export function formatRelativeDay(iso: string | null, now = new Date()): string 
     new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime()
   const diffDays = Math.round((startOfDay(date) - startOfDay(now)) / 86_400_000)
   const clock = formatClock(iso)
-  if (diffDays === 0) return `今天 ${clock}`
-  if (diffDays === 1) return `明天 ${clock}`
-  if (diffDays === -1) return `昨天 ${clock}`
+  if (diffDays === 0) return t('schedulesPage.relativeToday', { time: clock })
+  if (diffDays === 1) return t('schedulesPage.relativeTomorrow', { time: clock })
+  if (diffDays === -1) return t('schedulesPage.relativeYesterday', { time: clock })
   return `${formatDateTime(iso)}`
 }
 

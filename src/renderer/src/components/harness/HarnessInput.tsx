@@ -43,9 +43,11 @@ import { TextSelection } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
 import FileRef from './FileRefNode'
+import { fileRefText } from '../../utils/harness/file-ref'
 import HarnessUsageMeter from './HarnessUsageMeter'
 import HarnessSlashMenu from './HarnessSlashMenu'
 import HarnessFileMentionMenu from './HarnessFileMentionMenu'
+import ComposerQuote from './ComposerQuote'
 import {
   mentionTextBeforeCaret,
   parseMentionQuery,
@@ -217,6 +219,16 @@ interface HarnessInputProps {
   inputHistoryRef: { current: string[] }
   attachments: Attachment[]
   onAttachmentsChange: (attachments: Attachment[]) => void
+  /**
+   * Text selected in the conversation and waiting to be sent with this message.
+   *
+   * Shown as a removable strip above the editor (it is *not* editor text, so the user can still
+   * edit the question independently). The page owns it; sending composes it into the message as a
+   * Markdown blockquote (see utils/harness/quote).
+   */
+  quotedSelection?: string | null
+  /** Remove the strip without sending. */
+  onClearQuote?: () => void
   isLoading: boolean
   selectedProviderId: number | null
   onSelectProvider: (value: number) => void
@@ -339,6 +351,8 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
   inputHistoryRef,
   attachments,
   onAttachmentsChange,
+  quotedSelection = null,
+  onClearQuote = () => {},
   isLoading,
   selectedProviderId,
   onSelectProvider,
@@ -596,6 +610,23 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
       cancelled = true
     }
   }, [currentTopicId])
+
+  // The catalog above is loaded when the session changes. Skills can be created *during* a
+  // conversation by the model (`skill_manage`), so refresh the list every time the picker opens;
+  // otherwise a just-created skill is invisible until the user switches sessions or reloads.
+  useEffect(() => {
+    if (!skillsOpen) return
+    let cancelled = false
+    void harnessApi.harness
+      .listSkills()
+      .then((skills) => {
+        if (!cancelled) setSkillCatalog(skills)
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [skillsOpen])
 
   // Tool / skill / MCP catalogs plus the current session's selection (re-read when switching
   // sessions). Defaults: tools follow the main-agent defaults; skills and MCP start with nothing
@@ -1033,14 +1064,14 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
   // ref avoids declaration-order issues)
   const updateCaretRef = useRef<() => void>(() => {})
 
-  /** Text serialization matching onUpdate: hardBreak→newline, fileRef→path */
+  /** Text serialization matching onUpdate: hardBreak→newline, fileRef→path (folders get a `/`) */
   const getEditorText = useCallback((ed: Editor): string => {
     return ed
       .getText({
         blockSeparator: '\n',
         textSerializers: {
           hardBreak: () => '\n',
-          fileRef: ({ node }) => node.attrs.path ?? ''
+          fileRef: ({ node }) => fileRefText(node.attrs.path ?? '', node.attrs.isDirectory)
         }
       })
       .replace(/\n+$/, '')
@@ -2110,7 +2141,12 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
     [getViewDom]
   )
 
-  const hasContent = inputValue.trim().length > 0
+  // Attachments are content too: an image/document with no text is a valid message. Previously
+  // only text counted, so the primary button stayed disabled after an upload and the attachment
+  // could never be sent. A quote is content as well: a message that only carries quoted context
+  // is valid and must be sendable.
+  const hasContent =
+    inputValue.trim().length > 0 || attachments.length > 0 || quotedSelection != null
 
   // Primary button semantics: generating and the input is empty → stop; otherwise (including text
   // typed while generating) → send. Text typed while generating joins the interjection queue above
@@ -2790,6 +2826,17 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
       >
+        {/* Quoted conversation text: context carried by the next message. It lives above the
+            editor (not inside it), so the question stays editable and the quote cannot be
+            accidentally rewritten. */}
+        {quotedSelection ? (
+          <ComposerQuote
+            text={quotedSelection}
+            colorBorderSecondary={colorBorderSecondary}
+            onClear={onClearQuote}
+            onActivate={() => editorRef.current?.commands.focus('end')}
+          />
+        ) : null}
         {/* overflow hidden: clips the caret when it scrolls outside the visible editor area */}
         <div
           className={`p-4 relative overflow-hidden${goalCompose ? ' is-goal-compose' : ''}`}
@@ -3018,6 +3065,55 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
            * The trigger keeps its aria-label / tooltip, so the meaning is not lost.
            */
           .harness-composer-card { container-type: inline-size; container-name: composer; }
+
+          /*
+           * Quote strip above the editor: the selected conversation text that will be sent with
+           * this message. One line with an ellipsis (the full text is in the title), plus a
+           * remove button so the quote can be dropped without clearing the question draft.
+           */
+          .harness-composer-quote {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 9px 10px 9px 16px;
+            background: var(--quote-bg);
+            border-bottom: 1px solid var(--quote-border);
+            border-radius: 15px 15px 0 0;
+          }
+          .harness-composer-quote-icon { flex: 0 0 auto; color: var(--quote-icon); }
+          .harness-composer-quote-text {
+            flex: 1 1 auto;
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            font-size: 12.5px;
+            line-height: 18px;
+            color: var(--quote-text);
+          }
+          .harness-composer-quote-close {
+            flex: 0 0 auto;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 22px;
+            height: 22px;
+            padding: 0;
+            border: 0;
+            border-radius: 6px;
+            background: transparent;
+            color: var(--quote-icon);
+            cursor: pointer;
+            transition: background-color 0.15s ease, color 0.15s ease;
+          }
+          .harness-composer-quote-close:hover {
+            background: var(--quote-close-bg);
+            color: var(--quote-close-text);
+          }
+          .harness-composer-quote-close:focus-visible {
+            outline: 2px solid var(--quote-text);
+            outline-offset: 1px;
+          }
           @container composer (max-width: 520px) {
             .harness-permission-trigger { gap: 2px; padding: 0 6px; }
             .harness-permission-trigger-name { display: none; }

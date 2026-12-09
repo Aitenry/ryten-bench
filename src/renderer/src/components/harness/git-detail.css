@@ -1,0 +1,1178 @@
+/* Start page > Git detail. Scoped classes only; colours come from --gd-* variables set in
+   GitDetail.tsx from the antd theme tokens. */
+
+.gd-root {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--gd-bg);
+  color: var(--gd-text);
+  font-family: 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', sans-serif;
+}
+
+/* ── Header ─────────────────────────────────────────────────────────────── */
+.gd-head {
+  flex: 0 0 var(--gd-head-h);
+  height: var(--gd-head-h);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 7px 0 6px;
+  background: var(--gd-head-bg);
+  border-bottom: 1px solid var(--gd-border);
+}
+.gd-back,
+.gd-icon-btn {
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--gd-dim);
+  cursor: pointer;
+}
+.gd-back > svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+/* Header actions (refresh / more) must fit the 22px button: Remix icons default to 24px and
+   otherwise overflow the button and look off-centre. The history toolbar keeps its own 12px. */
+.gd-head .gd-icon-btn > svg {
+  width: 13px;
+  height: 13px;
+  display: block;
+}
+.gd-back:hover,
+.gd-icon-btn:hover {
+  background: var(--gd-hover);
+  color: var(--gd-text);
+}
+.gd-back:focus-visible,
+.gd-icon-btn:focus-visible,
+.gd-repo-trigger:focus-visible,
+.gd-row:focus-visible,
+.gd-commit:focus-visible {
+  outline: 1px solid var(--gd-accent);
+  outline-offset: 1px;
+}
+.gd-back:disabled,
+.gd-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.gd-branch-ico {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--gd-dim);
+  margin-left: 1px;
+}
+.gd-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--gd-strong);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+.gd-repo-trigger {
+  max-width: 128px;
+  min-width: 0;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex: 0 1 auto;
+  padding: 0 4px;
+  border: 1px solid var(--gd-border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--gd-dim);
+  font: inherit;
+  font-size: 10px;
+  line-height: 1;
+  cursor: pointer;
+}
+.gd-repo-trigger:hover {
+  background: var(--gd-hover);
+  color: var(--gd-text);
+}
+.gd-repo-trigger > svg:first-child {
+  width: 11px;
+  height: 11px;
+  flex: none;
+}
+.gd-repo-trigger > svg:last-child {
+  width: 10px;
+  height: 10px;
+  flex: none;
+  opacity: 0.7;
+}
+.gd-repo-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gd-vsep {
+  width: 1px;
+  height: 12px;
+  background: var(--gd-border);
+  margin: 0 2px;
+  flex: none;
+}
+.gd-current {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  line-height: 1;
+  color: var(--gd-dim);
+}
+.gd-current svg {
+  width: 11px;
+  height: 11px;
+  flex: none;
+  color: var(--gd-star);
+}
+.gd-current-name {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10.5px;
+}
+.gd-sync {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  font-size: 9.5px;
+  line-height: 1;
+  color: var(--gd-faint);
+}
+.gd-sync span {
+  display: inline-flex;
+  align-items: center;
+  gap: 1.5px;
+}
+.gd-sync svg {
+  width: 7px;
+  height: 7px;
+}
+.gd-sync .is-ahead {
+  color: var(--gd-unpushed);
+}
+.gd-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  flex: none;
+}
+.gd-spin {
+  animation: gd-spin 0.9s linear infinite;
+}
+@keyframes gd-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ── Refs layer ─────────────────────────────────────────────────────────── */
+.gd-search {
+  flex: 0 0 34px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  padding: 5px 12px;
+}
+.gd-search-box {
+  width: 100%;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 7px;
+  border: 1px solid var(--gd-input-border);
+  border-radius: 6px;
+  background: var(--gd-input-bg);
+}
+.gd-search-box svg {
+  width: 11px;
+  height: 11px;
+  flex: none;
+  color: var(--gd-faint);
+}
+.gd-search-box input {
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--gd-text);
+  font: inherit;
+  font-size: 11px;
+}
+.gd-search-box input::placeholder {
+  color: var(--gd-placeholder);
+}
+
+.gd-tree-wrap {
+  flex: 0 0 auto;
+  max-height: 46%;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 0 0 4px;
+  position: relative;
+}
+/* A user-dragged height is explicit; the CSS auto cap no longer applies. The max-height still
+   protects the history from being squeezed below its minimum on a short panel/window resize. */
+.gd-tree-wrap.is-sized {
+  max-height: calc(100% - 235px);
+}
+.gd-head-label {
+  height: 20px;
+  padding-left: 9px;
+  display: flex;
+  align-items: center;
+  color: var(--gd-dim);
+  font-size: 10.5px;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gd-row {
+  width: calc(100% - 10px);
+  height: 20px;
+  margin: 0 5px;
+  padding: 0 7px 0 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--gd-text);
+  font: inherit;
+  font-size: 11.5px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  overflow: hidden;
+}
+.gd-row:hover {
+  background: var(--gd-hover);
+}
+.gd-row.is-selected,
+.gd-row.is-selected:hover {
+  background: var(--gd-selected);
+  color: var(--gd-selected-text);
+}
+.gd-row.is-current .gd-label {
+  color: var(--gd-strong);
+}
+.gd-row.is-current .gd-row-ico {
+  color: var(--gd-star);
+}
+.gd-row.is-selected .gd-label,
+.gd-row.is-selected .gd-chev {
+  color: var(--gd-selected-text);
+}
+.gd-row.is-selected .gd-row-ico {
+  color: var(--gd-tag);
+}
+.gd-chev {
+  width: 12px;
+  height: 12px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--gd-dim);
+}
+.gd-chev svg {
+  width: 11px;
+  height: 11px;
+}
+.gd-row-ico {
+  width: 13px;
+  height: 13px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--gd-folder);
+}
+.gd-row-ico svg {
+  width: 13px;
+  height: 13px;
+}
+.gd-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gd-count {
+  margin-left: auto;
+  padding-left: 8px;
+  flex: none;
+  font-size: 10px;
+  color: var(--gd-count);
+}
+.gd-row.is-selected .gd-count {
+  color: var(--gd-selected-text);
+  opacity: 0.75;
+}
+.gd-no-refs {
+  padding: 18px 12px;
+  text-align: center;
+  font-size: 10.5px;
+  color: var(--gd-faint);
+}
+
+/* 1px visual divider with a 7px drag target. Double-click resets the auto height; the keyboard
+   counterpart is ArrowUp/ArrowDown (16px) and Home/End (min/max). */
+.gd-splitter {
+  flex: 0 0 7px;
+  height: 7px;
+  display: flex;
+  align-items: center;
+  cursor: row-resize;
+  touch-action: none;
+  position: relative;
+}
+.gd-splitter-line {
+  width: 100%;
+  height: 1px;
+  background: var(--gd-border);
+  transition:
+    background 120ms ease,
+    height 120ms ease;
+}
+.gd-splitter:hover .gd-splitter-line,
+.gd-splitter:focus-visible .gd-splitter-line {
+  height: 2px;
+  background: var(--gd-accent);
+}
+.gd-splitter:focus-visible {
+  outline: none;
+}
+
+/* ── History layer ──────────────────────────────────────────────────────── */
+.gd-hist-head {
+  flex: 0 0 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 7px 0 12px;
+  background: var(--gd-toolbar-bg);
+  border-bottom: 1px solid var(--gd-toolbar-border);
+}
+.gd-hist-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  line-height: 1;
+}
+/* The count is smaller than the title: give both the same line box and centre them inside it.
+   Baseline alignment would let the smaller count hang below the title, which reads as
+   "not vertically centred" in this dense toolbar. */
+.gd-hist-title,
+.gd-hist-count {
+  display: inline-flex;
+  align-items: center;
+  height: 11.5px;
+  line-height: 11.5px;
+}
+.gd-hist-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--gd-strong);
+  white-space: nowrap;
+}
+.gd-hist-count {
+  font-size: 10px;
+  color: var(--gd-faint);
+  white-space: nowrap;
+}
+.gd-commit-search {
+  min-width: 0;
+  flex: 1 1 auto;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--gd-input-border);
+  border-radius: 4px;
+  background: var(--gd-input-bg);
+  color: var(--gd-text);
+  font: inherit;
+  font-size: 10.5px;
+  outline: 0;
+}
+.gd-commit-search::placeholder {
+  color: var(--gd-placeholder);
+}
+.gd-scope {
+  margin-left: auto;
+  max-width: 164px;
+  min-width: 0;
+  height: 19px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px 0 5px;
+  border: 1px solid var(--gd-chip-border);
+  border-radius: 5px;
+  background: var(--gd-chip-bg);
+  color: var(--gd-chip-text);
+  font-size: 9.5px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.gd-scope > svg {
+  width: 10px;
+  height: 10px;
+  flex: none;
+  color: var(--gd-tag);
+}
+.gd-scope-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gd-scope-clear {
+  width: 12px;
+  height: 12px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  opacity: 0.65;
+}
+.gd-scope-clear:hover {
+  opacity: 1;
+  background: var(--gd-hover);
+}
+.gd-scope-clear svg {
+  width: 9px;
+  height: 9px;
+}
+.gd-hist-tools {
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+.gd-hist-tools .gd-icon-btn {
+  width: 20px;
+  height: 20px;
+}
+.gd-hist-tools svg {
+  width: 12px;
+  height: 12px;
+}
+
+.gd-hist-list {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-bottom: 8px;
+}
+.gd-commit {
+  width: 100%;
+  height: 23px;
+  display: grid;
+  grid-template-columns: 40px 58px minmax(0, 1fr) 58px;
+  align-items: center;
+  column-gap: 6px;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: var(--gd-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.gd-commit:hover {
+  background: var(--gd-hover);
+}
+.gd-commit.is-head {
+  background: var(--gd-head-row);
+}
+.gd-commit.is-head:hover {
+  background: var(--gd-head-row);
+}
+.gd-commit.is-selected {
+  box-shadow: inset 2px 0 0 var(--gd-graph);
+}
+.gd-graph {
+  width: 40px;
+  height: 23px;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+}
+.gd-graph-svg.is-pushed {
+  color: var(--gd-graph);
+}
+.gd-graph-svg.is-unpushed {
+  color: var(--gd-unpushed);
+}
+.gd-msg-line {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.gd-msg-line .gd-msg {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+.gd-ref-chip {
+  flex: none;
+  max-width: 90px;
+  height: 14px;
+  padding: 0 4px;
+  border-radius: 3px;
+  display: inline-flex;
+  align-items: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 8.5px;
+  line-height: 1;
+}
+.gd-ref-chip.is-branch {
+  color: #9fc7ee;
+  background: #172f4a;
+}
+.gd-ref-chip.is-remote {
+  color: #9aa1ab;
+  background: #24272c;
+}
+.gd-ref-chip.is-tag {
+  color: var(--gd-tag);
+  background: #332c1b;
+}
+.gd-author {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--gd-author);
+}
+.gd-msg {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--gd-msg);
+}
+.gd-time {
+  overflow: hidden;
+  text-align: right;
+  white-space: nowrap;
+  font-size: 10px;
+  color: var(--gd-time);
+  letter-spacing: -0.01em;
+}
+.gd-no-commits {
+  padding: 18px 12px;
+  text-align: center;
+  font-size: 10.5px;
+  color: var(--gd-faint);
+}
+
+/* ── States / banners ───────────────────────────────────────────────────── */
+.gd-state {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 24px 22px;
+  text-align: center;
+}
+.gd-state-icon {
+  width: 30px;
+  height: 30px;
+  color: var(--gd-faint);
+}
+.gd-state-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--gd-text);
+}
+.gd-state-hint {
+  max-width: 300px;
+  font-size: 10.5px;
+  line-height: 16px;
+  color: var(--gd-faint);
+}
+.gd-retry {
+  margin-top: 4px;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--gd-border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--gd-text);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.gd-retry:hover {
+  background: var(--gd-hover);
+}
+.gd-banner {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  background: var(--gd-error-bg);
+  color: var(--gd-error);
+  font-size: 10px;
+  line-height: 15px;
+}
+.gd-banner button {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 10px;
+  text-decoration: underline;
+  cursor: pointer;
+  flex: none;
+}
+.gd-loading {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--gd-faint);
+  font-size: 10.5px;
+}
+.gd-spinner {
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid var(--gd-border);
+  border-top-color: var(--gd-accent);
+  border-radius: 50%;
+  animation: gd-spin 0.8s linear infinite;
+}
+
+/* ── Scrollbars ─────────────────────────────────────────────────────────── */
+.gd-tree-wrap::-webkit-scrollbar,
+.gd-hist-list::-webkit-scrollbar {
+  width: 4px;
+}
+.gd-tree-wrap::-webkit-scrollbar-track,
+.gd-hist-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+.gd-tree-wrap::-webkit-scrollbar-thumb,
+.gd-hist-list::-webkit-scrollbar-thumb {
+  border-radius: 2px;
+  background: var(--gd-scroll);
+}
+.gd-tree-wrap::-webkit-scrollbar-thumb:hover,
+.gd-hist-list::-webkit-scrollbar-thumb:hover {
+  background: var(--gd-scroll-hover);
+}
+
+.gd-root[data-gd-theme='light'] .gd-row.is-selected,
+.gd-root[data-gd-theme='light'] .gd-row.is-selected:hover {
+  box-shadow: inset 2px 0 0 var(--gd-accent);
+}
+.gd-root[data-gd-theme='light'] .gd-commit.is-head {
+  box-shadow: inset 2px 0 0 var(--gd-accent);
+}
+.gd-root[data-gd-theme='light'] .gd-ref-chip.is-branch {
+  color: #17427c;
+  background: #e8f1ff;
+}
+.gd-root[data-gd-theme='light'] .gd-ref-chip.is-remote {
+  color: #5f6672;
+  background: #f0f2f5;
+}
+.gd-root[data-gd-theme='light'] .gd-ref-chip.is-tag {
+  color: #8a5a00;
+  background: #fff4d6;
+}
+
+/* ── Commit hover card ─────────────────────────────────────────────────── */
+.gd-commit-popover .ant-popover-inner {
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.gd-commit-card {
+  width: 100%;
+  max-height: min(500px, calc(100vh - 80px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--gdc-bg);
+  border: 1px solid var(--gdc-border);
+  border-radius: 8px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28);
+  color: var(--gdc-text);
+  font-family: 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', sans-serif;
+}
+/* The changed-file tree is the only scrolling area. The message below stays outside it, so a
+   long file list never pushes the commit body out of view. */
+.gd-commit-files {
+  flex: 1 1 auto;
+  min-height: 80px;
+  overflow-y: auto;
+  padding: 6px 0;
+}
+.gd-cfile-row {
+  height: 20px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding-right: 10px;
+  font-size: 11px;
+  line-height: 20px;
+  white-space: nowrap;
+}
+.gd-cfile-chev {
+  width: 11px;
+  height: 11px;
+  flex: none;
+  color: var(--gdc-faint);
+}
+.gd-cfile-icon {
+  flex: none;
+}
+.gd-cfile-icon.is-folder {
+  color: var(--gdc-folder);
+}
+.gd-cfile-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--gdc-text);
+}
+.gd-cfile-count {
+  margin-left: auto;
+  padding-left: 8px;
+  flex: none;
+  font-size: 9.5px;
+  color: var(--gdc-faint);
+}
+.gd-cfile-stats {
+  margin-left: auto;
+  padding-left: 8px;
+  flex: none;
+  display: flex;
+  gap: 4px;
+  font-size: 9.5px;
+}
+.gd-cfile-add {
+  color: var(--gdc-add);
+}
+.gd-cfile-del {
+  color: var(--gdc-del);
+}
+.gd-commit-message {
+  flex: 0 0 auto;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--gdc-divider);
+}
+.gd-commit-subject {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--gdc-strong);
+}
+.gd-commit-body {
+  margin-top: 8px;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--gdc-dim);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.gd-commit-more {
+  padding: 0 12px 10px;
+  font-size: 9.5px;
+  color: var(--gdc-faint);
+}
+.gd-commit-files-empty {
+  padding: 12px;
+  font-size: 10.5px;
+  color: var(--gdc-faint);
+}
+.gd-commit-card-state {
+  min-height: 72px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 20px 16px;
+  font-size: 10.5px;
+  color: var(--gdc-faint);
+}
+.gd-commit-card-state.is-error {
+  color: var(--gdc-del);
+}
+.gd-commit-card::-webkit-scrollbar {
+  width: 4px;
+}
+.gd-commit-card::-webkit-scrollbar-track {
+  background: transparent;
+}
+.gd-commit-card::-webkit-scrollbar-thumb {
+  border-radius: 2px;
+  background: var(--gdc-border);
+}
+.gd-commit-files::-webkit-scrollbar {
+  width: 4px;
+}
+.gd-commit-files::-webkit-scrollbar-track {
+  background: transparent;
+}
+.gd-commit-files::-webkit-scrollbar-thumb {
+  border-radius: 2px;
+  background: var(--gdc-border);
+}
+
+/* ── Three-pane body ───────────────────────────────────────────────────── */
+.gd-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.gd-changes-slot {
+  flex: 0 0 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.gd-changes-pane {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--gd-bg);
+  overflow: hidden;
+}
+.gd-changes-head {
+  flex: 0 0 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 10px;
+  background: var(--gd-toolbar-bg);
+  border-bottom: 1px solid var(--gd-toolbar-border);
+}
+.gd-changes-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--gd-strong);
+}
+.gd-changes-count {
+  font-size: 10px;
+  color: var(--gd-faint);
+}
+.gd-changes-summary {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 9.5px;
+}
+.gd-add {
+  color: var(--gd-add);
+}
+.gd-del {
+  color: var(--gd-del);
+}
+.gd-changes-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 3px 0 4px;
+}
+.gd-changes-empty {
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--gd-faint);
+  font-size: 10px;
+}
+.gd-change-group {
+  height: 18px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  font-size: 9.5px;
+  line-height: 1;
+}
+.gd-change-group.is-staged {
+  color: var(--gd-staged);
+}
+.gd-change-group.is-unstaged {
+  color: var(--gd-unstaged);
+}
+.gd-change-group.is-untracked {
+  color: var(--gd-untracked-text);
+}
+.gd-change-dash {
+  flex: 1 1 auto;
+  height: 1px;
+  background: repeating-linear-gradient(90deg, var(--gd-dash) 0 4px, transparent 4px 8px);
+}
+.gd-change-count {
+  flex: none;
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+}
+.gd-change-file {
+  height: 21px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 10px;
+  white-space: nowrap;
+}
+.gd-file-status {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 3px;
+  font-size: 8px;
+  font-weight: 700;
+  line-height: 1;
+}
+.gd-file-status.is-modified {
+  color: #d7a45a;
+  background: rgba(215, 164, 90, 0.12);
+}
+.gd-file-status.is-added {
+  color: #7fc79a;
+  background: rgba(127, 199, 154, 0.12);
+}
+.gd-file-status.is-deleted {
+  color: #e08a70;
+  background: rgba(224, 138, 112, 0.12);
+}
+.gd-file-status.is-renamed {
+  color: #8fb6f2;
+  background: rgba(143, 182, 242, 0.12);
+}
+.gd-file-status.is-conflicted {
+  color: #e08a70;
+  background: rgba(224, 138, 112, 0.12);
+}
+.gd-change-file-icon {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+.gd-change-file-name {
+  flex: none;
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  color: var(--gd-text);
+}
+.gd-change-file-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 9px;
+  color: var(--gd-faint);
+}
+.gd-change-file-stats {
+  margin-left: auto;
+  padding-left: 8px;
+  flex: none;
+  display: flex;
+  gap: 4px;
+  font-size: 9.5px;
+}
+
+.gd-refs-pane {
+  flex: 0 0 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--gd-bg);
+}
+.gd-refs-head {
+  flex: 0 0 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px 0 10px;
+  background: var(--gd-toolbar-bg);
+  border-bottom: 1px solid var(--gd-toolbar-border);
+}
+.gd-refs-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  line-height: 1;
+  flex: none;
+  color: var(--gd-branch);
+}
+.gd-refs-title > svg {
+  width: 13px;
+  height: 13px;
+}
+.gd-refs-title > span:nth-child(2) {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--gd-strong);
+}
+.gd-refs-count {
+  font-size: 10px;
+  color: var(--gd-faint);
+}
+.gd-ref-search {
+  margin-left: auto;
+  width: 142px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 6px;
+  border: 1px solid var(--gd-input-border);
+  border-radius: 5px;
+  background: var(--gd-input-bg);
+}
+.gd-ref-search svg {
+  width: 10px;
+  height: 10px;
+  flex: none;
+  color: var(--gd-faint);
+}
+.gd-ref-search input {
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--gd-text);
+  font: inherit;
+  font-size: 10px;
+}
+.gd-ref-search input::placeholder {
+  color: var(--gd-placeholder);
+}
+.gd-refs-pane .gd-tree-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 1px 0 4px;
+}
+
+.gd-history-pane {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.gd-push-head {
+  height: 22px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 10px;
+  color: var(--gd-unpushed);
+  font-size: 9.5px;
+}
+.gd-push-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.gd-push-upstream {
+  margin-left: auto;
+  color: var(--gd-faint);
+  font-size: 9px;
+}
+.gd-push-boundary {
+  height: 22px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  color: var(--gd-dim);
+  font-size: 9.5px;
+}
+.gd-push-boundary > svg {
+  width: 11px;
+  height: 11px;
+  flex: none;
+}
+.gd-push-boundary-dash {
+  flex: 1 1 auto;
+  height: 1px;
+  background: repeating-linear-gradient(90deg, var(--gd-dash) 0 4px, transparent 4px 8px);
+}
+.gd-push-boundary > span:last-child {
+  flex: none;
+  color: var(--gd-faint);
+  font-size: 9px;
+}
+
+.gd-changes-list::-webkit-scrollbar,
+.gd-refs-pane .gd-tree-wrap::-webkit-scrollbar,
+.gd-hist-list::-webkit-scrollbar {
+  width: 4px;
+}
+.gd-changes-list::-webkit-scrollbar-track,
+.gd-refs-pane .gd-tree-wrap::-webkit-scrollbar-track,
+.gd-hist-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+.gd-changes-list::-webkit-scrollbar-thumb,
+.gd-refs-pane .gd-tree-wrap::-webkit-scrollbar-thumb,
+.gd-hist-list::-webkit-scrollbar-thumb {
+  border-radius: 2px;
+  background: var(--gd-scroll);
+}
+

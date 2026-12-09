@@ -428,7 +428,7 @@ const CollabButton: React.FC<CollabButtonProps> = ({
                 : undefined
               const blockerSubject = task.blockers
                 .map((id) => tasksById.get(id)?.subject ?? id)
-                .join('、')
+                .join(t('common.listSeparator'))
               const blockedText = !task.ready
                 ? t('harness.team.blockedBy', { tasks: blockerSubject })
                 : ''

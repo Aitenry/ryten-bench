@@ -241,7 +241,10 @@ export function buildMarkdownEditorExtensions(placeholder: string): Extensions {
       linkify: true,
       breaks: false,
       transformPastedText: true,
-      transformCopiedText: false
+      // Plain-text copy should be Markdown, not flattened text: ProseMirror still writes the rich
+      // HTML flavor for word processors, while terminals/chat inputs receive headings, emphasis,
+      // links and correctly indented nested lists.
+      transformCopiedText: true
     })
   ]
 }

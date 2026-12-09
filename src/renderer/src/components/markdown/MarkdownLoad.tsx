@@ -49,10 +49,37 @@ const sanitizeSchema = {
     code: [...(defaultSchema.attributes?.code ?? []), ['className', /^math/]],
     div: [...(defaultSchema.attributes?.div ?? []), ['className', /^math/]],
     span: [...(defaultSchema.attributes?.span ?? []), ['className', /^math/]],
-    img: [...(defaultSchema.attributes?.img ?? []), 'alt', 'title', 'width', 'height'],
-    video: ['src', 'controls', 'poster', 'width', 'height', 'title', 'preload', 'data-media-type'],
-    audio: ['src', 'controls', 'title', 'preload'],
-    iframe: ['src', 'title', 'allow', 'allowfullscreen', 'loading', 'width', 'height'],
+    img: [
+      ...(defaultSchema.attributes?.img ?? []),
+      'alt',
+      'title',
+      'width',
+      'height',
+      'data-align'
+    ],
+    figure: [...(defaultSchema.attributes?.figure ?? []), 'data-align'],
+    video: [
+      'src',
+      'controls',
+      'poster',
+      'width',
+      'height',
+      'title',
+      'preload',
+      'data-media-type',
+      'data-align'
+    ],
+    audio: ['src', 'controls', 'title', 'preload', 'data-align'],
+    iframe: [
+      'src',
+      'title',
+      'allow',
+      'allowfullscreen',
+      'loading',
+      'width',
+      'height',
+      'data-align'
+    ],
     source: ['src', 'type']
   }
 }

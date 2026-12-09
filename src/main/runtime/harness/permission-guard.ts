@@ -1,5 +1,7 @@
 import { tool, type StructuredToolInterface } from '../../ai/tools'
+import { mainToolMessages } from '../../i18n'
 import { permissionGate } from './permission-gate'
+import { memoryWriteConfirmation } from './memory-write-confirmation'
 import { recordToolFacts } from './tool-result-facts'
 
 /**
@@ -64,11 +66,34 @@ export function guardTool(
   return tool(
     async (args: Record<string, unknown>, config: unknown): Promise<unknown> => {
       const topicId = topicIdOf(config, ctx.topicId)
+      const callArgs = args ?? {}
+      const signal = (config as { signal?: AbortSignal } | undefined)?.signal
+
+      // Durable memory writes are not a sandbox decision (memory tools are classified as reads),
+      // but a hot-memory entry enters every future turn: the user decides, through the same dialog.
+      const memoryDetail = memoryWriteConfirmation(target.name, callArgs)
+      if (memoryDetail) {
+        const approved = await permissionGate.confirmMemoryWrite({
+          topicId,
+          toolName: target.name,
+          args: callArgs,
+          detail: memoryDetail,
+          reason: mainToolMessages().mnemon.writeConfirmReason,
+          signal,
+          nonInteractive: ctx.nonInteractive
+        })
+        if (!approved) {
+          const message = mainToolMessages().mnemon.writeDeclined
+          recordToolFacts(callIdOf(config), { error: message })
+          return message
+        }
+      }
+
       const verdict = await permissionGate.authorize({
         topicId,
         toolName: target.name,
-        args: args ?? {},
-        signal: (config as { signal?: AbortSignal } | undefined)?.signal,
+        args: callArgs,
+        signal,
         workspaceRoot: ctx.workspaceRoot,
         nonInteractive: ctx.nonInteractive
       })

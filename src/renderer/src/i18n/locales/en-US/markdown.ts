@@ -50,6 +50,10 @@ export const enUSMarkdown: typeof zhCNMarkdown = {
     clearFormat: 'Clear formatting'
   },
   image: {
+    align: 'Align',
+    alignLeft: 'Align left',
+    alignCenter: 'Center',
+    alignRight: 'Align right',
     width: 'Width',
     auto: 'Automatic width',
     autoShort: 'Auto',

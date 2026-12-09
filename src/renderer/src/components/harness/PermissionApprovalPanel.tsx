@@ -47,6 +47,9 @@ const PermissionApprovalPanel: React.FC<PermissionApprovalPanelProps> = ({
 }) => {
   const { token } = theme.useToken()
   const { t } = useTranslation()
+  // A memory write is not a permission violation: the same panel is reused, but the copy explains
+  // that the entry will be stored rather than that a call exceeds the sandbox mode.
+  const isMemoryWrite = pending.reasonCode === 'memory-write'
 
   return (
     <div className="inline-approval-wrap">
@@ -69,7 +72,9 @@ const PermissionApprovalPanel: React.FC<PermissionApprovalPanelProps> = ({
               {t('harness.approval.title')}
             </div>
             <div className="inline-approval-subtitle" style={{ color: token.colorTextTertiary }}>
-              {t('harness.approval.inlineSubtitle')}
+              {isMemoryWrite
+                ? t('harness.approval.memorySubtitle')
+                : t('harness.approval.inlineSubtitle')}
             </div>
           </div>
           <span
@@ -85,7 +90,9 @@ const PermissionApprovalPanel: React.FC<PermissionApprovalPanelProps> = ({
         </div>
 
         <div className="inline-approval-label" style={{ color: token.colorTextTertiary }}>
-          {t('harness.approval.detailLabel')}
+          {isMemoryWrite
+            ? t('harness.approval.memoryDetailLabel')
+            : t('harness.approval.detailLabel')}
         </div>
         <pre
           className="custom-scrollbar inline-approval-detail"
@@ -112,7 +119,7 @@ const PermissionApprovalPanel: React.FC<PermissionApprovalPanelProps> = ({
 
         <div className="inline-approval-foot">
           <span className="inline-approval-hint" style={{ color: token.colorTextTertiary }}>
-            {t('harness.approval.inlineHint')}
+            {isMemoryWrite ? t('harness.approval.memoryHint') : t('harness.approval.inlineHint')}
           </span>
           <span className="inline-approval-actions">
             <button

@@ -1027,7 +1027,9 @@ const FileDiffView: React.FC<FileDiffViewProps> = ({
     : ''
   const statsLabel = statsShown && !statsShown.exact ? `${statsText} ≈` : statsText
   const decisionsText = hasDecisions
-    ? t('harness.fileDiff.reviewedPartial', { count: statsShown?.chunks ?? stats.chunks })
+    ? (statsShown?.chunks ?? 0) === 0
+      ? t('harness.fileDiff.reviewedAll')
+      : t('harness.fileDiff.reviewedPartial', { count: statsShown?.chunks ?? stats.chunks })
     : ''
 
   useLayoutEffect(() => {

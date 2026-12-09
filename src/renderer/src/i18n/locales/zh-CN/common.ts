@@ -1,6 +1,8 @@
 /* Cross-module common entries: actions, states, messages.
    Naming convention: t('common.<group>.<key>'), keys are always camelCase and never Chinese. */
 export const zhCNCommon = {
+  /** Separator for inline lists (Chinese enumeration comma; en-US uses comma + space). */
+  listSeparator: '、',
   action: {
     confirm: '确定',
     cancel: '取消',

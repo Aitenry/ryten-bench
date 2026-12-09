@@ -151,10 +151,10 @@ const InlinePlanTray: React.FC<InlinePlanTrayProps> = ({
   const edited = question ? draftPlan.trim() !== question.question.trim() : false
   const customFeedback = useMemo(() => {
     const parts: string[] = []
-    if (edited) parts.push(`修订后的计划：\n${draftPlan.trim()}`)
+    if (edited) parts.push(`${t('harness.planInline.editedPlanPrefix')}\n${draftPlan.trim()}`)
     if (feedback.trim()) parts.push(feedback.trim())
     return parts.join('\n\n')
-  }, [draftPlan, edited, feedback])
+  }, [draftPlan, edited, feedback, t])
 
   const submit = useCallback(
     async (approved: boolean): Promise<void> => {

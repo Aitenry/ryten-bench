@@ -7,6 +7,7 @@ import AssistantMessage from './messages/AssistantMessage'
 import GoalRoundBanner from './messages/GoalRoundBanner'
 import ScrollToBottomButton from './ScrollToBottomButton'
 import MessageLocator from './MessageLocator'
+import QuoteSelectionAction from './QuoteSelectionAction'
 import WelcomeIntro from './WelcomeIntro'
 import type { HarnessDialogueUsageRow } from '../../../../shared/harness/types'
 import type { Message } from '../../types/harness/types'
@@ -74,6 +75,14 @@ interface HarnessMessageAreaProps {
   prefilledActionMessageId?: string | null
   /** suggestion chip click: insert its text into the composer (never sends) */
   onPrefillProposal?: (actionKey: string, text: string, messageId: string) => void
+  /**
+   * Selected text is quoted into the composer.
+   *
+   * Omitted for read-only views and for subagent conversations, which have no main composer to
+   * receive the quote. When provided, selecting text inside a message shows a floating "quote
+   * text" action next to the selection.
+   */
+  onQuoteSelection?: (text: string) => void
 }
 
 /** Closer to the bottom than this counts as "at the bottom" */
@@ -142,9 +151,11 @@ const HarnessMessageArea: React.FC<HarnessMessageAreaProps> = ({
   onJumpToDialogueConsumed,
   prefilledActionKey = null,
   prefilledActionMessageId = null,
-  onPrefillProposal
+  onPrefillProposal,
+  onQuoteSelection
 }) => {
   const { t } = useTranslation()
+  const areaRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const prevScrollHeightRef = useRef(0)
@@ -586,7 +597,7 @@ const HarnessMessageArea: React.FC<HarnessMessageAreaProps> = ({
 
   return (
     // harness-message-list: style scope for the chat area (rules such as fold header alignment live in the style block in Index.tsx)
-    <div className="harness-message-list relative flex-1 min-h-0 flex flex-col">
+    <div ref={areaRef} className="harness-message-list relative flex-1 min-h-0 flex flex-col">
       <div
         ref={scrollRef}
         // The bottom pb-14 (56px) reserves room for the floating "back to bottom" button: button
@@ -768,6 +779,10 @@ const HarnessMessageArea: React.FC<HarnessMessageAreaProps> = ({
         isDarkMode={isDarkMode}
         onClick={handleScrollToBottom}
       />
+      {/* Selection → composer quote. Archived conversations have no composer and no handler. */}
+      {onQuoteSelection && !readOnly ? (
+        <QuoteSelectionAction containerRef={areaRef} onQuote={onQuoteSelection} />
+      ) : null}
     </div>
   )
 }

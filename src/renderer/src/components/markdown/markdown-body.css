@@ -305,6 +305,33 @@ mark.search-highlight-current {
   aspect-ratio: 16 / 9;
 }
 
+/* Explicit alignment from the editor (`data-align` is kept in the Markdown HTML flavor). */
+.markdown-body img[data-align='center'],
+.markdown-body video[data-align='center'],
+.markdown-body audio[data-align='center'],
+.markdown-body iframe[data-align='center'] {
+  display: block;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.markdown-body img[data-align='right'],
+.markdown-body video[data-align='right'],
+.markdown-body audio[data-align='right'],
+.markdown-body iframe[data-align='right'] {
+  display: block;
+  margin-left: auto;
+  margin-right: 0;
+}
+
+.markdown-body figure[data-align='left'] {
+  text-align: left;
+}
+
+.markdown-body figure[data-align='right'] {
+  text-align: right;
+}
+
 /* ── Image captions ── */
 .markdown-body figure {
   margin: 1.2em auto;

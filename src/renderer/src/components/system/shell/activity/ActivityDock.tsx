@@ -22,6 +22,8 @@ import {
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from '@renderer/i18n'
 import { openSettingsModal } from '@renderer/components/system/settings/settings-modal-state'
+import { useLockScreenState } from '@renderer/components/system/lock-screen-state'
+import { subscribeVaultStatusChanged } from '@renderer/events/vault-status'
 import { useOpenHarnessTopic } from '@renderer/notifications/openTarget'
 import type { ActivityItem, ActivityKind, ActivityTarget } from '@shared/activity'
 import ActivityPanel from './ActivityPanel'
@@ -85,6 +87,7 @@ const ActivityDock: React.FC = () => {
   const navigate = useNavigate()
   const openHarnessTopic = useOpenHarnessTopic()
   const { snapshot, acknowledgeFailures } = useActivityFeed()
+  const lockState = useLockScreenState()
   const [open, setOpen] = useState(false)
   const [vaultLabel, setVaultLabel] = useState<VaultLabelKey>('shell.activity.vault.uninitialized')
   const rootRef = useRef<HTMLDivElement>(null)
@@ -99,30 +102,42 @@ const ActivityDock: React.FC = () => {
   const now = useNow(items.length > 0)
   const failed = items.some((item) => item.state === 'failed')
 
-  useEffect(() => {
-    let cancelled = false
-    void window.api.dataPlatform
-      .getVaultStatus()
-      .then((result) => {
-        if (cancelled || !result.ok) return
-        const status = result.data
-        if (status.state === 'unlocked') {
-          setVaultLabel(
-            status.initialized ? 'shell.activity.vault.unlocked' : 'shell.activity.vault.keystore'
-          )
-        } else if (status.state === 'locked') {
-          setVaultLabel('shell.activity.vault.locked')
-        } else {
-          setVaultLabel('shell.activity.vault.uninitialized')
-        }
-      })
-      .catch(() => {
-        // Keep the neutral label; the vault may not be readable during startup.
-      })
-    return () => {
-      cancelled = true
+  /**
+   * Re-read the vault snapshot.
+   *
+   * The vault state changes in the renderer (create/restore/unlock) and in the main process (lock
+   * on Esc/minimize/idle), and neither path pushed an update: the dock stayed on its mount-time
+   * value, so a freshly created vault still read "Not set" and an unlocked one read "Locked".
+   * The dock therefore refreshes on lock-state transitions and on explicit vault announcements
+   * (`events/vault-status.ts`, sent by the surfaces that mutate the vault).
+   */
+  const refreshVaultLabel = useCallback(async (): Promise<void> => {
+    try {
+      const result = await window.api.dataPlatform.getVaultStatus()
+      if (!result.ok) return
+      const status = result.data
+      if (status.state === 'unlocked') {
+        setVaultLabel(
+          status.initialized ? 'shell.activity.vault.unlocked' : 'shell.activity.vault.keystore'
+        )
+      } else if (status.state === 'locked') {
+        setVaultLabel('shell.activity.vault.locked')
+      } else {
+        setVaultLabel('shell.activity.vault.uninitialized')
+      }
+    } catch {
+      // Keep the neutral label; the vault may not be readable during startup.
     }
   }, [])
+
+  useEffect(() => {
+    void refreshVaultLabel()
+  }, [refreshVaultLabel, lockState.locked])
+
+  useEffect(
+    () => subscribeVaultStatusChanged(() => void refreshVaultLabel()),
+    [refreshVaultLabel]
+  )
 
   const closePanel = useCallback((): void => {
     setOpen(false)

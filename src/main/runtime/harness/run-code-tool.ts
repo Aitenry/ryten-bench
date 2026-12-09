@@ -8,7 +8,8 @@
  * - it is only allowed in the `danger-full-access` mode (enforced by the tool layer; other modes
  *   return a localized refusal text);
  * - the bridge exposes **read-only** tools only (`classifyTool(name) === 'read'`); write/execute
- *   tools are not injected;
+ *   tools are not injected, and neither are the durable memory writers (they need the user's
+ *   approval, which a snippet cannot ask for);
  * - the execution core also has a synchronous time limit, an overall time limit, an output cap and
  *   a tool-call cap (see `run-code.ts`).
  */
@@ -17,6 +18,7 @@ import { tool, type StructuredToolInterface } from '../../ai/tools'
 import { mainFormat } from '../../i18n'
 import { getRunCodeTexts, type RunCodeTexts } from '../../i18n/tool-results-run-code'
 import { classifyTool, isPermissionMode, type PermissionMode } from './permission'
+import { isMemoryWriteTool } from './memory-write-confirmation'
 import { permissionGate } from './permission-gate'
 import {
   RUN_CODE_MAX_CHARS,
@@ -53,9 +55,13 @@ function modeLabel(texts: RunCodeTexts, mode: PermissionMode): string {
 export function buildRunCodeTool(options: {
   availableTools: StructuredToolInterface[]
 }): StructuredToolInterface {
-  // Only read-only tools other than run_code itself may be called from code
+  // Only read-only tools other than run_code itself may be called from code. Durable memory writes
+  // are excluded: they need the user's approval, which cannot be asked from inside a snippet.
   const bridgeable = options.availableTools.filter(
-    (candidate) => candidate.name !== 'run_code' && classifyTool(candidate.name) === 'read'
+    (candidate) =>
+      candidate.name !== 'run_code' &&
+      classifyTool(candidate.name) === 'read' &&
+      !isMemoryWriteTool(candidate.name)
   )
 
   return tool(

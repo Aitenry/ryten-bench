@@ -70,6 +70,8 @@ export const enUSShell: typeof zhCNShell = {
     disableFailed: 'Could not disable: {{error}}',
     unavailable: 'Plugin unavailable'
   },
+  /** A plugin route whose renderer chunk failed to load (shown in the route host) */
+  pluginPageLoadFailed: 'Failed to load the plugin page: {{reason}}',
   windowTitle: {
     library: 'Library',
     pluginRepo: 'Plugin repository',

@@ -279,7 +279,12 @@ const MetaRow: React.FC<{
   value: string
 }> = ({ token, label, value }) => (
   <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, fontSize: 12 }}>
-    <span style={{ color: token.colorTextTertiary, flexShrink: 0, width: 32 }}>{label}</span>
+    {/*
+      A fixed 32px label column fitted the two-character Chinese labels but not the English ones
+      ("Created" / "Updated" / "Words"), which painted over the value ("Created2026-12-09").
+      56px holds the English labels and still keeps all values aligned in both locales.
+    */}
+    <span style={{ color: token.colorTextTertiary, flexShrink: 0, width: 56 }}>{label}</span>
     <span
       style={{
         color: token.colorTextSecondary,

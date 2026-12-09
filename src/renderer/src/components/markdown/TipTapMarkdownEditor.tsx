@@ -8,6 +8,9 @@ import {
   RiArrowGoBackLine,
   RiArrowGoForwardLine,
   RiArrowDropDownLine,
+  RiAlignLeft,
+  RiAlignCenter,
+  RiAlignRight,
   RiBold,
   RiItalic,
   RiUnderline,
@@ -41,6 +44,8 @@ import {
   RiText
 } from '@remixicon/react'
 import { buildMarkdownEditorExtensions, getMarkdownSafe } from './markdownExtensions'
+import { isCodeBlockSelection, isEditingTable } from './markdown-selection'
+import { countCharacters } from '@renderer/utils/notes/word-count'
 import { buildSlashMenuExtension, MEDIA_INSERT_EVENT } from './slash-menu'
 import type { SlashMenuTheme } from './slash-menu'
 import MediaInsertModal from './MediaInsertModal'
@@ -665,11 +670,14 @@ const TipTapMarkdownEditor: React.FC<TipTapMarkdownEditorProps> = ({
           }}
           shouldShow={({ state }) => {
             const { selection } = state
-            // Text-format buttons are useless for atomic nodes (Mermaid/KaTeX/media); images are
-            // the exception because the bubble menu also carries their width presets.
+            // Text-format buttons are useless for atomic nodes (Mermaid/KaTeX/media); images and
+            // media blocks are the exceptions: they carry alignment (and images width/caption).
             if (selection instanceof NodeSelection) {
-              return selection.node.type.name === 'image'
+              return selection.node.type.name === 'image' || selection.node.type.name === 'media'
             }
+            // Code blocks are literal text: marks are not allowed, so every formatting action in
+            // the bubble would be a no-op.
+            if (isCodeBlockSelection(selection)) return false
             return Boolean(selection && !selection.empty)
           }}
         >
@@ -794,7 +802,7 @@ const EditorToolbar: React.FC<EditorToolbarProps> = ({
             table: ed.isActive('table'),
             codeBlock: ed.isActive('codeBlock'),
             heading: ([1, 2, 3, 4] as const).find((l) => ed.isActive('heading', { level: l })) ?? 0,
-            chars: ed.state.doc.textContent.replace(/\s/g, '').length
+            chars: countCharacters(ed.state.doc.textContent)
           }
         : null
   })
@@ -1128,7 +1136,14 @@ const BubbleButtons: React.FC<BubbleButtonsProps> = ({ editor, onLinkClick, onEd
       const selection = ed.state.selection
       const image =
         selection instanceof NodeSelection && selection.node.type.name === 'image'
-          ? { width: selection.node.attrs.width as string | null }
+          ? {
+              width: selection.node.attrs.width as string | null,
+              align: (selection.node.attrs.align as string | null) ?? null
+            }
+          : null
+      const media =
+        selection instanceof NodeSelection && selection.node.type.name === 'media'
+          ? { align: (selection.node.attrs.align as string | null) ?? null }
           : null
       return {
         bold: ed.isActive('bold'),
@@ -1138,7 +1153,12 @@ const BubbleButtons: React.FC<BubbleButtonsProps> = ({ editor, onLinkClick, onEd
         code: ed.isActive('code'),
         highlight: ed.isActive('highlight'),
         link: ed.isActive('link'),
-        image
+        // Row/column commands only apply while editing inside a cell. `isActive('table')` is also
+        // true when the selection merely *contains* a table (or a table node is selected), which
+        // showed buttons that could not do anything for the current selection.
+        inTable: isEditingTable(ed),
+        image,
+        media
       }
     }
   })
@@ -1163,11 +1183,82 @@ const BubbleButtons: React.FC<BubbleButtonsProps> = ({ editor, onLinkClick, onEd
     </Tooltip>
   )
 
+  const alignButton = (
+    type: 'image' | 'media',
+    current: string | null,
+    value: 'left' | 'center' | 'right',
+    label: string,
+    icon: React.ReactNode
+  ): React.ReactNode =>
+    btn(
+      label,
+      icon,
+      () =>
+        editor
+          .chain()
+          .focus()
+          .updateAttributes(type, { align: value === 'left' ? null : value })
+          .run(),
+      (current ?? 'left') === value
+    )
+
+  if (state.media) {
+    return (
+      <>
+        <span className="tiptap-toolbar-label">{t('markdown.image.align')}</span>
+        {alignButton(
+          'media',
+          state.media.align,
+          'left',
+          t('markdown.image.alignLeft'),
+          <RiAlignLeft size={14} />
+        )}
+        {alignButton(
+          'media',
+          state.media.align,
+          'center',
+          t('markdown.image.alignCenter'),
+          <RiAlignCenter size={14} />
+        )}
+        {alignButton(
+          'media',
+          state.media.align,
+          'right',
+          t('markdown.image.alignRight'),
+          <RiAlignRight size={14} />
+        )}
+      </>
+    )
+  }
+
   if (state.image) {
     const currentWidth = state.image.width == null ? null : String(state.image.width)
     const presets: Array<string | null> = [null, '25%', '50%', '75%', '100%']
     return (
       <>
+        <span className="tiptap-toolbar-label">{t('markdown.image.align')}</span>
+        {alignButton(
+          'image',
+          state.image.align,
+          'left',
+          t('markdown.image.alignLeft'),
+          <RiAlignLeft size={14} />
+        )}
+        {alignButton(
+          'image',
+          state.image.align,
+          'center',
+          t('markdown.image.alignCenter'),
+          <RiAlignCenter size={14} />
+        )}
+        {alignButton(
+          'image',
+          state.image.align,
+          'right',
+          t('markdown.image.alignRight'),
+          <RiAlignRight size={14} />
+        )}
+        <div className="tiptap-toolbar-divider" />
         <span className="tiptap-toolbar-label">{t('markdown.image.width')}</span>
         {presets.map((width) =>
           btn(
@@ -1223,7 +1314,7 @@ const BubbleButtons: React.FC<BubbleButtonsProps> = ({ editor, onLinkClick, onEd
         state.highlight
       )}
       {btn(t('markdown.toolbar.link'), <RiLink size={14} />, onLinkClick, state.link)}
-      {editor.isActive('table') && (
+      {state.inTable && (
         <>
           <div className="tiptap-toolbar-divider" />
           {btn(t('markdown.toolbar.tableAddRowBefore'), <RiInsertRowTop size={14} />, () =>

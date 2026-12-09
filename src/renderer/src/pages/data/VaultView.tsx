@@ -57,6 +57,7 @@ import { resolveUnlockPlan, prfErrorKey, vaultUnlockFailureKey } from '@renderer
 import { requestLock, useLockScreenState } from '@renderer/components/system/lock-screen-state'
 import LockScreenSettings from '@renderer/components/system/LockScreenSettings'
 import { useUnlockContext } from '@renderer/components/system/useUnlockContext'
+import { notifyVaultStatusChanged } from '@renderer/events/vault-status'
 import {
   PrfError,
   createPrfCredential,
@@ -107,6 +108,7 @@ const VaultUnlockGate: React.FC<{ onUnlocked: () => void }> = ({ onUnlocked }) =
       try {
         const result = await window.api.dataPlatform.unlockVault({ factor })
         if (!result.ok) return { message: t(vaultUnlockFailureKey(result.code) as never) }
+        notifyVaultStatusChanged()
         onUnlocked()
         return null
       } catch {
@@ -333,6 +335,7 @@ const VaultView: React.FC<{
         message.success(t('data.vault.initialized'))
         status.reload()
         profile.reload()
+        notifyVaultStatusChanged()
       } else {
         setInitializeFailure(result)
       }
@@ -366,6 +369,7 @@ const VaultView: React.FC<{
         message.success(t('data.vault.restored'))
         status.reload()
         profile.reload()
+        notifyVaultStatusChanged()
       } else {
         setActionFailure(result)
       }

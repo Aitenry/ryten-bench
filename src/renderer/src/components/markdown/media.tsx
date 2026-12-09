@@ -2,6 +2,9 @@ import React from 'react'
 import { Node, mergeAttributes } from '@tiptap/core'
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from '@tiptap/react'
 import {
+  RiAlignCenter,
+  RiAlignLeft,
+  RiAlignRight,
   RiCloseLine,
   RiExternalLinkLine,
   RiMusic2Line,
@@ -9,6 +12,7 @@ import {
   RiCodeBoxLine
 } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
+import { serializeMediaMarkdown, type MediaKind } from './media-markdown.ts'
 
 /**
  * Block media node for the WYSIWYG Markdown editor.
@@ -18,15 +22,7 @@ import { useTranslation } from '@renderer/i18n'
  * parses HTML back into the same node, which keeps the round trip lossless.
  */
 
-export type MediaKind = 'video' | 'audio' | 'embed'
-
-function escapeAttribute(value: unknown): string {
-  return String(value ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/"/g, '&quot;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-}
+export type { MediaKind }
 
 function mediaIcon(kind: MediaKind): React.ReactNode {
   if (kind === 'audio') return <RiMusic2Line size={14} />
@@ -34,7 +30,13 @@ function mediaIcon(kind: MediaKind): React.ReactNode {
   return <RiVideoLine size={14} />
 }
 
-const MediaNodeView: React.FC<NodeViewProps> = ({ node, selected, deleteNode, editor }) => {
+const MediaNodeView: React.FC<NodeViewProps> = ({
+  node,
+  selected,
+  deleteNode,
+  editor,
+  updateAttributes
+}) => {
   const { t } = useTranslation()
   const kind = (node.attrs.mediaType as MediaKind) ?? 'video'
   const src = String(node.attrs.src ?? '')
@@ -42,11 +44,30 @@ const MediaNodeView: React.FC<NodeViewProps> = ({ node, selected, deleteNode, ed
   const poster = String(node.attrs.poster ?? '')
   const width = node.attrs.width ? String(node.attrs.width) : undefined
   const height = node.attrs.height ? String(node.attrs.height) : undefined
+  const align = node.attrs.align ? String(node.attrs.align) : null
+  const alignButton = (
+    value: 'left' | 'center' | 'right',
+    icon: React.ReactNode,
+    label: string
+  ): React.ReactNode => (
+    <button
+      type="button"
+      className={`tiptap-media-btn${(align ?? 'left') === value ? ' is-active' : ''}`}
+      title={label}
+      aria-label={label}
+      aria-pressed={(align ?? 'left') === value}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={() => updateAttributes({ align: value === 'left' ? null : value })}
+    >
+      {icon}
+    </button>
+  )
 
   return (
     <NodeViewWrapper
       className={`tiptap-media${selected ? ' is-selected' : ''}`}
       data-media-type={kind}
+      data-align={align ?? undefined}
       contentEditable={false}
     >
       <div className="tiptap-media-bar">
@@ -56,6 +77,13 @@ const MediaNodeView: React.FC<NodeViewProps> = ({ node, selected, deleteNode, ed
         </span>
         {title && <span className="tiptap-media-title">{title}</span>}
         <span className="tiptap-media-actions">
+          {editor.isEditable && (
+            <>
+              {alignButton('left', <RiAlignLeft size={13} />, t('markdown.image.alignLeft'))}
+              {alignButton('center', <RiAlignCenter size={13} />, t('markdown.image.alignCenter'))}
+              {alignButton('right', <RiAlignRight size={13} />, t('markdown.image.alignRight'))}
+            </>
+          )}
           <button
             type="button"
             className="tiptap-media-btn"
@@ -80,7 +108,12 @@ const MediaNodeView: React.FC<NodeViewProps> = ({ node, selected, deleteNode, ed
           )}
         </span>
       </div>
-      <div className="tiptap-media-frame">
+      <div
+        className="tiptap-media-frame"
+        style={{
+          alignItems: align === 'center' ? 'center' : align === 'right' ? 'flex-end' : 'flex-start'
+        }}
+      >
         {kind === 'video' && (
           <video
             src={src}
@@ -146,6 +179,23 @@ export const Media = Node.create({
       height: {
         default: null,
         parseHTML: (element: HTMLElement) => element.getAttribute('height')
+      },
+      align: {
+        default: null,
+        parseHTML: (element: HTMLElement) => element.getAttribute('data-align'),
+        renderHTML: (attributes: Record<string, unknown>) => {
+          const align = attributes.align
+          if (!align) return {}
+          return {
+            'data-align': align,
+            style:
+              align === 'center'
+                ? 'display:block;margin-left:auto;margin-right:auto'
+                : align === 'right'
+                  ? 'display:block;margin-left:auto'
+                  : 'display:block'
+          }
+        }
       }
     }
   },
@@ -178,33 +228,7 @@ export const Media = Node.create({
   addStorage() {
     return {
       markdown: {
-        serialize(
-          state: { write: (text: string) => void; closeBlock: (node: unknown) => void },
-          node: {
-            attrs: Record<string, unknown>
-          }
-        ) {
-          const kind = (node.attrs.mediaType as MediaKind) ?? 'video'
-          const src = escapeAttribute(node.attrs.src)
-          const title = node.attrs.title ? ` title="${escapeAttribute(node.attrs.title)}"` : ''
-          if (kind === 'audio') {
-            state.write(`<audio controls src="${src}"${title}></audio>`)
-          } else if (kind === 'embed') {
-            state.write(
-              `<iframe src="${src}"${title} allowfullscreen sandbox="allow-scripts allow-same-origin allow-presentation allow-popups"></iframe>`
-            )
-          } else {
-            const poster = node.attrs.poster
-              ? ` poster="${escapeAttribute(node.attrs.poster)}"`
-              : ''
-            const width = node.attrs.width ? ` width="${escapeAttribute(node.attrs.width)}"` : ''
-            const height = node.attrs.height
-              ? ` height="${escapeAttribute(node.attrs.height)}"`
-              : ''
-            state.write(`<video controls src="${src}"${poster}${width}${height}${title}></video>`)
-          }
-          state.closeBlock(node)
-        }
+        serialize: serializeMediaMarkdown
       }
     }
   }

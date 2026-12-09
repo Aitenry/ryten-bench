@@ -1,14 +1,16 @@
-import React, { useCallback, useEffect } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
 import { theme } from 'antd'
 import {
   RiCompass3Line,
   RiFolder3Line,
+  RiGitBranchLine,
   RiGlobalLine,
   RiTerminalBoxLine
 } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
 import { usePtyTerminalStats } from '../hooks/usePtyTerminalStats'
 import { HARNESS_TOP_BAR_HEIGHT } from '../utils/harness/topBarLayout'
+import GitDetail from '../components/harness/GitDetail'
 
 /**
  * "Start" panel: tool picker on the right side (user wording 2026-11-27).
@@ -16,6 +18,8 @@ import { HARNESS_TOP_BAR_HEIGHT } from '../utils/harness/topBarLayout'
  * - The entry lives in the **chat sidebar** (the "Start" button in HarnessSidebar); clicking it opens this page in the **right panel**,
  *   without taking over the chat content area and without opening the file explorer by default;
  * - Three tools: workspace files / new terminal / browser; "More tools" was removed as the user requested;
+ * - Git is the fourth item: it does not preview the repository on the Start page. Clicking it opens
+ *   the Git detail view inside this same panel; the back arrow returns to the item list.
  * - After a selection the panel switches to that tool (same column, same width); the terminal card and the sidebar entry share the running-count badge.
  */
 
@@ -23,19 +27,41 @@ export type StartToolKind = 'workspace' | 'terminal' | 'browser'
 
 interface StartPageProps {
   onSelect: (kind: StartToolKind) => void
+  workspacePath: string
+  isDarkMode: boolean
 }
 
-const StartPage: React.FC<StartPageProps> = ({ onSelect }) => {
+const StartPage: React.FC<StartPageProps> = ({ onSelect, workspacePath, isDarkMode }) => {
   const { token } = theme.useToken()
   const { t } = useTranslation()
   const terminalAlive = usePtyTerminalStats()
+  const [view, setView] = useState<'home' | 'git'>('home')
 
-  // Shortcuts match the hints on the cards (Ctrl/Cmd + P / ` / T)
+  // Shortcuts match the hints on the cards (Ctrl/Cmd + P / ` / T, and Ctrl/Cmd + Shift + G for Git).
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
+      if (view === 'git') {
+        if (event.key !== 'Escape') return
+        const target = event.target
+        if (
+          target instanceof HTMLElement &&
+          (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')
+        ) {
+          return
+        }
+        event.preventDefault()
+        setView('home')
+        return
+      }
       const mod = event.ctrlKey || event.metaKey
       if (!mod || event.altKey) return
       const key = event.key.toLowerCase()
+      if (key === 'g' && event.shiftKey) {
+        event.preventDefault()
+        setView('git')
+        return
+      }
+      if (event.shiftKey) return
       if (key === 'p') {
         event.preventDefault()
         onSelect('workspace')
@@ -49,7 +75,7 @@ const StartPage: React.FC<StartPageProps> = ({ onSelect }) => {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [onSelect])
+  }, [onSelect, view])
 
   const shortcut = useCallback(
     (value: string): string =>
@@ -58,6 +84,24 @@ const StartPage: React.FC<StartPageProps> = ({ onSelect }) => {
         : `Ctrl + ${value}`,
     []
   )
+
+  const isMac = (window.navigator.platform || '').toLowerCase().includes('mac')
+  const gitShortcut = isMac ? '⌘ ⇧ G' : 'Ctrl + Shift + G'
+
+  const cardStyle: React.CSSProperties = {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 11,
+    width: '100%',
+    textAlign: 'left',
+    padding: '11px 12px',
+    minHeight: 56,
+    border: `1px solid ${token.colorBorderSecondary}`,
+    borderRadius: 12,
+    background: token.colorFillQuaternary,
+    cursor: 'pointer',
+    color: token.colorText
+  }
 
   const cards: Array<{
     key: StartToolKind
@@ -91,6 +135,16 @@ const StartPage: React.FC<StartPageProps> = ({ onSelect }) => {
       shortcut: shortcut('T')
     }
   ]
+
+  if (view === 'git') {
+    return (
+      <GitDetail
+        workspacePath={workspacePath}
+        isDarkMode={isDarkMode}
+        onBack={() => setView('home')}
+      />
+    )
+  }
 
   return (
     <div
@@ -146,20 +200,7 @@ const StartPage: React.FC<StartPageProps> = ({ onSelect }) => {
               type="button"
               data-start-card={card.key}
               onClick={() => onSelect(card.key)}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 11,
-                width: '100%',
-                textAlign: 'left',
-                padding: '11px 12px',
-                minHeight: 56,
-                border: `1px solid ${token.colorBorderSecondary}`,
-                borderRadius: 12,
-                background: token.colorFillQuaternary,
-                cursor: 'pointer',
-                color: token.colorText
-              }}
+              style={cardStyle}
             >
               <span style={{ width: 22, display: 'grid', placeItems: 'center' }}>{card.icon}</span>
               <span style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
@@ -216,6 +257,42 @@ const StartPage: React.FC<StartPageProps> = ({ onSelect }) => {
               </span>
             </button>
           ))}
+          <button
+            type="button"
+            data-start-card="git"
+            onClick={() => setView('git')}
+            style={cardStyle}
+          >
+            <span style={{ width: 22, display: 'grid', placeItems: 'center' }}>
+              <RiGitBranchLine size={19} style={{ color: '#e06c4f' }} />
+            </span>
+            <span style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
+              <span style={{ fontSize: 13, fontWeight: 600 }}>
+                {t('harness.startPage.git.title')}
+              </span>
+              <span
+                style={{
+                  fontSize: 10.5,
+                  color: token.colorTextTertiary,
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis'
+                }}
+              >
+                {t('harness.startPage.git.description')}
+              </span>
+            </span>
+            <span
+              style={{
+                marginLeft: 'auto',
+                fontSize: 10,
+                color: token.colorTextTertiary,
+                whiteSpace: 'nowrap'
+              }}
+            >
+              {gitShortcut}
+            </span>
+          </button>
         </div>
       </div>
     </div>

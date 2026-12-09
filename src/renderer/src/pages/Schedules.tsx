@@ -288,7 +288,7 @@ const Schedules: React.FC = () => {
           targetMemoryScope: task.targetMemoryScope,
           agentConfig: task.agentConfig,
           model: task.model,
-          title: `${task.title} 副本`,
+          title: t('schedulesPage.copyTitle', { title: task.title }),
           prompt: task.prompt,
           when: task.when as ScheduleWhenView
         })
@@ -314,7 +314,10 @@ const Schedules: React.FC = () => {
   const summary = nextTask?.nextRunAt
     ? t('schedulesPage.summary', {
         count: String(tasks.length),
-        next: `${formatRelativeDay(nextTask.nextRunAt)}（${nextTask.title}）`
+        next: t('schedulesPage.nextWithTitle', {
+          time: formatRelativeDay(nextTask.nextRunAt, t),
+          title: nextTask.title
+        })
       })
     : t('schedulesPage.summaryNoNext', { count: String(tasks.length) })
 

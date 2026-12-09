@@ -5,6 +5,7 @@ import DataLegacyRedirect from './DataLegacyRedirect'
 import { cachedRouteComponent, preloadRouteComponent } from './route-view-cache'
 import { usePluginRoutes } from '@renderer/plugin-host/PluginHostContext'
 import { PluginBoundary } from '@renderer/plugin-host/PluginBoundary'
+import { useTranslation } from '@renderer/i18n'
 import {
   CloudPluginDetail,
   CloudPluginRepository,
@@ -38,6 +39,7 @@ const SchedulesView = lazy(() => import('@renderer/pages/Schedules'))
  * remounts the host itself.
  */
 const PluginRouteView: React.FC<{ route: RegisteredRoute }> = ({ route }) => {
+  const { t } = useTranslation()
   const loader = route.load
   /** Cache fills asynchronously after the first attempt: this only triggers a re-render. */
   const [, setCacheTick] = useState(0)
@@ -88,7 +90,7 @@ const PluginRouteView: React.FC<{ route: RegisteredRoute }> = ({ route }) => {
   if (loadError) {
     return (
       <div className="p-6 text-sm" style={{ color: 'var(--colorTextSecondary)' }}>
-        插件页面加载失败：{loadError}
+        {t('shell.pluginPageLoadFailed', { reason: loadError })}
       </div>
     )
   }

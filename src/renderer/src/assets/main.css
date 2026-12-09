@@ -1596,6 +1596,62 @@ body.home-resizing * {
 }
 
 /**
+ * Floating "quote text" action next to a selection in the conversation.
+ *
+ * Position, size and theme colors are set inline by QuoteSelectionAction (they depend on the
+ * measured selection and the antd token); this rule only adds the hover transition, which an
+ * inline style cannot express. `!important` is intentional: the base colors are inline.
+ */
+.harness-quote-selection-action {
+  transition:
+    color 0.15s ease,
+    border-color 0.15s ease,
+    background 0.15s ease;
+}
+.harness-quote-selection-action:hover {
+  color: var(--qsa-hover-color) !important;
+  border-color: var(--qsa-hover-border) !important;
+}
+
+/**
+ * Inline file / folder chips in a sent user message.
+ *
+ * The composer serializes `@` references as plain paths (folders keep a trailing `/`); the bubble
+ * detects those shapes and renders the same 19px chip as the input box. Colors are injected as CSS
+ * variables by UserMessage (theme-aware); the label ellipsizes when the path is longer than the
+ * bubble.
+ */
+.harness-user-fileref {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 19px;
+  max-width: min(240px, 100%);
+  min-width: 0;
+  margin: 0 2px;
+  padding: 0 5px;
+  vertical-align: middle;
+  border: 1px solid var(--urf-border);
+  border-radius: 6px;
+  background: var(--urf-bg);
+  color: var(--urf-text);
+  font-size: 12.5px;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.harness-user-fileref > svg {
+  flex: 0 0 auto;
+  opacity: 0.8;
+}
+.harness-user-fileref-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/**
  * Suggestion chips under an assistant reply (`suggest_actions`; legacy `propose_action`).
  *
  * One row per reply, after the copy / feedback action bar. Multiple actions wrap instead of

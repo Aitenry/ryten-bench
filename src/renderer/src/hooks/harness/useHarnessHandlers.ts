@@ -14,6 +14,11 @@ import {
 } from '@renderer/utils/providerMeta'
 import { createTurnGuard } from '@renderer/utils/harness/turn-guard'
 import { applyChunkToMessages } from '../../utils/harness/applyChunk'
+import {
+  composeQuotedMessage,
+  messageTitleText,
+  normalizeQuoteText
+} from '../../utils/harness/quote'
 import { mergeLoadedHistory } from '../../utils/harness/history-merge'
 import {
   TURN_RECONCILE_POLL_MS,
@@ -85,6 +90,17 @@ export interface UseHarnessHandlersReturn {
   messages: Message[]
   inputValue: string
   setInputValue: React.Dispatch<React.SetStateAction<string>>
+  /**
+   * Text selected in the conversation and waiting to be sent with the next message (rendered
+   * above the composer as a removable quote strip). null = no pending quote.
+   */
+  quotedSelection: string | null
+  /** Quote the selected conversation text into the composer (replaces an existing quote). */
+  handleQuoteSelection: (text: string) => void
+  /** Remove the pending quote without sending. */
+  handleClearQuote: () => void
+  /** Focus the composer (called after quoting so the user can type immediately). */
+  focusComposer: () => void
   availableTools: HarnessToolInfo[]
   copiedId: string | null
   currentTopicId: number | null
@@ -398,6 +414,16 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
   const [currentTopicId, setCurrentTopicId] = useState<number | null>(null)
   const currentTopicIdRef = useRef<number | null>(null)
   /**
+   * Text the user selected inside the conversation and asked to quote (the composer's quote
+   * strip).
+   *
+   * It is shown above the composer and prepended to the next message as a Markdown blockquote
+   * (see utils/harness/quote). Held here rather than in the composer because two components own
+   * different halves of the flow: the message area captures the selection, the composer displays
+   * and sends it. It is intentionally transient — dropped after sending and on session switch.
+   */
+  const [quotedSelection, setQuotedSelection] = useState<string | null>(null)
+  /**
    * Whether the current session is **archived** (read-only): the input is hidden and sending is
    * rejected once opened (user requirement, 2026-11-25: archived content is view-only). The state
    * feeds rendering; the ref feeds callbacks (avoiding stale closure values).
@@ -408,7 +434,18 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
   const markTopicArchived = useCallback((archived: boolean): void => {
     currentTopicArchivedRef.current = archived
     setCurrentTopicArchived(archived)
+    // Archiving removes the composer; a pending quote must not reappear if the conversation is
+    // later unarchived.
+    if (archived) setQuotedSelection(null)
   }, [])
+  /**
+   * A pending quote belongs to the conversation it was taken from. Switching sessions (or opening
+   * a blank one) must not carry it over: the composer would show a quote the new conversation
+   * never contained, and the next send would silently attach it there.
+   */
+  useEffect(() => {
+    setQuotedSelection(null)
+  }, [currentTopicId])
   /**
    * The sidebar notifies this hook when the archive state changes (archive / unarchive): if the
    * change targets the current session, sync the read-only state. Otherwise the input would not
@@ -1476,6 +1513,8 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
     messagesBelongToTopicRef.current = null
     setInputValue('')
     setAttachments([])
+    // A quote belongs to the conversation it was selected from; the new session starts clean
+    setQuotedSelection(null)
     setIsLoading(false)
     // A new session resets to "off by default": the draft only served the previous session and is not inherited
     setPendingTeamMode(false)
@@ -2027,6 +2066,33 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
   }, [])
 
   /**
+   * Quote the text the user selected in the conversation.
+   *
+   * Selecting again replaces the pending quote (one quote per message, matching the single strip
+   * above the composer); whitespace-only selections are ignored so the strip never appears empty.
+   */
+  const handleQuoteSelection = useCallback((text: string): void => {
+    const quote = normalizeQuoteText(text)
+    if (!quote) return
+    setQuotedSelection(quote)
+  }, [])
+
+  /** Drop the pending quote (the composer's remove button, or leaving the conversation). */
+  const handleClearQuote = useCallback((): void => {
+    setQuotedSelection(null)
+  }, [])
+
+  /**
+   * Put the focus in the composer without touching its content.
+   *
+   * Used after quoting: the click happened in the message area, so without this the user would
+   * have to click the input before typing the question that goes with the quote.
+   */
+  const focusComposer = useCallback((): void => {
+    setFocusInputToken((n) => n + 1)
+  }, [])
+
+  /**
    * Shared pipeline for one question/answer turn: optimistic render → ensure topic → loading
    * state → stream listener → session cache → start stream.
    *
@@ -2036,14 +2102,19 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
    *   main process
    * @param replaceIndex  in-bubble edit: replace the message at this index in the list, **without
    *   adding another user bubble**
+   * @param draftText     the composer draft this send is clearing, **without** the quoted block.
+   *   A send that carries a quote has a different `userMessage.content`, so clearing the editor
+   *   must not compare it against the composed content (that would leave the typed question in
+   *   the box). Omitted on paths that do not clear the composer (edit / goal).
    */
   const startTurn = useCallback(
     async (params: {
       userMessage: Message
       attachments: Attachment[]
       replaceIndex?: number
+      draftText?: string
     }): Promise<void> => {
-      const { userMessage, attachments: turnAttachments, replaceIndex } = params
+      const { userMessage, attachments: turnAttachments, replaceIndex, draftText } = params
       const currentImages = turnAttachments.filter((a) => a.isImage).map((a) => a.dataUrl)
       const currentDocuments = turnAttachments
         .filter((a) => !a.isImage)
@@ -2086,7 +2157,8 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
       // edit resend (replaceIndex != null) the input is empty, so leave it alone.
       if (replaceIndex == null) {
         // Race guard: sending is async; if the user typed new content meanwhile, do not clear it
-        setInputValue((prev) => (prev.trim() === userMessage.content ? '' : prev))
+        const clearedDraft = draftText ?? userMessage.content
+        setInputValue((prev) => (prev.trim() === clearedDraft ? '' : prev))
         setAttachments([])
       }
 
@@ -2094,7 +2166,14 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
         // If there is no topic yet, create one first (so the topic appears in the sidebar immediately)
         let topicId = currentTopicIdRef.current
         if (!topicId) {
-          const title = userMessage.content.slice(0, 50)
+          // Single-line title: a multiline first message must not store raw newlines in the topic
+          // title (the rename dialog is an <input>, which strips CR/LF and would join the words).
+          // A quoted message is titled with its typed question, not with the `>` markers.
+          // Attachment-only messages fall back to the file name (or a generic label).
+          const title =
+            messageTitleText(userMessage.content).slice(0, 50) ||
+            turnAttachments[0]?.fileName?.replace(/\s+/g, ' ').trim().slice(0, 50) ||
+            t('harness.input.attachmentTitle')
           const workspaceId = await getActiveWorkspaceId()
           // Memory scope: a session opened from a plugin row's "+" carries `plugin:<id>` (that
           // plugin's own memory), a "chat" mode session carries `chat`, and a plain session
@@ -2172,10 +2251,12 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
           void harnessApi.harness.setTopicModel(topicId, modelSpecNow).catch(() => undefined)
         }
 
-        // Record this turn's input in the global input history (browsed with Up/Down, persisted in localStorage, max 100)
-        const sentText = userMessage.content
+        // Record this turn's input in the global input history (browsed with Up/Down, persisted in localStorage, max 100).
+        // History holds what the user typed, not the quote block: pressing Up should restore the
+        // question, never turn the quote markers back into ordinary message text.
+        const sentText = (draftText ?? messageTitleText(userMessage.content)).trim()
         const inputHistory = inputHistoryRef.current
-        if (inputHistory[inputHistory.length - 1] !== sentText) {
+        if (sentText && inputHistory[inputHistory.length - 1] !== sentText) {
           inputHistory.push(sentText)
           if (inputHistory.length > INPUT_HISTORY_MAX) {
             inputHistory.splice(0, inputHistory.length - INPUT_HISTORY_MAX)
@@ -2310,7 +2391,12 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
   const handleSend = useCallback(async (): Promise<void> => {
     // Archived sessions are read-only: the input is not rendered anyway, but this adds another guard so other entry points (shortcuts, etc.) cannot send either
     if (currentTopicArchivedRef.current) return
-    if (!inputValue.trim()) return
+    // The pending quote travels with this message: it is context the user explicitly attached.
+    const quote = quotedSelection
+    // The typed draft only (the quote is not part of the editor text, so it is cleared separately)
+    const draft = inputValue.trim()
+    // A message may be attachment-only (image/document with no caption), quote-only, or both.
+    if (!draft && attachments.length === 0 && !quote) return
 
     // A new turn begins: clear the in-progress task cards above the input (waiting for the model to re-plan)
     window.dispatchEvent(new CustomEvent('harness-send-started'))
@@ -2321,7 +2407,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
     const userMessage: Message = {
       id: Date.now().toString(),
       role: 'user',
-      content: inputValue.trim(),
+      content: composeQuotedMessage(draft, quote),
       blocks: currentAttachments.map((a) =>
         a.isImage
           ? { type: 'image' as const, image_url: a.dataUrl }
@@ -2354,9 +2440,10 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
           if (queued) {
             // Queued (shown as a queue row above the input), so clear the input area.
             // Note: do not call setInputValue('') directly — enqueueing is async and the user may
-            // have typed new content meanwhile; clear only when it still matches this message, so
-            // a new draft is not deleted.
-            setInputValue((prev) => (prev.trim() === userMessage.content ? '' : prev))
+            // have typed new content meanwhile; clear only when it still matches this draft, so
+            // a new draft is not deleted. The quote was sent with the queued message.
+            setInputValue((prev) => (prev.trim() === draft ? '' : prev))
+            setQuotedSelection((prev) => (prev === quote ? null : prev))
             return
           }
         } catch (err) {
@@ -2365,14 +2452,42 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
       }
     }
 
-    await startTurn({ userMessage, attachments: currentAttachments })
-  }, [inputValue, attachments, startTurn])
+    // A blank session materialized by the `/plan` command is titled with the plan badge so the
+    // sidebar has a row. The first real message should replace that placeholder with the user's
+    // words, otherwise the conversation stays titled "Plan mode" forever.
+    if (topicId != null && messagesSnapshotRef.current.length === 0) {
+      try {
+        const rows = await harnessApi.harness.getTopicById(topicId).catch(() => null)
+        const title = rows?.[0]?.title ?? ''
+        if (title === t('harness.planMode.badge')) {
+          const nextTitle =
+            messageTitleText(userMessage.content).slice(0, 50) ||
+            currentAttachments[0]?.fileName?.replace(/\s+/g, ' ').trim().slice(0, 50) ||
+            t('harness.input.attachmentTitle')
+          if (nextTitle) {
+            await harnessApi.harness.updateTopic(topicId, { title: nextTitle })
+            refreshTopics().then()
+          }
+        }
+      } catch {
+        // Title refresh is best effort; it must never block or fail the send.
+      }
+    }
+
+    // The quote was handed to the outgoing message: drop it now (guarded, so a quote the user
+    // selected while the request was in flight is not thrown away).
+    setQuotedSelection((prev) => (prev === quote ? null : prev))
+    await startTurn({ userMessage, attachments: currentAttachments, draftText: draft })
+  }, [inputValue, attachments, quotedSelection, startTurn, refreshTopics, t])
 
   /** Goal card Enter: after saving the goal, start a turn with "start executing the goal" (later rounds are auto-continued by the goal driver). */
   const handleStartGoal = useCallback(
     async (objective: string): Promise<void> => {
       const text = objective.trim()
       if (!text || currentTopicArchivedRef.current) return
+      // Starting a goal is a send entry point of its own: a quote selected for a chat question
+      // does not belong to the goal's first message and must not linger in the composer.
+      setQuotedSelection(null)
       const userContent = t('harness.goalInline.startMessage', { text })
       window.dispatchEvent(new CustomEvent('harness-send-started'))
       const userMessage: Message = {
@@ -2697,6 +2812,10 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
     messages,
     inputValue,
     setInputValue,
+    quotedSelection,
+    handleQuoteSelection,
+    handleClearQuote,
+    focusComposer,
     /** Incremented on every external "focus the input" request (HarnessInput uses it to place the caret without changing content) */
     focusInputToken,
     availableTools,

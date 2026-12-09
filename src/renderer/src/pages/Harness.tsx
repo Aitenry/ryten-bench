@@ -85,6 +85,10 @@ const Harness: React.FC = () => {
     messages,
     inputValue,
     setInputValue,
+    quotedSelection,
+    handleQuoteSelection,
+    handleClearQuote,
+    focusComposer,
     copiedId,
     currentTopicId,
     /**
@@ -800,6 +804,9 @@ const Harness: React.FC = () => {
   const beginGoalCompose = useCallback(
     async (prefill?: string, restoreTo?: string): Promise<void> => {
       if (planReviewPending) return
+      // The composer becomes a goal editor: a quote selected for a chat question does not belong
+      // to the goal text, and keeping it would attach it to whatever is sent after cancelling.
+      handleClearQuote()
       // Keep the pre-compose composer content so Esc does not delete a draft the user already wrote
       goalComposeRestoreRef.current = restoreTo ?? composerInputValueRef.current
       // Read the goal regardless of prefill: the round limit must come from the saved value
@@ -813,7 +820,7 @@ const Harness: React.FC = () => {
       setInputValue(text)
       setGoalCompose(true)
     },
-    [currentTopicId, planReviewPending, setInputValue]
+    [currentTopicId, handleClearQuote, planReviewPending, setInputValue]
   )
 
   const cancelGoalCompose = useCallback((): void => {
@@ -897,6 +904,18 @@ const Harness: React.FC = () => {
     }
     void handleSend()
   }, [goalCompose, handleSend, planReviewPending, submitGoalFromInput])
+
+  /**
+   * "Quote text" on a conversation selection: the hook stores the quote, then the composer takes
+   * the focus so the user can type the accompanying question without an extra click.
+   */
+  const handleQuoteFromMessage = useCallback(
+    (text: string): void => {
+      handleQuoteSelection(text)
+      focusComposer()
+    },
+    [focusComposer, handleQuoteSelection]
+  )
 
   const handleComposerKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLDivElement>): void => {
@@ -1028,6 +1047,8 @@ const Harness: React.FC = () => {
       <HarnessInput
         inputValue={inputValue}
         onInputChange={setInputValue}
+        quotedSelection={quotedSelection}
+        onClearQuote={handleClearQuote}
         focusInputToken={focusInputToken}
         prefillFocusToken={prefillFocusToken}
         prefillNotice={
@@ -1531,6 +1552,11 @@ const Harness: React.FC = () => {
                       prefilledActionKey={prefilledActionKey}
                       prefilledActionMessageId={prefilledActionMessageId}
                       onPrefillProposal={handlePrefillProposal}
+                      onQuoteSelection={
+                        currentTopicArchived || goalCompose
+                          ? undefined
+                          : handleQuoteFromMessage
+                      }
                       footer={currentTopicArchived ? null : inputArea}
                     />
                   )}
@@ -1553,7 +1579,11 @@ const Harness: React.FC = () => {
                   }}
                 >
                   {startPanelOpen ? (
-                    <StartPage onSelect={handleStartSelect} />
+                    <StartPage
+                      onSelect={handleStartSelect}
+                      workspacePath={workspacePath}
+                      isDarkMode={isDarkMode}
+                    />
                   ) : terminalOpen ? (
                     <TerminalPanel
                       topicId={currentTopicId}

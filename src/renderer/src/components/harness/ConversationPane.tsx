@@ -56,6 +56,8 @@ interface ConversationPaneProps {
   prefilledActionMessageId?: string | null
   /** suggestion chip click: insert its text into the composer (never sends) */
   onPrefillProposal?: (actionKey: string, text: string, messageId: string) => void
+  /** Selected text is quoted into the composer (omitted for subagent conversations) */
+  onQuoteSelection?: (text: string) => void
   /**
    * Placeholder when there are no messages (subagent sessions: loading / empty / missing conversation).
    * Non-empty main conversations never reach this; empty conversations are still handled by the Harness page's welcome layout.
@@ -95,6 +97,7 @@ const ConversationPane: React.FC<ConversationPaneProps> = ({
   prefilledActionKey = null,
   prefilledActionMessageId = null,
   onPrefillProposal,
+  onQuoteSelection,
   empty,
   footer
 }) => {
@@ -135,6 +138,7 @@ const ConversationPane: React.FC<ConversationPaneProps> = ({
           prefilledActionKey={prefilledActionKey}
           prefilledActionMessageId={prefilledActionMessageId}
           onPrefillProposal={onPrefillProposal}
+          onQuoteSelection={onQuoteSelection}
         />
       )}
       {footer}

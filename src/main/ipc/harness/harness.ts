@@ -816,7 +816,7 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
   // 1. Ensure the topic exists
   let topicId = options?.topicId
   if (!topicId) {
-    const title = question.slice(0, 50)
+    const title = question.replace(/\s+/g, ' ').trim().slice(0, 50)
     const workspaceId = turnWorkspaceId
     try {
       // Record a "tools enabled for this turn" snapshot on the topic (including MCP tools checked on the MCP page and mode tools, matching what is actually mounted)

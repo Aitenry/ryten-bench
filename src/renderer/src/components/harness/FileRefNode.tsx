@@ -1,6 +1,8 @@
 import React from 'react'
 import { Node, mergeAttributes } from '@tiptap/core'
 import { ReactNodeViewRenderer, NodeViewWrapper, type NodeViewProps } from '@tiptap/react'
+import FileRefIcon from './FileRefIcon'
+import { fileRefText } from '../../utils/harness/file-ref'
 
 /**
  * Inline file reference node (chip).
@@ -44,7 +46,7 @@ const FileRef = Node.create({
 
   // Contributes its path text to editor.getText(), keeping it compatible with sent content
   renderText({ node }) {
-    return node.attrs.path ?? ''
+    return fileRefText(node.attrs.path ?? '', node.attrs.isDirectory)
   },
 
   addNodeView() {
@@ -56,7 +58,12 @@ const FileRefView: React.FC<NodeViewProps> = ({ node, deleteNode, editor }) => {
   const path: string = node.attrs.path ?? ''
   // Windows paths use `\`: split on both separators (a plain split('/') kept the whole absolute
   // path as the label, so the chip showed a truncated path instead of the file name).
-  const baseName = path.replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean).pop() || path
+  const baseName =
+    path
+      .replace(/[\\/]+$/, '')
+      .split(/[\\/]/)
+      .filter(Boolean)
+      .pop() || path
   const label: string = node.attrs.label || baseName
   const isDir =
     node.attrs.isDirectory === true ||
@@ -75,19 +82,7 @@ const FileRefView: React.FC<NodeViewProps> = ({ node, deleteNode, editor }) => {
       style={{ whiteSpace: 'nowrap' }}
     >
       <span className="file-ref-icon">
-        <svg
-          xmlns="http://www.w3.org/2000/svg"
-          width="11"
-          height="11"
-          viewBox="0 0 24 24"
-          fill="currentColor"
-        >
-          {isDir ? (
-            <path d="M12.414 5H21C21.5523 5 22 5.44772 22 6V20C22 20.5523 21.5523 21 21 21H3C2.44772 21 2 20.5523 2 20V4C2 3.44772 2.44772 3 3 3H10.414L12.414 5Z" />
-          ) : (
-            <path d="M3 8L9.00319 2H19.9978C20.5513 2 21 2.45531 21 2.99078V21.0092C21 21.556 20.5551 22 20.0066 22H3.9934C3.44476 22 3 21.5501 3 20.9932V8ZM10 4V9H5V20H19V4H10Z" />
-          )}
-        </svg>
+        <FileRefIcon isDirectory={isDir} />
       </span>
       <span className="file-ref-label">{label}</span>
       <span

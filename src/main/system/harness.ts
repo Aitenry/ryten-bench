@@ -54,6 +54,7 @@ import { openInAppIpcHandlers } from '../ipc/harness/open-in-app'
 import { chatIpcHandlers } from '../ipc/harness/chat'
 import { mnemonIpcHandlers } from '../ipc/harness/mnemon'
 import { workspaceIpcHandlers } from '../ipc/harness/workspace'
+import { gitIpcHandlers } from '../ipc/harness/git'
 import { agentIpcHandlers } from '../ipc/harness/agent'
 import { workshopIpcHandlers } from '../ipc/harness/workshop'
 import { installWorkshopHost, uninstallWorkshopHost } from '../workshop/wiring'
@@ -167,6 +168,7 @@ export function startHarness(): void {
     registerIpcHandlers(chatIpcHandlers()),
     registerIpcHandlers(mnemonIpcHandlers()),
     registerIpcHandlers(workspaceIpcHandlers()),
+    registerIpcHandlers(gitIpcHandlers()),
     registerIpcHandlers(agentIpcHandlers()),
     registerIpcHandlers(workshopIpcHandlers()),
     registerIpcHandlers(mcpIpcHandlers()),

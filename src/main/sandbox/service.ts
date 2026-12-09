@@ -220,7 +220,20 @@ export class SandboxService {
   private probeChain(): Verdict {
     let lastDetail = ''
     for (const candidate of this.candidates()) {
-      const result = candidate.probe()
+      /**
+       * A probe is a *capability check*, never a startup requirement: an unexpected error inside a
+       * probe (for example `mkdtemp` failing on a locked-down TEMP directory) must degrade to
+       * "this backend is unavailable", not abort the main flow. The packaged GUI walkthrough caught
+       * the app exiting before the first window because `probeWindowsRunner` threw outside its own
+       * try/finally.
+       */
+      let result: { ok: boolean; detail?: string }
+      try {
+        result = candidate.probe()
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error)
+        result = { ok: false, detail: `probe threw: ${detail}` }
+      }
       if (result.ok) return { backend: candidate.backend, enforcement: candidate.enforcement }
       lastDetail = `${candidate.backend}: ${result.detail ?? 'probe failed'}`
       sandboxLog.info(

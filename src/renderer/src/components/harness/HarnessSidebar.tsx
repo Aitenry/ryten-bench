@@ -1907,7 +1907,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
 
   const openRenameTopic = useCallback((topic: HarnessTopicRow): void => {
     setTopicRenameTarget(topic)
-    setTopicRenameName(topic.title)
+    setTopicRenameName(topic.title.replace(/\s+/g, ' ').trim())
     setTopicRenameOpen(true)
   }, [])
 
@@ -3489,6 +3489,15 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
               size="small"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(event) => {
+                // Escape closes the inline search (the search bar replaces the header actions, so
+                // the X button was the only way out). Stop propagation so the app-wide lock-screen
+                // shortcut does not fire while the user is typing a query.
+                if (event.key !== 'Escape') return
+                event.preventDefault()
+                event.stopPropagation()
+                resetSearch()
+              }}
               placeholder={
                 mode === 'plugin'
                   ? t('harness.sidebar.searchDraftPlaceholder')

@@ -37,6 +37,9 @@ import { notifyApprovalAsked } from '../../notifications/notify-events'
  *    otherwise not even a dialog is shown.
  */
 
+/** Reason code shown in the approval dialog: sandbox decisions plus non-sandbox confirmations. */
+export type ApprovalReasonCode = DenyReason | 'memory-write'
+
 /** View sent to the renderer approval dialog (plain JSON, safe over IPC) */
 export interface ApprovalRequestView {
   topicId: number
@@ -47,7 +50,7 @@ export interface ApprovalRequestView {
   /** Why confirmation is needed (already-localized reason text) */
   reason: string
   /** Reason code (for frontend icons and test assertions) */
-  reasonCode: DenyReason
+  reasonCode: ApprovalReasonCode
   /** Escalation retry: the wider mode temporarily requested */
   requestedMode?: PermissionMode
   /** Escalation retry: justification given by the model */
@@ -337,6 +340,44 @@ export class PermissionGate {
       reason: verdict.reason,
       asked: true
     }
+  }
+
+  /**
+   * Confirms a durable memory write with the user.
+   *
+   * Memory tools are classified as reads (they write the app's own data, not workspace files), so
+   * the sandbox decision never sees them — yet a hot-memory entry enters every future turn's
+   * prompt. The user is the only authority for that, so this always asks; the user's wording is
+   * never inspected. A denied call is remembered for the rest of the turn, so an unchanged retry
+   * does not reopen the dialog.
+   *
+   * Fails closed: no responder, an aborted turn, or an unattended run settles as "not approved".
+   */
+  async confirmMemoryWrite(input: {
+    topicId: number
+    toolName: string
+    args: Record<string, unknown>
+    detail: string
+    reason: string
+    signal?: AbortSignal
+    nonInteractive?: boolean
+  }): Promise<boolean> {
+    const signature = callSignature(input.toolName, input.args)
+    if (this.rejectedCalls.has(signature)) return false
+    if (input.nonInteractive) return false
+    const decision = await this.ask(
+      {
+        topicId: input.topicId,
+        toolName: input.toolName,
+        detail: input.detail,
+        reason: input.reason,
+        reasonCode: 'memory-write'
+      },
+      input.signal
+    )
+    if (decision === 'allow-once') return true
+    this.rejectedCalls.add(signature)
+    return false
   }
 
   /* ── Approval lifecycle ── */

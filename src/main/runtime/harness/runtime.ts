@@ -523,6 +523,21 @@ export class Runtime {
     return this.guard(merged, topicId)
   }
 
+  /**
+   * Tool snapshot after an in-turn pack or panel change.
+   *
+   * The pack registry and the panel keep **raw** tool instances, so the guarded wrappers must be
+   * rebuilt here: handing back the raw set would let a tool bound mid-turn skip the permission
+   * gate (and the memory-write confirmation) for the rest of the turn.
+   */
+  private liveTools(topicId: number, registry: ToolPackRegistry): StructuredToolInterface[] {
+    return dedupeTools([
+      ...this.guard([...this.opts.tools, ...registry.boundTools()], topicId),
+      // Panel tools are guarded when they are built; wrapping them twice would ask twice
+      ...this.dynamicPanelTools
+    ])
+  }
+
   /** Subagent tools (built independently from the system tool registry by declared names) — gated too */
   private buildSubAgentTools(subAgent: SubAgentConfig): StructuredToolInterface[] {
     // Subagent skills are also loaded on demand: the prompt only has the index, so the skill tool
@@ -706,8 +721,6 @@ task is non-blocking: it returns a session id immediately and runs in the top-ba
       configurable: {
         topicId,
         turnSource: turnMeta?.source ?? 'user',
-        // Current user text: memory-write policy checks it for an explicit "remember" request.
-        turnText: this.currentTurnText,
         // Workspace root: present and others use it to check that deliverables stay in the workspace
         workspaceRoot: this.opts.workspacePath,
         // Team identity: the main graph is lead; subagent graphs override it to member in their
@@ -809,10 +822,7 @@ task is non-blocking: it returns a session id immediately and runs in the top-ba
       spill: this.spillRef.current,
       usageSink: { push: (record) => this.recordUsage(record) },
       drainInjections,
-      getTools: registry
-        ? () =>
-            dedupeTools([...this.opts.tools, ...registry.boundTools(), ...this.dynamicPanelTools])
-        : undefined,
+      getTools: registry ? () => this.liveTools(topicId, registry) : undefined,
       getToolsRevision: registry ? () => registry.revision + this.panelRevision : undefined
     })
     return startGraphStream(
@@ -852,10 +862,7 @@ task is non-blocking: it returns a session id immediately and runs in the top-ba
       queue: this.queueRef,
       spill: this.spillRef.current,
       usageSink: { push: (record) => this.recordUsage(record) },
-      getTools: registry
-        ? () =>
-            dedupeTools([...this.opts.tools, ...registry.boundTools(), ...this.dynamicPanelTools])
-        : undefined,
+      getTools: registry ? () => this.liveTools(topicId, registry) : undefined,
       getToolsRevision: registry ? () => registry.revision + this.panelRevision : undefined
     })
     return await invokeGraph(

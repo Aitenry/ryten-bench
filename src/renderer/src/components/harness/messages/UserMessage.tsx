@@ -1,14 +1,18 @@
-import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { App, Image, Tag, Tooltip, theme } from 'antd'
 import {
   RiArrowDownSLine,
   RiArrowUpSLine,
   RiAttachment2,
   RiPencilLine,
-  RiDeleteBin6Line
+  RiDeleteBin6Line,
+  RiDoubleQuotesL
 } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
 import GoalRoundBanner from './GoalRoundBanner'
+import FileRefIcon from '../FileRefIcon'
+import { composeQuotedMessage, splitQuotedContent } from '../../../utils/harness/quote'
+import { splitMessageReferences } from '../../../utils/harness/message-refs'
 import type { Message } from '../../../types/harness/types'
 
 /**
@@ -70,22 +74,37 @@ const UserMessage: React.FC<UserMessageProps> = ({
   const { token } = theme.useToken()
   const { modal } = App.useApp()
   const [hovered, setHovered] = useState<'edit' | 'delete' | null>(null)
+  /**
+   * A message may carry a quote block in front of the typed question (see
+   * utils/harness/quote). Split it once per content change: the bubble renders the quote in its
+   * own styled block, and in-bubble editing edits only the question (the quote stays read-only,
+   * so its `>` markers are never shown to the user).
+   */
+  const quoted = useMemo(() => splitQuotedContent(message.content), [message.content])
+  /**
+   * Inline file / folder chips: the composer serializes `@` references as plain paths, so the
+   * bubble recognizes those path shapes and gives them the same chip visual as the input box.
+   */
+  const bodyParts = useMemo(() => splitMessageReferences(quoted.body), [quoted.body])
   /** Draft for in-bubble editing */
-  const [draft, setDraft] = useState(message.content)
+  const [draft, setDraft] = useState(quoted.body)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   /** Whether the long body is expanded (only meaningful when the body actually overflows) */
   const [expanded, setExpanded] = useState(false)
   /** Whether the body is taller than the collapse cap; measured from the uncapped text itself */
   const [overflowing, setOverflowing] = useState(false)
+  /** The body paragraph (measured for the fold cap) */
   const contentRef = useRef<HTMLParagraphElement>(null)
+  /** The quote block above the body, measured together with the body so a long quote also folds */
+  const quoteRef = useRef<HTMLDivElement>(null)
   const contentId = useId()
 
   // Enter edit mode: the draft starts from the current body and focus lands at the end (matches the
-  // "keep editing where I left off" intuition)
+  // "keep editing where I left off" intuition). The quoted part is not editable here.
   useEffect(() => {
     if (!editing) return
-    setDraft(message.content)
-  }, [editing, message.content])
+    setDraft(quoted.body)
+  }, [editing, quoted.body])
 
   // Textarea height adapts to content (the bubble must not grow a scrollbar)
   useLayoutEffect(() => {
@@ -104,22 +123,27 @@ const UserMessage: React.FC<UserMessageProps> = ({
   }, [editing])
 
   /**
-   * Measure the **uncapped** paragraph, not the clipped wrapper: the paragraph keeps its full
-   * layout height inside the capped box, so resizing the window can add or remove the fold without
-   * first expanding it. A ResizeObserver also covers width changes and later font swaps.
+   * Measure the **uncapped** body paragraph (plus the quote block above it), not the clipped
+   * wrapper: both keep their full layout height inside the capped box, so resizing the window can
+   * add or remove the fold without first expanding it. A ResizeObserver also covers width changes
+   * and later font swaps.
    */
   useLayoutEffect(() => {
     if (editing) return
     const el = contentRef.current
     if (!el) return
     const measure = (): void => {
-      const next = el.getBoundingClientRect().height > USER_MESSAGE_FOLD_MAX_HEIGHT + 1
+      const bodyHeight = el.getBoundingClientRect().height
+      const quoteHeight = quoteRef.current?.getBoundingClientRect().height ?? 0
+      const next = bodyHeight + quoteHeight > USER_MESSAGE_FOLD_MAX_HEIGHT + 1
       setOverflowing((prev) => (prev === next ? prev : next))
     }
     measure()
     if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(measure)
     observer.observe(el)
+    const quote = quoteRef.current
+    if (quote) observer.observe(quote)
     return () => observer.disconnect()
   }, [message.content, editing])
 
@@ -143,7 +167,7 @@ const UserMessage: React.FC<UserMessageProps> = ({
     e.preventDefault()
     const text = draft.trim()
     if (!text) return
-    onEditSubmit?.(text)
+    onEditSubmit?.(composeQuotedMessage(text, quoted.quote))
   }
 
   const imageBlocks = message.blocks.filter((b) => b.type === 'image' && b.image_url)
@@ -168,6 +192,46 @@ const UserMessage: React.FC<UserMessageProps> = ({
   const foldable = !editing && overflowing
   /** Only the capped state gets the fade; the expanded body is clean text */
   const folded = foldable && !expanded
+  /**
+   * Quoted context above the question. Rendered from the parsed quote (never from the raw `>`
+   * markers), with a vertical rule instead of a bubble so it reads as "excerpt", not as part of
+   * what the user wrote.
+   */
+  const quotedBlock = quoted.quote ? (
+    <div
+      ref={quoteRef}
+      data-user-message-quote
+      style={{
+        display: 'flex',
+        alignItems: 'flex-start',
+        gap: 6,
+        marginBottom: quoted.body ? 8 : 0,
+        padding: '6px 9px',
+        borderRadius: '0 8px 8px 0',
+        borderLeft: `2px solid ${token.colorTextQuaternary}`,
+        background: isDarkMode ? 'rgba(255, 255, 255, 0.055)' : 'rgba(0, 0, 0, 0.04)',
+        color: colorTextSecondary
+      }}
+    >
+      <RiDoubleQuotesL
+        size={12}
+        aria-hidden="true"
+        style={{ flex: '0 0 auto', marginTop: 3, color: token.colorTextTertiary }}
+      />
+      <p
+        className="whitespace-pre-wrap"
+        style={{ margin: 0, overflowWrap: 'anywhere', wordBreak: 'break-word' }}
+      >
+        {quoted.quote}
+      </p>
+    </div>
+  ) : null
+  /** Chip colors for inline file references, matched to the composer chip scale */
+  const fileRefChipStyle = {
+    '--urf-bg': isDarkMode ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.05)',
+    '--urf-border': isDarkMode ? 'rgba(255, 255, 255, 0.16)' : 'rgba(0, 0, 0, 0.10)',
+    '--urf-text': colorText
+  } as React.CSSProperties
   /** Theme values for the fold control; kept on the button so the CSS stays theme-agnostic */
   const foldButtonStyle = {
     '--user-fold-bg': isDarkMode ? 'rgba(255, 255, 255, 0.055)' : 'rgba(0, 0, 0, 0.035)',
@@ -229,33 +293,37 @@ const UserMessage: React.FC<UserMessageProps> = ({
           className="px-5 py-3 rounded-2xl rounded-br-sm"
         >
           {editing ? (
-            /* In-place editing: the input lives inside the bubble (not the chat input), Enter sends */
-            <textarea
-              ref={textareaRef}
-              value={draft}
-              rows={1}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={handleEditorKeyDown}
-              className="whitespace-pre-wrap"
-              style={{
-                display: 'block',
-                width: '100%',
-                minWidth: 240,
-                margin: 0,
-                padding: 0,
-                border: 'none',
-                outline: 'none',
-                resize: 'none',
-                overflow: 'hidden',
-                background: 'transparent',
-                color: 'inherit',
-                font: 'inherit',
-                lineHeight: 'inherit',
-                caretColor: token.colorPrimary,
-                overflowWrap: 'anywhere',
-                wordBreak: 'break-word'
-              }}
-            />
+            /* In-place editing: the input lives inside the bubble (not the chat input), Enter sends.
+               The quote stays visible above it (read-only) and is put back on submit. */
+            <>
+              {quotedBlock}
+              <textarea
+                ref={textareaRef}
+                value={draft}
+                rows={1}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={handleEditorKeyDown}
+                className="whitespace-pre-wrap"
+                style={{
+                  display: 'block',
+                  width: '100%',
+                  minWidth: 240,
+                  margin: 0,
+                  padding: 0,
+                  border: 'none',
+                  outline: 'none',
+                  resize: 'none',
+                  overflow: 'hidden',
+                  background: 'transparent',
+                  color: 'inherit',
+                  font: 'inherit',
+                  lineHeight: 'inherit',
+                  caretColor: token.colorPrimary,
+                  overflowWrap: 'anywhere',
+                  wordBreak: 'break-word'
+                }}
+              />
+            </>
           ) : (
             <>
               <div
@@ -270,12 +338,30 @@ const UserMessage: React.FC<UserMessageProps> = ({
                   maskImage: folded ? USER_MESSAGE_FOLD_MASK : undefined
                 }}
               >
+                {quotedBlock}
                 <p
                   ref={contentRef}
+                  data-user-message-body
                   className="whitespace-pre-wrap"
                   style={{ overflowWrap: 'anywhere', wordBreak: 'break-word' }}
                 >
-                  {message.content}
+                  {bodyParts.map((part, index) =>
+                    part.type === 'text' ? (
+                      <React.Fragment key={`text-${index}`}>{part.text}</React.Fragment>
+                    ) : (
+                      <span
+                        key={`fileref-${index}`}
+                        className="harness-user-fileref"
+                        data-user-message-fileref
+                        data-user-message-fileref-directory={part.isDirectory ? 'true' : 'false'}
+                        title={part.path}
+                        style={fileRefChipStyle}
+                      >
+                        <FileRefIcon isDirectory={part.isDirectory} />
+                        <span className="harness-user-fileref-label">{part.path}</span>
+                      </span>
+                    )
+                  )}
                 </p>
               </div>
               {foldable ? (

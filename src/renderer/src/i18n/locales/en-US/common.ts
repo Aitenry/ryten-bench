@@ -2,6 +2,7 @@ import type { zhCNCommon } from '../zh-CN/common'
 
 /* Shared vocabulary for every module. Keep key names identical to the zh-CN source of truth. */
 export const enUSCommon: typeof zhCNCommon = {
+  listSeparator: ', ',
   action: {
     confirm: 'OK',
     cancel: 'Cancel',

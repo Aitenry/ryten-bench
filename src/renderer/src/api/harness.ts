@@ -58,6 +58,7 @@ import type {
   WorkshopPublishResult,
   WorkshopReport
 } from '../../../shared/harness/workshop'
+import type { GitReadResult, GitScopeRequest, GitCommitDetailResult } from '../../../shared/harness/git'
 
 /** Permission mode state view (main process is source of truth: current topic mode +
  * new-session default) */
@@ -1315,9 +1316,20 @@ export const harnessApi = {
       on('harness:pty-sessions-changed', callback)
   },
 
+  /* ── Git (read-only working tree / refs / status / DAG log for the Start page) ── */
+  git: {
+    read: (workspacePath: string, scope?: GitScopeRequest | null, repoPath?: string | null) =>
+      invoke('harness:git-read', workspacePath, scope ?? null, repoPath ?? null) as Promise<
+        GitReadResult
+      >,
+    commitDetail: (workspacePath: string, repoPath: string, hash: string) =>
+      invoke('harness:git-commit-detail', workspacePath, repoPath, hash) as Promise<
+        GitCommitDetailResult
+      >
+  },
+
   /* ── Workspace files and change review (AI change review + file browser) ── */
-  workspace: {
-    listDir: (dirPath: string) =>
+  workspace: {    listDir: (dirPath: string) =>
       invoke('harness:workspace-list-dir', dirPath) as Promise<
         { name: string; isDirectory: boolean; path: string }[]
       >,

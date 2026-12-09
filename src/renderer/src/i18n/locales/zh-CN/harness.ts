@@ -154,6 +154,11 @@ export const harnessZhCN = {
     input: {
       placeholder: '给 Rita 发送消息',
       attachTooltip: '上传附件',
+      /** Quote strip above the editor (selected conversation text) */
+      quotePreviewAria: '引用内容',
+      quoteRemove: '移除引用',
+      /** Fallback topic title for an attachment-only first message */
+      attachmentTitle: '附件',
       modelPlaceholder: '选择模型',
       modelLabel: '模型',
       modelSearchPlaceholder: '搜索模型',
@@ -306,7 +311,8 @@ export const harnessZhCN = {
       savePlan: '保存修改',
       cancel: '取消',
       feedbackPlaceholder: '想调整计划？在这里补充意见，不占用底部输入框…',
-      editedNote: '已修订计划；批准后会把修订版作为最终计划执行。'
+      editedNote: '已修订计划；批准后会把修订版作为最终计划执行。',
+      editedPlanPrefix: '修订后的计划：'
     },
     /** Plan review dialog (exit_plan_mode): full plan + approve / keep planning */
     planReview: {
@@ -364,6 +370,9 @@ export const harnessZhCN = {
       footerHint: '只放行这一次；同样的操作再次出现时还会问你。点「停止生成」可中止本轮。',
       inlineSubtitle: '该调用超出当前权限，等待你的决定',
       inlineHint: '仅本次生效；长期档位请用输入框的权限选择器修改。',
+      memorySubtitle: '这条内容将写入记忆，之后的每轮对话都会带上它',
+      memoryDetailLabel: '要写入的内容',
+      memoryHint: '允许后立即写入；拒绝则不保存。',
       deciding: '处理中…'
     },
     queue: {
@@ -394,7 +403,9 @@ export const harnessZhCN = {
       loading: '正在读取终端会话…',
       tooMany: '每个会话最多 3 个终端',
       noShell: '找不到可用的 shell（pwsh / cmd / bash）',
-      failed: '终端操作失败，请重试'
+      failed: '终端操作失败，请重试',
+      closed: '终端已关闭',
+      exited: '进程已退出，退出码 {{code}}'
     },
     /** Start page: tool launcher (sidebar "Start") */
     startPage: {
@@ -415,6 +426,68 @@ export const harnessZhCN = {
       more: {
         title: '更多工具',
         description: '技能、MCP、记忆与智能体设置'
+      },
+      git: {
+        title: 'Git',
+        description: '查看未提交变更、分支与提交历史',
+        back: '返回开始',
+        resize: '拖动调整窗口高度',
+        switchRepository: '切换 Git 仓库',
+        workspaceRoot: '工作区根目录',
+        branchesTitle: '分支',
+        changesTitle: '未提交',
+        staged: '已暂存',
+        unstaged: '未暂存',
+        untracked: '未跟踪',
+        changesClean: '工作区没有未提交的变更',
+        unpushed: '待推送 {{count}}',
+        aheadOf: '领先 {{upstream}}',
+        pushed: '已推送',
+        searchPlaceholder: '分支或标签',
+        headCurrent: 'HEAD（当前分支）',
+        headDetached: 'HEAD（游离）',
+        local: '本地',
+        remote: '远程',
+        tags: '标签',
+        history: '历史',
+        commitCount: '最近 {{count}} 条',
+        refresh: '刷新',
+        more: '更多',
+        copyBranch: '复制分支名',
+        copyRepo: '复制仓库路径',
+        copied: '已复制',
+        copyFailed: '复制失败',
+        loading: '正在读取 Git 信息…',
+        emptyRepo: '这个仓库还没有提交',
+        emptyRepoHint: '完成第一次提交后，这里会显示分支和提交历史。',
+        emptyHistory: '没有可显示的提交',
+        noRefs: '没有匹配的分支或标签',
+        noCommits: '没有匹配的提交',
+        notRepo: '当前工作区不是 Git 仓库',
+        notRepoHint: '选择一个 Git 仓库作为工作区，或先在终端里执行 git init。',
+        gitMissing: '没有找到 git 命令',
+        gitMissingHint: '请先安装 Git，并确保它已加入 PATH。',
+        noWorkspace: '还没有选择工作区',
+        noWorkspaceHint: '先在侧边栏选择或创建一个工作区。',
+        timeout: '读取 Git 信息超时',
+        timeoutHint: '仓库过大或 git 无响应，请稍后重试。',
+        failed: '读取 Git 信息失败',
+        failedHint: '请检查工作区是否可访问，然后重试。',
+        retry: '重试',
+        ahead: '领先 {{count}} 个提交',
+        behind: '落后 {{count}} 个提交',
+        searchCommits: '搜索提交',
+        sortNewest: '最新优先',
+        sortOldest: '最早优先',
+        clearScope: '回到 HEAD',
+        noAuthor: '未知作者',
+        files: '{{count}} 个文件',
+        loadingCommit: '正在读取提交详情…',
+        commitDetailFailed: '读取提交详情失败',
+        filesTruncated: '仅显示前 {{count}} 个文件',
+        noFileChanges: '没有文件变更',
+        relativeToday: '今天 {{time}}',
+        relativeYesterday: '昨天 {{time}}'
       }
     },
     /** In-app browser panel (Electron webview) */
@@ -440,7 +513,9 @@ export const harnessZhCN = {
     },
     messageArea: {
       scrollToBottom: '回到底部',
-      showEarlier: '显示更早的 {{count}} 条消息'
+      showEarlier: '显示更早的 {{count}} 条消息',
+      /** Floating action next to a text selection in the conversation */
+      quoteSelection: '引用文本'
     },
     messageLocator: {
       jumpToRound: '跳转到第 {{round}} 轮',
@@ -461,6 +536,8 @@ export const harnessZhCN = {
     },
     assistantMessage: {
       toolCallFallback: '工具调用',
+      /** Search query chip in the reasoning / web-search card header */
+      queryQuote: '「{{query}}」',
       toolPreparing: '参数构建中…',
       toolExecuting: '执行中…',
       thinkingInProgress: '思考中…',
@@ -907,6 +984,7 @@ export const harnessZhCN = {
       confirmDeleteCreateBody: '这次改动创建了该文件；撤销会删除文件。',
       applyAndKeep: '写入审查结果并保留',
       reviewedPartial: '已保留部分改动，仍有 {{count}} 处待审查',
+      reviewedAll: '所有差异已处理，保存后生效',
       reverted: '已撤销这次改动',
       kept: '已保留 {{count}} 处改动',
       revertConflict: '文件在这次改动之后被修改过。仍要覆盖成改动前的版本吗？',
@@ -1411,6 +1489,16 @@ export const harnessZhCN = {
     runInfo: '工具 {{tools}} · 技能 {{skills}} · MCP {{mcp}}',
     followConversation: '跟随会话',
     nextPrefix: '下次',
+    /* Relative day labels for the next-run preview (were hardcoded Chinese and leaked into the English UI) */
+    relativeToday: '今天 {{time}}',
+    relativeTomorrow: '明天 {{time}}',
+    relativeYesterday: '昨天 {{time}}',
+    /* Summary line: next run plus the task title, with locale-appropriate parentheses */
+    nextWithTitle: '{{time}}（{{title}}）',
+    /* Duplicate action appends this suffix to the copied task's title */
+    copyTitle: '{{title}} 副本',
+    /* Model option in the schedule editor: provider name plus provider:model */
+    modelOptionLabel: '{{name}}（{{model}}）',
     remainingDays: '{{days}} 天 {{hours}} 小时',
     remainingHours: '{{hours}} 小时 {{minutes}} 分',
     remainingMinutes: '{{minutes}} 分',
