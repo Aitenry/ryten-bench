@@ -1,6 +1,7 @@
 import React, { useRef, useEffect, useLayoutEffect, useCallback, useMemo, useState } from 'react'
 import { App, Dropdown, Input, Modal, theme } from 'antd'
 import { SkeletonListRows, SkeletonTextLines } from '@renderer/components/system/Skeleton'
+import OverlayScrollArea from '@renderer/components/system/OverlayScrollArea'
 import type { InputRef } from 'antd'
 import {
   RiAddLine,
@@ -80,9 +81,8 @@ interface HarnessSidebarProps {
   awaitingTopicIds: Set<number>
   /** Conversations that just finished on their own while the chat view was not open (green dot at row start, cleared on open) */
   completedTopicIds: Set<number>
-  /** Pagination */
-  hasMoreTopics: boolean
-  isLoadingMoreTopics: boolean
+  /** Non-archived conversations in the active workspace (for the "show N more" row) */
+  totalTopics: number
   /** Whole-list refresh in progress (as opposed to scroll pagination) */
   isRefreshingTopics: boolean
   /**
@@ -97,7 +97,6 @@ interface HarnessSidebarProps {
     options?: { focusDialogueId?: number }
   ) => void | Promise<void>
   onDeleteTopic: (topicId: number, e?: React.MouseEvent) => Promise<void>
-  onLoadMoreTopics: () => void
   /** Refresh all conversations of the active workspace (keeps list and title in sync after pin/rename/archive/fork) */
   onRefreshTopics: () => Promise<void>
   /** Create a conversation in the current workspace */
@@ -151,6 +150,12 @@ interface MnemonSidebarSnapshot {
 
 /** Conversation page size (kept consistent with TOPICS_PAGE_SIZE in useHarnessHandlers) */
 const TOPICS_PAGE_SIZE = 20
+/**
+ * How many conversations each expanded workspace shows at first, and how many every click of the
+ * "show N more conversations" row adds. Small on purpose: with several workspaces expanded the
+ * sidebar stays scannable, and the row above the next workspace always tells how much is left.
+ */
+const TOPIC_REVEAL_STEP = 5
 
 /** Thumb easing: slight overshoot at the end; switching feels tactile without being exaggerated */
 const MODE_THUMB_EASE = 'cubic-bezier(0.32, 1.35, 0.5, 1)'
@@ -399,12 +404,10 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
   loadingTopicIds,
   awaitingTopicIds,
   completedTopicIds,
-  hasMoreTopics,
-  isLoadingMoreTopics,
+  totalTopics,
   isRefreshingTopics,
   onSelectTopic,
   onDeleteTopic,
-  onLoadMoreTopics,
   onRefreshTopics,
   onNewHarness,
   onOpenHarness,
@@ -846,11 +849,43 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
   /* ── Workspace state ── */
   const [workspaces, setWorkspaces] = useState<WorkspaceRow[]>([])
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<number | null>(null)
-  const [expandedWorkspaceId, setExpandedWorkspaceId] = useState<number | null>(null)
+  /**
+   * Every expanded workspace (multi-expand). Workspaces are independent accordion sections:
+   * expanding one does not collapse the others, and each keeps its own reveal depth.
+   */
+  const [expandedWorkspaceIds, setExpandedWorkspaceIds] = useState<Set<number>>(() => new Set())
+  /** Add one workspace to the expanded set (idempotent; keeps the same Set when already present) */
+  const expandWorkspace = useCallback((workspaceId: number | null | undefined): void => {
+    if (workspaceId == null) return
+    setExpandedWorkspaceIds((prev) =>
+      prev.has(workspaceId) ? prev : new Set(prev).add(workspaceId)
+    )
+  }, [])
+  /** Collapse all workspaces (mode switches / workspace deletion use this) */
+  const clearExpandedWorkspaces = useCallback((): void => {
+    setExpandedWorkspaceIds((prev) => (prev.size === 0 ? prev : new Set()))
+  }, [])
   const [hoveredWorkspaceId, setHoveredWorkspaceId] = useState<number | null>(null)
   /** Conversation cache for non-current workspaces (fetched on expand; the current workspace always uses the topics prop for realtime accuracy) */
   const [workspaceTopics, setWorkspaceTopics] = useState<Record<number, HarnessTopicRow[]>>({})
   const [workspaceTopicsLoading, setWorkspaceTopicsLoading] = useState<Record<number, boolean>>({})
+  /** How many conversation rows each expanded workspace currently reveals */
+  const [topicRevealCounts, setTopicRevealCounts] = useState<Record<number, number>>({})
+  /** Non-archived conversation count per workspace (the "show N more" label) */
+  const [workspaceTopicTotals, setWorkspaceTopicTotals] = useState<Record<number, number>>({})
+  /** "Show N more" request in flight per workspace */
+  const [topicMoreLoading, setTopicMoreLoading] = useState<Record<number, boolean>>({})
+  /** Mirror of `topicRevealCounts` for callbacks that must not re-create on every reveal */
+  const topicRevealCountsRef = useRef<Record<number, number>>({})
+
+  const setRevealCount = useCallback((workspaceId: number, count: number): void => {
+    const next = Math.max(0, Math.floor(count))
+    if (topicRevealCountsRef.current[workspaceId] === next) return
+    topicRevealCountsRef.current = { ...topicRevealCountsRef.current, [workspaceId]: next }
+    setTopicRevealCounts((prev) =>
+      prev[workspaceId] === next ? prev : { ...prev, [workspaceId]: next }
+    )
+  }, [])
 
   /**
    * The "chat" mode conversation list: **a single flat list**, attached to the root workspace (`<userData>/chat/`).
@@ -1066,24 +1101,87 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
    */
   const topicFetchFailedRef = useRef<Set<number>>(new Set())
 
-  /** Fetch conversations of a non-current workspace on demand; first page only (same paging rule as useHarness, so the list length does not jump on switching) */
-  const loadWorkspaceTopics = useCallback(async (workspaceId: number): Promise<void> => {
-    setWorkspaceTopicsLoading((prev) => ({ ...prev, [workspaceId]: true }))
-    try {
-      const result = await harnessApi.harness.getAllTopicsPaginated(
-        workspaceId,
-        0,
-        TOPICS_PAGE_SIZE
-      )
-      setWorkspaceTopics((prev) => ({ ...prev, [workspaceId]: result.items }))
-      topicFetchFailedRef.current.delete(workspaceId)
-    } catch (err) {
-      console.error('Failed to load workspace topics:', err)
-      topicFetchFailedRef.current.add(workspaceId)
-    } finally {
-      setWorkspaceTopicsLoading((prev) => ({ ...prev, [workspaceId]: false }))
-    }
-  }, [])
+  /**
+   * Fetch the conversations of a workspace on demand (first page only).
+   *
+   * It asks for at least the current reveal depth, so a refresh after rename / archive / delete
+   * does not silently collapse a list the user already expanded further. `total` is non-archived
+   * and drives the "show N more" label.
+   */
+  const loadWorkspaceTopics = useCallback(
+    async (workspaceId: number): Promise<void> => {
+      setWorkspaceTopicsLoading((prev) => ({ ...prev, [workspaceId]: true }))
+      try {
+        const wanted = Math.max(
+          TOPIC_REVEAL_STEP,
+          topicRevealCountsRef.current[workspaceId] ?? TOPIC_REVEAL_STEP
+        )
+        const result = await harnessApi.harness.getAllTopicsPaginated(workspaceId, 0, wanted)
+        setWorkspaceTopics((prev) => ({ ...prev, [workspaceId]: result.items }))
+        setWorkspaceTopicTotals((prev) => ({ ...prev, [workspaceId]: result.total }))
+        setRevealCount(workspaceId, Math.max(TOPIC_REVEAL_STEP, result.items.length))
+        topicFetchFailedRef.current.delete(workspaceId)
+      } catch (err) {
+        console.error('Failed to load workspace topics:', err)
+        topicFetchFailedRef.current.add(workspaceId)
+      } finally {
+        setWorkspaceTopicsLoading((prev) => ({ ...prev, [workspaceId]: false }))
+      }
+    },
+    [setRevealCount]
+  )
+
+  /**
+   * Reveal the next five conversations of a workspace.
+   *
+   * Rows already in the cache are revealed without a request; only when the cache is exhausted
+   * does this fetch the next page. The total comes from the backend, so the label always states
+   * exactly how many conversations remain.
+   */
+  const handleShowMoreTopics = useCallback(
+    async (workspaceId: number): Promise<void> => {
+      if (topicMoreLoading[workspaceId] === true) return
+      const shown = topicRevealCountsRef.current[workspaceId] ?? TOPIC_REVEAL_STEP
+      const cached = workspaceTopics[workspaceId] ?? []
+      const total = workspaceTopicTotals[workspaceId] ?? 0
+      if (total > 0 && shown >= total) return
+      const target = shown + TOPIC_REVEAL_STEP
+      if (cached.length >= target) {
+        setRevealCount(workspaceId, total > 0 ? Math.min(target, total) : target)
+        return
+      }
+      setTopicMoreLoading((prev) => ({ ...prev, [workspaceId]: true }))
+      try {
+        let rows = cached
+        let page = Math.floor(cached.length / TOPIC_REVEAL_STEP)
+        let totalNow = total
+        let added = 0
+        // Fetch until this click really reveals a full step (some pages may add fewer new rows)
+        for (let guard = 0; guard < 6; guard += 1) {
+          const result = await harnessApi.harness.getAllTopicsPaginated(
+            workspaceId,
+            page,
+            TOPIC_REVEAL_STEP
+          )
+          totalNow = result.total
+          const before = rows.length
+          rows = mergeTopicRows(rows, result.items)
+          added += rows.length - before
+          page += 1
+          if (!result.hasMore || result.items.length === 0 || added >= TOPIC_REVEAL_STEP) break
+        }
+        setWorkspaceTopics((prev) => ({ ...prev, [workspaceId]: rows }))
+        setWorkspaceTopicTotals((prev) => ({ ...prev, [workspaceId]: totalNow }))
+        const available = totalNow > 0 ? totalNow : cached.length + added
+        setRevealCount(workspaceId, Math.min(available, Math.max(target, cached.length + added)))
+      } catch (err) {
+        console.error('Failed to load more workspace topics:', err)
+      } finally {
+        setTopicMoreLoading((prev) => ({ ...prev, [workspaceId]: false }))
+      }
+    },
+    [setRevealCount, topicMoreLoading, workspaceTopicTotals, workspaceTopics]
+  )
 
   /**
    * Whether this workspace's conversation list must **fetch itself**.
@@ -1112,17 +1210,17 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
    * were exactly that. Better to hit the local DB one extra time (tens of microseconds) than let the UI hang on a loading state that never ends.
    */
   useEffect(() => {
-    const workspaceId = expandedWorkspaceId
-    if (workspaceId == null) return
-    if (!needsTopicFetch(workspaceId)) return
     // Provider is doing a full-list refresh (workspace switch): wait for it to come back instead of racing another identical query
     if (isRefreshingTopics) return
-    if (workspaceTopicsLoading[workspaceId] === true) return
-    if (autoLoadedTopicWorkspacesRef.current.has(workspaceId)) return
-    autoLoadedTopicWorkspacesRef.current.add(workspaceId)
-    void loadWorkspaceTopics(workspaceId)
+    for (const workspaceId of expandedWorkspaceIds) {
+      if (!needsTopicFetch(workspaceId)) continue
+      if (workspaceTopicsLoading[workspaceId] === true) continue
+      if (autoLoadedTopicWorkspacesRef.current.has(workspaceId)) continue
+      autoLoadedTopicWorkspacesRef.current.add(workspaceId)
+      void loadWorkspaceTopics(workspaceId)
+    }
   }, [
-    expandedWorkspaceId,
+    expandedWorkspaceIds,
     needsTopicFetch,
     isRefreshingTopics,
     workspaceTopicsLoading,
@@ -1144,6 +1242,20 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
       setChatTopicsLoaded(true)
     }
   }, [topicsWorkspaceId, topics, chatWorkspaces.rootWorkspaceId])
+
+  /**
+   * The provider already knows the active workspace's non-archived total (it comes back with every
+   * paged query). Mirror it into the per-workspace map so the "show N more" label stays exact
+   * without an extra query after every rename / archive / new conversation.
+   */
+  useEffect(() => {
+    if (topicsWorkspaceId == null) return
+    setWorkspaceTopicTotals((prev) =>
+      prev[topicsWorkspaceId] === totalTopics
+        ? prev
+        : { ...prev, [topicsWorkspaceId]: totalTopics }
+    )
+  }, [topicsWorkspaceId, totalTopics])
 
   /**
    * First entry into "chat" mode fetches its conversation list's first page (the active workspace may still be elsewhere at that point,
@@ -1200,7 +1312,8 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
   useEffect(() => {
     loadWorkspaces()
       .then(({ list, activeId }) => {
-        setExpandedWorkspaceId(activeId ?? list[0]?.id ?? null)
+        const id = activeId ?? list[0]?.id ?? null
+        setExpandedWorkspaceIds(id == null ? new Set() : new Set([id]))
       })
       .finally(() => setWorkspacesLoaded(true))
   }, [loadWorkspaces])
@@ -1220,7 +1333,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
       }
       if (nextId != null) {
         setActiveWorkspaceId(nextId)
-        setExpandedWorkspaceId(nextId)
+        expandWorkspace(nextId)
       }
       loadWorkspaces().then()
       // The chat workspace may have just been created on demand by the main process (creating topics / activating conversations does not go through this sidebar):
@@ -1231,7 +1344,14 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
     }
     window.addEventListener('workspace-changed', handleWorkspaceChanged)
     return () => window.removeEventListener('workspace-changed', handleWorkspaceChanged)
-  }, [memoryExpanded, loadMnemonSnapshot, loadWorkspaces, loadChatWorkspaces, loadArchivedTopics])
+  }, [
+    memoryExpanded,
+    loadMnemonSnapshot,
+    loadWorkspaces,
+    loadChatWorkspaces,
+    loadArchivedTopics,
+    expandWorkspace
+  ])
 
   /**
    * Switch workspace: write settings + dispatch the event (Index clears the current conversation and refreshes the conversation list).
@@ -1283,29 +1403,34 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
       }
       const { workspaceId, dir } = result.data
       setActiveWorkspaceId(workspaceId)
-      setExpandedWorkspaceId(null)
+      clearExpandedWorkspaces()
       // Let Index / useHarness catch up (refresh the conversation list, re-read the workspace path)
       window.dispatchEvent(new CustomEvent('workspace-changed', { detail: { workspaceId } }))
       // The just-created chat workspace must enter the local list immediately (so the work list can filter it out and the list gets a root)
       await Promise.all([loadWorkspaces(), loadChatWorkspaces()])
       return { workspaceId, dir }
     },
-    [loadChatWorkspaces, loadWorkspaces, viewMessage]
+    [clearExpandedWorkspaces, loadChatWorkspaces, loadWorkspaces, viewMessage]
   )
 
-  /** Expand/collapse a workspace; when expanding, fetch its conversations on demand */
+  /** Expand/collapse a workspace; expanding fetches its conversations on demand (other workspaces stay as they are) */
   const handleToggleWorkspace = useCallback(
     (workspaceId: number): void => {
-      const next = expandedWorkspaceId === workspaceId ? null : workspaceId
-      setExpandedWorkspaceId(next)
-      // The active workspace's list is usually provided by the `topics` prop (`needsTopicFetch` blocks duplicate requests);
-      // manually expanding again also comes here -> when the previous attempt failed, this is the retry entry point
-      if (next != null && needsTopicFetch(next)) {
-        autoLoadedTopicWorkspacesRef.current.add(next)
-        void loadWorkspaceTopics(next)
+      const willExpand = !expandedWorkspaceIds.has(workspaceId)
+      setExpandedWorkspaceIds((prev) => {
+        const next = new Set(prev)
+        if (next.has(workspaceId)) next.delete(workspaceId)
+        else next.add(workspaceId)
+        return next
+      })
+      // The active workspace's list usually comes from the `topics` prop (`needsTopicFetch` blocks
+      // duplicate requests); manually expanding again is also the retry entry point after a failure
+      if (willExpand && needsTopicFetch(workspaceId)) {
+        autoLoadedTopicWorkspacesRef.current.add(workspaceId)
+        void loadWorkspaceTopics(workspaceId)
       }
     },
-    [expandedWorkspaceId, needsTopicFetch, loadWorkspaceTopics]
+    [expandedWorkspaceIds, needsTopicFetch, loadWorkspaceTopics]
   )
 
   /**
@@ -1371,7 +1496,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
         console.error('Failed to clear the missing plugin workspace setting:', err)
       }
       setActiveWorkspaceId(null)
-      setExpandedWorkspaceId(null)
+      clearExpandedWorkspaces()
       window.dispatchEvent(new CustomEvent('workspace-changed', { detail: {} }))
       // Only clear the conversation view when it still shows a session and the composer is idle.
       // On startup the view is already blank, and the user may already be typing into it — clearing
@@ -1385,7 +1510,8 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
     drafts,
     draftsLoaded,
     onNewHarness,
-    pluginWorkspaces
+    pluginWorkspaces,
+    clearExpandedWorkspaces
   ])
 
   /** Whether this row is a non-user workspace (plugin / chat): the work list lists only the user's own */
@@ -1441,7 +1567,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
           if (!switched) return
         } else console.error('Failed to resolve the workspace to switch to:', workspaceId)
       }
-      if (isPluginSession) setExpandedWorkspaceId(workspaceId)
+      if (isPluginSession) expandWorkspace(workspaceId)
       await onSelectTopic(
         topic,
         focusDialogueId != null ? { focusDialogueId } : undefined
@@ -1463,7 +1589,8 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
       chatWorkspaceIds,
       rememberPlugin,
       rememberChat,
-      rememberWork
+      rememberWork,
+      expandWorkspace
     ]
   )
 
@@ -1493,7 +1620,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
     async (ws: WorkspaceRow): Promise<void> => {
       // If the swapped-out conversation is the generating one, hint after creation that "it continues in the background" (no block, see the ref explanation)
       const replacingRunningTopic = currentTopicRunningRef.current
-      setExpandedWorkspaceId(ws.id)
+      expandWorkspace(ws.id)
       // Fetch once first when the workspace's conversations have never been loaded, to avoid an empty list at the switching instant
       if (!Object.prototype.hasOwnProperty.call(workspaceTopics, ws.id)) {
         loadWorkspaceTopics(ws.id).then()
@@ -1519,7 +1646,8 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
       onOpenHarness,
       rememberWork,
       mode,
-      viewReplacedRunningTopic
+      viewReplacedRunningTopic,
+      expandWorkspace
     ]
   )
 
@@ -1638,7 +1766,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
       // The user clicked another plugin in the meantime: the last one wins; do not overwrite it with the old request
       if (requestSeq !== pluginSessionSeqRef.current) return
       setActiveWorkspaceId(target.id)
-      setExpandedWorkspaceId(target.id)
+      expandWorkspace(target.id)
       window.dispatchEvent(
         new CustomEvent('workspace-changed', { detail: { workspaceId: target.id } })
       )
@@ -1680,7 +1808,8 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
       onSelectTopic,
       viewMessage,
       rememberPlugin,
-      viewReplacedRunningTopic
+      viewReplacedRunningTopic,
+      expandWorkspace
     ]
   )
 
@@ -1703,7 +1832,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
         } as Parameters<typeof window.api.systemSettings.update>[0]['harness']
       })
       setActiveWorkspaceId(id)
-      setExpandedWorkspaceId(id)
+      expandWorkspace(id)
       window.dispatchEvent(new CustomEvent('workspace-changed', { detail: { workspaceId: id } }))
       // The newly created and activated workspace = work mode's "current content" (blank conversation); the creation action itself also leaves the user on the work side
       rememberWork({ workspaceId: id, topicId: null })
@@ -1717,7 +1846,17 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
       console.error('Failed to create workspace:', err)
       viewMessage('workspace-create-failed', 'error', t('harness.sidebar.workspaceCreateFailed'), 5)
     }
-  }, [loadWorkspaces, onNewHarness, onOpenHarness, t, rememberWork, mode, viewReplacedRunningTopic, viewMessage])
+  }, [
+    loadWorkspaces,
+    onNewHarness,
+    onOpenHarness,
+    t,
+    rememberWork,
+    mode,
+    viewReplacedRunningTopic,
+    viewMessage,
+    expandWorkspace
+  ])
 
   const handleDeleteWorkspace = useCallback(
     (ws: WorkspaceRow): void => {
@@ -1748,7 +1887,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
                   } as Parameters<typeof window.api.systemSettings.update>[0]['harness']
                 })
                 setActiveWorkspaceId(next.id)
-                setExpandedWorkspaceId(next.id)
+                expandWorkspace(next.id)
                 window.dispatchEvent(
                   new CustomEvent('workspace-changed', { detail: { workspaceId: next.id } })
                 )
@@ -1761,7 +1900,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
                   } as Parameters<typeof window.api.systemSettings.update>[0]['harness']
                 })
                 setActiveWorkspaceId(null)
-                setExpandedWorkspaceId(null)
+                clearExpandedWorkspaces()
                 setWorkspaceTopics({})
                 window.dispatchEvent(new CustomEvent('workspace-changed', { detail: {} }))
                 rememberWork(null)
@@ -1793,7 +1932,9 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
       t,
       isNonUserWorkspace,
       rememberWork,
-      viewMessage
+      viewMessage,
+      clearExpandedWorkspaces,
+      expandWorkspace
     ]
   )
 
@@ -2225,16 +2366,14 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
   const handleScroll = useCallback(() => {
     const el = scrollRef.current
     if (!el) return
+    // Only "chat" keeps scroll pagination: it has no workspace layer. Workspace conversation
+    // lists reveal five more per click through their own "show N more" row, so scrolling never
+    // silently changes how many rows are shown.
+    if (mode !== 'chat') return
     const nearBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 40
     if (!nearBottom) return
-    // The "chat" mode list has no workspace layer: scroll pagination uses its own path
-    if (mode === 'chat') {
-      void loadMoreChatTopics()
-      return
-    }
-    if (isLoadingMoreTopics || !hasMoreTopics) return
-    onLoadMoreTopics()
-  }, [mode, loadMoreChatTopics, isLoadingMoreTopics, hasMoreTopics, onLoadMoreTopics])
+    void loadMoreChatTopics()
+  }, [mode, loadMoreChatTopics])
 
   /* Current conversation list of a workspace: always read the cache (refreshed by the topics prop for its workspace) */
   const topicsOf = useCallback(
@@ -2346,20 +2485,31 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
     const busy = draftBusyIds.has(draft.id)
     /** This plugin's "plugin workspace" (the conversation's working directory); absent until a conversation has been opened */
     const pluginWsId = pluginWorkspaceIdOf(draft)
-    const expanded = pluginWsId != null && expandedWorkspaceId === pluginWsId
+    const expanded = pluginWsId != null && expandedWorkspaceIds.has(pluginWsId)
     /** Whether this plugin's own conversations have one generating (deleting the sources would pull its working directory away) */
     const pluginSessionRunning =
       pluginWsId != null && topicsOf(pluginWsId).some((topic) => loadingTopicIds.has(topic.id))
     return (
       <div key={draft.id} className="mb-0.5">
         <div
-          className="group flex items-center gap-2 mx-2 my-0.5 rounded-md cursor-pointer transition-colors"
+          className="group flex items-center gap-2 mx-2 rounded-md cursor-pointer transition-colors"
+          data-plugin-id={draft.id}
+          data-plugin-expanded={expanded ? '1' : '0'}
           style={{
             paddingLeft: 6,
             paddingRight: 8,
             height: 32,
             color: colorText,
-            background: expanded ? token.colorFillTertiary : 'transparent'
+            /* Same treatment as a workspace header: the plugin row pins to the top while its own
+               conversations scroll, then the next plugin row pushes it away. Opaque background so
+               conversation rows never show through the pinned row. */
+            position: 'sticky',
+            top: 0,
+            zIndex: 2,
+            background: expanded
+              ? `linear-gradient(${token.colorFillTertiary}, ${token.colorFillTertiary}), ${colorBgContainer}`
+              : colorBgContainer,
+            boxShadow: expanded ? `0 1px 0 ${colorFillAlter}` : undefined
           }}
           onClick={() => {
             // Clicking a plugin row = open (or switch to) a conversation for this plugin: the content is on the chat page
@@ -2368,10 +2518,12 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
           }}
           title={t('harness.sidebar.pluginNewSession')}
           onMouseEnter={(e) => {
-            if (!expanded) e.currentTarget.style.background = colorFillAlter
+            if (!expanded) {
+              e.currentTarget.style.background = `linear-gradient(${token.colorFillQuaternary}, ${token.colorFillQuaternary}), ${colorBgContainer}`
+            }
           }}
           onMouseLeave={(e) => {
-            if (!expanded) e.currentTarget.style.background = 'transparent'
+            if (!expanded) e.currentTarget.style.background = colorBgContainer
           }}
         >
           {/*
@@ -2645,7 +2797,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
 
   /** Workspace row + its conversations below */
   const renderWorkspace = (ws: WorkspaceRow): React.ReactNode => {
-    const expanded = expandedWorkspaceId === ws.id
+    const expanded = expandedWorkspaceIds.has(ws.id)
     const active = activeWorkspaceId === ws.id
     // Whether any conversation under this workspace is generating (judged on the unfiltered full list, so search does not miss it):
     // if so, deleting this workspace is forbidden, otherwise generating conversations would be deleted along with it
@@ -2657,19 +2809,33 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
       <div key={ws.id} className="mb-0.5">
         <div
           onClick={() => handleToggleWorkspace(ws.id)}
+          data-workspace-id={ws.id}
+          data-workspace-expanded={expanded ? '1' : '0'}
           className="flex items-center gap-2 mx-2 rounded-md cursor-pointer transition-colors"
           style={{
             padding: '0 6px',
             height: 32,
-            background: expanded ? token.colorFillTertiary : 'transparent'
+            /* Every workspace header pins to the top while its own section scrolls; the next header
+               pushes the previous one away. That is what keeps "which workspace am I looking at"
+               visible when several workspaces are expanded in one tree. The background must be
+               opaque (a fill layered over the sidebar surface), otherwise rows scroll through it. */
+            position: 'sticky',
+            top: 0,
+            zIndex: 2,
+            background: expanded
+              ? `linear-gradient(${token.colorFillTertiary}, ${token.colorFillTertiary}), ${colorBgContainer}`
+              : colorBgContainer,
+            boxShadow: expanded ? `0 1px 0 ${colorFillAlter}` : undefined
           }}
           onMouseEnter={(e) => {
             setHoveredWorkspaceId(ws.id)
-            if (!expanded) e.currentTarget.style.background = token.colorFillQuaternary
+            if (!expanded) {
+              e.currentTarget.style.background = `linear-gradient(${token.colorFillQuaternary}, ${token.colorFillQuaternary}), ${colorBgContainer}`
+            }
           }}
           onMouseLeave={(e) => {
             setHoveredWorkspaceId(null)
-            if (!expanded) e.currentTarget.style.background = 'transparent'
+            if (!expanded) e.currentTarget.style.background = colorBgContainer
           }}
         >
           <span
@@ -2849,7 +3015,16 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
   }
 
   const renderTopicList = (workspaceId: number): React.ReactNode => {
-    const list = visibleTopicsOf(workspaceId)
+    const all = visibleTopicsOf(workspaceId)
+    // While searching, show every matching row: the reveal step only applies to browsing
+    const searching = Boolean(query) || serverSearchActive
+    const revealed = searching
+      ? all.length
+      : Math.min(all.length, topicRevealCounts[workspaceId] ?? TOPIC_REVEAL_STEP)
+    const list = all.slice(0, revealed)
+    const total = workspaceTopicTotals[workspaceId] ?? 0
+    const remaining = Math.max(0, total - revealed)
+    const moreLoading = topicMoreLoading[workspaceId] === true
     // Only "this workspace's conversations have never loaded" counts as loading: when the cache already has content, render seamlessly.
     // Workspaces whose fetch failed no longer count as loading (otherwise the row would sit on the skeleton forever, see topicFetchFailedRef)
     const loading =
@@ -2869,16 +3044,33 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
         ) : (
           <>
             {list.map((topic) => renderTopicRow(workspaceId, topic))}
-            {/* Show the bottom spinner only for the current workspace's scroll pagination; full-list refresh (workspace switch) does not show it to avoid flicker */}
-            {workspaceId === activeWorkspaceId &&
-              isLoadingMoreTopics &&
-              !isRefreshingTopics &&
-              hasMoreTopics && (
-                /* Scroll pagination lands where "more topics grow below", so lay out two rows of topic skeletons instead of a centered spinner */
-                <div className="py-1">
-                  <SkeletonListRows rows={2} variant="stacked" />
-                </div>
-              )}
+            {/* One click reveals five more conversations (no scroll-triggered loading) */}
+            {!searching && remaining > 0 && (
+              <button
+                type="button"
+                onClick={() => void handleShowMoreTopics(workspaceId)}
+                disabled={moreLoading}
+                data-harness-topic-more="1"
+                data-more-count={remaining}
+                className="flex items-center justify-center gap-1.5 mx-2 mt-0.5 mb-1 rounded-md transition-colors"
+                style={{
+                  width: 'calc(100% - 16px)',
+                  height: 30,
+                  fontSize: 12,
+                  color: colorTextSecondary,
+                  background: 'transparent',
+                  opacity: moreLoading ? 0.65 : 1
+                }}
+                onMouseEnter={(e) => {
+                  if (!moreLoading) e.currentTarget.style.background = colorFillAlter
+                }}
+                onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+              >
+                {moreLoading
+                  ? t('harness.sidebar.showMoreTopicsLoading')
+                  : t('harness.sidebar.showMoreTopics', { count: remaining })}
+              </button>
+            )}
           </>
         )}
       </div>
@@ -3187,7 +3379,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
       const topic = ws ? await fetchTopicRow(remembered.topicId) : null
       if (ws && topic) {
         if (activeWorkspaceId !== ws.id) await switchWorkspace(ws)
-        setExpandedWorkspaceId(ws.id)
+        expandWorkspace(ws.id)
         await onSelectTopic(topic)
         return
       }
@@ -3209,13 +3401,13 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
         console.error('Failed to clear active workspace:', err)
       }
       setActiveWorkspaceId(null)
-      setExpandedWorkspaceId(null)
+      clearExpandedWorkspaces()
       window.dispatchEvent(new CustomEvent('workspace-changed', { detail: {} }))
       onNewHarness()
       return
     }
     if (activeWorkspaceId !== target.id) await switchWorkspace(target)
-    setExpandedWorkspaceId(target.id)
+    expandWorkspace(target.id)
     onNewHarness()
   }, [
     inWorkContent,
@@ -3226,7 +3418,9 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
     switchWorkspace,
     onSelectTopic,
     onNewHarness,
-    rememberWork
+    rememberWork,
+    clearExpandedWorkspaces,
+    expandWorkspace
   ])
 
   /**
@@ -3392,7 +3586,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
     const ws = work ? workspaces.find((item) => item.id === work.workspaceId) : null
     if (work && ws) {
       if (activeWorkspaceId !== ws.id) await switchWorkspace(ws)
-      setExpandedWorkspaceId(ws.id)
+      expandWorkspace(ws.id)
       const topic = work.topicId != null ? await fetchTopicRow(work.topicId) : null
       if (topic) {
         await onSelectTopic(topic)
@@ -3422,7 +3616,8 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
     enterChatModeContent,
     enterWorkModeContent,
     rememberWork,
-    persistSelection
+    persistSelection,
+    expandWorkspace
   ])
 
   useEffect(() => {
@@ -3604,10 +3799,15 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
       </div>
 
       {/* Workspace -> conversation tree / chat mode's flat conversation list / plugin draft list */}
-      <div
-        ref={scrollRef}
-        className="flex-1 overflow-y-auto py-1 history-scrollbar"
+      <OverlayScrollArea
+        className="flex-1"
+        /* No top padding in the work / plugin tree: the first sticky header must already sit at
+           the scrollport's top edge. With `pt-1` its natural position was 4px lower, so the very
+           first scroll snapped it upward by 4px (visible jitter on the first workspace / plugin). */
+        scrollClassName={mode === 'chat' ? 'py-1' : 'pb-1'}
+        scrollRef={scrollRef}
         onScroll={handleScroll}
+        fadeColor={colorBgContainer}
       >
         {serverSearchActive ? (
           renderSearchResults()
@@ -3686,7 +3886,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
         ) : (
           visibleWorkspaces.map((ws) => renderWorkspace(ws))
         )}
-      </div>
+      </OverlayScrollArea>
 
       {/*
         "Archived": conversations archived from **all workspaces** are collected here (user 2026-11-25 "all archived conversations,
@@ -3724,7 +3924,11 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
           </span>
         </button>
         {archivedOpen && (
-          <div className="overflow-y-auto history-scrollbar px-2 pb-2" style={{ maxHeight: 260 }}>
+          <OverlayScrollArea
+            style={{ maxHeight: 260 }}
+            scrollClassName="px-2 pb-2"
+            fadeColor={colorBgContainer}
+          >
             {archivedLoading && archivedTopics.length === 0 ? (
               <div className="px-1 py-2">
                 <SkeletonTextLines lines={3} />
@@ -3736,7 +3940,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
             ) : (
               archivedTopics.map((topic) => renderArchivedRow(topic))
             )}
-          </div>
+          </OverlayScrollArea>
         )}
       </div>
 
@@ -3768,7 +3972,11 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
         </button>
 
         {memoryExpanded && (
-          <div className="overflow-y-auto history-scrollbar px-3 pb-3" style={{ maxHeight: 300 }}>
+          <OverlayScrollArea
+            style={{ maxHeight: 300 }}
+            scrollClassName="px-3 pb-3"
+            fadeColor={colorBgContainer}
+          >
             {memoryLoading ? (
               <div className="px-1 py-2">
                 <SkeletonTextLines lines={5} />
@@ -3880,7 +4088,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
                 </button>
               </div>
             )}
-          </div>
+          </OverlayScrollArea>
         )}
       </div>
 

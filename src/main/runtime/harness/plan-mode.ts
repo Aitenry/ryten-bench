@@ -26,16 +26,14 @@ import { questionService } from './ask'
  *   PlanReviewModal): "approve" → leave plan mode and the model continues; "keep planning" →
  *   stay active, the feedback (optional free text) is returned to the model verbatim, and the
  *   model revises and calls again;
- * - Goal auto-continuation is paused while plan mode is active: the round driver checks this store
- *   before every dispatch, so autonomous work cannot bypass the approval gate;
- * - Plan mode only constrains the prompt and tool list and **does not change the permission
- *   mode**: the sandbox and approvals work as usual (it is a "soft layer"; use permission modes
- *   for hard enforcement).
+ * - Goal auto-continuation is paused while plan mode is active: the shared interaction policy is
+ *   checked by the round driver before every dispatch, so autonomous work cannot bypass approval;
+ * - The runtime also filters the tool list from the same policy on every model call, so mutating
+ *   tools are not offered while planning. The sandbox/permission mode is unchanged.
  *
- * State sync: the Runtime assembles prompts and tool lists synchronously per request, so the main
- * process reads state from an in-memory cache (`PlanModeStore`); `ensure(topicId)` backfills from
- * the database before each turn, so the first turn after process start does not miss a persisted
- * plan mode.
+ * State sync: the Runtime resolves the interaction state from the in-memory caches; `ensure(topicId)`
+ * backfills plan mode from the database before each turn, so the first turn after process start does
+ * not miss a persisted plan mode.
  */
 
 /** Question id for plan review (the tool layer reads the answer by it) */
@@ -43,21 +41,7 @@ export const PLAN_REVIEW_ID = 'plan-review'
 /** Question kind for plan review: the frontend renders a dedicated dialog (instead of the generic question dialog) based on it */
 export { PLAN_REVIEW_KIND, PLAN_REVIEW_APPROVE, PLAN_REVIEW_KEEP_PLANNING }
 
-/**
- * System prompt section appended while plan mode is active.
- *
- * A deployer-provided guidance text that constrains behavior through words only.
- * Written in English to stay consistent with the base persona and the sandbox section
- * (model-side prompts are all in English).
- */
-const PLAN_MODE_GUIDANCE = `## Plan mode
-You are in plan mode: the user reviews and approves a plan before any work starts.
-
-- Explore first: read the relevant files, trace the code, check constraints. Do not modify files, run mutating commands, or start long-running work while planning.
-- When the design is complete, call exit_plan_mode with the full plan as Markdown starting with a heading. Make it executable: ordered steps, files to touch, key decisions and rationale, risks and open questions.
-- The user reviews it. Approval ends plan mode and you execute from the next step; change requests come back in the tool result — revise and call exit_plan_mode again.
-- Do not call exit_plan_mode for partial plans or simple questions that need no design work.`
-
+/** Change listener type used by the main-process broadcast. */
 export type PlanModeListener = (topicId: number, active: boolean) => void
 
 /**
@@ -141,11 +125,6 @@ export class PlanModeStore {
 /** Process-level singleton */
 export const planModeStore = new PlanModeStore()
 
-/** Plan mode prompt section (empty string when inactive; adds no tokens) */
-export function planModePromptSection(active: boolean): string {
-  return active ? `\n\n${PLAN_MODE_GUIDANCE}` : ''
-}
-
 /**
  * Builds the `exit_plan_mode` tool (injected into the main agent only while plan mode is active).
  *
@@ -206,6 +185,7 @@ export function buildExitPlanModeTool(topicId: number): StructuredToolInterface 
     },
     {
       name: 'exit_plan_mode',
+      capabilities: ['plan.review'],
       description:
         'Use only in plan mode. Present the completed plan (full Markdown, starting with a heading) for the user to review. The user may approve — plan mode then ends and you carry out the plan from your next step — or ask for changes; their feedback comes back in the tool result, so revise the plan and present it again. Do not use this tool for partial plans.',
       schema: z.object({

@@ -11,7 +11,7 @@ import {
 import { useTranslation } from '@renderer/i18n'
 import GoalRoundBanner from './GoalRoundBanner'
 import FileRefIcon from '../FileRefIcon'
-import { composeQuotedMessage, splitQuotedContent } from '../../../utils/harness/quote'
+import { composeQuotedMessage, formatQuoteLineRange, splitQuotedMessage } from '../../../utils/harness/quote'
 import { splitMessageReferences } from '../../../utils/harness/message-refs'
 import type { Message } from '../../../types/harness/types'
 
@@ -80,7 +80,7 @@ const UserMessage: React.FC<UserMessageProps> = ({
    * own styled block, and in-bubble editing edits only the question (the quote stays read-only,
    * so its `>` markers are never shown to the user).
    */
-  const quoted = useMemo(() => splitQuotedContent(message.content), [message.content])
+  const quoted = useMemo(() => splitQuotedMessage(message.content), [message.content])
   /**
    * Inline file / folder chips: the composer serializes `@` references as plain paths, so the
    * bubble recognizes those path shapes and gives them the same chip visual as the input box.
@@ -195,8 +195,20 @@ const UserMessage: React.FC<UserMessageProps> = ({
   /**
    * Quoted context above the question. Rendered from the parsed quote (never from the raw `>`
    * markers), with a vertical rule instead of a bubble so it reads as "excerpt", not as part of
-   * what the user wrote.
+   * what the user wrote. A file quote also shows its address + line range (the same source line the
+   * model received); the full path stays in the title so a narrow bubble does not overflow.
    */
+  const quoteSource = quoted.quote?.source
+  const quoteFilePath =
+    quoteSource?.kind === 'file' && quoteSource.path
+      ? quoteSource.path
+          .replace(/\\/g, '/')
+          .split('/')
+          .filter(Boolean)
+          .slice(-3)
+          .join('/')
+      : null
+  const quoteRange = formatQuoteLineRange(quoteSource?.startLine, quoteSource?.endLine)
   const quotedBlock = quoted.quote ? (
     <div
       ref={quoteRef}
@@ -218,12 +230,38 @@ const UserMessage: React.FC<UserMessageProps> = ({
         aria-hidden="true"
         style={{ flex: '0 0 auto', marginTop: 3, color: token.colorTextTertiary }}
       />
-      <p
-        className="whitespace-pre-wrap"
-        style={{ margin: 0, overflowWrap: 'anywhere', wordBreak: 'break-word' }}
-      >
-        {quoted.quote}
-      </p>
+      <div style={{ minWidth: 0 }}>
+        {quoteFilePath ? (
+          <div
+            data-user-message-quote-source
+            title={quoteSource?.path}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+              marginBottom: 2,
+              fontSize: 11,
+              lineHeight: '15px',
+              color: token.colorTextTertiary
+            }}
+          >
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {quoteFilePath}
+            </span>
+            {quoteRange ? (
+              <span style={{ flex: '0 0 auto', fontVariantNumeric: 'tabular-nums' }}>
+                {quoteRange}
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+        <p
+          className="whitespace-pre-wrap"
+          style={{ margin: 0, overflowWrap: 'anywhere', wordBreak: 'break-word' }}
+        >
+          {quoted.quote.text}
+        </p>
+      </div>
     </div>
   ) : null
   /** Chip colors for inline file references, matched to the composer chip scale */

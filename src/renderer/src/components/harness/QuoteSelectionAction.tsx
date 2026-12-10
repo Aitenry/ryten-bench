@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { Tooltip, theme } from 'antd'
-import { RiDoubleQuotesL } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
-import { computeQuoteButtonPosition, normalizeQuoteText } from '../../utils/harness/quote'
-
-/** Diameter of the floating button; the placement math needs it */
-const ACTION_SIZE = 30
+import {
+  computeQuoteButtonPosition,
+  normalizeQuoteText
+} from '../../utils/harness/quote'
+import QuoteTextButton, {
+  QUOTE_TEXT_BUTTON_HEIGHT,
+  QUOTE_TEXT_BUTTON_WIDTH
+} from './QuoteTextButton'
 
 interface QuoteSelectionActionProps {
   /**
@@ -25,21 +27,21 @@ interface ActionState {
 }
 
 /**
- * Floating "quote text" action for a text selection inside the conversation.
+ * Floating "Quote text" pill for a text selection inside the conversation.
  *
  * Behavior:
- * - selecting text (mouse drag, double click, Shift+arrows) shows one small quote-icon button
- *   right above the first selected line, clamped inside the message area;
+ * - selecting text (mouse drag, double click, Shift+arrows) shows one rounded-rectangle pill
+ *   (icon + visible "Quote text" label) right above the first selected line, clamped inside the
+ *   message area;
  * - clicking it hands the selected text to the composer and clears the selection;
  * - scrolling, resizing, pressing Esc or collapsing the selection hides it.
  *
- * The button is fixed-positioned and mounted outside the scroll container, so it is never clipped
- * by the message list. It is a real `<button>` (keyboard focusable, aria-label + tooltip) rather
- * than a mouse-only overlay.
+ * The pill is fixed-positioned and mounted outside the scroll container, so it is never clipped
+ * by the message list. It is a real `<button>` (keyboard focusable, aria-label) rather than a
+ * mouse-only overlay. The same presentational component renders the file editor's quote pill.
  */
 const QuoteSelectionAction: React.FC<QuoteSelectionActionProps> = ({ containerRef, onQuote }) => {
   const { t } = useTranslation()
-  const { token } = theme.useToken()
   const [action, setAction] = useState<ActionState | null>(null)
   const actionRef = useRef<ActionState | null>(null)
   const buttonRef = useRef<HTMLButtonElement | null>(null)
@@ -103,7 +105,8 @@ const QuoteSelectionAction: React.FC<QuoteSelectionActionProps> = ({ containerRe
     const { top, left } = computeQuoteButtonPosition({
       anchor: { top: first.top, bottom: first.bottom, left: first.left },
       bounds,
-      size: ACTION_SIZE
+      width: QUOTE_TEXT_BUTTON_WIDTH,
+      height: QUOTE_TEXT_BUTTON_HEIGHT
     })
     setAction((prev) =>
       prev && prev.text === text && prev.top === top && prev.left === left
@@ -178,44 +181,14 @@ const QuoteSelectionAction: React.FC<QuoteSelectionActionProps> = ({ containerRe
   if (!action) return null
 
   return (
-    <Tooltip title={t('harness.messageArea.quoteSelection')} placement="top">
-      <button
-        ref={buttonRef}
-        type="button"
-        data-quote-selection-action
-        aria-label={t('harness.messageArea.quoteSelection')}
-        className="harness-quote-selection-action"
-        // Keep the selection alive while pressing the button (the click handler reads the text
-        // captured at measure time, but the native selection must not collapse before the click)
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={handlePick}
-        style={
-          {
-            position: 'fixed',
-            top: action.top,
-            left: action.left,
-            width: ACTION_SIZE,
-            height: ACTION_SIZE,
-            padding: 0,
-            borderRadius: ACTION_SIZE / 2,
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            cursor: 'pointer',
-            zIndex: 40,
-            background: token.colorBgElevated,
-            color: token.colorTextSecondary,
-            border: `1px solid ${token.colorBorder}`,
-            boxShadow: token.boxShadowSecondary,
-            // Colors consumed by `.harness-quote-selection-action:hover` in main.css
-            '--qsa-hover-color': token.colorText,
-            '--qsa-hover-border': token.colorTextQuaternary
-          } as React.CSSProperties
-        }
-      >
-        <RiDoubleQuotesL size={15} aria-hidden="true" />
-      </button>
-    </Tooltip>
+    <QuoteTextButton
+      ref={buttonRef}
+      marker="conversation"
+      className="harness-quote-selection-action"
+      label={t('harness.messageArea.quoteSelection')}
+      onClick={handlePick}
+      style={{ top: action.top, left: action.left, zIndex: 40 }}
+    />
   )
 }
 

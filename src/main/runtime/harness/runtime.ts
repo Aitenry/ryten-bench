@@ -14,9 +14,9 @@ import type { ModelUsageRecord } from './usage'
 import { buildFsTools } from './fs-backend'
 import { buildTodoTools, todoStore } from './todo'
 import { buildGoalTools, goalStore } from './goal'
-import { buildExitPlanModeTool, planModePromptSection, planModeStore } from './plan-mode'
+import { buildExitPlanModeTool, planModeStore } from './plan-mode'
 import { buildJobTools, jobsRegistry } from './jobs'
-import { buildAskUserTool } from './ask'
+import { buildAskUserTool, questionService } from './ask'
 import { buildSubagentControlTools, subagentSessions } from './subagent-sessions'
 import { SUBAGENT_CORE_TOOL_NAME_SET } from './subagent-core-tools.ts'
 import { buildTeamTools, teamStore } from './team'
@@ -49,7 +49,12 @@ import { LIST_CAPABILITIES_TOOL_NAME } from '../../../shared/harness/mcp'
 import { createTaskTool } from './subagent'
 import { createAgentAuthoringTool } from './subagent-authoring'
 import { resolveSubAgentModelSpec } from './subagent-model'
-import { teamModePromptSection, teamModeStore } from './team-mode'
+import {
+  TEAM_RESIDENT_TOOL_NAMES,
+  delegationToolsLoadNote,
+  teamModePromptSection,
+  teamModeStore
+} from './team-mode'
 import {
   buildWorkStateSection,
   buildWorkStateSnapshot,
@@ -73,6 +78,15 @@ import { setTopicRuntimePacks } from '../../database/mapper/topic-agent-config'
 import { ToolPackRegistry } from './tool-registry.ts'
 import { buildToolPackTools } from './tool-pack-tools.ts'
 import { listPanelPacks } from './panel-packs.ts'
+import { buildInteractionSystemPrompt } from './prompts/sections'
+import { filterToolsByPolicy } from './tool-capabilities'
+import { resolveInteractionPolicy } from '../../../shared/harness/interaction/policy'
+import type {
+  InteractionPolicy,
+  InteractionState,
+  TurnIntent
+} from '../../../shared/harness/interaction/types'
+import { PLAN_REVIEW_KIND } from '../../../shared/harness/types'
 import { loadPanelPacks, unloadPanelPacks } from './panel-pack-loader.ts'
 import { routeRuntimePacks } from './tool-router.ts'
 import { ALL_PACK_TOOL_NAMES } from './tool-packs.ts'
@@ -236,6 +250,16 @@ export class Runtime {
   private currentTurnText = ''
   /** Packs forced by turn state (goal round), independent of the router. */
   private forcedRuntimePacks: string[] = []
+  /** Explicit turn intent (set before tool assembly; prompt sections and policy read it). */
+  private currentIntent: TurnIntent = { kind: 'chat' }
+  /** Resolved interaction policy for this turn (single source of truth for prompt/tool gating). */
+  private currentPolicy: InteractionPolicy = resolveInteractionPolicy({
+    planActive: false,
+    planReviewPending: false,
+    goal: null
+  })
+  /** Unfiltered tools assembled for this turn; dynamic gating filters them on each model call. */
+  private rawTools: StructuredToolInterface[] = []
 
   constructor(opts: AgentRuntimeOptions) {
     this.opts = opts
@@ -316,6 +340,59 @@ export class Runtime {
     logger.info(
       `[Runtime] initialized (recursionLimit=${this.recursionLimit}, maxToolCalls=${this.maxToolCalls}, fsTools=${this.fsTools.length}, subAgents=${opts.subAgents.length}, taskTool=${this.taskTool ? 'yes' : 'no'}, authoringTool=${this.authoringTool ? 'yes' : 'no'}, mnemon=${this.mnemon ? `yes(${this.mnemon.tools.length} tools)` : 'no'}, workspacePath=${opts.workspacePath ?? 'disabled'}, memoryPath=${opts.memoryPath ?? 'disabled'}, skillsPath=${opts.skillsPath ?? 'disabled'})`
     )
+  }
+
+  /** Resolve the shared interaction state from the stores for one topic. */
+  private interactionState(topicId: number): InteractionState {
+    const pending = questionService.getPending(topicId)
+    return {
+      // Unattended turns cannot approve a plan, so plan mode is not active for them.
+      planActive: !this.opts.nonInteractive && planModeStore.isActive(topicId),
+      planReviewPending:
+        pending?.questions.some((question) => question.kind === PLAN_REVIEW_KIND) ?? false,
+      goal: goalStore.peek(topicId)
+    }
+  }
+
+  /** Resolve intent/policy once per turn, before tools and prompts are assembled. */
+  private prepareInteraction(topicId: number, turnMeta?: TurnMeta): void {
+    this.currentIntent =
+      turnMeta?.intent ??
+      (turnMeta?.source === 'goal-round'
+        ? { kind: 'goal-round' }
+        : turnMeta?.source === 'queue'
+          ? { kind: 'queue' }
+          : turnMeta?.source === 'schedule'
+            ? { kind: 'schedule' }
+            : { kind: 'chat' })
+    this.currentPolicy = resolveInteractionPolicy(
+      this.interactionState(topicId),
+      this.currentIntent
+    )
+  }
+
+  /** Filter tools through the current policy (assembly-time visibility + hard gate). */
+  private applyInteractionPolicy(
+    tools: readonly StructuredToolInterface[]
+  ): StructuredToolInterface[] {
+    return filterToolsByPolicy(tools, this.currentPolicy)
+  }
+
+  /**
+   * Filter tools through the **live** policy.
+   *
+   * Plan mode can end inside a turn (`exit_plan_mode` approval). The tool list is therefore
+   * recomputed for every model call: the plan turn starts read-only, and after approval the next
+   * model request can see the write tools and implement the approved plan without a new turn.
+   */
+  private applyLiveInteractionPolicy(
+    tools: readonly StructuredToolInterface[]
+  ): StructuredToolInterface[] {
+    const policy = resolveInteractionPolicy(
+      this.interactionState(this.currentTopicId),
+      this.currentIntent
+    )
+    return filterToolsByPolicy(tools, policy)
   }
 
   /**
@@ -418,7 +495,10 @@ export class Runtime {
 
     if (!this.opts.toolPacks) {
       this.toolRegistry = undefined
-      return this.guard([...this.opts.tools, ...builtins], topicId)
+      const raw = [...this.opts.tools, ...builtins]
+      const guarded = this.guard(raw, topicId)
+      this.rawTools = guarded
+      return this.applyInteractionPolicy(guarded)
     }
 
     const registry = new ToolPackRegistry({
@@ -488,6 +568,17 @@ export class Runtime {
     registry.attachTools(meta, 'runtime:meta')
     builtins.push(...meta)
 
+    // Team collaboration: pin the delegation tools for this turn instead of loading the
+    // lazy `runtime:delegate` pack. They are available immediately, never reach
+    // `runtime_packs`, and return to the lazy pack as soon as the mode is off.
+    if (teamModeStore.isEnabled(topicId)) {
+      const pinned = registry.pinTools([...TEAM_RESIDENT_TOOL_NAMES])
+      registry.hidePacks(['runtime:delegate'])
+      logger.info(
+        `[TeamMode] pinned delegation tools for topic ${topicId}: ${pinned.join(', ') || '(none)'}`
+      )
+    }
+
     // Feature-only tools (plan exit, skill loader/search, team board) are outside the catalog; keep them
     // bound. suggest_actions is in the lazy ui pack but remains mounted for the existing UX.
     const featureOnly = builtins
@@ -520,7 +611,10 @@ export class Runtime {
       ...registry.boundTools(),
       ...this.dynamicPanelTools
     ])
-    return this.guard(merged, topicId)
+    const raw = merged
+    const guarded = this.guard(raw, topicId)
+    this.rawTools = guarded
+    return this.applyInteractionPolicy(guarded)
   }
 
   /**
@@ -530,7 +624,10 @@ export class Runtime {
    * rebuilt here: handing back the raw set would let a tool bound mid-turn skip the permission
    * gate (and the memory-write confirmation) for the rest of the turn.
    */
-  private liveTools(topicId: number, registry: ToolPackRegistry): StructuredToolInterface[] {
+  private liveRawTools(
+    topicId: number,
+    registry: ToolPackRegistry
+  ): StructuredToolInterface[] {
     return dedupeTools([
       ...this.guard([...this.opts.tools, ...registry.boundTools()], topicId),
       // Panel tools are guarded when they are built; wrapping them twice would ask twice
@@ -551,15 +648,17 @@ export class Runtime {
     const core = this.fsTools.filter((candidate) => SUBAGENT_CORE_TOOL_NAME_SET.has(candidate.name))
     // Subagents are team members too (only when team mode is on): include the shared task board
     // tools (identity comes from configurable.teamAgent)
-    return this.guard(
-      dedupeTools([
-        ...core,
-        ...buildSubAgentToolsFromRegistry(subAgent),
-        ...(subAgentSkills.length > 0 ? [buildSkillTool(subAgentSkills)] : []),
-        ...(teamModeStore.isEnabled(this.currentTopicId)
-          ? buildTeamTools(teamStore, this.currentTopicId)
-          : [])
-      ])
+    return this.applyLiveInteractionPolicy(
+      this.guard(
+        dedupeTools([
+          ...core,
+          ...buildSubAgentToolsFromRegistry(subAgent),
+          ...(subAgentSkills.length > 0 ? [buildSkillTool(subAgentSkills)] : []),
+          ...(teamModeStore.isEnabled(this.currentTopicId)
+            ? buildTeamTools(teamStore, this.currentTopicId)
+            : [])
+        ])
+      )
     )
   }
 
@@ -638,7 +737,7 @@ export class Runtime {
       prompt += `\n\n## Subagents
 Use task to delegate work beyond your reach or in a subagent's area (each subagent has its own prompt, tools and model). Available subagents:
 ${list}
-If none fits, create a reusable one with agent_create (lowercase kebab-case name, precise description, complete system_prompt, optional tools/model). It persists for this workspace (Settings → Agents) and is usable immediately with task, even later this turn. Do not duplicate an existing subagent.${this.opts.toolPacks ? ' Delegation tools are loaded on demand: call tool_search("delegate") and tool_load the returned pack before task/agent_create.' : ''}
+If none fits, create a reusable one with agent_create (lowercase kebab-case name, precise description, complete system_prompt, optional tools/model). It persists for this workspace (Settings → Agents) and is usable immediately with task, even later this turn. Do not duplicate an existing subagent.
 task is non-blocking: it returns a session id immediately and runs in the top-bar list. Call job_output(job_id, wait=true) when the next step depends on the result; otherwise keep working and poll later. The user sees the subagent's full output in its session view, so your final answer only needs a brief summary — do not restate its detail.`
     }
     prompt += buildSkillLoadingSection({
@@ -675,14 +774,22 @@ task is non-blocking: it returns a session id immediately and runs in the top-ba
    * the interception behavior that actually applies, word for word.
    */
   private promptFor(topicId: number, visibleTools: ReadonlySet<string>): string {
+    const teamMode = teamModeStore.isEnabled(topicId)
+    const interactionPrompt = buildInteractionSystemPrompt({
+      state: this.interactionState(topicId),
+      intent: this.currentIntent
+    })
     const base =
       this.systemPrompt +
       sandboxPromptSection(permissionGate.modeFor(topicId)) +
-      // Plan mode: append planning guidance only while active (no extra tokens when inactive);
-      // unattended turns skip it entirely (there is no plan-approval tool mounted)
-      planModePromptSection(!this.opts.nonInteractive && planModeStore.isActive(topicId)) +
+      // Plan/Goal interaction sections (centralized English registry). The policy decides which
+      // sections apply; Plan always comes before Goal and the explicit priority section.
+      (interactionPrompt ? `\n\n${interactionPrompt}` : '') +
       // Team collaboration: opt-in (persisted per topic); nothing is appended when off
-      teamModePromptSection(teamModeStore.isEnabled(topicId))
+      teamModePromptSection(teamMode, { workspace: this.opts.workspaceId > 0 }) +
+      // Delegation is a lazy pack only outside team mode; in team mode the tools are pinned
+      // for the turn, so telling the model to load the pack would contradict the tool list.
+      (!teamMode && this.opts.toolPacks ? delegationToolsLoadNote() : '')
     const mode = getWorkStatePromptMode()
     if (mode === 'off') return base
     const goal = goalStore.peek(topicId)
@@ -811,6 +918,7 @@ task is non-blocking: it returns a session id immediately and runs in the top-ba
     this.currentTurnText = lastUserText(messages)
     this.forcedRuntimePacks =
       turnMeta?.source === 'goal-round' || turnMeta?.goalId ? ['runtime:goals'] : []
+    this.prepareInteraction(topicId, turnMeta)
     const tools = this.buildAllTools(topicId)
     const visibleTools = new Set(tools.map((tool) => tool.name))
     const registry = this.toolRegistry
@@ -822,8 +930,13 @@ task is non-blocking: it returns a session id immediately and runs in the top-ba
       spill: this.spillRef.current,
       usageSink: { push: (record) => this.recordUsage(record) },
       drainInjections,
-      getTools: registry ? () => this.liveTools(topicId, registry) : undefined,
-      getToolsRevision: registry ? () => registry.revision + this.panelRevision : undefined
+      // Recompute visibility on every model call so a plan approval inside this turn can expose
+      // the write/execute tools immediately. No revision shortcut: the interaction policy can
+      // change without a tool-pack revision.
+      getTools: () =>
+        this.applyLiveInteractionPolicy(
+          registry ? this.liveRawTools(topicId, registry) : this.rawTools
+        )
     })
     return startGraphStream(
       graph,
@@ -852,6 +965,7 @@ task is non-blocking: it returns a session id immediately and runs in the top-ba
     this.currentTurnText = lastUserText(messages)
     this.forcedRuntimePacks =
       turnMeta?.source === 'goal-round' || turnMeta?.goalId ? ['runtime:goals'] : []
+    this.prepareInteraction(topicId, turnMeta)
     const tools = this.buildAllTools(topicId)
     const visibleTools = new Set(tools.map((tool) => tool.name))
     const registry = this.toolRegistry
@@ -862,8 +976,10 @@ task is non-blocking: it returns a session id immediately and runs in the top-ba
       queue: this.queueRef,
       spill: this.spillRef.current,
       usageSink: { push: (record) => this.recordUsage(record) },
-      getTools: registry ? () => this.liveTools(topicId, registry) : undefined,
-      getToolsRevision: registry ? () => registry.revision + this.panelRevision : undefined
+      getTools: () =>
+        this.applyLiveInteractionPolicy(
+          registry ? this.liveRawTools(topicId, registry) : this.rawTools
+        )
     })
     return await invokeGraph(
       graph,

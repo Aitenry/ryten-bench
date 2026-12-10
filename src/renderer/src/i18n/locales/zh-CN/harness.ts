@@ -75,6 +75,9 @@ export const harnessZhCN = {
       searchUntitledTopic: '（无标题会话）',
       searchOpenFailed: '打开这条会话失败（可能已被删除）',
       emptyTopics: '暂无会话',
+      /** `Show N more` row under an expanded workspace: each click reveals 5 conversations */
+      showMoreTopics: '展开其余 {{count}} 个会话',
+      showMoreTopicsLoading: '正在加载…',
       topicDeleteBlocked: '进行中，无法删除',
       topicDelete: '删除会话',
       topicRunning: '会话进行中',
@@ -154,8 +157,9 @@ export const harnessZhCN = {
     input: {
       placeholder: '给 Rita 发送消息',
       attachTooltip: '上传附件',
-      /** Quote strip above the editor (selected conversation text) */
-      quotePreviewAria: '引用内容',
+      /** Quote chip inside the editor (selected conversation text / file-editor selection) */
+      quoteTagAria: '引用的内容：{{label}}',
+      quoteTagMessage: '引用',
       quoteRemove: '移除引用',
       /** Fallback topic title for an attachment-only first message */
       attachmentTitle: '附件',
@@ -172,6 +176,9 @@ export const harnessZhCN = {
       effortSaveFailed: '推理等级保存失败',
       back: '返回',
       stopTooltip: '停止生成',
+      pauseGoalTooltip: '暂停目标',
+      startGoalTooltip: '开始目标',
+      startPlanTooltip: '开始制定计划',
       queueTooltip: '生成中发送会进入插话队列',
       visionUnsupported: '当前模型不支持视觉识别，无法粘贴图片附件',
       imageReadFailed: '读取图片附件失败：{{name}}',
@@ -257,8 +264,13 @@ export const harnessZhCN = {
       enterRun: '开始执行',
       lineBreak: '换行',
       start: '开始执行',
-      startMessage: '开始执行目标：{{text}}',
+      startMessage: '目标：{{text}}',
+      /** Plan mode: a neutral request label; the English system prompt carries the restriction */
+      planMessage: '计划请求：{{text}}',
       rounds: '{{rounds}} 轮',
+      closeTitle: '关闭目标',
+      planModePaused: '计划模式已开启：批准计划后目标会继续',
+      startQueued: '当前回合结束后开始目标',
       saveFailed: '保存目标失败：',
       actionFailed: '操作目标失败：'
     },
@@ -328,8 +340,6 @@ export const harnessZhCN = {
       readOnly: '仅可查看',
       workspaceWrite: '工作区内修改',
       fullAccess: '完全权限',
-      readOnlyHint: '只读：写入与危险命令一律拦截，模型可申请一次提权',
-      workspaceWriteHint: '文件可改，命令受沙箱限制；应用内代码编排（run_code）只在完全权限档可用',
       confirmTitle: '确认启用完全权限？',
       confirmBody:
         '启用完全权限后，智能体将减少确认步骤，并且可以直接执行更多操作，包括敏感操作、文件修改或外部命令。仅建议在你信任当前任务时使用。',
@@ -556,8 +566,9 @@ export const harnessZhCN = {
       userProfileBytes: '用户画像 USER（<mono>{{bytes}}</mono> 字节）',
       projectMemoryBytes: '项目记忆 MEMORY（<mono>{{bytes}}</mono> 字节）',
       skillExperienceBytes: '技能经验 LEARNED SKILLS（<mono>{{bytes}}</mono> 字节）',
-      toolInput: '输入：',
-      toolOutput: '输出：',
+      /** Tool card header: tooltip of the icon switching between the output and the input */
+      toolViewInput: '查看输入',
+      toolViewOutput: '查看输出',
       toolOutputHidden: '共 {{hidden}} 字符未显示',
       longTextTail: '正文过长，仅显示末尾（前 {{hidden}} 字符未显示）',
       toolOutputTotal: '全文 {{total}} 字符',
@@ -908,6 +919,7 @@ export const harnessZhCN = {
       modeEdit: '编辑',
       modeDiff: '差异',
       wrapTip: '切换自动换行',
+      quoteText: '引用文本',
       reloadTip: '从磁盘重新载入（丢弃未保存的修改）',
       diskChanged: '磁盘已变化',
       diskChangedTip:

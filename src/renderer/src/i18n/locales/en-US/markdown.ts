@@ -42,6 +42,7 @@ export const enUSMarkdown: typeof zhCNMarkdown = {
     tableDeleteColumn: 'Delete column',
     tableDelete: 'Delete table',
     find: 'Find and replace Ctrl+F',
+    quoteText: 'Quote text',
     source: 'Markdown source',
     sourceActive: 'Back to WYSIWYG',
     boldShort: 'Bold',

@@ -41,6 +41,7 @@ export const zhCNAgentToolTexts = {
     /** create_goal only accepts a direct human request */
     createRequiresHumanRequest:
       'create_goal 需要人类直接请求（当前为自动续跑轮，无权创建新目标）。',
+    planModeBlocked: '计划模式已开启：批准计划前不能创建、修改、暂停或恢复目标。',
     createFailed: '创建目标失败: {{message}}',
     readFailed: '读取目标失败: {{message}}',
     updateFailed: '更新目标失败: {{message}}',
@@ -185,6 +186,8 @@ export const enUSAgentToolTexts: typeof zhCNAgentToolTexts = {
   goal: {
     createRequiresHumanRequest:
       'create_goal requires a direct human request (this is an automatic continuation round, which may not create a new goal).',
+    planModeBlocked:
+      'Plan mode is active: goal lifecycle changes are blocked until the plan is approved.',
     createFailed: 'Failed to create the goal: {{message}}',
     readFailed: 'Failed to read the goal: {{message}}',
     updateFailed: 'Failed to update the goal: {{message}}',

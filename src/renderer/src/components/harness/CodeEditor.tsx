@@ -1,13 +1,52 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import CodeMirror, { type ReactCodeMirrorRef } from '@uiw/react-codemirror'
+import CodeMirror, {
+  type BasicSetupOptions,
+  type ReactCodeMirrorRef
+} from '@uiw/react-codemirror'
 import { Compartment, type Extension } from '@codemirror/state'
 import { EditorView, keymap, type ViewUpdate } from '@codemirror/view'
+import { search } from '@codemirror/search'
 import { useTranslation } from '@renderer/i18n'
 import { loadLanguageExtension } from '../../utils/harness/fileLang'
 import { editorTheme, type EditorPaletteInput } from '../../utils/harness/cmTheme'
 import { editorPhrases } from '../../utils/harness/cmPhrases'
 import { rytenFoldGutter } from '../../utils/harness/cmFoldGutter'
 import EditorScrollbars from './EditorScrollbars'
+
+/**
+ * Stable `basicSetup` object.
+ *
+ * `@uiw/react-codemirror` reconfigures the whole editor whenever the `basicSetup` prop identity
+ * changes (it is a dependency of its reconfigure effect). An inline object literal re-created on
+ * every parent render therefore reconfigures CodeMirror on every render, which closes an open
+ * Ctrl+F search panel immediately ("it flashes and disappears"). Keep one module-level object.
+ */
+const BASIC_SETUP: BasicSetupOptions = {
+  lineNumbers: true,
+  // Fold gutter is replaced by the remixicon version (see utils/cmFoldGutter.ts); disable the built-in one here
+  foldGutter: false,
+  highlightActiveLine: true,
+  highlightActiveLineGutter: true,
+  highlightSelectionMatches: true,
+  autocompletion: true,
+  bracketMatching: true,
+  closeBrackets: true,
+  history: true,
+  searchKeymap: true,
+  tabSize: 2
+}
+
+/**
+ * Search state field, present from the first frame.
+ *
+ * `searchKeymap` (from `basicSetup`) can open the panel even when the `search()` extension is not
+ * installed: `openSearchPanel` then appends the search extension dynamically. A later
+ * `reconfigure` — e.g. @uiw/react-codemirror reconfiguring because a prop identity changed —
+ * removes that appended config and the panel vanishes ("Ctrl+F flashes and closes"). Installing
+ * the extension up front keeps the panel state across reconfigurations. The extension object is
+ * module-level so its identity is stable.
+ */
+const SEARCH_EXTENSION = search()
 
 /** Caret state (shown in the status bar at the bottom) */
 export interface EditorCaret {
@@ -126,6 +165,8 @@ const CodeEditor: React.FC<CodeEditorProps> = ({
   const extensions = useMemo(() => {
     const list: Extension[] = [
       saveKeymap,
+      // Present from the start so an open Ctrl+F panel is not dropped by a later reconfigure
+      SEARCH_EXTENSION,
       editorPhrases(i18n.language),
       editorTheme(palette),
       // Use the remixicon fold gutter (the same-named option in basicSetup is disabled to avoid two fold gutters)
@@ -161,6 +202,15 @@ const CodeEditor: React.FC<CodeEditorProps> = ({
         selected: state.selection.ranges.reduce((sum, range) => sum + (range.to - range.from), 0)
       })
     }
+  }, [])
+
+  /**
+   * Stable `onChange` for the same reason as `BASIC_SETUP`: `@uiw/react-codemirror` includes it in
+   * the reconfigure effect, so an inline parent callback would reconfigure the editor on every
+   * FileEditor render (closing the search panel). Read the latest callback from `handlers`.
+   */
+  const handleChange = useCallback((next: string) => {
+    handlers.current.onChange?.(next)
   }, [])
 
   const handleCreate = useCallback(
@@ -206,23 +256,10 @@ const CodeEditor: React.FC<CodeEditorProps> = ({
         readOnly={readOnly}
         placeholder={placeholder}
         indentWithTab={!readOnly}
-        basicSetup={{
-          lineNumbers: true,
-          // Fold gutter is replaced by the remixicon version (see utils/cmFoldGutter.ts); disable the built-in one here
-          foldGutter: false,
-          highlightActiveLine: true,
-          highlightActiveLineGutter: true,
-          highlightSelectionMatches: true,
-          autocompletion: true,
-          bracketMatching: true,
-          closeBrackets: true,
-          history: true,
-          searchKeymap: true,
-          tabSize: 2
-        }}
+        basicSetup={BASIC_SETUP}
         onCreateEditor={handleCreate}
         onUpdate={handleUpdate}
-        onChange={(next) => handlers.current.onChange?.(next)}
+        onChange={handleChange}
         style={{ height: '100%', background: palette.background }}
       />
       <EditorScrollbars view={editorView} dark={palette.dark} />

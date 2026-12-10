@@ -68,6 +68,9 @@ export const harnessEnUS: typeof harnessZhCN = {
       searchUntitledTopic: '(untitled conversation)',
       searchOpenFailed: 'Could not open this conversation (it may have been deleted)',
       emptyTopics: 'No conversations yet',
+      /** `Show N more` row under an expanded workspace: each click reveals 5 conversations */
+      showMoreTopics: 'Show {{count}} more conversations',
+      showMoreTopicsLoading: 'Loading…',
       topicDeleteBlocked: 'Running, cannot delete',
       topicDelete: 'Delete conversation',
       topicRunning: 'Conversation is running',
@@ -149,8 +152,9 @@ export const harnessEnUS: typeof harnessZhCN = {
     input: {
       placeholder: 'Send a message to Rita',
       attachTooltip: 'Upload attachment',
-      /** Quote strip above the editor (selected conversation text) */
-      quotePreviewAria: 'Quoted content',
+      /** Quote chip inside the editor (selected conversation text / file-editor selection) */
+      quoteTagAria: 'Quoted content: {{label}}',
+      quoteTagMessage: 'Quote',
       quoteRemove: 'Remove quote',
       /** Fallback topic title for an attachment-only first message */
       attachmentTitle: 'Attachment',
@@ -167,6 +171,9 @@ export const harnessEnUS: typeof harnessZhCN = {
       effortSaveFailed: 'Failed to save the reasoning effort',
       back: 'Back',
       stopTooltip: 'Stop generating',
+      pauseGoalTooltip: 'Pause the goal',
+      startGoalTooltip: 'Start the goal',
+      startPlanTooltip: 'Start planning',
       queueTooltip: 'Sending while generating queues the message',
       visionUnsupported: 'The current model does not support vision, so images cannot be pasted',
       imageReadFailed: 'Failed to read the image attachment: {{name}}',
@@ -247,8 +254,13 @@ export const harnessEnUS: typeof harnessZhCN = {
       enterRun: 'Start',
       lineBreak: 'new line',
       start: 'Start',
-      startMessage: 'Start executing the goal: {{text}}',
+      startMessage: 'Goal: {{text}}',
+      /** Plan mode: a neutral request label; the English system prompt carries the restriction */
+      planMessage: 'Plan request: {{text}}',
       rounds: '{{rounds}} rounds',
+      closeTitle: 'Close the goal',
+      planModePaused: 'Plan mode is on: the goal continues after you approve the plan',
+      startQueued: 'The goal starts when the current turn ends',
       saveFailed: 'Failed to save goal: ',
       actionFailed: 'Goal action failed: '
     },
@@ -323,9 +335,6 @@ export const harnessEnUS: typeof harnessZhCN = {
       readOnly: 'Read only',
       workspaceWrite: 'Workspace write',
       fullAccess: 'Full access',
-      readOnlyHint: 'Reads only: writes and risky commands are blocked; the model may ask once',
-      workspaceWriteHint:
-        'Files can change, commands stay sandboxed; in-app code execution (run_code) requires full access',
       confirmTitle: 'Enable full access?',
       confirmBody:
         'With full access the agent skips confirmation steps and can act directly, including sensitive operations, file changes and external commands. Only use it when you trust the tasks ahead.',
@@ -564,8 +573,9 @@ export const harnessEnUS: typeof harnessZhCN = {
       projectMemoryBytes: 'Project memory MEMORY (<mono>{{bytes}}</mono> bytes)',
       skillExperienceBytes:
         'Learned skill experience (<mono>{{bytes}}</mono> bytes)',
-      toolInput: 'Input:',
-      toolOutput: 'Output:',
+      /** Tool card header: tooltip of the icon switching between the output and the input */
+      toolViewInput: 'View input',
+      toolViewOutput: 'View output',
       toolOutputHidden: '{{hidden}} characters not shown',
       longTextTail: 'Long message — showing the end only ({{hidden}} characters hidden)',
       toolOutputTotal: '{{total}} characters in total',
@@ -882,6 +892,7 @@ export const harnessEnUS: typeof harnessZhCN = {
       modeEdit: 'Edit',
       modeDiff: 'Diff',
       wrapTip: 'Toggle word wrap',
+      quoteText: 'Quote text',
       reloadTip: 'Reload from disk (discard unsaved edits)',
       diskChanged: 'Disk changed',
       diskChangedTip:

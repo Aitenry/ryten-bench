@@ -55,12 +55,10 @@ const AssistantSidebar: React.FC = () => {
     loadingTopicIds,
     awaitingTopicIds,
     completedTopicIds,
-    topicsHasMore,
-    topicsLoading,
+    topicsTotal,
     topicsRefreshing,
     handleSelectTopic,
     handleDeleteTopic,
-    handleLoadMoreTopics,
     handleNewHarness,
     refreshTopics,
     setPendingJumpDialogueId
@@ -83,12 +81,10 @@ const AssistantSidebar: React.FC = () => {
       loadingTopicIds={loadingTopicIds}
       awaitingTopicIds={awaitingTopicIds}
       completedTopicIds={completedTopicIds}
-      hasMoreTopics={topicsHasMore}
-      isLoadingMoreTopics={topicsLoading}
+      totalTopics={topicsTotal}
       isRefreshingTopics={topicsRefreshing}
       onSelectTopic={handleSelectTopic}
       onDeleteTopic={handleDeleteTopic}
-      onLoadMoreTopics={handleLoadMoreTopics}
       onRefreshTopics={refreshTopics}
       onNewHarness={handleNewHarness}
       onOpenHarness={openHarness}

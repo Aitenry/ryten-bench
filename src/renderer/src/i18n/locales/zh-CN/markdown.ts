@@ -45,6 +45,7 @@ export const zhCNMarkdown = {
     tableDeleteColumn: '删除列',
     tableDelete: '删除表格',
     find: '查找与替换 Ctrl+F',
+    quoteText: '引用文本',
     source: 'Markdown 源码',
     sourceActive: '返回所见即所得',
     boldShort: '加粗',

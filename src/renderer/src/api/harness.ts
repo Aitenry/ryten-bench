@@ -49,6 +49,7 @@ import type {
   WorkspaceFsChange,
   WorkspaceRow
 } from '../../../shared/harness/types'
+import type { TurnIntent } from '../../../shared/harness/interaction/types'
 import type { HarnessToolInfo } from '../types/harness/types'
 import type {
   WorkshopActionResult,
@@ -313,6 +314,12 @@ export interface GoalActionResult {
   ok: boolean
   goal?: GoalView
   error?: string
+  /** Start action only: whether an automatic round was actually dispatched */
+  started?: boolean
+  /** Start action only: a turn is already running and will pick the goal up when it ends */
+  running?: boolean
+  /** Start action only: why nothing was dispatched (e.g. plan mode is active) */
+  reason?: string
 }
 
 /**
@@ -416,6 +423,9 @@ export const harnessApi = {
         /** Frontend id of this turn's question (temporary while live): a second key for resolving
          * the persisted rows when the `done` event is missed */
         userMessageId?: string
+        /** Explicit operation behind this turn (plan request / goal start / …). Prompt assembly
+         * uses it instead of inferring intent from localized message text. */
+        turnIntent?: TurnIntent
       }
     ) => {
       // harness-start-stream has moved from ipcMain.on to an invoke channel (see plugin
@@ -522,6 +532,18 @@ export const harnessApi = {
     /** Clear the goal (delete this topic's goal row; automatic continuation is released with it) */
     clearGoal: (topicId: number) =>
       invoke('harness:harness-goal-clear', topicId) as Promise<GoalActionResult>,
+    /**
+     * Pause the goal from the composer (persists `paused`, then aborts this topic's running round).
+     * Only the conversation being paused is affected.
+     */
+    pauseGoal: (topicId: number) =>
+      invoke('harness:harness-goal-pause', topicId) as Promise<GoalActionResult>,
+    /**
+     * Resume/start the goal from the composer: arms it and dispatches the next automatic round
+     * immediately (queued user messages go first). Resolves as soon as the work is scheduled.
+     */
+    startGoal: (topicId: number) =>
+      invoke('harness:harness-goal-start', topicId) as Promise<GoalActionResult>,
 
     // Plan mode: per-topic persisted "plan first, execute after approval" switch
     getPlanMode: (topicId: number) =>

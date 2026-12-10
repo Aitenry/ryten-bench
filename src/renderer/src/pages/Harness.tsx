@@ -23,6 +23,7 @@ import {
 } from '../hooks/harness/useWorkspaceChanges'
 import { consumePendingFile } from '../utils/harness/pending-file'
 import { resolveReviewPath } from '../utils/harness/reviewPath'
+import type { QuoteDraft } from '../utils/harness/quote'
 import WelcomeIntro from '../components/harness/WelcomeIntro'
 import QueueDock from '../components/harness/QueueDock'
 import TaskProgressCard from '../components/harness/TaskProgressCard'
@@ -32,6 +33,7 @@ import { useSubagentConversation } from '../hooks/harness/useSubagentConversatio
 import type {
   ApprovalDecision,
   ApprovalRequestView,
+  GoalView,
   PendingQuestionView,
   SubagentSessionRow
 } from '../../../shared/harness/types'
@@ -85,7 +87,7 @@ const Harness: React.FC = () => {
     messages,
     inputValue,
     setInputValue,
-    quotedSelection,
+    pendingQuote,
     handleQuoteSelection,
     handleClearQuote,
     focusComposer,
@@ -168,6 +170,56 @@ const Harness: React.FC = () => {
   const [goalCompose, setGoalCompose] = useState(false)
   /** Round limit for goal compose mode (null = backend default of 256) */
   const [goalRoundsLimit, setGoalRoundsLimit] = useState<number | null>(null)
+  /**
+   * The conversation's current goal, owned by the page.
+   *
+   * Both the goal bar and the composer's primary button read it: keeping two independent copies
+   * would let the bar say "paused" while the button still offered "pause".
+   */
+  const [currentGoal, setCurrentGoal] = useState<GoalView | null>(null)
+  useEffect(() => {
+    setCurrentGoal(null)
+    if (currentTopicId == null) return
+    let cancelled = false
+    const topicId = currentTopicId
+    void harnessApi.harness
+      .getGoal(topicId)
+      .then((goal) => {
+        if (!cancelled) setCurrentGoal(goal)
+      })
+      .catch(() => {})
+    const unsubscribe = harnessApi.harness.onGoalUpdated((data) => {
+      if (data.topicId === topicId) setCurrentGoal(data.goal)
+    })
+    return () => {
+      cancelled = true
+      unsubscribe()
+    }
+  }, [currentTopicId])
+  /**
+   * Whether plan mode is active for the current topic. The page owns it so the composer's primary
+   * action and the plan tray read the same state (the tray still owns its own toggle UI).
+   */
+  const [planActive, setPlanActive] = useState(false)
+  useEffect(() => {
+    setPlanActive(false)
+    if (currentTopicId == null) return
+    let cancelled = false
+    const topicId = currentTopicId
+    void harnessApi.harness
+      .getPlanMode(topicId)
+      .then((view) => {
+        if (!cancelled) setPlanActive(view.active)
+      })
+      .catch(() => {})
+    const unsubscribe = harnessApi.harness.onPlanModeUpdated((data) => {
+      if (data.topicId === topicId) setPlanActive(data.active)
+    })
+    return () => {
+      cancelled = true
+      unsubscribe()
+    }
+  }, [currentTopicId])
   /**
    * Mount node for the `/` command palette: the palette is stacked in the input column *above*
    * the goal / plan / task cards, so it never covers them (the page owns the slot, the input
@@ -880,6 +932,8 @@ const Harness: React.FC = () => {
       message.error(result.error ?? t('harness.goalInline.saveFailed'))
       return
     }
+    // Arm/resume (non-plan mode) is handled by handleStartGoal: it must not arm the goal while
+    // plan mode is active, because the plan must be approved first.
     setGoalCompose(false)
     setGoalRoundsLimit(null)
     setInputValue('')
@@ -895,6 +949,95 @@ const Harness: React.FC = () => {
     t
   ])
 
+  /**
+   * Pause the goal from the composer: persists `paused` and aborts this conversation's round.
+   * Other conversations are untouched (the abort is scoped by topic).
+   */
+  const pauseGoalRun = useCallback(async (): Promise<void> => {
+    if (currentTopicId == null) return
+    try {
+      const result = await harnessApi.harness.pauseGoal(currentTopicId)
+      if (!result.ok) {
+        message.error(result.error ?? t('harness.goalInline.actionFailed'))
+        return
+      }
+      if (result.goal) setCurrentGoal(result.goal)
+    } catch (err) {
+      message.error(t('harness.goalInline.actionFailed') + (err as Error).message)
+    }
+  }, [currentTopicId, message, t])
+
+  /** Start/resume the goal from the composer and dispatch its next automatic round */
+  const startGoalRun = useCallback(async (): Promise<void> => {
+    if (currentTopicId == null) return
+    try {
+      const result = await harnessApi.harness.startGoal(currentTopicId)
+      if (!result.ok) {
+        message.error(result.error ?? t('harness.goalInline.actionFailed'))
+        return
+      }
+      if (result.goal) setCurrentGoal(result.goal)
+      if (result.reason === 'plan-mode') {
+        // Plan mode blocks autonomous rounds, but the explicit "start goal" click must not become
+        // a dead button: start a normal turn that asks the model to produce the plan. The goal
+        // stays paused; the plan tray resumes it after approval.
+        const objective = currentGoal?.objective ?? result.goal?.objective ?? ''
+        if (objective) {
+          await handleStartGoal(objective)
+        } else {
+          message.info(t('harness.goalInline.planModePaused'))
+        }
+      } else if (result.running) {
+        message.info(t('harness.goalInline.startQueued'))
+      }
+    } catch (err) {
+      message.error(t('harness.goalInline.actionFailed') + (err as Error).message)
+    }
+  }, [currentGoal, currentTopicId, handleStartGoal, message, t])
+
+  /** Close (delete) the goal; the card shows the returned error itself */
+  const clearCurrentGoal = useCallback(async (): Promise<{
+    ok: boolean
+    error?: string
+  }> => {
+    if (currentTopicId == null) return { ok: false, error: 'goal-missing' }
+    try {
+      const result = await harnessApi.harness.clearGoal(currentTopicId)
+      if (result.ok) setCurrentGoal(null)
+      return result
+    } catch (err) {
+      return { ok: false, error: (err as Error).message }
+    }
+  }, [currentTopicId])
+
+  /**
+   * Sending while the goal is paused / disarmed starts it again.
+   *
+   * The user's message runs as a normal turn; because the goal is armed by the time that turn
+   * ends, the driver continues automatically from there. When a turn is still unwinding from the
+   * pause, the message is queued and the main process continues it once that turn settles.
+   */
+  const ensureGoalWillContinueAfterSend = useCallback(async (): Promise<void> => {
+    if (currentTopicId == null || currentGoal == null) return
+    if (currentGoal.phase === 'complete') return
+    if (currentGoal.phase === 'active' && currentGoal.activation === 'armed') return
+    // Plan mode: do not arm the goal before its plan is approved. The message itself still runs as
+    // a normal planning turn; the plan tray resumes the goal on approval.
+    const planActive =
+      (await harnessApi.harness.getPlanMode(currentTopicId).catch(() => null))?.active ?? false
+    if (planActive) return
+    try {
+      const result = await harnessApi.harness.updateGoal({
+        topicId: currentTopicId,
+        action: 'resume'
+      })
+      if (result.ok && result.goal) setCurrentGoal(result.goal)
+    } catch (err) {
+      // Starting the goal is best effort here: the message itself must still be sent.
+      console.warn('[Harness] Failed to resume the goal before sending:', err)
+    }
+  }, [currentGoal, currentTopicId])
+
   /** Send entry for the input in goal compose mode (shared by Enter and the send button) */
   const handleComposerSend = useCallback((): void => {
     if (planReviewPending) return
@@ -902,8 +1045,8 @@ const Harness: React.FC = () => {
       void submitGoalFromInput()
       return
     }
-    void handleSend()
-  }, [goalCompose, handleSend, planReviewPending, submitGoalFromInput])
+    void ensureGoalWillContinueAfterSend().finally(() => void handleSend())
+  }, [ensureGoalWillContinueAfterSend, goalCompose, handleSend, planReviewPending, submitGoalFromInput])
 
   /**
    * "Quote text" on a conversation selection: the hook stores the quote, then the composer takes
@@ -912,6 +1055,18 @@ const Harness: React.FC = () => {
   const handleQuoteFromMessage = useCallback(
     (text: string): void => {
       handleQuoteSelection(text)
+      focusComposer()
+    },
+    [focusComposer, handleQuoteSelection]
+  )
+
+  /**
+   * "Quote selection" in the workspace file editor: the quote carries the file address and the
+   * selected line range, so the model receives both with the excerpt.
+   */
+  const handleQuoteFromEditor = useCallback(
+    (quote: QuoteDraft): void => {
+      handleQuoteSelection(quote)
       focusComposer()
     },
     [focusComposer, handleQuoteSelection]
@@ -932,9 +1087,22 @@ const Harness: React.FC = () => {
           return
         }
       }
+      if (event.key === 'Enter' && !event.shiftKey) {
+        event.preventDefault()
+        void ensureGoalWillContinueAfterSend().finally(() => void handleSend())
+        return
+      }
       handleKeyDown(event)
     },
-    [cancelGoalCompose, goalCompose, handleKeyDown, planReviewPending, submitGoalFromInput]
+    [
+      cancelGoalCompose,
+      ensureGoalWillContinueAfterSend,
+      goalCompose,
+      handleKeyDown,
+      handleSend,
+      planReviewPending,
+      submitGoalFromInput
+    ]
   )
 
   // Goal compose mode: exits when the topic changes; global Esc listener (HarnessInput only
@@ -1018,10 +1186,10 @@ const Harness: React.FC = () => {
             isDarkMode={isDarkMode}
           />
           <InlineGoalCard
-            currentTopicId={currentTopicId}
+            goal={currentGoal}
             selected={goalCompose}
             disabled={planReviewPending}
-            onRequestEdit={(objective) => void beginGoalCompose(objective)}
+            onClearGoal={clearCurrentGoal}
             /* The compose controls (Enter/Esc hint, rounds limit) live in the goal card, not in the
                chat input (user request 2026-11-30) */
             roundsLimit={goalRoundsLimit}
@@ -1047,7 +1215,7 @@ const Harness: React.FC = () => {
       <HarnessInput
         inputValue={inputValue}
         onInputChange={setInputValue}
-        quotedSelection={quotedSelection}
+        pendingQuote={pendingQuote}
         onClearQuote={handleClearQuote}
         focusInputToken={focusInputToken}
         prefillFocusToken={prefillFocusToken}
@@ -1076,6 +1244,11 @@ const Harness: React.FC = () => {
         colorBorderSecondary={colorBorderSecondary}
         onSend={handleComposerSend}
         onStop={handleStop}
+        goal={currentGoal}
+        planActive={planActive}
+        planReviewPending={planReviewPending}
+        onPauseGoal={() => void pauseGoalRun()}
+        onStartGoal={() => void startGoalRun()}
         onKeyDown={handleComposerKeyDown}
         placeholder={goalCompose ? t('harness.goalInline.composePlaceholder') : undefined}
         goalCompose={goalCompose}
@@ -1616,6 +1789,9 @@ const Harness: React.FC = () => {
                       colorText={colorText}
                       colorTextSecondary={colorTextSecondary}
                       colorTextTertiary={colorTextTertiary}
+                      onQuoteSelection={
+                        currentTopicArchived || goalCompose ? undefined : handleQuoteFromEditor
+                      }
                       onHasOpenFilesChange={setPanelHasEditor}
                       onClosePanel={collapseRightPanels}
                     />

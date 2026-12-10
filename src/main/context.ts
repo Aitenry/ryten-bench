@@ -18,8 +18,22 @@ setActiveWorkspaceIdProvider(() => {
   return harness?.activeWorkspaceId ?? 0
 })
 
-// Streaming output cancellation controllers (keyed by renderer sender.id)
-export const streamAbortControllers = new Map<number, AbortController>()
+/**
+ * Streaming output cancellation controllers, keyed by conversation.
+ *
+ * One controller used to be kept per renderer window. Opening another conversation and sending a
+ * message overwrote it, so pressing stop in one conversation aborted the other conversation's
+ * stream (or aborted nothing at all and left the stopped turn running). Topic ids are unique in the
+ * active database and at most one turn runs per topic, so the topic is the correct key; a turn that
+ * has not created its topic yet (first message) is keyed by its sender until the topic is known.
+ * Keying by topic also lets the UI stop a turn started by a scheduled run (different sender).
+ */
+export const streamAbortControllers = new Map<string, AbortController>()
+
+/** Key for {@link streamAbortControllers}: one running turn per conversation. */
+export function streamAbortKey(senderId: number, topicId: number | null | undefined): string {
+  return topicId != null && topicId > 0 ? `topic:${topicId}` : `sender:${senderId}`
+}
 // In-flight conversation streams (must finish persisting data before exit; includes goal auto-continuation rounds)
 export const activeHarnessStreams = new Set<Promise<unknown>>()
 // The in-progress interruption queue (harnessQueue) belongs to the harness plugin: both the

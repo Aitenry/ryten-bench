@@ -11,6 +11,7 @@
  *   model directly (matching the previous implementation).
  */
 import { z } from 'zod'
+import type { ToolCapability } from '../../shared/harness/interaction/types'
 
 /** Tool invocation runtime config (signal / configurable injected during graph execution) */
 export type ToolRunnableConfig = {
@@ -46,6 +47,8 @@ export interface StructuredToolInterface<Args = unknown> {
    * (the JSON Schema is derived solely from the tool's schema).
    */
   timeoutMs?: number
+  /** Interaction capabilities (see ToolDefinition.capabilities) */
+  capabilities?: readonly ToolCapability[]
 }
 
 /** Argument validation failure (the message is returned to the model as the tool result so it can correct its arguments) */
@@ -80,6 +83,8 @@ export interface ToolDefinition<Schema = unknown> {
   isConcurrencySafe?: (args: unknown) => boolean
   /** Single-call timeout (milliseconds; see StructuredToolInterface.timeoutMs) */
   timeoutMs?: number
+  /** Interaction capabilities (see StructuredToolInterface.capabilities) */
+  capabilities?: readonly ToolCapability[]
 }
 
 /** zod schema check: accepts both the project's zod v4 main entry and the zod/v4 subpath */
@@ -150,6 +155,7 @@ class DynamicStructuredTool<Args> implements StructuredToolInterface<Args> {
   readonly schema?: unknown
   readonly isConcurrencySafe?: (args: Args) => boolean
   readonly timeoutMs?: number
+  readonly capabilities?: readonly ToolCapability[]
   private readonly func: ToolFunction<Args>
   private cachedJsonSchema?: Record<string, unknown>
 
@@ -160,6 +166,7 @@ class DynamicStructuredTool<Args> implements StructuredToolInterface<Args> {
     this.schema = fields.schema
     this.isConcurrencySafe = fields.isConcurrencySafe as ((args: Args) => boolean) | undefined
     this.timeoutMs = fields.timeoutMs
+    this.capabilities = fields.capabilities
   }
 
   getJsonSchema(): Record<string, unknown> {

@@ -126,6 +126,9 @@ export function guardTool(
       // The concurrency-safety classifier must be passed through with the wrapper: otherwise,
       // once gated, every tool degrades to exclusive and parallel tool calls are silently disabled.
       isConcurrencySafe: target.isConcurrencySafe as ((args: unknown) => boolean) | undefined,
+      // Capability metadata drives Plan-mode tool gating; it must survive the permission wrapper
+      // (otherwise every guarded tool would fall back to the name registry).
+      capabilities: target.capabilities,
       // The timeout budget is passed down with the wrapper too (otherwise every gated tool has no deadline)
       timeoutMs: target.timeoutMs
     }

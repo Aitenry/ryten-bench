@@ -7,6 +7,8 @@ import {
   RiAttachment2,
   RiCloseLine,
   RiStopFill,
+  RiPauseFill,
+  RiPlayFill,
   RiArrowRightSLine,
   RiArrowLeftSLine,
   RiArrowUpSLine,
@@ -43,12 +45,14 @@ import { TextSelection } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
 import FileRef from './FileRefNode'
+import QuoteRef from './QuoteRefNode'
 import { fileRefText } from '../../utils/harness/file-ref'
+import { hasQuoteChip, syncQuoteChip } from '../../utils/harness/quote-chip'
 import { ImageCoverLabel } from './ImageCoverLabel'
 import HarnessUsageMeter from './HarnessUsageMeter'
 import HarnessSlashMenu from './HarnessSlashMenu'
 import HarnessFileMentionMenu from './HarnessFileMentionMenu'
-import ComposerQuote from './ComposerQuote'
+import type { QuoteItem } from '../../utils/harness/quote'
 import {
   mentionTextBeforeCaret,
   parseMentionQuery,
@@ -71,7 +75,8 @@ import {
 } from '@renderer/utils/providerMeta'
 import ProviderMark from '@renderer/components/provider/provider-mark'
 import type { Attachment, HarnessToolInfo } from '../../types/harness/types'
-import type { PermissionMode } from '../../../../shared/harness/types'
+import type { GoalView, PermissionMode } from '../../../../shared/harness/types'
+import { resolveComposerPrimaryAction } from '../../utils/harness/composerPrimaryAction'
 import {
   harnessApi,
   type AgentSelectionView,
@@ -157,8 +162,6 @@ const PERMISSION_OPTIONS: {
     | 'harness.permission.readOnly'
     | 'harness.permission.workspaceWrite'
     | 'harness.permission.fullAccess'
-  /** One-line description at the panel bottom (omit = this mode has no description row) */
-  hintKey?: 'harness.permission.readOnlyHint' | 'harness.permission.workspaceWriteHint'
   icon: React.ComponentType<{ size?: number | string; style?: React.CSSProperties }>
   /** Color token name (resolved to a theme token in the component) */
   tone: 'neutral' | 'primary' | 'warning'
@@ -166,14 +169,12 @@ const PERMISSION_OPTIONS: {
   {
     mode: 'read-only',
     labelKey: 'harness.permission.readOnly',
-    hintKey: 'harness.permission.readOnlyHint',
     icon: RiShieldCheckLine,
     tone: 'neutral'
   },
   {
     mode: 'workspace-write',
     labelKey: 'harness.permission.workspaceWrite',
-    hintKey: 'harness.permission.workspaceWriteHint',
     icon: RiShieldKeyholeLine,
     tone: 'primary'
   },
@@ -221,14 +222,15 @@ interface HarnessInputProps {
   attachments: Attachment[]
   onAttachmentsChange: (attachments: Attachment[]) => void
   /**
-   * Text selected in the conversation and waiting to be sent with this message.
+   * Quote attached to the next message.
    *
-   * Shown as a removable strip above the editor (it is *not* editor text, so the user can still
-   * edit the question independently). The page owns it; sending composes it into the message as a
-   * Markdown blockquote (see utils/harness/quote).
+   * Rendered as an inline chip **inside the editor** (user, 2026-12-10: "the quoted content should
+   * be a tag inside the input, like files and folders, not above it"). The chip is not editor
+   * text: the page keeps the quote and composes it into the sent message, so the user can edit the
+   * question independently and never deals with `>` markers. Null = no pending quote.
    */
-  quotedSelection?: string | null
-  /** Remove the strip without sending. */
+  pendingQuote?: QuoteItem | null
+  /** Drop the pending quote (chip close button, or deleting the chip in the editor). */
   onClearQuote?: () => void
   isLoading: boolean
   selectedProviderId: number | null
@@ -295,6 +297,19 @@ interface HarnessInputProps {
   colorBorderSecondary: string
   onSend: () => void
   onStop: () => void
+  /**
+   * Current goal of the conversation. When present, an empty composer's primary button follows the
+   * goal lifecycle (pause / start) instead of the raw "stop generating" action.
+   */
+  goal?: GoalView | null
+  /** Plan mode is active for this conversation (shared policy decides the primary action). */
+  planActive?: boolean
+  /** Plan review is waiting for the user; the composer is locked. */
+  planReviewPending?: boolean
+  /** Pause the goal (also aborts the running round of this conversation) */
+  onPauseGoal?: () => void
+  /** Start/resume the goal, or start the planning turn in plan mode */
+  onStartGoal?: () => void
   onKeyDown: (e: React.KeyboardEvent<HTMLDivElement>) => void
   /**
    * Input for subagent sessions: the same component is reused but main-agent-only controls are
@@ -352,7 +367,7 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
   inputHistoryRef,
   attachments,
   onAttachmentsChange,
-  quotedSelection = null,
+  pendingQuote = null,
   onClearQuote = () => {},
   isLoading,
   selectedProviderId,
@@ -373,6 +388,11 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
   colorBorderSecondary,
   onSend,
   onStop,
+  goal = null,
+  planActive = false,
+  planReviewPending = false,
+  onPauseGoal,
+  onStartGoal,
   onKeyDown,
   simpleMode = false,
   onGoalCommand,
@@ -1052,6 +1072,17 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
   onInputChangeRef.current = onInputChange
   const onKeyDownRef = useRef(onKeyDown)
   onKeyDownRef.current = onKeyDown
+  /** Pending quote readable from the one-time TipTap update callback / history restore paths */
+  const pendingQuoteRef = useRef(pendingQuote)
+  pendingQuoteRef.current = pendingQuote
+  const onClearQuoteRef = useRef(onClearQuote)
+  onClearQuoteRef.current = onClearQuote
+  /**
+   * Suppresses the "chip disappeared" feedback while the composer itself is rewriting the chip
+   * (insert / replace / external clear). Without it a programmatic removal would look like the user
+   * deleted the chip and would clear the pending quote the page just attached.
+   */
+  const suppressQuoteRemovalRef = useRef(false)
 
   const editorRef = useRef<Editor | null>(null)
 
@@ -1065,14 +1096,16 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
   // ref avoids declaration-order issues)
   const updateCaretRef = useRef<() => void>(() => {})
 
-  /** Text serialization matching onUpdate: hardBreak→newline, fileRef→path (folders get a `/`) */
+  /** Text serialization matching onUpdate: hardBreak→newline, fileRef→path (folders get a `/`),
+   * quoteRef→'' (the quote is carried by the page and composed at send time, not typed text) */
   const getEditorText = useCallback((ed: Editor): string => {
     return ed
       .getText({
         blockSeparator: '\n',
         textSerializers: {
           hardBreak: () => '\n',
-          fileRef: ({ node }) => fileRefText(node.attrs.path ?? '', node.attrs.isDirectory)
+          fileRef: ({ node }) => fileRefText(node.attrs.path ?? '', node.attrs.isDirectory),
+          quoteRef: () => ''
         }
       })
       .replace(/\n+$/, '')
@@ -1144,6 +1177,16 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
         },
         { emitUpdate: false }
       )
+      // History navigation replaces the doc, chips included; keep the pending quote visible
+      const quote = pendingQuoteRef.current
+      if (quote) {
+        suppressQuoteRemovalRef.current = true
+        try {
+          syncQuoteChip(ed, quote)
+        } finally {
+          suppressQuoteRemovalRef.current = false
+        }
+      }
       ed.commands.focus('end')
       // setContent does not trigger onUpdate, so sync the parent's inputValue manually
       onInputChangeRef.current(getEditorText(ed))
@@ -1509,7 +1552,8 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
         History,
         Placeholder.configure({ placeholder: placeholder ?? t('harness.input.placeholder') }),
         BaseKeymap,
-        FileRef
+        FileRef,
+        QuoteRef
       ],
       content: '',
       editorProps: {
@@ -1695,6 +1739,12 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
           historyIndexRef.current = -1
         }
         onInputChangeRef.current(text)
+        // The quote chip is not editor text, so removing it does not change `text`. Report that
+        // separately; programmatic chip rewrites are suppressed by the sync effect.
+        if (!suppressQuoteRemovalRef.current) {
+          const expected = pendingQuoteRef.current
+          if (expected && !hasQuoteChip(editor)) onClearQuoteRef.current()
+        }
       },
       onSelectionUpdate: ({ editor: current }) => {
         // The `@` token is defined the same way ("text from the input start to the caret"), so a
@@ -1720,6 +1770,26 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
     []
   )
   editorRef.current = editor ?? null
+
+  /**
+   * Keep the editor chip in sync with the page's pending quote.
+   *
+   * The page is the owner (it also composes the quote into the message); this effect is the view
+   * side: a newly attached quote becomes a chip at the start of the draft, a cleared/replaced quote
+   * removes the old chip. Removal feedback is suppressed because `onUpdate` cannot tell a
+   * programmatic rewrite from a user deleting the chip.
+   */
+  useEffect(() => {
+    const ed = editorRef.current
+    if (!ed || ed.isDestroyed) return
+    suppressQuoteRemovalRef.current = true
+    try {
+      syncQuoteChip(ed, pendingQuote)
+    } finally {
+      suppressQuoteRemovalRef.current = false
+    }
+    requestAnimationFrame(() => updateCaretRef.current())
+  }, [editor, pendingQuote])
 
   // Lock the input while plan review is pending: no editing, no sending; review feedback stays in the plan card.
   useEffect(() => {
@@ -1915,26 +1985,47 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
       },
       { emitUpdate: false }
     )
+    // setContent replaces the whole doc, chips included; give the pending quote its chip back
+    const quote = pendingQuoteRef.current
+    if (quote) {
+      suppressQuoteRemovalRef.current = true
+      try {
+        syncQuoteChip(ed, quote)
+      } finally {
+        suppressQuoteRemovalRef.current = false
+      }
+    }
   }, [])
 
   // Sync the editor when the parent's inputValue changes (fix: previously only the "became empty →
   // clear editor" direction was handled, so restoring a non-empty cached draft left the editor
   // showing the previous topic's content or blank — a hidden draft that could even be sent blindly):
-  // - becomes empty (after sending / on topic switch): clear the editor;
+  // - becomes empty (after sending / on topic switch): clear the typed text (a quote chip is not
+  //   text: a quote-only draft keeps its chip until the page clears the quote);
   // - becomes non-empty and differs from the editor content (restoring a cached draft): restore the
-  //   editor content.
+  //   editor content, then re-attach the pending quote's chip.
   useEffect(() => {
     const ed = editorRef.current
     if (!ed || ed.isDestroyed) return
+    const currentText = getEditorText(ed)
     if (inputValue === '') {
-      if (!ed.isEmpty) {
+      if (currentText !== '') {
         // emitUpdate: false — clearing is driven by external state, so do not feed it back through onInputChange
         ed.commands.clearContent(false)
         ed.commands.focus()
         // Reset the history browse position when the input is cleared externally (send/new chat/topic switch)
         historyIndexRef.current = -1
+        const quote = pendingQuoteRef.current
+        if (quote) {
+          suppressQuoteRemovalRef.current = true
+          try {
+            syncQuoteChip(ed, quote)
+          } finally {
+            suppressQuoteRemovalRef.current = false
+          }
+        }
       }
-    } else if (getEditorText(ed) !== inputValue) {
+    } else if (currentText !== inputValue) {
       restorePlainText(ed, inputValue)
       historyIndexRef.current = -1
     }
@@ -2147,29 +2238,49 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
   // could never be sent. A quote is content as well: a message that only carries quoted context
   // is valid and must be sendable.
   const hasContent =
-    inputValue.trim().length > 0 || attachments.length > 0 || quotedSelection != null
+    inputValue.trim().length > 0 || attachments.length > 0 || pendingQuote != null
 
-  // Primary button semantics: generating and the input is empty → stop; otherwise (including text
-  // typed while generating) → send. Text typed while generating joins the interjection queue above
-  // the input and does not interrupt the current turn.
-  const primaryStops = isLoading && !hasContent
-  const onPrimary = primaryStops ? onStop : onSend
-  const primaryHint = primaryStops
-    ? t('harness.input.stopTooltip')
-    : isLoading
-      ? t('harness.input.queueTooltip')
-      : ''
   /**
-   * When the primary button is disabled: **only "send" requires content**.
-   *
-   * Stop does not depend on the input content — clearing the input while generating is exactly the
-   * moment the user wants to stop. This used to be `disabled={!hasContent}`, so "generating + empty
-   * input" disabled the stop button itself, making it a button that does nothing when clicked
-   * (reported 2026-09-29: "while a conversation is running and the input is empty, it cannot be
-   * paused"). The "generating with content" case is still send (into the interjection queue) and is
-   * unaffected.
+   * Primary button semantics (one control, see resolveComposerPrimaryAction):
+   * - text/attachments/quote present → send (while generating this joins the interjection queue);
+   * - goal running + empty composer → pause the goal;
+   * - goal paused/stopped + empty composer → start the goal;
+   * - no goal → stop while generating, otherwise send.
    */
-  const primaryDisabled = locked || (!primaryStops && !hasContent)
+  const primaryAction = resolveComposerPrimaryAction({
+    hasContent,
+    loading: isLoading,
+    goal,
+    planActive,
+    planReviewPending
+  })
+  const onPrimary =
+    primaryAction === 'pause-goal'
+      ? (onPauseGoal ?? onStop)
+      : primaryAction === 'start-goal' || primaryAction === 'start-plan'
+        ? (onStartGoal ?? onSend)
+        : primaryAction === 'stop'
+          ? onStop
+          : onSend
+  const primaryHint =
+    primaryAction === 'pause-goal'
+      ? t('harness.input.pauseGoalTooltip')
+      : primaryAction === 'start-goal'
+        ? t('harness.input.startGoalTooltip')
+        : primaryAction === 'start-plan'
+          ? t('harness.input.startPlanTooltip')
+          : primaryAction === 'stop'
+            ? t('harness.input.stopTooltip')
+            : isLoading
+              ? t('harness.input.queueTooltip')
+              : ''
+  /**
+   * Only "send" requires content. Stop/pause/start must stay clickable with an empty composer:
+   * clearing the input while generating is exactly when the user wants to stop, and the goal
+   * controls exist precisely for the empty-composer state. A locked policy disables everything.
+   */
+  const primaryDisabled =
+    locked || primaryAction === 'locked' || (primaryAction === 'send' && !hasContent)
 
   // Chip theme colors are injected into the FileRef NodeView via CSS variables.
   // Neutral on purpose: the app's chrome is monochrome, and the former blue chip (#93c5fd on
@@ -2378,7 +2489,7 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
     PERMISSION_OPTIONS[1]
   const ActivePermissionIcon = activePermission.icon
 
-  /** Permission mode panel: three items plus a one-line description of the current mode (no group title, no badges) */
+  /** Permission mode panel: three items, no group title, no badges and no description row */
   const permissionMenu = (
     <div className="harness-model-menu harness-permission-menu" style={menuVars}>
       <div className="hmm-list">
@@ -2400,9 +2511,6 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
           )
         })}
       </div>
-      {activePermission.hintKey ? (
-        <div className="hmm-note">{t(activePermission.hintKey)}</div>
-      ) : null}
     </div>
   )
 
@@ -2827,17 +2935,8 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
       >
-        {/* Quoted conversation text: context carried by the next message. It lives above the
-            editor (not inside it), so the question stays editable and the quote cannot be
-            accidentally rewritten. */}
-        {quotedSelection ? (
-          <ComposerQuote
-            text={quotedSelection}
-            colorBorderSecondary={colorBorderSecondary}
-            onClear={onClearQuote}
-            onActivate={() => editorRef.current?.commands.focus('end')}
-          />
-        ) : null}
+        {/* The pending quote is an inline chip inside the editor (see QuoteRefNode), so there is no
+            separate strip above the input any more. */}
         {/* overflow hidden: clips the caret when it scrolls outside the visible editor area */}
         <div
           className={`p-4 relative overflow-hidden${goalCompose ? ' is-goal-compose' : ''}`}
@@ -2948,6 +3047,15 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
+          }
+          /* Quote chip: same pill as a file reference, with the selected line range kept outside
+             the truncating label so the address stays readable in a narrow composer */
+          .quote-ref-chip .quote-ref-range {
+            flex: 0 0 auto;
+            margin-left: 2px;
+            font-size: 11px;
+            font-variant-numeric: tabular-nums;
+            color: var(--file-chip-muted);
           }
           .file-ref-chip .file-ref-close {
             display: inline-flex;
@@ -3067,54 +3175,6 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
            */
           .harness-composer-card { container-type: inline-size; container-name: composer; }
 
-          /*
-           * Quote strip above the editor: the selected conversation text that will be sent with
-           * this message. One line with an ellipsis (the full text is in the title), plus a
-           * remove button so the quote can be dropped without clearing the question draft.
-           */
-          .harness-composer-quote {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            padding: 9px 10px 9px 16px;
-            background: var(--quote-bg);
-            border-bottom: 1px solid var(--quote-border);
-            border-radius: 15px 15px 0 0;
-          }
-          .harness-composer-quote-icon { flex: 0 0 auto; color: var(--quote-icon); }
-          .harness-composer-quote-text {
-            flex: 1 1 auto;
-            min-width: 0;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
-            font-size: 12.5px;
-            line-height: 18px;
-            color: var(--quote-text);
-          }
-          .harness-composer-quote-close {
-            flex: 0 0 auto;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            width: 22px;
-            height: 22px;
-            padding: 0;
-            border: 0;
-            border-radius: 6px;
-            background: transparent;
-            color: var(--quote-icon);
-            cursor: pointer;
-            transition: background-color 0.15s ease, color 0.15s ease;
-          }
-          .harness-composer-quote-close:hover {
-            background: var(--quote-close-bg);
-            color: var(--quote-close-text);
-          }
-          .harness-composer-quote-close:focus-visible {
-            outline: 2px solid var(--quote-text);
-            outline-offset: 1px;
-          }
           @container composer (max-width: 520px) {
             .harness-permission-trigger { gap: 2px; padding: 0 6px; }
             .harness-permission-trigger-name { display: none; }
@@ -3404,17 +3464,27 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
             )}
           </div>
           <div className="flex items-center gap-2">
-            {/* There is a single primary button whose semantics follow the state: generating with an
-              empty input → "stop"; generating with text already typed → "send" (that message joins
-              the interjection queue). This way the user can keep sending while generating without
-              losing the ability to stop at any moment. The stop case must not be disabled (see
-              primaryDisabled): clearing the input while generating is exactly a request to stop. */}
+            {/* One primary button whose meaning follows the shared interaction policy (see
+              resolveComposerPrimaryAction): send when there is content, pause/start for an empty
+              composer with a goal, start planning while plan mode gates the goal, and stop while
+              generating without a goal. Non-send actions are never disabled by an empty composer. */}
             <Tooltip title={primaryHint}>
               <Button
                 type="primary"
-                danger={primaryStops}
+                danger={primaryAction === 'stop'}
                 shape="circle"
-                icon={primaryStops ? <RiStopFill size={16} /> : <RiArrowUpLine size={16} />}
+                data-composer-primary={primaryAction}
+                icon={
+                  primaryAction === 'stop' ? (
+                    <RiStopFill size={16} />
+                  ) : primaryAction === 'pause-goal' ? (
+                    <RiPauseFill size={16} />
+                  ) : primaryAction === 'start-goal' || primaryAction === 'start-plan' ? (
+                    <RiPlayFill size={16} />
+                  ) : (
+                    <RiArrowUpLine size={16} />
+                  )
+                }
                 onClick={onPrimary}
                 disabled={primaryDisabled}
               />

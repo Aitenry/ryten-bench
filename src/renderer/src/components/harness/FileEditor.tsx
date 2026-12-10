@@ -9,12 +9,18 @@ import {
   RiTextWrap,
   RiCodeSSlashLine
 } from '@remixicon/react'
+import type { EditorView } from '@codemirror/view'
 import CodeEditor, { type EditorCaret, type EditorRestoreState } from './CodeEditor'
 import FileDiffView from './FileDiffView'
 import ToolDetailView, { type ToolDetailTab } from './ToolDetailView'
 import TipTapMarkdownEditor from '@renderer/components/markdown/TipTapMarkdownEditor'
 import WorkspaceTabBar from './WorkspaceTabBar'
 import { getLanguageLabel, getLanguageId } from '../../utils/harness/fileLang'
+import { normalizeQuoteText, findMarkdownQuoteRange, type QuoteDraft } from '../../utils/harness/quote'
+import QuoteTextButton, {
+  QUOTE_TEXT_BUTTON_HEIGHT,
+  QUOTE_TEXT_BUTTON_WIDTH
+} from './QuoteTextButton'
 import type { EditorPaletteInput } from '../../utils/harness/cmTheme'
 import type { FileChangeView } from '../../types/harness/file-change'
 import { useTranslation } from '@renderer/i18n'
@@ -81,6 +87,8 @@ interface FileEditorProps {
   onReloadFile: (filePath: string) => void
   /** Toggle the Markdown tab between WYSIWYG / source */
   onSetMarkdownSource: (filePath: string, source: boolean) => void
+  /** Quote the current editor selection into the composer (address + line range included) */
+  onQuoteSelection?: (quote: QuoteDraft) => void
   /** Close every tab except this one (browser tab context menu) */
   onCloseOtherFiles?: (keepPath: string) => void
   /** Close every tab to the right of this one */
@@ -119,6 +127,7 @@ const FileEditor: React.FC<FileEditorProps> = ({
   onApplyReview,
   onReloadFile,
   onSetMarkdownSource,
+  onQuoteSelection,
   onCloseOtherFiles,
   onCloseFilesToRight,
   onCloseAllFiles,
@@ -149,6 +158,14 @@ const FileEditor: React.FC<FileEditorProps> = ({
   const [caret, setCaret] = useState<EditorCaret | null>(null)
   /** Reading position per file (return there after switching tabs) */
   const restoreRef = useRef<Map<string, EditorRestoreState>>(new Map())
+  /** CodeMirror view of the current edit tab (the source-mode quote pill reads its selection) */
+  const editorViewRef = useRef<EditorView | null>(null)
+  /** Viewport position of the floating quote pill over a CodeMirror selection */
+  const [sourceQuoteAnchor, setSourceQuoteAnchor] = useState<{
+    top: number
+    left: number
+  } | null>(null)
+  const sourceQuotePillRef = useRef<HTMLButtonElement | null>(null)
 
   /**
    * Adaptive status bar: when the panel narrows, **segments are hidden by priority**; text never wraps.
@@ -297,9 +314,116 @@ const FileEditor: React.FC<FileEditorProps> = ({
     })
   }, [])
 
-  // Clear caret state when switching tabs (the new file's first update fills it back in)
+  /** Quote the current CodeMirror selection (source editor). */
+  const quoteSourceSelection = useCallback((): void => {
+    if (!activeFile) return
+    const view = editorViewRef.current
+    if (!view) return
+    const { from, to } = view.state.selection.main
+    if (from === to) return
+    const text = normalizeQuoteText(view.state.sliceDoc(from, to))
+    if (!text) return
+    const startLine = view.state.doc.lineAt(from).number
+    const endLine = view.state.doc.lineAt(to > from ? to - 1 : to).number
+    setSourceQuoteAnchor(null)
+    onQuoteSelection?.({
+      text,
+      source: { kind: 'file', path: activeFile.path, startLine, endLine }
+    })
+  }, [activeFile, onQuoteSelection])
+
+  /**
+   * Quote a selection coming from the Markdown rich editor's bubble menu. The visible text is
+   * mapped back to source lines; if it cannot be located, the quote still carries the file address
+   * (just no line range).
+   */
+  const quoteMarkdownSelection = useCallback(
+    (rawText: string): void => {
+      if (!activeFile) return
+      const text = normalizeQuoteText(rawText)
+      if (!text) return
+      const lines = findMarkdownQuoteRange(activeFile.content, text)
+      onQuoteSelection?.({
+        text,
+        source: {
+          kind: 'file',
+          path: activeFile.path,
+          startLine: lines?.startLine,
+          endLine: lines?.endLine
+        }
+      })
+    },
+    [activeFile, onQuoteSelection]
+  )
+
+  /** Recompute the floating quote pill above the current CodeMirror selection. */
+  const updateSourceQuoteAnchor = useCallback((): void => {
+    const view = editorViewRef.current
+    if (!view || markdownPreview || viewMode !== 'edit' || !caret?.selected) {
+      setSourceQuoteAnchor(null)
+      return
+    }
+    const selection = view.state.selection.main
+    if (selection.empty) {
+      setSourceQuoteAnchor(null)
+      return
+    }
+    const coords = view.coordsAtPos(selection.from)
+    const rect = view.dom.getBoundingClientRect()
+    if (!coords || coords.bottom < rect.top || coords.top > rect.bottom) {
+      setSourceQuoteAnchor(null)
+      return
+    }
+    const width = QUOTE_TEXT_BUTTON_WIDTH
+    const height = QUOTE_TEXT_BUTTON_HEIGHT
+    const minLeft = rect.left + 4
+    const maxLeft = Math.max(minLeft, rect.right - width - 4)
+    const left = Math.min(Math.max(coords.left, minLeft), maxLeft)
+    const above = coords.top - height - 6
+    const top =
+      above >= rect.top + 4
+        ? above
+        : Math.min(coords.bottom + 6, rect.bottom - height - 4)
+    setSourceQuoteAnchor({ top, left })
+  }, [caret, markdownPreview, viewMode])
+
+  // Keep the source-mode pill glued to the selection: recompute on selection changes (the effect
+  // re-runs through `caret`), editor scrolls and window resizes. A document mousedown outside the
+  // editor/pill hides it (the pill's own mousedown is prevented, so it stays clickable).
+  useEffect(() => {
+    if (markdownPreview) {
+      setSourceQuoteAnchor(null)
+      return
+    }
+    const view = editorViewRef.current
+    if (!view) {
+      setSourceQuoteAnchor(null)
+      return
+    }
+    const update = (): void => updateSourceQuoteAnchor()
+    update()
+    const scrollEl = view.scrollDOM
+    scrollEl.addEventListener('scroll', update, { passive: true })
+    window.addEventListener('resize', update)
+    const onDocMouseDown = (event: MouseEvent): void => {
+      const target = event.target
+      if (!(target instanceof Node)) return
+      if (sourceQuotePillRef.current?.contains(target) || view.dom.contains(target)) return
+      setSourceQuoteAnchor(null)
+    }
+    document.addEventListener('mousedown', onDocMouseDown, true)
+    return () => {
+      scrollEl.removeEventListener('scroll', update)
+      window.removeEventListener('resize', update)
+      document.removeEventListener('mousedown', onDocMouseDown, true)
+    }
+  }, [markdownPreview, activeFilePath, viewMode, updateSourceQuoteAnchor])
+
+  // Clear caret/quote-pill state when switching tabs or modes (the new editor fills it back in)
   useEffect(() => {
     setCaret(null)
+    editorViewRef.current = null
+    setSourceQuoteAnchor(null)
   }, [activeFilePath, viewMode])
 
   // No file tabs and no pinned explorer tab → nothing to render
@@ -330,6 +454,18 @@ const FileEditor: React.FC<FileEditorProps> = ({
 
   return (
     <div className="flex flex-col h-full overflow-hidden" style={{ background: colorBgContainer }}>
+      {/* Floating "Quote text" pill over the source-editor selection (same style as the
+          conversation quote action). Fixed positioning keeps it outside the editor's scroll clip. */}
+      {onQuoteSelection && sourceQuoteAnchor && !markdownPreview ? (
+        <QuoteTextButton
+          ref={sourceQuotePillRef}
+          marker="file"
+          className="harness-file-quote-pill"
+          label={t('harness.fileEditor.quoteText')}
+          onClick={quoteSourceSelection}
+          style={{ top: sourceQuoteAnchor.top, left: sourceQuoteAnchor.left, zIndex: 40 }}
+        />
+      ) : null}
       <style>{`
         /* Markdown WYSIWYG: the panel is much narrower than the home page, so drop the document
            editor's centered padding and let the toolbar wrap (otherwise buttons get pushed out in narrow panels) */
@@ -427,17 +563,22 @@ const FileEditor: React.FC<FileEditorProps> = ({
           )}
           {/* Edit/diff switch: available for every editable workspace text file — the diff view also
               exposes the file's change history, which must stay reachable after everything was kept
-              (audit X09). Not offered for read-only tabs (tool details / missing-file snapshots). */}
+              (audit X09). Not offered for read-only tabs (tool details / missing-file snapshots).
+              Markdown edit mode already has the rich/source switch above, so a separate "edit"
+              button only duplicated its `</>` icon; keep the edit entry only where it is needed to
+              leave the diff view. */}
           {!activeReadOnly && (
             <div className="flex items-center">
-              <Tooltip title={t('harness.fileEditor.modeEdit')} placement="bottom">
-                <button
-                  style={toolbarBtn(viewMode === 'edit')}
-                  onClick={() => onChangeView(activeFile.path, 'edit')}
-                >
-                  <RiCodeSSlashLine size={13} />
-                </button>
-              </Tooltip>
+              {(!isMarkdown || viewMode === 'diff') && (
+                <Tooltip title={t('harness.fileEditor.modeEdit')} placement="bottom">
+                  <button
+                    style={toolbarBtn(viewMode === 'edit')}
+                    onClick={() => onChangeView(activeFile.path, 'edit')}
+                  >
+                    <RiCodeSSlashLine size={13} />
+                  </button>
+                </Tooltip>
+              )}
               <Tooltip title={t('harness.fileEditor.modeDiff')} placement="bottom">
                 <button
                   style={toolbarBtn(viewMode === 'diff')}
@@ -525,6 +666,8 @@ const FileEditor: React.FC<FileEditorProps> = ({
               }}
               placeholder={t('harness.fileEditor.mdPlaceholder')}
               showToolbar
+              showSourceToggle={false}
+              onQuote={onQuoteSelection ? quoteMarkdownSelection : undefined}
             />
           </div>
         ) : (
@@ -542,6 +685,9 @@ const FileEditor: React.FC<FileEditorProps> = ({
                 }}
                 onSave={() => onSaveFile(activeFile.path)}
                 onCaret={setCaret}
+                onViewReady={(view) => {
+                  editorViewRef.current = view
+                }}
                 restore={restoreRef.current.get(activeFile.path) ?? null}
                 onPersist={(state) => restoreRef.current.set(activeFile.path, state)}
               />

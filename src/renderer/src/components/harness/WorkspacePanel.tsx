@@ -17,6 +17,7 @@ import { useMessage } from '@renderer/hooks/useMessage'
 import { useTranslation } from '@renderer/i18n'
 import { harnessApi } from '../../api/harness'
 import { getMemoryScope } from '../../utils/harness/memory-scope'
+import type { QuoteDraft } from '../../utils/harness/quote'
 import { looksBinary, opensInSystemApp } from '../../utils/harness/fileKind'
 import {
   normalizeWorkspacePathKey,
@@ -39,6 +40,8 @@ interface WorkspacePanelProps {
   colorText: string
   colorTextSecondary: string
   colorTextTertiary: string
+  /** Quote a selection from the file editor into the composer (path + line range travel with it) */
+  onQuoteSelection?: (quote: QuoteDraft) => void
   onHasOpenFilesChange?: (hasOpen: boolean) => void
   /** Hide the whole panel (the explorer tab's close button, offered once every file tab is closed) */
   onClosePanel: () => void
@@ -103,6 +106,7 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
       colorText,
       colorTextSecondary,
       colorTextTertiary,
+      onQuoteSelection,
       onHasOpenFilesChange,
       onClosePanel
     },
@@ -1025,6 +1029,7 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
           colorText={colorText}
           colorTextSecondary={colorTextSecondary}
           colorTextTertiary={colorTextTertiary}
+          onQuoteSelection={onQuoteSelection}
           pendingByPath={changes.pendingByPath}
           onCloseFile={handleCloseFile}
           onSelectFile={handleSelectFile}

@@ -1214,6 +1214,8 @@ body.home-resizing * {
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
+  /* Hard guarantee: the column itself never scrolls; only the conversation list inside does */
+  overflow: hidden;
   background: #1b1b1d;
   color: #f0f0f2;
 }
@@ -1596,21 +1598,37 @@ body.home-resizing * {
 }
 
 /**
- * Floating "quote text" action next to a selection in the conversation.
+ * Floating "quote text" pill (conversation selection + file-editor selection).
  *
- * Position, size and theme colors are set inline by QuoteSelectionAction (they depend on the
- * measured selection and the antd token); this rule only adds the hover transition, which an
- * inline style cannot express. `!important` is intentional: the base colors are inline.
+ * Position is inline (it follows the measured selection); colors/geometry live here so both
+ * entries share the same rounded-rectangle style: icon in front of the visible label. The theme
+ * colors are injected as CSS variables by QuoteTextButton.
  */
-.harness-quote-selection-action {
+.harness-quote-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 108px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--qp-border);
+  background: var(--qp-bg);
+  color: var(--qp-text);
+  box-shadow: var(--qp-shadow);
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
   transition:
     color 0.15s ease,
     border-color 0.15s ease,
     background 0.15s ease;
 }
-.harness-quote-selection-action:hover {
-  color: var(--qsa-hover-color) !important;
-  border-color: var(--qsa-hover-border) !important;
+.harness-quote-pill:hover {
+  color: var(--qp-hover-text);
+  border-color: var(--qp-hover-border);
 }
 
 /**
@@ -2335,6 +2353,105 @@ button.shell-nav-item {
   min-height: 0;
   min-width: 0;
   width: 100%;
+}
+
+/* ======== Inner overlay scroll area (conversation list / archived / memory) ======== */
+/**
+ * The sidebar is a fixed column at the window edge, so a native scrollbar on the conversation
+ * list sits exactly on that edge and reads as a bar "outside" the panel (user feedback
+ * 2026-12-10). `OverlayScrollArea` hides the native bar and draws a 3px thumb 5px inside the
+ * panel instead: nothing is painted on the window edge, the rows keep their full width, and the
+ * thumb fades out when idle. Hover / drag colors are theme-agnostic grays so they also work in
+ * light mode (the shell switches with the antd theme).
+ */
+.osa-root {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.osa-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  /* Hide the native bar only here; all other containers keep the app-wide thin scrollbar */
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.osa-scroll::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}
+
+/* Edge hints: 18px gradient, only the side with hidden content is visible */
+.osa-fade {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 18px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease;
+  z-index: 1;
+}
+
+.osa-fade-top {
+  top: 0;
+}
+
+.osa-fade-bottom {
+  bottom: 0;
+}
+
+.osa-fade.osa-fade-on {
+  opacity: 1;
+}
+
+/* Floating thumb: a 12px invisible hit strip, 3px visual bar inset from the panel edge */
+.osa-thumb {
+  position: absolute;
+  right: 0;
+  z-index: 2;
+  cursor: default;
+  touch-action: none;
+  transition: opacity 0.18s ease;
+}
+
+.osa-thumb::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: var(--osa-inset, 5px);
+  width: var(--osa-thickness, 3px);
+  border-radius: 3px;
+  background: rgba(128, 128, 128, 0.36);
+  transition:
+    background 0.15s ease,
+    width 0.12s ease;
+}
+
+.dark .osa-thumb::after {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.osa-thumb:hover::after,
+.osa-thumb-drag::after {
+  background: rgba(128, 128, 128, 0.58);
+}
+
+.dark .osa-thumb:hover::after,
+.dark .osa-thumb-drag::after {
+  background: rgba(255, 255, 255, 0.38);
+}
+
+.osa-thumb-drag::after {
+  width: calc(var(--osa-thickness, 3px) + 1px);
 }
 
 .shell-user {

@@ -111,26 +111,16 @@ export function resolveWorkStatePromptMode(raw: string | undefined): WorkStatePr
 export const MAX_SECTION_CHARS = 900
 /** Maximum characters of the L2 snapshot. */
 export const MAX_SNAPSHOT_CHARS = 700
-/** Maximum characters of a quoted goal objective. */
-export const MAX_OBJECTIVE_CHARS = 160
 /** Maximum characters of the "next" todo item quoted in a snapshot. */
 export const MAX_NEXT_TODO_CHARS = 120
 
 const TODO_TOOLS = ['read_todos', 'write_todos'] as const
-const GOAL_TOOLS = ['get_goal', 'update_goal'] as const
-const PLAN_TOOL = 'exit_plan_mode'
 
 const SECTION_INTRO =
   'This topic can carry work state that outlives a single turn. Check it before planning and keep it current.'
 
 const TODO_BULLET =
   '- Task list: read it with `read_todos`; replace the whole list with `write_todos` (never a partial update). Leave no item `in_progress` when you finish a turn.'
-
-const GOAL_BULLET =
-  '- Goal: read it with `get_goal`; change it with `update_goal` and pass the exact `goal_id` and `revision`. Only a direct user request may edit, pause, or resume a goal.'
-
-const PLAN_BULLET =
-  '- Plan mode is active: present the complete plan with `exit_plan_mode` and wait for approval before implementing.'
 
 const SECTION_CLOSING =
   'If the state is missing or stale, fix it with the tool instead of assuming it is gone.'
@@ -178,15 +168,6 @@ export interface WorkStateSnapshotOptions {
 }
 
 /**
- * Whether this goal still needs the model's attention (active or paused).
- * @param goal - current goal or null.
- * @returns true for an open goal.
- */
-function isOpenGoal(goal: GoalView | null): goal is GoalView {
-  return goal !== null && (goal.phase === 'active' || goal.phase === 'paused')
-}
-
-/**
  * Whether every named tool is visible this turn.
  * @param visibleTools - assembled tool names.
  * @param names - required tool names.
@@ -212,48 +193,21 @@ function clip(text: string, maxChars: number): string {
 /**
  * Build the stable L1 section for the system prompt.
  *
- * The section exists only when at least one work-state tool is mounted. Plan guidance is gated on
- * the mode actually being active (and on an interactive turn); goal guidance is gated on an open
- * goal; the task-list bullet follows tool visibility because the model may create a list at any
- * time.
+ * The section exists only when both task-list tools are mounted. Goal/Plan guidance has moved to
+ * the centralized interaction prompt registry (`prompts/sections.ts`); keeping it out of this
+ * section avoids duplicate, divergent instructions.
  *
  * @param input - resolved state and tool visibility.
  * @returns the section text, or `''` when nothing applies.
  */
 export function buildWorkStateSection(input: WorkStateSectionInput): string {
   const todoTools = hasAll(input.visibleTools, TODO_TOOLS)
-  const goalTools = hasAll(input.visibleTools, GOAL_TOOLS)
-  const planTool = !input.nonInteractive && input.visibleTools.has(PLAN_TOOL)
-  const showGoal = goalTools && isOpenGoal(input.goal)
-  const showPlan = planTool && input.planActive
-  if (!todoTools && !showGoal && !showPlan) return ''
+  if (!todoTools) return ''
 
-  const bullets: string[] = []
-  if (todoTools) bullets.push(TODO_BULLET)
-  if (showGoal) bullets.push(GOAL_BULLET)
-  if (showPlan) bullets.push(PLAN_BULLET)
-  const section = ['## Work state', '', SECTION_INTRO, '', ...bullets, '', SECTION_CLOSING].join(
+  const section = ['## Work state', '', SECTION_INTRO, '', TODO_BULLET, '', SECTION_CLOSING].join(
     '\n'
   )
   return clip(section, MAX_SECTION_CHARS)
-}
-
-/**
- * Render the goal line of a snapshot.
- * @param goal - current goal.
- * @returns one bullet, or `''` when the goal is absent, blocked, or complete.
- */
-function goalLine(goal: GoalView | null): string {
-  if (!isOpenGoal(goal)) return ''
-  const objective = clip(goal.objective, MAX_OBJECTIVE_CHARS)
-  if (goal.phase === 'paused') {
-    return `- Goal: paused at round ${goal.roundsStarted}/${goal.maxGoalRounds} — "${objective}". The user must resume it before any further automatic round; do not claim you resumed it yourself.`
-  }
-  const continuation =
-    goal.activation === 'disarmed'
-      ? 'automatic continuation is stopped'
-      : 'automatic continuation is armed'
-  return `- Goal: active (${continuation}), round ${goal.roundsStarted}/${goal.maxGoalRounds} — "${objective}".`
 }
 
 /**
@@ -306,8 +260,6 @@ export function buildWorkStateSnapshot(
 ): string {
   const maxChars = options.maxChars ?? MAX_SNAPSHOT_CHARS
   const selected = options.parts
-  const wantGoal = selected ? selected.goal === true : true
-  const wantPlan = selected ? selected.plan === true : true
   const wantTodos = selected ? selected.todos === true : true
 
   const lines: string[] = []
@@ -318,13 +270,6 @@ export function buildWorkStateSnapshot(
       const summary = todoSummaryLine(input.todos)
       if (summary) lines.push(summary)
     }
-  }
-  if (wantGoal) {
-    const goal = goalLine(input.goal)
-    if (goal) lines.push(goal)
-  }
-  if (wantPlan && input.planActive) {
-    lines.push('- Plan mode: active — approval is required before implementation.')
   }
   if (lines.length === 0) return ''
   const text = [SNAPSHOT_HEADING, '', ...lines].join('\n')

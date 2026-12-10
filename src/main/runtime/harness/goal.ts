@@ -9,6 +9,7 @@ import {
   type GoalRow
 } from '../../database/mapper/harness/goal'
 import { planModeStore } from './plan-mode'
+import { resolveInteractionPolicy } from '../../../shared/harness/interaction/policy'
 import { mainFormat } from '../../i18n'
 import { getAgentToolTexts } from '../../i18n/tool-results-agent'
 
@@ -87,6 +88,16 @@ export type GoalUpdateListener = (topicId: number, goal: GoalView | null) => voi
 export class GoalStore {
   private readonly cache = new Map<number, GoalView>()
   private readonly armedTopics = new Set<number>()
+  /**
+   * Monotonic "goal was (re)armed" sequence per topic.
+   *
+   * A cancelled turn's close-out must disarm the goal it belonged to, but it must **not** undo an
+   * explicit start that happened while that turn was still unwinding (pause → start, or send while
+   * the paused turn settles). The close-out records the sequence when the turn starts and only
+   * disarms when the current sequence is unchanged.
+   */
+  private readonly armSeq = new Map<number, number>()
+  private armSeqCounter = 0
 
   /** Change callback (injected by the main process, broadcasts harness-goal-updated) */
   onChange?: GoalUpdateListener
@@ -156,13 +167,33 @@ export class GoalStore {
     const goal = await this.load(topicId)
     if (goal?.phase !== 'active' || !this.isArmed(topicId)) return false
     // Plan mode pauses autonomous rounds; consuming the next round while the user is still
-    // reviewing a plan would bypass the gate the mode exists for. `ensure` also covers callers
-    // that reach this method before the first turn has warmed the cache.
-    if (await planModeStore.ensure(topicId)) return false
-    return goal.roundsStarted < goal.maxGoalRounds
+    // reviewing a plan would bypass the gate the mode exists for. The shared policy is the single
+    // decision point; `ensure` also covers callers that reach this method before the first turn has
+    // warmed the cache.
+    const policy = resolveInteractionPolicy(
+      { planActive: await planModeStore.ensure(topicId), planReviewPending: false, goal },
+      { kind: 'goal-round' }
+    )
+    return policy.canRunGoalRound && goal.roundsStarted < goal.maxGoalRounds
   }
 
-  /** Persist, refresh the cache, and broadcast the change */
+  /**
+   * Broadcast the current view. Must run **after** the in-memory armed state was updated: the
+   * activation flag is part of the UI contract (the composer shows pause only for an armed goal),
+   * so broadcasting from inside `persist` sent `paused + armed` on pause and `active + disarmed` on
+   * resume.
+   */
+  private emit(topicId: number, view: GoalView): void {
+    this.onChange?.(topicId, { ...view, activation: this.isArmed(topicId) ? 'armed' : 'disarmed' })
+  }
+
+  /** Re-broadcast the cached view after a pure arm/disarm change (stop / cancelled round). */
+  publish(topicId: number): void {
+    const cached = this.cache.get(topicId)
+    if (cached) this.emit(topicId, cached)
+  }
+
+  /** Persist and refresh the cache (broadcast is the caller's job, see {@link emit}) */
   private async persist(topicId: number, view: GoalView): Promise<GoalView> {
     await upsertGoal({
       topic_id: topicId,
@@ -178,7 +209,6 @@ export class GoalStore {
     logger.info(
       `[Goal] Goal persisted topicId=${topicId} id=${view.id} phase=${view.phase} round=${view.roundsStarted}/${view.maxGoalRounds} revision=${view.revision}`
     )
-    this.onChange?.(topicId, { ...view, activation: this.isArmed(topicId) ? 'armed' : 'disarmed' })
     return view
   }
 
@@ -233,11 +263,12 @@ export class GoalStore {
     const persisted = await this.persist(topicId, view)
     // Arm only after a successful persistence (fix: memory state used to be changed before the DB
     // write, so a failed write left a fake armed-but-goal-less state behind)
-    this.armedTopics.add(topicId)
+    this.arm(topicId)
+    this.emit(topicId, view)
     logger.info(
       `[Goal] Goal created topicId=${topicId} id=${view.id} (maxGoalRounds=${maxGoalRounds}, auto-continuation rounds start from round 1)`
     )
-    return persisted
+    return { ...persisted, activation: 'armed' }
   }
 
   /** Update the goal (CAS + state machine transitions; authority is validated first by the caller (tool layer)) */
@@ -314,11 +345,16 @@ export class GoalStore {
     // Apply the armed-state change only after a successful DB write (fix: memory state used to be
     // changed before the write, causing divergence on failure)
     if (armChange === 'add') {
-      this.armedTopics.add(topicId)
+      this.arm(topicId)
     } else if (armChange === 'delete') {
       this.armedTopics.delete(topicId)
     }
-    return persisted
+    // Broadcast only now: the view must carry the activation that belongs to the new phase.
+    this.emit(topicId, persisted)
+    return {
+      ...persisted,
+      activation: this.isArmed(topicId) ? 'armed' : 'disarmed'
+    }
   }
 
   /** Settle an auto-continuation round: roundsStarted + 1 (called by the driver after the round completes) */
@@ -327,17 +363,20 @@ export class GoalStore {
     if (!current || current.phase !== 'active') return current
     // Copy before mutating (fix: mutating the cached object directly left unpersisted fake state
     // when persist failed)
-    return this.persist(topicId, {
+    const saved = await this.persist(topicId, {
       ...current,
       roundsStarted: current.roundsStarted + 1,
       revision: current.revision + 1
     })
+    this.emit(topicId, saved)
+    return saved
   }
 
   /** Clean up the goal when a topic is deleted (DB + cache + armed state) */
   async delete(topicId: number): Promise<void> {
     this.cache.delete(topicId)
     this.armedTopics.delete(topicId)
+    this.armSeq.delete(topicId)
     try {
       await deleteGoalByTopic(topicId)
     } catch (err) {
@@ -351,10 +390,17 @@ export class GoalStore {
 
   arm(topicId: number): void {
     this.armedTopics.add(topicId)
+    this.armSeqCounter += 1
+    this.armSeq.set(topicId, this.armSeqCounter)
   }
 
   disarm(topicId: number): void {
     this.armedTopics.delete(topicId)
+  }
+
+  /** Monotonic arm counter; used by a cancelled turn's close-out to detect a newer explicit start */
+  armSequence(topicId: number): number {
+    return this.armSeq.get(topicId) ?? 0
   }
 
   /**
@@ -369,6 +415,7 @@ export class GoalStore {
   reset(): void {
     this.cache.clear()
     this.armedTopics.clear()
+    this.armSeq.clear()
   }
 }
 
@@ -413,6 +460,7 @@ export function buildGoalTools(store: GoalStore, topicId: number): StructuredToo
     tool(
       async ({ objective, max_goal_rounds }, config) => {
         const m = getAgentToolTexts()
+        if (planModeStore.isActive(topicId)) return m.goal.planModeBlocked
         const cfg = readToolConfig((config?.configurable ?? {}) as Record<string, unknown>)
         if (!isDirectHuman(cfg)) {
           return m.goal.createRequiresHumanRequest
@@ -426,6 +474,7 @@ export function buildGoalTools(store: GoalStore, topicId: number): StructuredToo
       },
       {
         name: 'create_goal',
+        capabilities: ['goal.lifecycle'],
         description:
           'Create a long-running goal that auto-continues across turns until completed, blocked, or the round limit is reached. Only one goal may be in progress; an existing goal must first be complete or blocked. Use only for a clear long-horizon intent, not simple Q&A. For periodic work (every day/week or at a fixed time), use schedule_create when available — never emulate a schedule with goal rounds.',
         schema: z.object({
@@ -456,6 +505,7 @@ export function buildGoalTools(store: GoalStore, topicId: number): StructuredToo
       },
       {
         name: 'get_goal',
+        capabilities: ['goal.lifecycle'],
         description:
           'Read the current goal state for this topic (id/revision/phase/rounds and so on).',
         schema: z.object({})
@@ -464,6 +514,7 @@ export function buildGoalTools(store: GoalStore, topicId: number): StructuredToo
     tool(
       async ({ goal_id, revision, action, objective, max_goal_rounds, blocked_reason }, config) => {
         const m = getAgentToolTexts()
+        if (planModeStore.isActive(topicId)) return m.goal.planModeBlocked
         const cfg = readToolConfig((config?.configurable ?? {}) as Record<string, unknown>)
         try {
           const current = await getCurrent()
@@ -515,6 +566,7 @@ export function buildGoalTools(store: GoalStore, topicId: number): StructuredToo
       },
       {
         name: 'update_goal',
+        capabilities: ['goal.lifecycle'],
         description:
           'Update the current goal. Actions: edit (objective or round limit), pause (stop auto-continuation), resume (restore and resume), complete, blocked (requires a reason). Always pass goal_id and the latest revision (call get_goal first). edit/pause/resume require a direct human request; complete/blocked may come from an auto-continuation round (blocked then requires at least 3 rounds started).',
         schema: z.object({

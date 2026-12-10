@@ -66,6 +66,10 @@ export class ToolPackRegistry {
   private readonly tools = new Map<string, StructuredToolInterface>()
   private readonly bound = new Set<string>()
   private readonly loaded = new Set<string>()
+  /** Bound for this turn without loading a pack (team collaboration); never persisted. */
+  private readonly pinned = new Set<string>()
+  /** Packs hidden from tool_search while another feature keeps their tools bound. */
+  private readonly hiddenPacks = new Set<string>()
   private readonly topicId: number
   private readonly onChanged?: (lazyPacks: string[]) => void
   private revisionValue = 0
@@ -120,6 +124,37 @@ export class ToolPackRegistry {
     this.revisionValue += 1
   }
 
+  /**
+   * Bind tools for this turn without marking their pack loaded.
+   *
+   * Team collaboration uses this so the delegation tools are present immediately while the
+   * lazy-pack state (and `runtime_packs` persistence) stays untouched; turning the mode off
+   * returns them to their pack on the next turn.
+   */
+  pinTools(names: string[]): string[] {
+    const added: string[] = []
+    for (const name of names) {
+      if (this.bound.has(name)) {
+        this.pinned.add(name)
+        continue
+      }
+      if (!this.tools.has(name)) continue
+      this.bound.add(name)
+      this.pinned.add(name)
+      added.push(name)
+    }
+    if (added.length > 0) this.revisionValue += 1
+    return added
+  }
+
+  /**
+   * Hide packs whose tools are already pinned, so tool_search does not advertise them as
+   * loadable and tool_load cannot persist them mid-turn.
+   */
+  hidePacks(ids: string[]): void {
+    for (const id of ids) this.hiddenPacks.add(id)
+  }
+
   /** Bind feature-only tools that are outside the catalog (plan exit, skill loader, team, ...). */
   bindExternalTools(names: string[]): void {
     let changed = false
@@ -150,6 +185,7 @@ export class ToolPackRegistry {
       const matches: PackSearchResult[] = []
       for (const pack of ALL_PACKS) {
         if (pack.resident && !includeResident) continue
+        if (this.hiddenPacks.has(pack.id)) continue
         const haystack = [pack.id, pack.title, pack.when, ...pack.members, ...(pack.requires ?? [])]
           .join(' ')
           .toLowerCase()
@@ -196,6 +232,20 @@ export class ToolPackRegistry {
     }
 
     const errors: string[] = []
+    // Pinned packs are already available for this turn: report them as loaded without
+    // touching the loaded set or persisting the selection.
+    const hiddenRequested = requested.filter((id) => this.hiddenPacks.has(id))
+    const visibleRequested = requested.filter((id) => !this.hiddenPacks.has(id))
+    if (visibleRequested.length === 0) {
+      return {
+        ok: true,
+        loaded: [],
+        already: hiddenRequested,
+        addedTools: [],
+        errors: [],
+        revision: this.revisionValue
+      }
+    }
     const expanded: string[] = []
     const visit = (id: string, trail: string[]): void => {
       const pack = PACK_BY_ID.get(id)
@@ -214,7 +264,7 @@ export class ToolPackRegistry {
       for (const required of pack.requires ?? []) visit(required, [...trail, id])
       if (!expanded.includes(id)) expanded.push(id)
     }
-    for (const id of requested) visit(id, [])
+    for (const id of visibleRequested) visit(id, [])
 
     if (errors.length === 0) {
       for (const id of expanded) {
@@ -227,7 +277,10 @@ export class ToolPackRegistry {
       }
     }
 
-    const already = expanded.filter((id) => this.loaded.has(id))
+    const already = [
+      ...expanded.filter((id) => this.loaded.has(id)),
+      ...hiddenRequested
+    ]
     const toLoad = expanded.filter((id) => !this.loaded.has(id) && !PACK_BY_ID.get(id)?.resident)
 
     if (errors.length > 0) {
@@ -288,6 +341,11 @@ export class ToolPackRegistry {
       }
       if (pack.plane !== 'runtime') {
         errors.push(`${id} is a panel pack; it is managed by the panel, not tool_unload.`)
+        continue
+      }
+      if (this.hiddenPacks.has(id) || pack.members.some((member) => this.pinned.has(member))) {
+        protectedIds.push(id)
+        errors.push(`${id} is kept resident by team collaboration for this turn.`)
         continue
       }
       if (pack.resident) protectedIds.push(id)

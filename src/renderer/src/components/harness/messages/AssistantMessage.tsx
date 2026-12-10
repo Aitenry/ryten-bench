@@ -19,7 +19,7 @@ import MarkdownLoad from '@renderer/components/markdown/MarkdownLoad'
 import { ShinyText, ShinyIcon } from '@renderer/components/effects/ShinyText'
 import { useTranslation, Trans } from '@renderer/i18n'
 import LoadingMessage from './LoadingMessage'
-import ToolTextPreview from './ToolTextPreview'
+import ToolIoCollapse from './ToolIoCollapse'
 import StreamTextWindow from './StreamTextWindow'
 import FoldBody from './FoldBody'
 import MessageWorkSummary from './MessageWorkSummary'
@@ -36,7 +36,6 @@ import { MONO_FONT, TruncatedTooltipText } from './TruncatedTooltipText'
 import { useSubagentViewBridge } from '../../../contexts/harness/subagent-view-bridge'
 
 import {
-  getToolStatusLabel,
   shouldShowSilenceIndicator,
   buildTaskSegments,
   buildToolRuns,
@@ -1483,12 +1482,12 @@ const AssistantMessage: React.FC<AssistantMessageProps> = React.memo(
             block.tool.status === 'executing' || (!block.tool.status && !block.tool.output)
           // Treat as in-progress only while the message is in progress, so the spinner does not
           // linger after abort/completion
-          const inProgress = Boolean(message.loading) && (isPreparing || isExecuting)
-          const phase: 'preparing' | 'executing' | undefined = inProgress
-            ? isPreparing
-              ? 'preparing'
-              : 'executing'
-            : undefined
+          const phase: 'preparing' | 'executing' | undefined =
+            Boolean(message.loading) && (isPreparing || isExecuting)
+              ? isPreparing
+                ? 'preparing'
+                : 'executing'
+              : undefined
           const toolName = block.tool.name || t('harness.assistantMessage.toolCallFallback')
           // Mnemon memory tool: in progress = the same glossy status card; completed = its
           // dedicated result card
@@ -1520,75 +1519,18 @@ const AssistantMessage: React.FC<AssistantMessageProps> = React.memo(
               return renderToolCard(block.tool, blockIndex)
             }
           }
-          // Other tools (including abnormal completed states with no card data): generic collapse,
-          // glossy header while running + input/output details
-          const toolLabel = getToolStatusLabel(t, toolName, phase)
-          // The in-progress header shows the same icon as the tool's completed custom card;
-          // MCP / mnemon fall back to a prefix; others show none
-          const inProgressIcon = inProgress && toolIconFor(toolName)
+          // Other tools (including abnormal completed states with no card data): generic fold.
+          // Its body shows the output only; the header's right-hand icon switches to the input.
           return (
-            <Collapse
-              styles={COLLAPSE_HEADER_CENTERED}
+            <ToolIoCollapse
               key={blockIndex}
-              items={[
-                {
-                  key: blockIndex,
-                  label: inProgress ? (
-                    <ShinyText baseColor={colorTextSecondary}>{toolLabel}</ShinyText>
-                  ) : (
-                    toolLabel
-                  ),
-                  collapsible: inProgress ? 'disabled' : undefined,
-                  children: (
-                    /* Fixed height + interruptible bottom-follow: tool output grows while running and
-                       the user interrupts by scrolling up (the expand entry is provided by the tool
-                       card itself, so no expand control is given here) */
-                    <FoldBody
-                      maxHeight={256}
-                      expandable={false}
-                      streaming={streamingFollow}
-                      followSignal={followSignal}
-                      className="px-1.5"
-                      kind="tool"
-                    >
-                      <div style={{ color: colorTextSecondary }} className="font-medium mb-1">
-                        {t('harness.assistantMessage.toolInput')}
-                      </div>
-                      <pre
-                        style={{ background: codeBg }}
-                        className="p-2 rounded text-sm overflow-x-auto"
-                      >
-                        {JSON.stringify(block.tool.input, null, 2)}
-                      </pre>
-                      <div style={{ color: colorTextSecondary }} className="font-medium mt-2 mb-1">
-                        {t('harness.assistantMessage.toolOutput')}
-                      </div>
-                      {/* Plain-text output goes through ToolTextPreview: when very long (read_file
-                          is capped at 2,000,000 characters) only the leading part is rendered, so
-                          the renderer is not OOM-ed by text nodes */}
-                      <ToolTextPreview
-                        text={
-                          typeof block.tool.output === 'string'
-                            ? block.tool.output
-                            : JSON.stringify(block.tool.output, null, 2)
-                        }
-                        codeBg={codeBg}
-                      />
-                    </FoldBody>
-                  )
-                }
-              ]}
-              expandIcon={
-                inProgressIcon
-                  ? () => (
-                      <ShinyIcon icon={inProgressIcon} size={14} baseColor={colorTextSecondary} />
-                    )
-                  : undefined
-              }
-              defaultActiveKey={[]}
-              size="small"
-              style={{ marginBottom: '6px', background: collapseBg }}
-              className="rounded-lg border-0"
+              tool={block.tool}
+              phase={phase}
+              codeBg={codeBg}
+              collapseBg={collapseBg}
+              colorTextSecondary={colorTextSecondary}
+              streamingFollow={streamingFollow}
+              followSignal={followSignal}
             />
           )
         }
@@ -1762,12 +1704,12 @@ const AssistantMessage: React.FC<AssistantMessageProps> = React.memo(
                 const isPreparing = child.tool.status === 'preparing'
                 const isExecuting =
                   child.tool.status === 'executing' || (!child.tool.status && !child.tool.output)
-                const inProgress = Boolean(message.loading) && (isPreparing || isExecuting)
-                const phase: 'preparing' | 'executing' | undefined = inProgress
-                  ? isPreparing
-                    ? 'preparing'
-                    : 'executing'
-                  : undefined
+                const phase: 'preparing' | 'executing' | undefined =
+                  Boolean(message.loading) && (isPreparing || isExecuting)
+                    ? isPreparing
+                      ? 'preparing'
+                      : 'executing'
+                    : undefined
                 const toolName = child.tool.name || t('harness.assistantMessage.toolCallFallback')
                 // Mnemon memory tool (nested): in progress = glossy status card; completed =
                 // dedicated result card
@@ -1798,87 +1740,20 @@ const AssistantMessage: React.FC<AssistantMessageProps> = React.memo(
                     return renderToolCard(child.tool, ci, true)
                   }
                 }
-                // Other tools (including abnormal completed states with no card data): generic
-                // collapse, glossy header while running + input/output details
-                const toolLabel = getToolStatusLabel(t, toolName, phase)
-                // The in-progress header shows the same icon as the tool's completed custom card;
-                // MCP / mnemon fall back to a prefix; others show none
-                const inProgressIcon = inProgress && toolIconFor(toolName)
+                // Other tools (nested, including abnormal completed states with no card data):
+                // generic fold whose body shows the output only; the header's right-hand icon
+                // switches to the input
                 return (
-                  <Collapse
-                    styles={COLLAPSE_HEADER_CENTERED}
+                  <ToolIoCollapse
                     key={ci}
-                    items={[
-                      {
-                        key: ci,
-                        label: (
-                          <span style={{ color: colorTextSecondary }} className="text-xs">
-                            {inProgress ? (
-                              <ShinyText baseColor={colorTextSecondary}>{toolLabel}</ShinyText>
-                            ) : (
-                              toolLabel
-                            )}
-                          </span>
-                        ),
-                        collapsible: inProgress ? 'disabled' : undefined,
-                        children: (
-                          <FoldBody
-                            maxHeight={192}
-                            expandable={false}
-                            streaming={streamingFollow}
-                            followSignal={followSignal}
-                            className="ml-2 px-1.5"
-                            kind="tool-nested"
-                          >
-                            <div
-                              style={{ color: colorTextSecondary }}
-                              className="font-medium mb-1 text-xs"
-                            >
-                              {t('harness.assistantMessage.toolInput')}
-                            </div>
-                            <pre
-                              style={{ background: codeBg }}
-                              className="p-2 rounded text-xs overflow-x-auto"
-                            >
-                              {JSON.stringify(child.tool.input, null, 2)}
-                            </pre>
-                            {child.tool.output ? (
-                              <>
-                                <div
-                                  style={{ color: colorTextSecondary }}
-                                  className="font-medium mt-2 mb-1 text-xs"
-                                >
-                                  {t('harness.assistantMessage.toolOutput')}
-                                </div>
-                                <ToolTextPreview
-                                  text={
-                                    typeof child.tool.output === 'string'
-                                      ? child.tool.output
-                                      : JSON.stringify(child.tool.output, null, 2)
-                                  }
-                                  codeBg={codeBg}
-                                />
-                              </>
-                            ) : null}
-                          </FoldBody>
-                        )
-                      }
-                    ]}
-                    expandIcon={
-                      inProgressIcon
-                        ? () => (
-                            <ShinyIcon
-                              icon={inProgressIcon}
-                              size={12}
-                              baseColor={colorTextSecondary}
-                            />
-                          )
-                        : undefined
-                    }
-                    defaultActiveKey={[]}
-                    size="small"
-                    style={{ marginBottom: '4px', background: collapseBg }}
-                    className="rounded-lg border-0"
+                    tool={child.tool}
+                    phase={phase}
+                    nested
+                    codeBg={codeBg}
+                    collapseBg={collapseBg}
+                    colorTextSecondary={colorTextSecondary}
+                    streamingFollow={streamingFollow}
+                    followSignal={followSignal}
                   />
                 )
               }

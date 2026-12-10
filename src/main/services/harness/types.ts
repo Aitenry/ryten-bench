@@ -1,5 +1,6 @@
 import type { TurnFinal } from './answer-boundary'
 import type { PresentedDeliverable, ToolImageData } from '../../../shared/harness/types'
+import type { TurnIntent } from '../../../shared/harness/interaction/types'
 
 export interface HarnessOptions {
   images?: string[]
@@ -53,6 +54,11 @@ export interface TurnMeta {
    *   persisted as usual).
    */
   source?: 'user' | 'goal-round' | 'queue' | 'schedule'
+  /**
+   * Explicit operation that started the turn. Prompt assembly and interaction policy read this;
+   * they never infer the operation from the (localized) user message text.
+   */
+  intent?: TurnIntent
   /** Task behind a schedule turn (for logging/troubleshooting, not used in permission checks) */
   scheduleId?: string
   scheduleTitle?: string

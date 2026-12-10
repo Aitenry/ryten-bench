@@ -1,33 +1,32 @@
 import React, { useCallback, useEffect, useState } from 'react'
-import { App, Dropdown, theme, Tooltip } from 'antd'
-import type { MenuProps } from 'antd'
-import { RiEditLine, RiFlag2Line, RiMore2Fill } from '@remixicon/react'
+import { App, Popconfirm, theme, Tooltip } from 'antd'
+import { RiCloseLine, RiFlag2Line } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
 
 import type { GoalView } from '../../../../shared/harness/types'
-import { harnessApi } from '../../api/harness'
 
 /**
  * Goal card (inline) — the first layer above the input box.
  *
- * Editing the objective text does not expand inside the card; it reuses the chat input below:
- * - clicking the pencil / `/goal` switches the input into "goal input" mode;
- * - the goal bar is then highlighted and its status reads "editing"; with no goal a "new goal"
- *   hint row is shown instead;
- * - pressing Enter in the input saves the objective and immediately starts a round.
+ * The card is a status row, not a control panel: the composer's primary button owns pause / start
+ * (see resolveComposerPrimaryAction), and the only action here is closing the goal. That matches the
+ * plan row's single close icon (user requirement 2026-12-10: the goal bar keeps only a close icon
+ * on the right, consistent with the plan row). Editing still works through `/goal`, which prefills
+ * the composer.
  *
  * The compose controls (the Enter/Esc hint and the rounds limit) belong to this card, not to the
  * chat input: they are goal settings, and keeping them inside the input card made it taller and
- * mixed goal controls with message controls (user request 2026-11-30: "输入框里面的圈中的内容移到上面").
+ * mixed goal controls with message controls (user request 2026-11-30).
  */
 interface InlineGoalCardProps {
-  currentTopicId: number | null
+  /** Current goal of the conversation (owned by the page so the composer can share it) */
+  goal: GoalView | null
   /** Whether the goal input is selected (goal bar highlighted, status switched to editing) */
   selected?: boolean
   /** Lock goal actions while a plan review is pending */
   disabled?: boolean
-  /** Edit click: hand the current objective text to the main input */
-  onRequestEdit: (objective: string) => void
+  /** Close (delete) this goal; resolves with the main process result */
+  onClearGoal: () => Promise<{ ok: boolean; error?: string }>
   /** Rounds limit while composing (null = backend default); only rendered in compose mode */
   roundsLimit?: number | null
   onRoundsLimitChange?: (rounds: number | null) => void
@@ -41,38 +40,17 @@ const phaseLabelKeys = {
 } as const
 
 const InlineGoalCard: React.FC<InlineGoalCardProps> = ({
-  currentTopicId,
+  goal,
   selected = false,
   disabled = false,
-  onRequestEdit,
+  onClearGoal,
   roundsLimit = null,
   onRoundsLimitChange
 }) => {
   const { token } = theme.useToken()
   const { message } = App.useApp()
   const { t } = useTranslation()
-
-  const [goal, setGoal] = useState<GoalView | null>(null)
-
-  useEffect(() => {
-    setGoal(null)
-    if (currentTopicId == null) return
-    let cancelled = false
-    const topicId = currentTopicId
-    void harnessApi.harness
-      .getGoal(topicId)
-      .then((next) => {
-        if (!cancelled) setGoal(next)
-      })
-      .catch(() => {})
-    const unsubscribe = harnessApi.harness.onGoalUpdated((data) => {
-      if (data.topicId === topicId) setGoal(data.goal)
-    })
-    return () => {
-      cancelled = true
-      unsubscribe()
-    }
-  }, [currentTopicId])
+  const [clearing, setClearing] = useState(false)
 
   /**
    * Rounds limit as a text draft ('' = backend default).
@@ -80,8 +58,8 @@ const InlineGoalCard: React.FC<InlineGoalCardProps> = ({
    * A plain controlled input instead of the antd `InputNumber`: the widget inside the goal bar has
    * to look like the rest of the bar (a 20px pill with a 10.5px number), while InputNumber brings
    * its own 24px box and stepper buttons that read as a form control from another screen
-   * (user feedback 2026-11-30: "上限轮次的输入框，看起来格格不入…不用组件了"). Keeping the draft as a
-   * string also lets "1" be typed before "12" without clamping in between; blur/Enter commits.
+   * (user feedback 2026-11-30). Keeping the draft as a string also lets "1" be typed before "12"
+   * without clamping in between; blur/Enter commits.
    */
   const [roundsDraft, setRoundsDraft] = useState(roundsLimit == null ? '' : String(roundsLimit))
   useEffect(() => {
@@ -95,55 +73,26 @@ const InlineGoalCard: React.FC<InlineGoalCardProps> = ({
     if (next !== roundsLimit) onRoundsLimitChange?.(next)
   }, [onRoundsLimitChange, roundsDraft, roundsLimit])
 
-  const runGoalAction = useCallback(
-    async (action: 'pause' | 'resume' | 'complete' | 'clear'): Promise<void> => {
-      if (currentTopicId == null) return
-      try {
-        if (action === 'clear') {
-          const result = await harnessApi.harness.clearGoal(currentTopicId)
-          if (!result.ok) {
-            message.error(result.error ?? t('harness.goalInline.actionFailed'))
-            return
-          }
-          setGoal(null)
-        } else {
-          const result = await harnessApi.harness.updateGoal({ topicId: currentTopicId, action })
-          if (!result.ok) {
-            message.error(result.error ?? t('harness.goalInline.actionFailed'))
-            return
-          }
-          setGoal(result.goal ?? null)
-        }
-      } catch (err) {
-        message.error(t('harness.goalInline.actionFailed') + (err as Error).message)
+  const clearGoal = useCallback(async (): Promise<void> => {
+    if (disabled || clearing) return
+    setClearing(true)
+    try {
+      const result = await onClearGoal()
+      if (!result.ok) {
+        message.error(result.error ?? t('harness.goalInline.actionFailed'))
+        return
       }
-    },
-    [currentTopicId, message, t]
-  )
-
-  const menuItems = ((): MenuProps['items'] => {
-    if (!goal) return []
-    const items: MenuProps['items'] = []
-    if (goal.phase === 'active') {
-      items.push({ key: 'pause', label: t('harness.goalDialog.pause') })
-    } else if (goal.phase === 'paused' || goal.phase === 'blocked') {
-      items.push({ key: 'resume', label: t('harness.goalDialog.resume') })
+    } catch (err) {
+      message.error(t('harness.goalInline.actionFailed') + (err as Error).message)
+    } finally {
+      setClearing(false)
     }
-    if (goal.phase !== 'complete') {
-      items.push({ key: 'complete', label: t('harness.goalDialog.complete') })
-    }
-    items.push({ type: 'divider' })
-    items.push({ key: 'clear', label: t('harness.goalDialog.clear'), danger: true })
-    return items
-  })()
+  }, [clearing, disabled, message, onClearGoal, t])
 
   /**
    * Compose-only controls (keyboard hint + rounds limit) shown **inline in the goal bar**, on the
    * same line as the goal itself. They belong to the goal, not to the chat input where they used to
-   * live (user request 2026-11-30: "输入框里面的圈中的内容移到上面" / "一行显示").
-   *
-   * The rounds field is a plain input inside a 20px pill so it reads as part of the bar; see the
-   * `roundsDraft` comment above for why it is not an antd InputNumber.
+   * live (user request 2026-11-30).
    */
   const composeControls = selected ? (
     <span className="inline-goal-compose" style={{ color: token.colorTextTertiary }}>
@@ -223,14 +172,17 @@ const InlineGoalCard: React.FC<InlineGoalCardProps> = ({
    * which read as a foreign accent (user feedback 2026-11-30: "这些蓝色样式和整体主题不符合").
    * Only a warning stays colored — blocked is a real semantic state.
    */
-  const phaseColor =
-    goal.phase === 'blocked' ? token.colorWarning : token.colorTextSecondary
+  const phaseColor = goal.phase === 'blocked' ? token.colorWarning : token.colorTextSecondary
   const blockedTitle = goal.blockedReason
     ? t('harness.goalBar.blocked', {
         code: goal.blockedReason.code,
         message: goal.blockedReason.message
       })
     : undefined
+  // An active goal that is not armed is not going to continue on its own (stop pressed, process
+  // restarted): show it as paused, matching the composer's "start" button.
+  const displayPhase =
+    goal.phase === 'active' && goal.activation !== 'armed' ? 'paused' : goal.phase
 
   return (
     <div
@@ -276,43 +228,30 @@ const InlineGoalCard: React.FC<InlineGoalCardProps> = ({
                   borderColor: phaseColor
                 }}
               >
-                {t(phaseLabelKeys[goal.phase])}
+                {t(phaseLabelKeys[displayPhase])}
               </span>
             </Tooltip>
-            <Tooltip title={t('harness.goalInline.editTitle')}>
-              <button
-                type="button"
-                className="inline-goal-icon"
-                onClick={() => onRequestEdit(goal.objective)}
-                style={{ color: token.colorTextSecondary }}
-              >
-                <RiEditLine size={14} />
-              </button>
-            </Tooltip>
-            <Dropdown
-              trigger={['click']}
-              menu={{
-                items: menuItems,
-                onClick: ({ key }) => {
-                  if (
-                    key === 'pause' ||
-                    key === 'resume' ||
-                    key === 'complete' ||
-                    key === 'clear'
-                  ) {
-                    void runGoalAction(key)
-                  }
-                }
-              }}
+            {/* The only action on the bar, visually identical to the plan row's exit icon. */}
+            <Popconfirm
+              title={t('harness.goalDialog.clearConfirmTitle')}
+              description={t('harness.goalDialog.clearConfirmBody')}
+              okText={t('harness.goalDialog.clearConfirmOk')}
+              cancelText={t('harness.goalDialog.cancel')}
+              okButtonProps={{ danger: true }}
+              disabled={disabled || clearing}
+              onConfirm={() => void clearGoal()}
             >
               <button
                 type="button"
                 className="inline-goal-icon"
+                disabled={disabled || clearing}
+                title={t('harness.goalInline.closeTitle')}
+                aria-label={t('harness.goalInline.closeTitle')}
                 style={{ color: token.colorTextTertiary }}
               >
-                <RiMore2Fill size={14} />
+                <RiCloseLine size={14} />
               </button>
-            </Dropdown>
+            </Popconfirm>
           </>
         )}
         {composeControls}
@@ -330,7 +269,8 @@ const goalStyles = `
 .inline-goal-rounds { display: inline-flex; align-items: center; justify-content: center; height: 19px; padding: 0 7px; border: 1px solid; border-radius: 6px; font-size: 10px; white-space: nowrap; line-height: 1; flex: 0 0 auto; }
 .inline-goal-status { display: inline-flex; align-items: center; justify-content: center; height: 19px; padding: 0 7px; border: 1px solid; border-radius: 6px; font-size: 10px; white-space: nowrap; line-height: 1; flex: 0 0 auto; }
 .inline-goal-icon { width: 24px; height: 24px; border: 0; border-radius: 7px; background: transparent; display: grid; place-items: center; cursor: pointer; padding: 0; }
-.inline-goal-icon:hover { background: rgba(127,127,127,.14); }
+.inline-goal-icon:hover:not(:disabled) { background: rgba(127,127,127,.14); }
+.inline-goal-icon:disabled { opacity: .5; cursor: default; }
 .inline-goal.is-disabled { opacity: .55; pointer-events: none; }
 .inline-goal-empty-target { display: flex; align-items: center; gap: 9px; margin-bottom: 8px; min-height: 38px; padding: 0 9px 0 10px; border: 1px dashed; border-radius: 12px; }
 .inline-goal-empty-hint { margin-left: auto; font-size: 10.5px; white-space: nowrap; }

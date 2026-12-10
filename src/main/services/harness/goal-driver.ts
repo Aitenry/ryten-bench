@@ -1,6 +1,8 @@
 import logger from 'electron-log'
 import { goalStore, MIN_ROUNDS_FOR_BLOCK } from '../../runtime/harness/goal'
 import { planModeStore } from '../../runtime/harness/plan-mode'
+import { resolveInteractionPolicy } from '../../../shared/harness/interaction/policy'
+import { harnessQueue } from './queue-store'
 import type { TurnMeta } from './types'
 import { mainFormat } from '../../i18n'
 import { getAgentToolTexts } from '../../i18n/tool-results-agent'
@@ -78,6 +80,13 @@ export class GoalRoundDriver {
       return false
     }
 
+    // Never dispatch an automatic round on top of a running turn: the queue / a user send may have
+    // just started one while this check was scheduled. Its own close-out calls the driver again.
+    if (harnessQueue.isTurnActive(topicId)) {
+      logger.info(`[GoalDriver] topicId=${topicId} a turn is active, not dispatching automatically`)
+      return false
+    }
+
     // Round limit reached: mark blocked(round-limit) and stop
     if (goal.roundsStarted >= goal.maxGoalRounds) {
       try {
@@ -96,11 +105,30 @@ export class GoalRoundDriver {
     }
 
     // Plan mode means "present a plan and wait for approval": an automatic round must not bypass
-    // it. Check before incrementRound so pausing never consumes a round; the goal stays active and
-    // armed, and the loop resumes after plan mode ends.
-    if (await planModeStore.ensure(topicId)) {
+    // it. The shared interaction policy is the single decision point; `ensure` also covers callers
+    // that reach this method before the first turn has warmed the cache.
+    const planActive = await planModeStore.ensure(topicId)
+    const policy = resolveInteractionPolicy(
+      { planActive, planReviewPending: false, goal },
+      { kind: 'goal-round' }
+    )
+    if (!policy.canRunGoalRound) {
       logger.info(
         `[GoalDriver] topicId=${topicId} plan mode is active, automatic continuation paused`
+      )
+      return false
+    }
+
+    /**
+     * A message the user sent while this round was running is waiting in the interjection queue.
+     * It is a newer instruction and must run as its own turn **before** the next automatic round;
+     * holding it until the whole goal finishes (which may be hundreds of rounds) is what made it
+     * look stuck in the queue. The close-out that called the driver drains it, and after that turn
+     * the driver is called again, so the goal simply resumes.
+     */
+    if (harnessQueue.hasPending(topicId)) {
+      logger.info(
+        `[GoalDriver] topicId=${topicId} queued user message pending, yielding before the next round`
       )
       return false
     }
@@ -138,17 +166,28 @@ Objective: ${updated.objective}
     logger.info(
       `[GoalDriver] Dispatching auto round topicId=${topicId} round=${round}/${updated.maxGoalRounds} goalId=${updated.id}`
     )
+    // Arm sequence as of dispatch: a "start" pressed while this round was unwinding arms the goal
+    // again and must not be undone by this round's cancellation close-out.
+    const armSeqAtDispatch = goalStore.armSequence(topicId)
     try {
       const result = await drive({ topicId, question, turnMeta })
       if (result.cancelled) {
-        // User cancelled the auto round: stop auto-continuation (armed → disarmed), goal stays active
-        logger.info('[GoalDriver] Auto round cancelled by user, goal disarmed')
-        goalStore.disarm(topicId)
+        if (goalStore.armSequence(topicId) === armSeqAtDispatch) {
+          // User cancelled the auto round: stop auto-continuation (armed → disarmed), goal stays active
+          logger.info('[GoalDriver] Auto round cancelled by user, goal disarmed')
+          goalStore.disarm(topicId)
+          goalStore.publish(topicId)
+        } else {
+          logger.info(
+            '[GoalDriver] Auto round cancelled, but the goal was re-armed meanwhile: keeping it armed'
+          )
+        }
         return false
       }
     } catch (err) {
       logger.warn('[GoalDriver] Auto round failed, goal disarmed:', err)
       goalStore.disarm(topicId)
+      goalStore.publish(topicId)
       return false
     }
 

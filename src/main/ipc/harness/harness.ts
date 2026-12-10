@@ -49,7 +49,12 @@ import {
   setSearchDefaultProvider
 } from '../../search/settings'
 import { testSearchProvider } from '../../search/registry'
-import { settingsStore, streamAbortControllers, activeHarnessStreams } from '../../context'
+import {
+  settingsStore,
+  streamAbortControllers,
+  streamAbortKey,
+  activeHarnessStreams
+} from '../../context'
 import { harnessQueue, setHarnessQueueLogger } from '../../services/harness/queue-store'
 import { drainPendingTurns } from '../../services/harness/turn-drain'
 import {
@@ -84,6 +89,7 @@ import type {
   HistoryCompaction,
   SubAgentMainModelDescriptor
 } from '../../services/harness/types'
+import type { TurnIntent } from '../../../shared/harness/interaction/types'
 import type { QueueAttachments } from '../../services/harness/queue-store'
 import type { BaseChatModel } from '../../ai/chat-model'
 import { getProviderService } from '../../provider/service'
@@ -736,15 +742,32 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
    * had already cleared its loading state, disagreed with the main process until the app restarted.
    */
   const abortController = new AbortController()
-  streamAbortControllers.set(event.sender.id, abortController)
+  const senderId = event.sender.id
+  /**
+   * Registration is per (window, conversation), never per window alone: two conversations can run
+   * at the same time in one window, and a stop must only reach the conversation it was pressed in.
+   * The turn may not have a topic yet (first message), so the pre-creation key uses topic 0 and is
+   * moved once the topic is known.
+   */
+  let abortKey = streamAbortKey(senderId, options?.topicId)
+  streamAbortControllers.set(abortKey, abortController)
+  const registerOnTopic = (topicId: number | null | undefined): void => {
+    const nextKey = streamAbortKey(senderId, topicId)
+    if (nextKey === abortKey) return
+    if (streamAbortControllers.get(abortKey) === abortController) {
+      streamAbortControllers.delete(abortKey)
+    }
+    streamAbortControllers.set(nextKey, abortController)
+    abortKey = nextKey
+  }
   /**
    * Unregister this turn's controller, but only while it is still the registered one: a turn that
    * is finishing after a stop must never remove the controller of the newer turn that replaced it
    * (that would make the new turn unstoppable).
    */
   const releaseAbortController = (): void => {
-    if (streamAbortControllers.get(event.sender.id) === abortController) {
-      streamAbortControllers.delete(event.sender.id)
+    if (streamAbortControllers.get(abortKey) === abortController) {
+      streamAbortControllers.delete(abortKey)
     }
   }
 
@@ -846,6 +869,8 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
       topicId = 0
     }
   }
+  // The topic is known now: keep the stop path keyed by it (see abortKey above).
+  registerOnTopic(topicId)
 
   // Write this turn's selection back to the topic (user send = persist; scheduled/internal turns = this turn only)
   if (topicId && requestSelection && options?.persistAgentConfig !== false) {
@@ -1946,6 +1971,8 @@ interface StartStreamOptions {
   images?: string[]
   documents?: { fileName: string; filePath: string }[]
   turnMeta?: TurnMeta
+  /** Explicit turn intent from the renderer; normalized into turnMeta.intent. */
+  turnIntent?: TurnIntent
   reuseUserDialogueId?: number
   messageId?: string
   /**
@@ -2026,6 +2053,10 @@ function launchTurn(
   trackTurn: (p: Promise<TurnOutcome>) => Promise<TurnOutcome>
 ): Promise<TurnOutcome> {
   const requestedTopicId = options?.topicId
+  if (requestedTopicId != null) {
+    rememberTurnOptions(requestedTopicId, options)
+    goalArmSeqAtTurnStart.set(requestedTopicId, goalStore.armSequence(requestedTopicId))
+  }
   // Existing topic: register this turn's id before starting (the renderer's busy check uses it to decide whether a turn is running)
   const turnId = requestedTopicId != null ? harnessQueue.beginTurn(requestedTopicId) : 0
   if (requestedTopicId != null) senderTopic.set(event.sender.id, requestedTopicId)
@@ -2044,6 +2075,11 @@ function launchTurn(
         // Entries interjected this turn that never reached an injection boundary go back to the queue (see releaseHolds):
         // they were neither persisted nor added to the dialogue, so the user must still see them; otherwise the content silently vanishes
         harnessQueue.releaseHolds(settledTopicId)
+        rememberTurnOptions(settledTopicId, options)
+        // A message written after a stop may have reached the queue after the close-out already ran
+        // its own drain: this is the other trigger that cannot be missed, because it fires at the
+        // exact moment the turn stops being active.
+        scheduleQueuePump(settledTopicId)
       }
       // Remove the mapping only when this frame has no other running topic (two turns starting at once on frame switch is rare; be conservative)
       if (requestedTopicId != null && senderTopic.get(event.sender.id) === requestedTopicId) {
@@ -2067,6 +2103,29 @@ function launchTurn(
  * leftovers), but the post-stop send must not be stranded either (see `harness-start-stream`).
  */
 async function drainPendingQueue(
+  event: HarnessSenderEvent,
+  topicId: number,
+  options: StartStreamOptions | undefined,
+  trackTurn: (p: Promise<TurnOutcome>) => Promise<TurnOutcome>,
+  drainOptions?: { since?: number | null }
+): Promise<void> {
+  // Two close-outs can race for the same topic (the cancelled turn and the pump that continues a
+  // message written after the stop). Only one drain may own the queue: a second one would start a
+  // concurrent turn for the same conversation.
+  if (drainingTopics.has(topicId)) return
+  drainingTopics.add(topicId)
+  try {
+    await drainPendingQueuePass(event, topicId, options, trackTurn, drainOptions)
+  } finally {
+    drainingTopics.delete(topicId)
+  }
+}
+
+/** Topics whose queue is currently being drained (see {@link drainPendingQueue}) */
+const drainingTopics = new Set<number>()
+
+/** One pass of {@link drainPendingQueue} (separated so the in-flight guard wraps all exits). */
+async function drainPendingQueuePass(
   event: HarnessSenderEvent,
   topicId: number,
   options: StartStreamOptions | undefined,
@@ -2113,6 +2172,7 @@ async function drainPendingQueue(
             // Continuation turns do not inherit the "edit and resend" target row or old message ids
             reuseUserDialogueId: undefined,
             messageId: undefined,
+            userMessageId: undefined,
             images: item.images,
             documents: item.documents,
             // Marker source: runHarnessTurn sends the queueTurn marker at stream start based on it,
@@ -2150,6 +2210,113 @@ async function drainPendingQueue(
   if (drained > 0) {
     logger.info(`[HarnessQueue] Drained ${drained} queued message(s) for topic ${topicId}`)
   }
+}
+
+/**
+ * Latest turn options per topic, kept so the queue pump can continue a message even when the
+ * cancelled turn's close-out had already finished before the message was enqueued.
+ *
+ * Per-send fields are stripped (they identify one specific turn): reusing them for a continuation
+ * turn would attach the wrong answer/segment rows to the wrong question.
+ */
+const lastTurnOptionsByTopic = new Map<number, StartStreamOptions>()
+
+function rememberTurnOptions(topicId: number, options: StartStreamOptions | undefined): void {
+  if (topicId <= 0) return
+  lastTurnOptionsByTopic.set(topicId, {
+    ...(options ?? {}),
+    topicId,
+    images: undefined,
+    documents: undefined,
+    messageId: undefined,
+    userMessageId: undefined,
+    reuseUserDialogueId: undefined,
+    turnMeta: undefined
+  })
+}
+
+/** Register a turn started outside `harness-start-stream` (goal rounds / queue pumps) for quit-time draining. */
+function trackStreamTurn<T extends Promise<unknown>>(promise: T): T {
+  activeHarnessStreams.add(promise)
+  // The `finally` chain is a separate promise: swallow its rejection (the original is handled by
+  // the caller) so an aborted turn does not surface as an unhandled rejection.
+  void promise.finally(() => activeHarnessStreams.delete(promise)).catch(() => {})
+  return promise
+}
+
+/**
+ * Goal arm sequence as of each topic's current/last turn start.
+ *
+ * A cancelled turn normally disarms its goal, but a start pressed while that turn was unwinding
+ * bumps the sequence. Comparing against it keeps the explicit start instead of undoing it.
+ */
+const goalArmSeqAtTurnStart = new Map<number, number>()
+
+/** Pending pump timers (one per topic, so a burst of enqueues schedules one check). */
+const queuePumpTimers = new Map<number, NodeJS.Timeout>()
+
+/**
+ * Continue a message that was written **after** a stop, when the cancelled turn's close-out had
+ * already run before the message reached the queue.
+ *
+ * Why this exists: the stop window is normally consumed by the cancelled turn's own close-out, but
+ * the renderer's "is this topic still running?" check and the actual enqueue are two IPC calls. A
+ * message enqueued in that window can land after the close-out finished, leaving it in the queue
+ * with no turn that would ever drain it (the user sees a queue row whose steer button is disabled
+ * and cannot send anything). The pump is the missing trigger: it runs shortly after the enqueue /
+ * stop and only continues messages created after the stop instant, so the established "a stop does
+ * not run the abandoned turn's leftovers" rule is preserved.
+ */
+function scheduleQueuePump(topicId: number): void {
+  if (topicId <= 0 || queuePumpTimers.has(topicId)) return
+  const timer = setTimeout(() => {
+    queuePumpTimers.delete(topicId)
+    if (harnessQueue.isTurnActive(topicId) || goalRoundDriver.isRunning(topicId)) return
+    const stoppedAt = harnessQueue.stoppedAt(topicId)
+    if (stoppedAt == null || !harnessQueue.hasPendingSince(topicId, stoppedAt)) return
+    const sender = primarySender()
+    if (!sender) return
+    logger.info(`[HarnessQueue] Continuing post-stop messages for topic ${topicId}`)
+    void drainPendingQueue(
+      { sender },
+      topicId,
+      lastTurnOptionsByTopic.get(topicId),
+      trackStreamTurn,
+      { since: stoppedAt }
+    ).catch((err) => logger.warn('[HarnessQueue] Post-stop queue continuation failed:', err))
+  }, 250)
+  timer.unref?.()
+  queuePumpTimers.set(topicId, timer)
+}
+
+/**
+ * Drive automatic goal rounds until a stop condition.
+ *
+ * The extra pass covers a cancelled round whose goal was explicitly re-started while the round was
+ * unwinding: the driver must stop at that cancellation (it cannot keep using the aborted turn), but
+ * the user's newer start means the next round should begin instead of leaving the goal armed-but-idle.
+ */
+async function runGoalContinuation(
+  event: HarnessSenderEvent,
+  topicId: number,
+  options: StartStreamOptions | undefined,
+  trackTurn: (p: Promise<TurnOutcome>) => Promise<TurnOutcome>
+): Promise<void> {
+  const drive = (p: {
+    topicId: number
+    question: string
+    turnMeta: TurnMeta
+  }): Promise<TurnOutcome> =>
+    launchTurn(
+      event,
+      p.question,
+      { ...options, topicId: p.topicId, turnMeta: p.turnMeta },
+      trackTurn
+    )
+  await goalRoundDriver.maybeDrive(topicId, drive)
+  if (!goalStore.isArmed(topicId) || harnessQueue.hasPending(topicId)) return
+  const goal = await goalStore.load(topicId)
+  if (goal?.phase === 'active') await goalRoundDriver.maybeDrive(topicId, drive)
 }
 
 /**
@@ -2392,6 +2559,14 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
   handle(
     'harness-start-stream',
     (question: string, options?: StartStreamOptions): { started: boolean; queued?: boolean } => {
+      // Renderer-provided intent is metadata only. Merge it into turnMeta here (single boundary),
+      // keeping the existing source and adding the explicit operation for prompt/policy assembly.
+      if (options?.turnIntent) {
+        options = {
+          ...options,
+          turnMeta: { ...(options.turnMeta ?? { source: 'user' }), intent: options.turnIntent }
+        }
+      }
       // The event.sender of the former ipcMain.on('harness-start-stream'): the new contract does not pass the event object
       const sender = primarySender()
       if (!sender) return { started: false }
@@ -2445,12 +2620,24 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
         .then(async ({ topicId, cancelled }) => {
           if (options?.turnMeta?.source === 'goal-round') return
           if (cancelled) {
-            // The user stopped this turn: disarm the goal and skip auto-continue scheduling (fix: previously cancelled was dropped,
-            // so a wasted auto turn ran immediately after stop; the goal stays active and is re-armed via resume when the user asks to continue)
-            logger.info(
-              '[Harness] Turn cancelled by user, goal disarmed, skipping automatic continuation'
-            )
-            goalStore.disarm(topicId)
+            /**
+             * The user stopped this turn. Normally the stop handler already disarmed the goal;
+             * disarm here as a safety net for cancellations that do not go through it — but do not
+             * undo an explicit start pressed while this turn was still unwinding. The arm sequence
+             * recorded at turn start is what separates the two cases.
+             */
+            const armSeqAtStart = goalArmSeqAtTurnStart.get(topicId) ?? 0
+            if (goalStore.armSequence(topicId) === armSeqAtStart) {
+              logger.info(
+                '[Harness] Turn cancelled by user, goal disarmed, skipping automatic continuation'
+              )
+              goalStore.disarm(topicId)
+              goalStore.publish(topicId)
+            } else {
+              logger.info(
+                '[Harness] Turn cancelled by user, but the goal was re-armed meanwhile: keeping it armed'
+              )
+            }
             /**
              * Continue only the messages the user wrote **after** pressing stop.
              *
@@ -2465,16 +2652,21 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
             if (stoppedAt != null) {
               await drainPendingQueue(event, topicId, options, trackTurn, { since: stoppedAt })
             }
+            // A start pressed while this turn was unwinding survives the cancellation: continue
+            // with the next automatic round instead of leaving an armed goal idle.
+            if (
+              goalStore.isArmed(topicId) &&
+              !harnessQueue.isTurnActive(topicId) &&
+              !harnessQueue.hasPending(topicId)
+            ) {
+              const goal = await goalStore.load(topicId)
+              if (goal?.phase === 'active') {
+                await runGoalContinuation(event, topicId, options, trackTurn)
+              }
+            }
             return
           }
-          await goalRoundDriver.maybeDrive(topicId, (p) =>
-            launchTurn(
-              event,
-              p.question,
-              { ...options, topicId: p.topicId, turnMeta: p.turnMeta },
-              trackTurn
-            )
-          )
+          await runGoalContinuation(event, topicId, options, trackTurn)
           // Handle the queue only after all goal continuation ends: send queued messages one by one as new turns.
           // When the user stopped an automatic round in this chain, only what was written after the
           // stop is continued (see the cancelled branch above).
@@ -2519,6 +2711,9 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
       if (!sender) return { queued: false }
       if (!harnessQueue.isTurnActive(topicId)) return { queued: false }
       harnessQueue.enqueue({ topicId, senderId: sender.id, text, attachments })
+      // If the turn ends between this enqueue and its close-out, the close-out may already have
+      // drained: this pump is what still delivers the message (see scheduleQueuePump).
+      scheduleQueuePump(topicId)
       return { queued: true }
     }
   )
@@ -2621,6 +2816,129 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
     }
   )
 
+  /**
+   * Pause the goal from the composer's primary button.
+   *
+   * Pausing is more than clearing the in-memory "armed" flag: a round may be running right now.
+   * The phase is persisted first (so the cancelled turn's close-out already sees `paused` and will
+   * not dispatch the next round), then this topic's turn is aborted. The abort is scoped to the
+   * topic, so another conversation keeps streaming.
+   */
+  handle('harness-goal-pause', async (topicId: number) => {
+    try {
+      let current = await goalStore.load(topicId)
+      if (!current) return { ok: false, error: 'goal-missing' }
+      if (current.phase === 'active') {
+        try {
+          await goalStore.update(topicId, current.id, current.revision, 'pause')
+        } catch (err) {
+          // The driver settles a round (revision + 1) at dispatch, so a pause clicked exactly at
+          // that boundary loses the CAS. Reload once and pause the newer revision instead of
+          // leaving the user with a running round they asked to stop.
+          logger.info('[Goal] Pause hit a stale revision, retrying with the latest goal:', err)
+          current = await goalStore.load(topicId)
+          if (!current) return { ok: false, error: 'goal-missing' }
+          if (current.phase === 'active') {
+            await goalStore.update(topicId, current.id, current.revision, 'pause')
+          }
+        }
+      }
+      const sender = primarySender()
+      if (sender) abortTopicTurn(sender, topicId)
+      return { ok: true, goal: await goalStore.load(topicId) }
+    } catch (err) {
+      logger.warn('[Goal] Failed to pause goal from the UI:', err)
+      return { ok: false, error: (err as Error).message }
+    }
+  })
+
+  /**
+   * Start / resume the goal from the composer's primary button.
+   *
+   * `resume` only arms the goal; without dispatching a round nothing would happen until the next
+   * user turn ended, so this also drives the next automatic round (after any queued user message,
+   * which is a newer instruction and therefore goes first). The IPC call returns immediately: the
+   * automatic rounds can run for hours, and the renderer follows them through the stream events.
+   */
+  handle('harness-goal-start', async (topicId: number) => {
+    try {
+      const sender = primarySender()
+      if (!sender) return { ok: false, error: 'window-missing' }
+      let current = await goalStore.load(topicId)
+      if (!current) return { ok: false, error: 'goal-missing' }
+      if (current.phase === 'complete') return { ok: false, error: 'goal-complete' }
+      // Plan mode is a hard gate for autonomous work: do not arm the goal either, or the composer
+      // would immediately offer "pause" for rounds that are not allowed to run.
+      if (await planModeStore.ensure(topicId)) {
+        return { ok: true, goal: current, started: false, running: false, reason: 'plan-mode' }
+      }
+      const wasRunning = current.phase === 'active' && goalStore.isArmed(topicId)
+      if (!wasRunning) {
+        try {
+          current = await goalStore.update(topicId, current.id, current.revision, 'resume')
+        } catch (err) {
+          // Same CAS race as pause: the goal may have advanced between load and update.
+          logger.info('[Goal] Start hit a stale revision, retrying with the latest goal:', err)
+          current = await goalStore.load(topicId)
+          if (!current) return { ok: false, error: 'goal-missing' }
+          if (current.phase === 'complete') return { ok: false, error: 'goal-complete' }
+          current = await goalStore.update(topicId, current.id, current.revision, 'resume')
+        }
+      }
+      const event: HarnessSenderEvent = { sender }
+      const options: StartStreamOptions = {
+        topicId,
+        providerId: await (async () => {
+          try {
+            const row = (await getTopicById(topicId))[0]
+            return await resolveModelSpecProviderId(row?.model ?? undefined)
+          } catch (err) {
+            logger.warn('[Goal] Failed to resolve the topic model for the manual start:', err)
+            return undefined
+          }
+        })()
+      }
+      const driveOptions = { ...options, topicId }
+      /** Drain newer user messages first, then let the driver continue the goal, then drain again. */
+      const continueGoal = async (): Promise<void> => {
+        if (harnessQueue.hasPending(topicId)) {
+          await drainPendingQueue(
+            event,
+            topicId,
+            lastTurnOptionsByTopic.get(topicId) ?? driveOptions,
+            trackStreamTurn
+          )
+        }
+        if (!goalStore.isArmed(topicId)) return
+        await runGoalContinuation(event, topicId, driveOptions, trackStreamTurn)
+        await drainPendingQueue(event, topicId, driveOptions, trackStreamTurn)
+      }
+      if (harnessQueue.isTurnActive(topicId) || goalRoundDriver.isRunning(topicId)) {
+        // Already armed and running: nothing to schedule, the active chain continues on its own.
+        // Freshly resumed while a turn/round was unwinding: wait for it to settle, then continue.
+        // The cancelled turn's close-out cannot be relied on here: it may have been aborted before
+        // the start request arrived.
+        if (!wasRunning) {
+          void (async () => {
+            for (let i = 0; i < 900; i += 1) {
+              if (!harnessQueue.isTurnActive(topicId) && !goalRoundDriver.isRunning(topicId)) break
+              await new Promise((resolve) => setTimeout(resolve, 200))
+            }
+            if (!goalStore.isArmed(topicId)) return
+            if (harnessQueue.isTurnActive(topicId) || goalRoundDriver.isRunning(topicId)) return
+            await continueGoal()
+          })().catch((err) => logger.warn('[Goal] Manual goal start failed:', err))
+        }
+        return { ok: true, goal: current, started: false, running: true }
+      }
+      void continueGoal().catch((err) => logger.warn('[Goal] Manual goal start failed:', err))
+      return { ok: true, goal: current, started: true }
+    } catch (err) {
+      logger.warn('[Goal] Failed to start goal from the UI:', err)
+      return { ok: false, error: (err as Error).message }
+    }
+  })
+
   handle('harness-goal-clear', async (topicId: number) => {
     try {
       await goalStore.delete(topicId)
@@ -2645,6 +2963,16 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
 
   handle('harness-plan-set', async (payload: { topicId: number; active: boolean }) => {
     const active = await planModeStore.setActive(payload.topicId, payload.active)
+    // Plan mode is the higher-priority gate: an active goal must not keep claiming "running"
+    // while autonomous rounds are blocked. Persist the pause so the goal card/composer agree.
+    if (active) {
+      const goal = await goalStore.load(payload.topicId).catch(() => null)
+      if (goal?.phase === 'active') {
+        await goalStore
+          .update(payload.topicId, goal.id, goal.revision, 'pause')
+          .catch((err) => logger.warn('[Goal] Failed to pause the goal when plan mode was enabled:', err))
+      }
+    }
     return { topicId: payload.topicId, active }
   })
 
@@ -3090,6 +3418,53 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
     }
   )
 
+  /**
+   * Abort one conversation's running turn (input stop, goal pause).
+   *
+   * Isolated per topic on purpose: the abort controller is looked up by `(window, topic)`, never by
+   * window alone, so pressing stop in conversation A cannot abort conversation B's stream (and a
+   * conversation that is still running always keeps a controller that can actually stop it).
+   */
+  const abortTopicTurn = (sender: Electron.WebContents, topicId: number): void => {
+    const key = streamAbortKey(sender.id, topicId)
+    const controller = streamAbortControllers.get(key)
+    if (controller) {
+      controller.abort()
+      // Only drop this controller: a newer turn may already have replaced the entry.
+      if (streamAbortControllers.get(key) === controller) {
+        streamAbortControllers.delete(key)
+      }
+    }
+    /**
+     * Remember *when* the user stopped, so the cancelled turn's close-out can tell the two
+     * intents apart: messages queued before this instant belonged to the abandoned turn and stay
+     * queued until the user's next send, while a message the user writes **after** pressing stop
+     * is a new instruction and must not be stranded behind the turn that is still unwinding
+     * (previously every message enqueued in that window waited forever).
+     */
+    const stoppedAt = harnessQueue.markStopped(topicId)
+    // An explicit stop also pauses autonomous goal continuation. Without this, a stop that lands
+    // between two automatic rounds finds no AbortController and the next round starts anyway.
+    goalStore.disarm(topicId)
+    // The composer derives pause/start from `activation`, so the disarmed state must reach it.
+    goalStore.publish(topicId)
+    if (stoppedAt != null) {
+      logger.info(`[Harness] Stop requested for topic ${topicId} at ${stoppedAt}`)
+    }
+    // Abort only the current turn's injection buffer; **queued messages are kept** — they are
+    // messages the user explicitly wrote and that were not processed yet.
+    harnessQueue.dropInjections(topicId)
+    broadcastQueue(topicId)
+    // Pending questions / approvals: **retract only this topic's own**.
+    // Previously abortAll() was unconditional: pressing stop generating in topic B settled topic A's pending questions/approvals as denied
+    // (user requirement 2026-09-28: they get occupied by other topics... it should be isolated per topic).
+    questionService.abortTopic(topicId)
+    permissionGate.abortTopic(topicId)
+    // A message written after this stop may already be queued: make sure the close-out that
+    // normally drains it has not been missed (see scheduleQueuePump).
+    scheduleQueuePump(topicId)
+  }
+
   // Cancel streaming output (also aborts pending questions)
   handle('harness-cancel-stream', (requestedTopicId?: number) => {
     const sender = primarySender()
@@ -3100,46 +3475,24 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
       Number.isInteger(requestedTopicId) && Number(requestedTopicId) > 0
         ? Number(requestedTopicId)
         : null
-    const topicId = explicitTopicId ?? senderTopic.get(sender.id) ?? null
-    const controller = streamAbortControllers.get(sender.id)
-    if (controller) {
-      controller.abort()
-      // Only drop this controller: a newer turn may already have replaced the entry.
-      if (streamAbortControllers.get(sender.id) === controller) {
-        streamAbortControllers.delete(sender.id)
+    let topicId = explicitTopicId ?? senderTopic.get(sender.id) ?? null
+    if (topicId == null) {
+      // No explicit target and no last-streamed topic: only use the single running conversation.
+      // With several conversations running, guessing would stop an unrelated one.
+      const keys = [...streamAbortControllers.keys()].filter((key) => key.startsWith('topic:'))
+      if (keys.length === 1) {
+        const parsed = Number(keys[0].slice('topic:'.length))
+        if (Number.isInteger(parsed) && parsed > 0) topicId = parsed
       }
     }
     if (topicId != null) {
-      /**
-       * Remember *when* the user stopped, so the cancelled turn's close-out can tell the two
-       * intents apart: messages queued before this instant belonged to the abandoned turn and stay
-       * queued until the user's next send, while a message the user writes **after** pressing stop
-       * is a new instruction and must not be stranded behind the turn that is still unwinding
-       * (previously every message enqueued in that window waited forever).
-       */
-      const stoppedAt = harnessQueue.markStopped(topicId)
-      // An explicit stop also pauses autonomous goal continuation. Without this, a stop that lands
-      // between two automatic rounds finds no AbortController and the next round starts anyway.
-      goalStore.disarm(topicId)
-      if (stoppedAt != null) {
-        logger.info(`[Harness] Stop requested for topic ${topicId} at ${stoppedAt}`)
-      }
-      // Abort only the current turn's injection buffer; **queued messages are kept** — they are
-      // messages the user explicitly wrote and that were not processed yet.
-      harnessQueue.dropInjections(topicId)
-      broadcastQueue(topicId)
+      abortTopicTurn(sender, topicId)
+      return
     }
-    // Pending questions / approvals: **retract only this topic's own**.
-    // Previously abortAll() was unconditional: pressing stop generating in topic B settled topic A's pending questions/approvals as denied
-    // (user requirement 2026-09-28: they get occupied by other topics... it should be isolated per topic).
-    // Only when the topic cannot be identified (should not happen) fall back to aborting everything — better over-abort than a call hanging forever.
-    if (topicId != null) {
-      questionService.abortTopic(topicId)
-      permissionGate.abortTopic(topicId)
-    } else {
-      questionService.abortAll()
-      permissionGate.abortAll()
-    }
+    // Only when the topic cannot be identified (should not happen) fall back to aborting
+    // everything — better over-abort than a call hanging forever.
+    questionService.abortAll()
+    permissionGate.abortAll()
   })
 
   // Dialogue plan list (write_todos) changed → broadcast to the renderer (in-progress task card above the input box)

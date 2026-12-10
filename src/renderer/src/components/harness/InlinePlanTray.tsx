@@ -178,6 +178,18 @@ const InlinePlanTray: React.FC<InlinePlanTrayProps> = ({
             message.error(result.error ?? t('harness.goalInline.saveFailed'))
             return
           }
+          // Approving a plan means "execute it": re-arm a goal that was paused / stopped, otherwise
+          // the approved plan would run this turn only and never auto-continue.
+          const goalAfterSave = result.goal
+          if (
+            goalAfterSave &&
+            goalAfterSave.phase !== 'complete' &&
+            !(goalAfterSave.phase === 'active' && goalAfterSave.activation === 'armed')
+          ) {
+            await harnessApi.harness
+              .updateGoal({ topicId: currentTopicId, action: 'resume' })
+              .catch(() => undefined)
+          }
         }
         await harnessApi.harness.answerQuestion(pending.requestId, [
           {

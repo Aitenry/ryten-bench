@@ -269,16 +269,24 @@ async function getAllTopicsPaginated(
     const safePageSize = Math.max(1, Number.isFinite(pageSize) ? Math.floor(pageSize) : 20)
     const safeWorkspaceId = Number.isFinite(workspaceId) ? Math.floor(workspaceId) : 0
 
+    // The sidebar renders non-archived conversations only (archived ones live in their own group),
+    // so the page and its `total` must use the same filter; otherwise the "show N more" count
+    // counts rows the list can never display.
+    const where = and(
+      eq(harness_topic.workspace_id, safeWorkspaceId),
+      isNull(harness_topic.archived_at)
+    )
+
     const countRows = await db
       .select({ total: count() })
       .from(harness_topic)
-      .where(eq(harness_topic.workspace_id, safeWorkspaceId))
+      .where(where)
     const total = Number(countRows[0]?.total) || 0
 
     const rows = await db
       .select()
       .from(harness_topic)
-      .where(eq(harness_topic.workspace_id, safeWorkspaceId))
+      .where(where)
       .orderBy(...topicOrderBy)
       .limit(safePageSize)
       .offset(safePage * safePageSize)

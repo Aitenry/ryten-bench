@@ -140,6 +140,9 @@ from the hub or from a local package, and both paths end in the same host instal
 - **Sub-agents & background agents** — named agents with their own system prompt, tool selection
   and memory directory; the main agent can delegate through a task tool, and background agents run
   in parallel with a merged "team" entry in the top bar that summarises subagents and shared tasks.
+  While agent teamwork is enabled its delegation tools (`task`, `agent_create`, `list_agents`,
+  `send_message`, `interrupt_agent`) are bound for the turn, so no `tool_search` / `tool_load` step is
+  needed; turning the mode off returns them to the lazy runtime pack.
   Agents can be configured in More → Agents, or **built by the main agent itself** through an
   `agent_create` tool (validated and persisted to the workspace, editable in More → Agents, usable by
   `task` in the same turn). Opening a background agent from that entry (or from its "dispatched"

@@ -97,8 +97,9 @@ const PROGRAMMATIC_WINDOW = 600
  * replies often carry tens to hundreds of KB of body text and tool output; keeping all of that in
  * the DOM is one of the main sources of renderer OOM. A virtual list is not introduced here (too
  * many dependencies and too much regression surface); instead the number of messages resident in
- * the DOM is capped: older messages stay in memory and can be restored with the top notice bar when
- * needed, while scrolling feel and locator behavior stay exactly the same.
+ * the DOM is capped: older messages stay in memory and are restored automatically when the user
+ * reaches the top (the notice bar also restores them in one click), while scrolling feel and locator
+ * behavior stay exactly the same.
  */
 const HISTORY_RENDER_CAP = 60
 /**
@@ -111,9 +112,9 @@ const HISTORY_RENDER_CAP = 60
  *   mounting 60 rows → 1,112 KB net resident per batch | 24 rows → 445 KB | 12 rows → 272 KB (-76%)
  * Streaming runs at ~30 commits/s, so 60 rows on screen means ~33 MB/s of resident pressure (long
  * tasks are guaranteed to be OOM-killed).
- * So while streaming only the most recent 12 rows are mounted; when a round ends and the history
- * state returns they are not automatically restored (the top "show earlier" restores them in one
- * click), avoiding another full mount right at the end.
+ * So while streaming only the most recent 12 rows are mounted. They are not mounted again at the
+ * end (avoiding a full mount right then); reaching the top restores the hidden rows automatically,
+ * so nothing looks lost.
  *
  * Only tightened while the user is at the bottom watching the latest output; scrolling up to read
  * history leaves the window alone so content being read isn't pulled away.
@@ -176,7 +177,11 @@ const HarnessMessageArea: React.FC<HarnessMessageAreaProps> = ({
   // scrolling up to read history doesn't pull content away. stickToBottomRef is a ref and is read
   // only once when messages.length changes, which is sufficient.
   useEffect(() => {
-    const cap = streaming && stickToBottomRef.current ? STREAMING_RENDER_CAP : HISTORY_RENDER_CAP
+    // Never move the window while the user is reading history: doing so removed content from the
+    // top of the viewport under their eyes (reported as "after several rounds the content above is
+    // gone"). The window only follows new content while the user is at the bottom.
+    if (!stickToBottomRef.current) return
+    const cap = streaming ? STREAMING_RENDER_CAP : HISTORY_RENDER_CAP
     const overflow = messages.length - cap
     if (overflow <= 0) return
     setRenderFrom((prev) => (prev < overflow ? overflow : prev))
@@ -364,10 +369,13 @@ const HarnessMessageArea: React.FC<HarnessMessageAreaProps> = ({
       // The user deliberately scrolled up to read: interrupt continuous scrolling to the bottom
       stickToBottomRef.current = false
     }
-    if (!isLoadingMoreMessages && hasMoreMessages && el.scrollTop <= 40) {
-      onLoadMoreMessages()
+    if (el.scrollTop <= 40) {
+      // Reaching the top restores the rows hidden by the mount window without an extra click:
+      // the old "show earlier" link was easy to miss, and the content looked lost.
+      if (hiddenCount > 0) setRenderFrom(0)
+      if (!isLoadingMoreMessages && hasMoreMessages) onLoadMoreMessages()
     }
-  }, [isLoadingMoreMessages, hasMoreMessages, onLoadMoreMessages])
+  }, [hiddenCount, isLoadingMoreMessages, hasMoreMessages, onLoadMoreMessages])
 
   useEffect(() => {
     const el = scrollRef.current

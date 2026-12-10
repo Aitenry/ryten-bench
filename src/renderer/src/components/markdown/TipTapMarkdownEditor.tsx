@@ -82,6 +82,16 @@ export interface TipTapMarkdownEditorProps {
   scrollRef?: React.RefObject<HTMLDivElement | null>
   autofocus?: boolean | 'end'
   showToolbar?: boolean
+  /**
+   * Show the toolbar's "source" toggle. The workspace file editor owns a richer source view
+   * (CodeMirror, line numbers), so it passes false to avoid two competing source switches.
+   */
+  showSourceToggle?: boolean
+  /**
+   * Quote the current text selection (workspace file editor). When provided, the selection bubble
+   * menu gets a "Quote text" entry next to the formatting buttons.
+   */
+  onQuote?: (text: string) => void
   className?: string
 }
 
@@ -175,6 +185,8 @@ const TipTapMarkdownEditor: React.FC<TipTapMarkdownEditorProps> = ({
   scrollRef,
   autofocus = false,
   showToolbar = true,
+  showSourceToggle = true,
+  onQuote,
   className
 }) => {
   const { t } = useTranslation()
@@ -622,6 +634,7 @@ const TipTapMarkdownEditor: React.FC<TipTapMarkdownEditorProps> = ({
           onFind={() => setFindOpen(true)}
           onToggleSource={toggleSourceMode}
           sourceMode={sourceMode}
+          showSourceToggle={showSourceToggle}
         />
       )}
 
@@ -676,8 +689,9 @@ const TipTapMarkdownEditor: React.FC<TipTapMarkdownEditorProps> = ({
               return selection.node.type.name === 'image' || selection.node.type.name === 'media'
             }
             // Code blocks are literal text: marks are not allowed, so every formatting action in
-            // the bubble would be a no-op.
-            if (isCodeBlockSelection(selection)) return false
+            // the bubble would be a no-op. The quote entry is still useful, so show the bubble for
+            // a code selection only when the file editor provides `onQuote`.
+            if (isCodeBlockSelection(selection)) return Boolean(onQuote)
             return Boolean(selection && !selection.empty)
           }}
         >
@@ -685,6 +699,7 @@ const TipTapMarkdownEditor: React.FC<TipTapMarkdownEditorProps> = ({
             editor={editor}
             onLinkClick={openLinkPop}
             onEditCaption={openCaptionDialog}
+            onQuote={onQuote}
           />
         </BubbleMenu>
       )}
@@ -759,6 +774,7 @@ interface EditorToolbarProps {
   onFind: () => void
   onToggleSource: () => void
   sourceMode: boolean
+  showSourceToggle: boolean
 }
 
 /**
@@ -778,7 +794,8 @@ const EditorToolbar: React.FC<EditorToolbarProps> = ({
   onInsertMedia,
   onFind,
   onToggleSource,
-  sourceMode
+  sourceMode,
+  showSourceToggle
 }) => {
   const { t } = useTranslation()
   const state = useEditorState({
@@ -1097,12 +1114,14 @@ const EditorToolbar: React.FC<EditorToolbarProps> = ({
       )}
       <div className="tiptap-toolbar-divider" />
       {btn(t('markdown.toolbar.find'), <RiSearchLine size={15} />, onFind)}
-      {btn(
-        sourceMode ? t('markdown.toolbar.sourceActive') : t('markdown.toolbar.source'),
-        <RiCodeSSlashLine size={15} />,
-        onToggleSource,
-        sourceMode
-      )}
+      {showSourceToggle
+        ? btn(
+            sourceMode ? t('markdown.toolbar.sourceActive') : t('markdown.toolbar.source'),
+            <RiCodeSSlashLine size={15} />,
+            onToggleSource,
+            sourceMode
+          )
+        : null}
       <div className="tiptap-toolbar-spacer" />
       <span className="tiptap-toolbar-label">
         {/*
@@ -1125,9 +1144,16 @@ interface BubbleButtonsProps {
   editor: Editor
   onLinkClick: () => void
   onEditCaption: () => void
+  /** Workspace file editor: quote the selection into the composer */
+  onQuote?: (text: string) => void
 }
 
-const BubbleButtons: React.FC<BubbleButtonsProps> = ({ editor, onLinkClick, onEditCaption }) => {
+const BubbleButtons: React.FC<BubbleButtonsProps> = ({
+  editor,
+  onLinkClick,
+  onEditCaption,
+  onQuote
+}) => {
   const { t } = useTranslation()
   const state = useEditorState({
     editor,
@@ -1153,6 +1179,7 @@ const BubbleButtons: React.FC<BubbleButtonsProps> = ({ editor, onLinkClick, onEd
         code: ed.isActive('code'),
         highlight: ed.isActive('highlight'),
         link: ed.isActive('link'),
+        codeBlock: isCodeBlockSelection(selection),
         // Row/column commands only apply while editing inside a cell. `isActive('table')` is also
         // true when the selection merely *contains* a table (or a table node is selected), which
         // showed buttons that could not do anything for the current selection.
@@ -1201,6 +1228,23 @@ const BubbleButtons: React.FC<BubbleButtonsProps> = ({ editor, onLinkClick, onEd
           .run(),
       (current ?? 'left') === value
     )
+
+  /** Quote the current formatting selection as plain text; the file editor adds the source lines. */
+  const quoteSelection = (): void => {
+    const { from, to } = editor.state.selection
+    if (from === to) return
+    onQuote?.(editor.state.doc.textBetween(from, to, '\n'))
+  }
+
+  const quoteButton = onQuote
+    ? btn(
+        t('markdown.toolbar.quoteText'),
+        <RiDoubleQuotesL size={14} aria-hidden="true" />,
+        quoteSelection
+      )
+    : null
+
+  if (state.codeBlock) return quoteButton
 
   if (state.media) {
     return (
@@ -1277,6 +1321,12 @@ const BubbleButtons: React.FC<BubbleButtonsProps> = ({ editor, onLinkClick, onEd
 
   return (
     <>
+      {quoteButton ? (
+        <>
+          {quoteButton}
+          <div className="tiptap-toolbar-divider" />
+        </>
+      ) : null}
       {btn(
         t('markdown.toolbar.boldShort'),
         <RiBold size={14} />,

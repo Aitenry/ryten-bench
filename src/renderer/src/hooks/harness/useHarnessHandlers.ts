@@ -17,7 +17,9 @@ import { applyChunkToMessages } from '../../utils/harness/applyChunk'
 import {
   composeQuotedMessage,
   messageTitleText,
-  normalizeQuoteText
+  normalizeQuoteText,
+  type QuoteDraft,
+  type QuoteItem
 } from '../../utils/harness/quote'
 import { mergeLoadedHistory } from '../../utils/harness/history-merge'
 import {
@@ -37,6 +39,7 @@ import type {
   QueuedMessageView,
   StreamChunk
 } from '../../../../shared/harness/types'
+import type { TurnIntent } from '../../../../shared/harness/interaction/types'
 import { closeInProgressToolBlocks } from '../../../../shared/harness/tool-closeout'
 import { modelSpecOf, resolveModelSpecProviderId } from '../../../../shared/harness/model-spec'
 import type { Attachment, HarnessToolInfo, Message } from '../../types/harness/types'
@@ -84,6 +87,13 @@ interface SessionState {
   inputValue: string
   attachments: Attachment[]
   sessionId: string | null
+  /**
+   * true = this cache started from an empty base because a **background** turn mounted into a topic
+   * that was not on screen and had no cache. It holds only the live tail of that turn, so restoring
+   * it alone would hide the conversation's earlier history; opening the topic must load the
+   * database page and merge this tail into it.
+   */
+  partial?: boolean
 }
 
 export interface UseHarnessHandlersReturn {
@@ -91,12 +101,12 @@ export interface UseHarnessHandlersReturn {
   inputValue: string
   setInputValue: React.Dispatch<React.SetStateAction<string>>
   /**
-   * Text selected in the conversation and waiting to be sent with the next message (rendered
-   * above the composer as a removable quote strip). null = no pending quote.
+   * Quote attached to the next message, shown as a chip inside the composer and sent as a Markdown
+   * blockquote (file quotes also carry their address + line range). null = no pending quote.
    */
-  quotedSelection: string | null
-  /** Quote the selected conversation text into the composer (replaces an existing quote). */
-  handleQuoteSelection: (text: string) => void
+  pendingQuote: QuoteItem | null
+  /** Attach a quote (conversation selection, or a file-editor selection with source metadata). */
+  handleQuoteSelection: (quote: string | QuoteDraft) => void
   /** Remove the pending quote without sending. */
   handleClearQuote: () => void
   /** Focus the composer (called after quoting so the user can type immediately). */
@@ -157,6 +167,8 @@ export interface UseHarnessHandlersReturn {
   }[]
   /** Topic pagination */
   topicsHasMore: boolean
+  /** Non-archived conversations in the active workspace (the sidebar's "show N more" row) */
+  topicsTotal: number
   topicsLoading: boolean
   /** Full-table refresh in progress (not scroll pagination) */
   topicsRefreshing: boolean
@@ -414,15 +426,18 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
   const [currentTopicId, setCurrentTopicId] = useState<number | null>(null)
   const currentTopicIdRef = useRef<number | null>(null)
   /**
-   * Text the user selected inside the conversation and asked to quote (the composer's quote
-   * strip).
+   * Quote attached to the next message (rendered as an inline chip inside the composer).
    *
-   * It is shown above the composer and prepended to the next message as a Markdown blockquote
-   * (see utils/harness/quote). Held here rather than in the composer because two components own
-   * different halves of the flow: the message area captures the selection, the composer displays
-   * and sends it. It is intentionally transient — dropped after sending and on session switch.
+   * It is prepended to the next message as a Markdown blockquote (see utils/harness/quote); a file
+   * quote also carries its address + selected line range on the block's first line, so the model
+   * receives the source together with the text. Held here rather than in the composer because two
+   * components own different halves of the flow: the message area / file editor capture the
+   * selection, the composer displays and sends it. It is intentionally transient — dropped after
+   * sending and on session switch.
    */
-  const [quotedSelection, setQuotedSelection] = useState<string | null>(null)
+  const [pendingQuote, setPendingQuote] = useState<QuoteItem | null>(null)
+  /** Monotonic id source for the composer chip (transient; never persisted or sent) */
+  const quoteIdRef = useRef(0)
   /**
    * Whether the current session is **archived** (read-only): the input is hidden and sending is
    * rejected once opened (user requirement, 2026-11-25: archived content is view-only). The state
@@ -436,7 +451,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
     setCurrentTopicArchived(archived)
     // Archiving removes the composer; a pending quote must not reappear if the conversation is
     // later unarchived.
-    if (archived) setQuotedSelection(null)
+    if (archived) setPendingQuote(null)
   }, [])
   /**
    * A pending quote belongs to the conversation it was taken from. Switching sessions (or opening
@@ -444,7 +459,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
    * never contained, and the next send would silently attach it there.
    */
   useEffect(() => {
-    setQuotedSelection(null)
+    setPendingQuote(null)
   }, [currentTopicId])
   /**
    * The sidebar notifies this hook when the archive state changes (archive / unarchive): if the
@@ -561,6 +576,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
   // ── Pagination state ──
   const [topicsPage, setTopicsPage] = useState(0)
   const [topicsHasMore, setTopicsHasMore] = useState(true)
+  const [topicsTotal, setTopicsTotal] = useState(0)
   const [topicsLoading, setTopicsLoading] = useState(false)
   /** "Full-table refresh" in progress (distinct from scroll pagination, so the bottom paging spinner does not flash when switching workspaces) */
   const [topicsRefreshing, setTopicsRefreshing] = useState(false)
@@ -749,6 +765,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
       // Tag which workspace these topics belong to: when switching workspaces, the old list must not be attached under the new workspace row
       setTopicsWorkspaceId(workspaceId)
       setTopicsHasMore(result.hasMore)
+      setTopicsTotal(result.total)
     } catch (err) {
       console.error('Failed to load topics:', err)
     } finally {
@@ -772,6 +789,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
       setTopics((prev) => [...prev, ...result.items])
       setTopicsWorkspaceId(workspaceId)
       setTopicsHasMore(result.hasMore)
+      setTopicsTotal(result.total)
     } catch (err) {
       console.error('Failed to load more topics:', err)
     } finally {
@@ -843,7 +861,8 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
       messages: [...messagesSnapshotRef.current],
       inputValue: inputValueRef.current,
       attachments: [...attachmentsRef.current],
-      sessionId: currentSessionIdRef.current
+      sessionId: currentSessionIdRef.current,
+      partial: false
     })
   }, [])
 
@@ -851,6 +870,9 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
   const restoreSessionFromCache = useCallback((topicId: number): boolean => {
     const cached = sessionsRef.current.get(topicId)
     if (!cached) return false
+    // A partial cache only holds a live background turn's tail: fall through to the database load,
+    // which merges this tail with the earlier history (see the merge in handleSelectTopic).
+    if (cached.partial) return false
     setMessages(cached.messages)
     setInputValue(cached.inputValue)
     setAttachments(cached.attachments)
@@ -913,11 +935,19 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
          */
         let session = sessionsRef.current.get(topicId)
         if (!session) {
-          const base = currentTopicIdRef.current === topicId ? messagesSnapshotRef.current : []
+          const topicOnScreen = currentTopicIdRef.current === topicId
+          const base = topicOnScreen ? messagesSnapshotRef.current : []
           console.warn(
             `[Stream] Session cache missing for topic ${topicId}; rebuilding from ${base.length} visible message(s)`
           )
-          session = { messages: [...base], inputValue: '', attachments: [], sessionId: aiMessageId }
+          session = {
+            messages: [...base],
+            inputValue: '',
+            attachments: [],
+            sessionId: aiMessageId,
+            // Background topic: this is only the live tail, not the conversation history.
+            partial: !topicOnScreen
+          }
           sessionsRef.current.set(topicId, session)
         }
         // First coalesce same-kind "cumulative" deltas: applying per chunk copies the whole text
@@ -1044,6 +1074,23 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
           console.warn(
             `[Stream] Recovered settled dialogue ${row.id} for topic ${turnTopicId} from the database (live stream was lost)`
           )
+          // A background topic must not write into the visible conversation: fill its cache, which
+          // is what the user sees when switching back.
+          if (currentTopicIdRef.current !== turnTopicId) {
+            const session = sessionsRef.current.get(turnTopicId)
+            if (session) {
+              sessionsRef.current.set(turnTopicId, {
+                ...session,
+                messages: applySettledDialogue(
+                  session.messages,
+                  targetId,
+                  row,
+                  closeInProgressToolBlocks
+                )
+              })
+            }
+            return
+          }
           setMessages((prev) => applySettledDialogue(prev, targetId, row, closeInProgressToolBlocks))
         } catch (error) {
           console.warn('[Stream] Failed to recover the settled turn from the database:', error)
@@ -1091,8 +1138,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
           isLoadingMapRef.current.delete(doneTopicId)
           syncLoadingTopics()
 
-          // Clear the cache on completion (switching back later reads the database directly)
-          sessionsRef.current.delete(doneTopicId)
+          const isCurrentTopic = currentTopicIdRef.current === doneTopicId
 
           // Clean up agent tracking
           activeSubAgentCauseIdsRef.current.delete(doneTopicId)
@@ -1109,65 +1155,87 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
           // Refresh the topic list
           refreshTopics().then()
 
-          // If this is the currently displayed topic, update the UI
-          if (currentTopicIdRef.current === doneTopicId) {
-            setIsLoading(false)
-            setMessages((prev) => {
-              /**
-               * Settle this turn's bubbles.
-               *
-               * The pair is located by the **streaming target id**, never by the `loading` flag:
-               * pressing stop and a stream error both clear `loading` before `done` arrives. The
-               * old "last loading message" lookup then found nothing, so the question and the
-               * answer kept their temporary ids; deleting the exchange had no row id to delete and
-               * silently changed only the screen (the rows came back on the next load, and only an
-               * app restart — which reloads them with real ids — made delete work again).
-               */
-              const settled = prev.map((msg) => {
-                if (!msg.loading && msg.id !== liveTargetId) return msg
-                // As a fallback on finish, remove the "retrying" transitional block (the success
-                // path already removed it on the first data chunk; this covers aborts / exhausted
-                // retries where no data arrived) — **filter before computing answer bounds**,
-                // otherwise renderer-only transitional blocks offset the "last N blocks" count.
-                // Then close cards whose `completed` event was lost: the turn is over, so no
-                // tool can still be running (2026-11-30: plugin_publish stayed on the in-progress label).
-                const settledBlocks = closeInProgressToolBlocks(
-                  msg.blocks.filter((b) => b.type !== 'retrying')
-                )
-                // The error block is renderer-only state (the main process appends it while
-                // persisting): exclude it from the answer-boundary count so a failure notice does
-                // not get treated as part of the final answer.
-                const answerBlocks = settledBlocks.filter((b) => b.type !== 'error')
-                return {
-                  ...msg,
-                  loading: false,
-                  /**
-                   * Final state of this turn: the main process gives the authoritative verdict in
-                   * the done event (TurnFinal).
-                   *
-                   * `answerBlocks` is the number of blocks in the final answer (0 = no answer this
-                   * turn). It is a **count** rather than an index because the two sides can have
-                   * different block counts (the renderer merges adjacent reasoning and has
-                   * transitional blocks); when the count does not match the local array,
-                   * answerTailIndices returns undefined and we fall back to the old behaviour —
-                   * never truncating incorrectly. Missing turnFinal (older main process) also
-                   * changes nothing.
-                   */
-                  answer:
-                    turnFinal?.answerBlocks === undefined
-                      ? msg.answer
-                      : (answerTailIndices(answerBlocks, turnFinal.answerBlocks) ?? undefined),
-                  blocks: settledBlocks
-                }
-              })
-              // Attach the database row ids of both bubbles (answer + its question) — the pair
-              // "delete this exchange" removes, and what usage / branch lookups key on.
-              return attachTurnDialogueIds(settled, liveTargetId, {
-                userDialogueId,
-                assistantDialogueId,
-                segments
-              })
+          /**
+           * Settle this turn's bubbles.
+           *
+           * The pair is located by the **streaming target id**, never by the `loading` flag:
+           * pressing stop and a stream error both clear `loading` before `done` arrives. The old
+           * "last loading message" lookup then found nothing, so the question and the answer kept
+           * their temporary ids; deleting the exchange had no row id to delete and silently
+           * changed only the screen (the rows came back on the next load, and only an app restart —
+           * which reloads them with real ids — made delete work again).
+           */
+          const settleMessages = (prev: Message[]): Message[] => {
+            const settled = prev.map((msg) => {
+              if (!msg.loading && msg.id !== liveTargetId) return msg
+              // As a fallback on finish, remove the "retrying" transitional block (the success
+              // path already removed it on the first data chunk; this covers aborts / exhausted
+              // retries where no data arrived) — **filter before computing answer bounds**,
+              // otherwise renderer-only transitional blocks offset the "last N blocks" count.
+              // Then close cards whose `completed` event was lost: the turn is over, so no
+              // tool can still be running (2026-11-30: plugin_publish stayed on the in-progress label).
+              const settledBlocks = closeInProgressToolBlocks(
+                msg.blocks.filter((b) => b.type !== 'retrying')
+              )
+              // The error block is renderer-only state (the main process appends it while
+              // persisting): exclude it from the answer-boundary count so a failure notice does
+              // not get treated as part of the final answer.
+              const answerBlocks = settledBlocks.filter((b) => b.type !== 'error')
+              return {
+                ...msg,
+                loading: false,
+                /**
+                 * Final state of this turn: the main process gives the authoritative verdict in
+                 * the done event (TurnFinal).
+                 *
+                 * `answerBlocks` is the number of blocks in the final answer (0 = no answer this
+                 * turn). It is a **count** rather than an index because the two sides can have
+                 * different block counts (the renderer merges adjacent reasoning and has
+                 * transitional blocks); when the count does not match the local array,
+                 * answerTailIndices returns undefined and we fall back to the old behaviour —
+                 * never truncating incorrectly. Missing turnFinal (older main process) also
+                 * changes nothing.
+                 */
+                answer:
+                  turnFinal?.answerBlocks === undefined
+                    ? msg.answer
+                    : (answerTailIndices(answerBlocks, turnFinal.answerBlocks) ?? undefined),
+                blocks: settledBlocks
+              }
             })
+            // Attach the database row ids of both bubbles (answer + its question) — the pair
+            // "delete this exchange" removes, and what usage / branch lookups key on.
+            return attachTurnDialogueIds(settled, liveTargetId, {
+              userDialogueId,
+              assistantDialogueId,
+              segments
+            })
+          }
+
+          const cachedBeforeDone = sessionsRef.current.get(doneTopicId)
+          if (isCurrentTopic) {
+            setIsLoading(false)
+            setMessages(settleMessages)
+            // The screen now owns the settled list; switching back later re-reads the database.
+            sessionsRef.current.delete(doneTopicId)
+          } else if (cachedBeforeDone) {
+            if (cachedBeforeDone.partial) {
+              // This cache only ever held the live tail of a background turn; the settled rows are
+              // now in the database, so drop it and let opening the topic load the full history.
+              sessionsRef.current.delete(doneTopicId)
+            } else {
+              /**
+               * Keep a background conversation's cache **settled**. The next automatic goal round
+               * mounts onto this cache; deleting it here made that round rebuild from an empty base
+               * (the topic was not on screen), so switching back showed only the newest round and
+               * the earlier history looked lost after several rounds.
+               */
+              sessionsRef.current.set(doneTopicId, {
+                ...cachedBeforeDone,
+                messages: settleMessages(cachedBeforeDone.messages),
+                sessionId: null
+              })
+            }
           }
 
           if (needsRecovery && assistantDialogueId != null) {
@@ -1424,14 +1492,16 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
       // currently displayed, fall back to the React list; otherwise the first chunk of this turn
       // would replace the whole visible message history
       const session = sessionsRef.current.get(topicId)
-      const base =
-        session?.messages ??
-        (currentTopicIdRef.current === topicId ? messagesSnapshotRef.current : [])
+      const topicOnScreen = currentTopicIdRef.current === topicId
+      const base = session?.messages ?? (topicOnScreen ? messagesSnapshotRef.current : [])
       sessionsRef.current.set(topicId, {
         messages: [...base, userMessage, initialAiMessage],
         inputValue: session?.inputValue ?? '',
         attachments: session?.attachments ?? [],
-        sessionId: assistantId
+        sessionId: assistantId,
+        // A background turn with no cache starts from an empty base: mark the result so opening
+        // the topic loads the database history instead of restoring only this round.
+        partial: session?.partial ?? !topicOnScreen
       })
       currentSessionIdRef.current = assistantId
       assistantIdByTopicRef.current.set(topicId, assistantId)
@@ -1514,7 +1584,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
     setInputValue('')
     setAttachments([])
     // A quote belongs to the conversation it was selected from; the new session starts clean
-    setQuotedSelection(null)
+    setPendingQuote(null)
     setIsLoading(false)
     // A new session resets to "off by default": the draft only served the previous session and is not inherited
     setPendingTeamMode(false)
@@ -1764,9 +1834,11 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
         return
       }
 
-      // Cache miss: load the first page from the database
+      // Cache miss (or a partial background cache): load the first page from the database.
+      // The loading state comes from the main-process turn map: this topic may be mid-turn, and a
+      // hard `false` would hide its stop/pause control until the next chunk.
       currentSessionIdRef.current = null
-      setIsLoading(false)
+      setIsLoading(isLoadingMapRef.current.get(topic.id) ?? false)
       setMessagesPage(0)
       setMessagesHasMore(true)
 
@@ -1838,7 +1910,11 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
         if (liveSession) {
           // Keep the cache and the screen in sync: the next chunk batch writes the cache back to
           // the screen, and a cache without the loaded history would undo this merge.
-          sessionsRef.current.set(topic.id, { ...liveSession, messages: mergedMessages })
+          sessionsRef.current.set(topic.id, {
+            ...liveSession,
+            messages: mergedMessages,
+            partial: false
+          })
         }
         setMessages(mergedMessages)
         setMessagesPage(loadedPage)
@@ -1942,6 +2018,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
         setTopicsWorkspaceId(workspaceId)
         setTopicsPage(0)
         setTopicsHasMore(result.hasMore)
+        setTopicsTotal(result.total)
         const created = result.items.find((t) => t.id === newTopicId)
         if (created) {
           await handleSelectTopic(created)
@@ -2066,20 +2143,32 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
   }, [])
 
   /**
-   * Quote the text the user selected in the conversation.
+   * Attach a quote to the next message.
    *
-   * Selecting again replaces the pending quote (one quote per message, matching the single strip
-   * above the composer); whitespace-only selections are ignored so the strip never appears empty.
+   * `text` is a conversation selection; a `QuoteDraft` additionally carries the file source from
+   * the editor (path + 1-based line range). Selecting again replaces the pending quote, matching
+   * the single chip the composer shows; whitespace-only selections are ignored.
    */
-  const handleQuoteSelection = useCallback((text: string): void => {
-    const quote = normalizeQuoteText(text)
-    if (!quote) return
-    setQuotedSelection(quote)
+  const handleQuoteSelection = useCallback((quote: string | QuoteDraft): void => {
+    const rawText = typeof quote === 'string' ? quote : quote.text
+    const text = normalizeQuoteText(rawText)
+    if (!text) return
+    const rawSource = typeof quote === 'string' ? null : quote.source
+    const source =
+      rawSource?.kind === 'file' && rawSource.path
+        ? rawSource
+        : ({ kind: 'message' } as const)
+    quoteIdRef.current += 1
+    setPendingQuote({
+      id: `quote-${Date.now()}-${quoteIdRef.current}`,
+      text,
+      source
+    })
   }, [])
 
-  /** Drop the pending quote (the composer's remove button, or leaving the conversation). */
+  /** Drop the pending quote (the composer's chip close button, or leaving the conversation). */
   const handleClearQuote = useCallback((): void => {
-    setQuotedSelection(null)
+    setPendingQuote(null)
   }, [])
 
   /**
@@ -2113,8 +2202,10 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
       attachments: Attachment[]
       replaceIndex?: number
       draftText?: string
+      /** Explicit operation behind this turn (plan request / goal start); omitted = chat. */
+      intent?: TurnIntent
     }): Promise<void> => {
-      const { userMessage, attachments: turnAttachments, replaceIndex, draftText } = params
+      const { userMessage, attachments: turnAttachments, replaceIndex, draftText, intent } = params
       const currentImages = turnAttachments.filter((a) => a.isImage).map((a) => a.dataUrl)
       const currentDocuments = turnAttachments
         .filter((a) => !a.isImage)
@@ -2293,7 +2384,8 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
           messages: currentMessages,
           inputValue: '',
           attachments: [],
-          sessionId: aiMessageId
+          sessionId: aiMessageId,
+          partial: false
         })
         messagesBelongToTopicRef.current = topicId
 
@@ -2327,7 +2419,8 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
           // of inserting a new one (otherwise the database would get a duplicate question and the
           // history order would shift it to the end)
           reuseUserDialogueId:
-            replaceIndex != null ? (resolveDialogueId(userMessage) ?? undefined) : undefined
+            replaceIndex != null ? (resolveDialogueId(userMessage) ?? undefined) : undefined,
+          turnIntent: intent
         })
 
         if (startResult?.queued) {
@@ -2392,7 +2485,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
     // Archived sessions are read-only: the input is not rendered anyway, but this adds another guard so other entry points (shortcuts, etc.) cannot send either
     if (currentTopicArchivedRef.current) return
     // The pending quote travels with this message: it is context the user explicitly attached.
-    const quote = quotedSelection
+    const quote = pendingQuote
     // The typed draft only (the quote is not part of the editor text, so it is cleared separately)
     const draft = inputValue.trim()
     // A message may be attachment-only (image/document with no caption), quote-only, or both.
@@ -2443,7 +2536,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
             // have typed new content meanwhile; clear only when it still matches this draft, so
             // a new draft is not deleted. The quote was sent with the queued message.
             setInputValue((prev) => (prev.trim() === draft ? '' : prev))
-            setQuotedSelection((prev) => (prev === quote ? null : prev))
+            setPendingQuote((prev) => (prev?.id === quote?.id ? null : prev))
             return
           }
         } catch (err) {
@@ -2476,19 +2569,49 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
 
     // The quote was handed to the outgoing message: drop it now (guarded, so a quote the user
     // selected while the request was in flight is not thrown away).
-    setQuotedSelection((prev) => (prev === quote ? null : prev))
+    setPendingQuote((prev) => (prev?.id === quote?.id ? null : prev))
     await startTurn({ userMessage, attachments: currentAttachments, draftText: draft })
-  }, [inputValue, attachments, quotedSelection, startTurn, refreshTopics, t])
+  }, [inputValue, attachments, pendingQuote, startTurn, refreshTopics, t])
 
-  /** Goal card Enter: after saving the goal, start a turn with "start executing the goal" (later rounds are auto-continued by the goal driver). */
+  /**
+   * Goal card Enter: after saving the goal, start the turn that begins the goal.
+   *
+   * In plan mode the turn must ask for a **plan**, not execution (the user reported 2026-12-10:
+   * "it went straight to the goal before the plan even started"). The goal also stays paused until
+   * the plan is approved; the plan tray resumes it on approval, while the round driver would refuse
+   * to dispatch during plan mode anyway.
+   */
   const handleStartGoal = useCallback(
     async (objective: string): Promise<void> => {
       const text = objective.trim()
       if (!text || currentTopicArchivedRef.current) return
+      const topicId = currentTopicIdRef.current
+      let planActive = false
+      if (topicId != null) {
+        planActive =
+          (await harnessApi.harness.getPlanMode(topicId).catch(() => null))?.active ?? false
+        // Plan mode: the goal stays paused until the plan is approved (the plan tray resumes it on
+        // approval). A freshly created goal starts active/armed, so pause it explicitly; otherwise
+        // the goal card would claim "active" while only planning is allowed.
+        if (planActive) {
+          const goal = await harnessApi.harness.getGoal(topicId).catch(() => null)
+          if (goal?.phase === 'active') {
+            await harnessApi.harness
+              .updateGoal({ topicId, action: 'pause' })
+              .catch((err) => console.warn('[Harness] Failed to pause the goal before planning:', err))
+          }
+        } else {
+          await harnessApi.harness
+            .updateGoal({ topicId, action: 'resume' })
+            .catch((err) => console.warn('[Harness] Failed to resume the goal before start:', err))
+        }
+      }
       // Starting a goal is a send entry point of its own: a quote selected for a chat question
       // does not belong to the goal's first message and must not linger in the composer.
-      setQuotedSelection(null)
-      const userContent = t('harness.goalInline.startMessage', { text })
+      setPendingQuote(null)
+      const userContent = planActive
+        ? t('harness.goalInline.planMessage', { text })
+        : t('harness.goalInline.startMessage', { text })
       window.dispatchEvent(new CustomEvent('harness-send-started'))
       const userMessage: Message = {
         id: Date.now().toString(),
@@ -2497,7 +2620,12 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
         blocks: [{ type: 'text', text: userContent }],
         timestamp: Date.now()
       }
-      await startTurn({ userMessage, attachments: [] })
+      await startTurn({
+        userMessage,
+        attachments: [],
+        // Explicit intent: prompt assembly reads this instead of parsing the localized message.
+        intent: planActive ? { kind: 'plan-request' } : { kind: 'goal-start' }
+      })
     },
     [startTurn, t]
   )
@@ -2812,7 +2940,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
     messages,
     inputValue,
     setInputValue,
-    quotedSelection,
+    pendingQuote,
     handleQuoteSelection,
     handleClearQuote,
     focusComposer,
@@ -2851,6 +2979,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
     groupedProviderOptions,
     // pagination
     topicsHasMore,
+    topicsTotal,
     topicsLoading,
     topicsRefreshing,
     messagesHasMore,
