@@ -14,6 +14,9 @@ out
 *.tsbuildinfo
 /.pnpm-store/
 
+# One-off scratch files under src (source must stay free of local probes; see the engineering audit)
+/src/**/tmp-*
+
 # Editor and OS files
 .DS_Store
 /.vscode/

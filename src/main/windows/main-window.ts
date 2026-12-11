@@ -23,6 +23,7 @@ import { APP_RENDERER_MEMORY_DUMP, type AppHook } from '../plugins/app-hooks'
 import { dumpHarnessMemory } from '../system/harness'
 import { syncWindowBorderColor } from './dwm-border'
 import { attachLockScreen, isLockScreenLocked } from '../lock/service'
+import { APP_CHANNELS, WINDOW_CHANNELS } from '../../shared/ipc/channels'
 
 /** Maximized state per window (shared by the main and mermaid preview windows; cleared on destroy) */
 const windowMaxStates = new Map<
@@ -201,10 +202,10 @@ function registerWindowControlIpcOnce(): void {
     return win
   }
 
-  ipcMain.on('window-minimize', (event) => {
+  ipcMain.on(WINDOW_CHANNELS.minimize, (event) => {
     winFromEvent(event)?.minimize()
   })
-  ipcMain.on('window-maximize', (event) => {
+  ipcMain.on(WINDOW_CHANNELS.maximize, (event) => {
     const win = winFromEvent(event)
     if (!win || win.isDestroyed()) return
     let st = windowMaxStates.get(win.id)
@@ -228,12 +229,12 @@ function registerWindowControlIpcOnce(): void {
       })
       st.isMaximized = true
     }
-    safeSend(win.webContents, 'window-maximized', st.isMaximized)
+    safeSend(win.webContents, WINDOW_CHANNELS.maximized, st.isMaximized)
   })
-  ipcMain.on('window-close', (event) => {
+  ipcMain.on(WINDOW_CHANNELS.close, (event) => {
     winFromEvent(event)?.close()
   })
-  ipcMain.handle('window-is-maximized', (event) => {
+  ipcMain.handle(WINDOW_CHANNELS.isMaximized, (event) => {
     const win = winFromEvent(event)
     return win ? (windowMaxStates.get(win.id)?.isMaximized ?? false) : false
   })
@@ -243,7 +244,7 @@ function registerWindowControlIpcOnce(): void {
    * current content. Only plain text is accepted and it is truncated, so overly long or multiline
    * content never ends up in the title bar.
    */
-  ipcMain.on('window-set-title', (event, title: unknown) => {
+  ipcMain.on(WINDOW_CHANNELS.setTitle, (event, title: unknown) => {
     const win = winFromEvent(event)
     if (!win || win.isDestroyed() || typeof title !== 'string') return
     const clean = title
@@ -259,7 +260,7 @@ function registerWindowControlIpcOnce(): void {
    * colors of the system-drawn window buttons. The buttons themselves remain **system-drawn** (not
    * fake buttons painted by the renderer); only their colors and background strip follow the theme.
    */
-  ipcMain.on('window-titlebar-overlay', (event, payload: unknown) => {
+  ipcMain.on(WINDOW_CHANNELS.titlebarOverlay, (event, payload: unknown) => {
     const win = winFromEvent(event)
     if (!win || win.isDestroyed()) return
     const data = (payload ?? {}) as { color?: unknown; symbolColor?: unknown; height?: unknown }
@@ -299,7 +300,7 @@ function registerWindowControlIpcOnce(): void {
    * does not follow the in-app theme. Declaring the system-side light/dark through
    * nativeTheme.themeSource keeps the DWM border/shadow in sync.
    */
-  ipcMain.on('window-native-theme', (_event, mode: unknown) => {
+  ipcMain.on(WINDOW_CHANNELS.nativeTheme, (_event, mode: unknown) => {
     if (mode === 'light' || mode === 'dark' || mode === 'system') {
       nativeTheme.themeSource = mode
     }
@@ -307,7 +308,7 @@ function registerWindowControlIpcOnce(): void {
 
   // App menu commands (the Application / Edit dropdowns of the custom title bar): in-window
   // actions only, with no arbitrary IPC exposed
-  ipcMain.on('window-reload', (event) => {
+  ipcMain.on(WINDOW_CHANNELS.reload, (event) => {
     // No reload while locked: a reload reloads the page, and the old implementation where "the
     // lock was only renderer state" unlocked with a single reload. Lock state now lives in the
     // main process and re-locks after a reload; this also blocks the content flash at the moment
@@ -315,11 +316,11 @@ function registerWindowControlIpcOnce(): void {
     if (isLockScreenLocked()) return
     winFromEvent(event)?.webContents.reload()
   })
-  ipcMain.on('app-quit', () => {
+  ipcMain.on(APP_CHANNELS.quit, () => {
     markQuitting()
     app.quit()
   })
-  ipcMain.on('window-edit-command', (event, command: unknown) => {
+  ipcMain.on(WINDOW_CHANNELS.editCommand, (event, command: unknown) => {
     const wc = event.sender
     if (!wc || wc.isDestroyed()) return
     switch (command) {

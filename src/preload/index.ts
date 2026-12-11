@@ -1,9 +1,22 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
-import type { LlmProviderInput, LlmProviderConfig } from '../main/database/mapper/provider'
+import type { LlmProviderInput, LlmProviderConfig } from '../shared/provider/types'
 import type { LockScreenSnapshot, SystemSettings } from '../main/types/settings'
 import type { PluginListEntry } from '../shared/plugin/types'
-import { PLUGIN_CHANNEL_RE } from '../shared/plugin/protocol'
+import {
+  IPC_PLUGIN_CHANNELS_SYNC,
+  IPC_PLUGIN_CHANNELS_UPDATED,
+  IPC_PLUGIN_HOST_UI_EXPORTS,
+  IPC_PLUGIN_STATE_CHANGED,
+  IPC_PLUGINS_INSTALL_LOCAL,
+  IPC_PLUGINS_LIST,
+  IPC_PLUGINS_LIST_SYNC,
+  IPC_PLUGINS_LOADED_FROM,
+  IPC_PLUGINS_PICK_LOCAL,
+  IPC_PLUGINS_SET_ENABLED,
+  IPC_PLUGINS_UNINSTALL,
+  PLUGIN_CHANNEL_RE
+} from '../shared/plugin/protocol'
 import { createBackupPreloadApi } from '@backup-preload'
 import { ACTIVITY_CHANNELS, type ActivitySnapshot } from '../shared/activity'
 import { normalizeThemeMode, resolveThemeMode, type EffectiveTheme } from '../shared/theme'
@@ -42,6 +55,17 @@ import {
   type VaultEscrowStatusDto,
   type VaultStatusDto
 } from '../shared/data-platform/api'
+import {
+  APP_CHANNELS,
+  DIALOG_CHANNELS,
+  LOCK_SCREEN_CHANNELS,
+  MERMAID_CHANNELS,
+  PROVIDER_CHANNELS,
+  SETTINGS_CHANNELS,
+  STARTUP_CHANNELS,
+  WEATHER_CHANNELS,
+  WINDOW_CHANNELS
+} from '../shared/ipc/channels'
 
 /**
  * Allowed prefixes for system-level feature channels.
@@ -106,7 +130,7 @@ const applyPluginChannels = (list: unknown): void => {
   }
 }
 
-ipcRenderer.on('plugin-channels-updated', (_event, list: unknown) => {
+ipcRenderer.on(IPC_PLUGIN_CHANNELS_UPDATED, (_event, list: unknown) => {
   applyPluginChannels(list)
 })
 
@@ -115,7 +139,7 @@ ipcRenderer.on('plugin-channels-updated', (_event, list: unknown) => {
 // to event channels in useEffect. preload runs before page scripts, so fetch the authoritative
 // list synchronously here and make the very first window.api.plugin.on(...) see the right result.
 try {
-  applyPluginChannels(ipcRenderer.sendSync('plugin-channels-sync'))
+  applyPluginChannels(ipcRenderer.sendSync(IPC_PLUGIN_CHANNELS_SYNC))
 } catch {
   // Main process entry not registered yet (abnormal startup path): fall back to push-only mode
 }
@@ -132,7 +156,7 @@ try {
  */
 let initialLockScreenState: LockScreenSnapshot | null = null
 try {
-  const raw: unknown = ipcRenderer.sendSync('lock-screen-state-sync')
+  const raw: unknown = ipcRenderer.sendSync(LOCK_SCREEN_CHANNELS.stateSync)
   if (raw && typeof raw === 'object') initialLockScreenState = raw as LockScreenSnapshot
 } catch {
   // Main process entry not registered yet (abnormal startup path): the renderer bridge fetches the
@@ -165,9 +189,9 @@ interface WeatherData {
 const baseApi = {
   file: {
     selectImageFile: (allowImages?: boolean) =>
-      ipcRenderer.invoke('select-image-file', allowImages),
+      ipcRenderer.invoke(DIALOG_CHANNELS.selectImageFile, allowImages),
     selectTextFile: () =>
-      ipcRenderer.invoke('select-text-file') as Promise<{
+      ipcRenderer.invoke(DIALOG_CHANNELS.selectTextFile) as Promise<{
         fileName: string
         filePath: string
       } | null>,
@@ -187,51 +211,51 @@ const baseApi = {
      */
     getInitialState: () => initialLockScreenState,
     /** Lock-screen snapshot held by the main process (no secret material at all) */
-    getState: () => ipcRenderer.invoke('lock-screen-state'),
+    getState: () => ipcRenderer.invoke(LOCK_SCREEN_CHANNELS.state),
     /** Lock manually (Esc); the main process does not lock when disabled or no vault exists */
-    lock: () => ipcRenderer.invoke('lock-screen-lock'),
+    lock: () => ipcRenderer.invoke(LOCK_SCREEN_CHANNELS.lock),
     /**
      * Release the lock screen after a successful vault unlock with a vault factor (fingerprint /
      * passphrase / recovery code). The main process still decides: it only clears the screen when
      * the vault is unlocked now.
      */
-    unlockWithVault: () => ipcRenderer.invoke('lock-screen-unlock-vault'),
+    unlockWithVault: () => ipcRenderer.invoke(LOCK_SCREEN_CHANNELS.unlockVault),
     /** Toggle / auto-lock duration (persistence also happens in the main process) */
     configure: (patch: { enabled?: boolean; autoLockMinutes?: number }) =>
-      ipcRenderer.invoke('lock-screen-configure', patch),
+      ipcRenderer.invoke(LOCK_SCREEN_CHANNELS.configure, patch),
     /** Lock-state push (auto lock / manual lock / unlock; returns an unsubscribe function) */
     onChanged: (callback: (state: unknown) => void) => {
       const listener = (_event: Electron.IpcRendererEvent, state: unknown): void => {
         callback(state)
       }
-      ipcRenderer.on('lock-screen-changed', listener)
+      ipcRenderer.on(LOCK_SCREEN_CHANNELS.changed, listener)
       return () => {
-        ipcRenderer.removeListener('lock-screen-changed', listener)
+        ipcRenderer.removeListener(LOCK_SCREEN_CHANNELS.changed, listener)
       }
     }
   },
   providers: {
-    getAll: () => ipcRenderer.invoke('provider-get-all') as Promise<LlmProviderConfig[]>,
+    getAll: () => ipcRenderer.invoke(PROVIDER_CHANNELS.getAll) as Promise<LlmProviderConfig[]>,
     getById: (id: number) =>
-      ipcRenderer.invoke('provider-get-by-id', id) as Promise<LlmProviderConfig | null>,
+      ipcRenderer.invoke(PROVIDER_CHANNELS.getById, id) as Promise<LlmProviderConfig | null>,
     getDefault: () =>
-      ipcRenderer.invoke('provider-get-default') as Promise<LlmProviderConfig | null>,
-    getEnabled: () => ipcRenderer.invoke('provider-get-enabled') as Promise<LlmProviderConfig[]>,
+      ipcRenderer.invoke(PROVIDER_CHANNELS.getDefault) as Promise<LlmProviderConfig | null>,
+    getEnabled: () => ipcRenderer.invoke(PROVIDER_CHANNELS.getEnabled) as Promise<LlmProviderConfig[]>,
     create: (input: LlmProviderInput) =>
-      ipcRenderer.invoke('provider-create', input) as Promise<number>,
+      ipcRenderer.invoke(PROVIDER_CHANNELS.create, input) as Promise<number>,
     createBatch: (inputs: LlmProviderInput[]) =>
-      ipcRenderer.invoke('provider-create-batch', inputs) as Promise<{
+      ipcRenderer.invoke(PROVIDER_CHANNELS.createBatch, inputs) as Promise<{
         created: number
         skipped: number
       }>,
     update: (id: number, updates: Partial<LlmProviderInput>) =>
-      ipcRenderer.invoke('provider-update', id, updates) as Promise<boolean>,
-    delete: (id: number) => ipcRenderer.invoke('provider-delete', id) as Promise<boolean>,
+      ipcRenderer.invoke(PROVIDER_CHANNELS.update, id, updates) as Promise<boolean>,
+    delete: (id: number) => ipcRenderer.invoke(PROVIDER_CHANNELS.delete, id) as Promise<boolean>,
     deleteBatch: (ids: number[]) =>
-      ipcRenderer.invoke('provider-delete-batch', ids) as Promise<number>,
-    setDefault: (id: number) => ipcRenderer.invoke('provider-set-default', id) as Promise<boolean>,
+      ipcRenderer.invoke(PROVIDER_CHANNELS.deleteBatch, ids) as Promise<number>,
+    setDefault: (id: number) => ipcRenderer.invoke(PROVIDER_CHANNELS.setDefault, id) as Promise<boolean>,
     lookupProfile: (modelId: string) =>
-      ipcRenderer.invoke('provider-lookup-profile', modelId) as Promise<Record<
+      ipcRenderer.invoke(PROVIDER_CHANNELS.lookupProfile, modelId) as Promise<Record<
         string,
         unknown
       > | null>,
@@ -240,12 +264,12 @@ const baseApi = {
       baseUrl?: string,
       apiKey?: string
     ): Promise<{ id: string; metadata: Record<string, unknown> | null }[]> =>
-      ipcRenderer.invoke('provider-fetch-models', providerType, baseUrl, apiKey),
+      ipcRenderer.invoke(PROVIDER_CHANNELS.fetchModels, providerType, baseUrl, apiKey),
     onChanged: (callback: () => void) => {
       const handler = (): void => callback()
-      ipcRenderer.on('providers-changed', handler)
+      ipcRenderer.on(PROVIDER_CHANNELS.changed, handler)
       return () => {
-        ipcRenderer.off('providers-changed', handler)
+        ipcRenderer.off(PROVIDER_CHANNELS.changed, handler)
       }
     }
   },
@@ -261,9 +285,9 @@ const baseApi = {
       mode: initialThemeMode,
       effective: initialTheme
     },
-    getAll: () => ipcRenderer.invoke('system-settings-get-all') as Promise<SystemSettings>,
+    getAll: () => ipcRenderer.invoke(SETTINGS_CHANNELS.getAll) as Promise<SystemSettings>,
     update: (updates: Partial<SystemSettings>) =>
-      ipcRenderer.invoke('system-settings-update', updates) as Promise<boolean>
+      ipcRenderer.invoke(SETTINGS_CHANNELS.update, updates) as Promise<boolean>
   },
   /**
    * App update bridge. The renderer only reads a snapshot and asks for actions; the source
@@ -376,17 +400,17 @@ const baseApi = {
       >
   },
   window: {
-    minimize: () => ipcRenderer.send('window-minimize'),
-    maximize: () => ipcRenderer.send('window-maximize'),
-    close: () => ipcRenderer.send('window-close'),
-    isMaximized: () => ipcRenderer.invoke('window-is-maximized') as Promise<boolean>,
+    minimize: () => ipcRenderer.send(WINDOW_CHANNELS.minimize),
+    maximize: () => ipcRenderer.send(WINDOW_CHANNELS.maximize),
+    close: () => ipcRenderer.send(WINDOW_CHANNELS.close),
+    isMaximized: () => ipcRenderer.invoke(WINDOW_CHANNELS.isMaximized) as Promise<boolean>,
     onMaximized: (callback: (maximized: boolean) => void) => {
       const handler = (_event: Electron.IpcRendererEvent, maximized: boolean): void => {
         callback(maximized)
       }
-      ipcRenderer.on('window-maximized', handler)
+      ipcRenderer.on(WINDOW_CHANNELS.maximized, handler)
       return () => {
-        ipcRenderer.off('window-maximized', handler)
+        ipcRenderer.off(WINDOW_CHANNELS.maximized, handler)
       }
     },
     /**
@@ -395,21 +419,21 @@ const baseApi = {
      * title bar background, not button behavior.
      */
     setTitleBarOverlay: (options: { color?: string; symbolColor?: string; height?: number }) => {
-      ipcRenderer.send('window-titlebar-overlay', options)
+      ipcRenderer.send(WINDOW_CHANNELS.titlebarOverlay, options)
     },
     /** Make the system window border/title bar follow the app theme (no dark DWM border left on top of a light-themed app) */
     setNativeTheme: (mode: 'light' | 'dark' | 'system') => {
-      ipcRenderer.send('window-native-theme', mode)
+      ipcRenderer.send(WINDOW_CHANNELS.nativeTheme, mode)
     },
     /** Set the window title (native title bar: content - RytenBench) */
-    setTitle: (title: string) => ipcRenderer.send('window-set-title', title),
+    setTitle: (title: string) => ipcRenderer.send(WINDOW_CHANNELS.setTitle, title),
     /** Reload the current window (title bar "App → Reload") */
-    reload: () => ipcRenderer.send('window-reload'),
+    reload: () => ipcRenderer.send(WINDOW_CHANNELS.reload),
     /** Quit the app (title bar "App → Quit"; normal quit cleanup, not hide-to-tray) */
-    quit: () => ipcRenderer.send('app-quit'),
+    quit: () => ipcRenderer.send(APP_CHANNELS.quit),
     /** Edit commands (title bar "Edit" menu): delegated to the main process to invoke native webContents edit actions */
     edit: (command: 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'selectAll') => {
-      ipcRenderer.send('window-edit-command', command)
+      ipcRenderer.send(WINDOW_CHANNELS.editCommand, command)
     }
   },
   /**
@@ -487,16 +511,16 @@ const baseApi = {
     }
   },
   mermaid: {
-    preview: (svg: string) => ipcRenderer.invoke('mermaid-preview', svg) as Promise<void>
+    preview: (svg: string) => ipcRenderer.invoke(MERMAID_CHANNELS.preview, svg) as Promise<void>
   },
   weather: {
     getCurrent: (force?: boolean) =>
-      ipcRenderer.invoke('weather-get', force) as Promise<WeatherData>,
+      ipcRenderer.invoke(WEATHER_CHANNELS.get, force) as Promise<WeatherData>,
     onUpdate: (callback: (data: WeatherData) => void) => {
       const handler = (_event: Electron.IpcRendererEvent, data: WeatherData): void => callback(data)
-      ipcRenderer.on('weather-update', handler)
+      ipcRenderer.on(WEATHER_CHANNELS.update, handler)
       return () => {
-        ipcRenderer.off('weather-update', handler)
+        ipcRenderer.off(WEATHER_CHANNELS.update, handler)
       }
     }
   },
@@ -505,14 +529,14 @@ const baseApi = {
     /** Invoke a system feature channel; a mismatched prefix is rejected outright (third-party plugins cannot get this bridge) */
     invoke: (channel: string, ...args: unknown[]) => {
       if (typeof channel !== 'string' || !SYSTEM_CHANNEL_RE.test(channel)) {
-        throw new Error(`非法系统通道名: ${String(channel)}`)
+        throw new Error(`Invalid system channel name: ${String(channel)}`)
       }
       return ipcRenderer.invoke(channel, ...args) as Promise<unknown>
     },
     /** Subscribe to a system feature event channel (returns an unsubscribe function) */
     on: (channel: string, callback: (data: unknown) => void) => {
       if (typeof channel !== 'string' || !SYSTEM_CHANNEL_RE.test(channel)) {
-        throw new Error(`非法系统通道名: ${String(channel)}`)
+        throw new Error(`Invalid system channel name: ${String(channel)}`)
       }
       const handler = (_event: Electron.IpcRendererEvent, data: unknown): void => callback(data)
       ipcRenderer.on(channel, handler)
@@ -522,7 +546,7 @@ const baseApi = {
     }
   },
   plugin: {
-    list: () => ipcRenderer.invoke('plugins-list') as Promise<PluginListEntry[]>,
+    list: () => ipcRenderer.invoke(IPC_PLUGINS_LIST) as Promise<PluginListEntry[]>,
     /**
      * Fetch the plugin list once **synchronously** (including enable state).
      *
@@ -534,7 +558,7 @@ const baseApi = {
      */
     listSync: (): PluginListEntry[] => {
       try {
-        const list = ipcRenderer.sendSync('plugins-list-sync')
+        const list = ipcRenderer.sendSync(IPC_PLUGINS_LIST_SYNC)
         return Array.isArray(list) ? (list as PluginListEntry[]) : []
       } catch {
         return []
@@ -546,7 +570,7 @@ const baseApi = {
      * "after disabling a plugin the hooks no longer run" (see main/ipc/misc.ts).
      */
     lifecycleHooks: () =>
-      ipcRenderer.invoke('app-lifecycle-hooks') as Promise<{
+      ipcRenderer.invoke(APP_CHANNELS.lifecycleHooks) as Promise<{
         preload: string[]
         beforeQuit: string[]
         memoryDump: string[]
@@ -561,7 +585,7 @@ const baseApi = {
      * this to assert "the music handler is really served by the on-disk package".
      */
     loadedFrom: () =>
-      ipcRenderer.invoke('plugins-loaded-from') as Promise<
+      ipcRenderer.invoke(IPC_PLUGINS_LOADED_FROM) as Promise<
         Record<string, { installed: boolean; source: 'package' | 'absent'; file?: string }>
       >,
     /**
@@ -571,9 +595,9 @@ const baseApi = {
      * contains no plugin table-name constants.
      */
     tableCounts: (tables: string[]) =>
-      ipcRenderer.invoke('app-table-counts', tables) as Promise<Record<string, number>>,
+      ipcRenderer.invoke(APP_CHANNELS.tableCounts, tables) as Promise<Record<string, number>>,
     setEnabled: (id: string, enabled: boolean) =>
-      ipcRenderer.invoke('plugins-set-enabled', id, enabled) as Promise<PluginListEntry[]>,
+      ipcRenderer.invoke(IPC_PLUGINS_SET_ENABLED, id, enabled) as Promise<PluginListEntry[]>,
     /**
      * Install a plugin from a **local path**: a `.zip` archive, a plugin package directory, or
      * the `plugin.json` inside that directory.
@@ -583,7 +607,7 @@ const baseApi = {
      * `{ ok: false, error }` (path does not exist, no plugin.json in the package, ...).
      */
     installLocal: (source: string) =>
-      ipcRenderer.invoke('plugins-install-local', source) as Promise<{
+      ipcRenderer.invoke(IPC_PLUGINS_INSTALL_LOCAL, source) as Promise<{
         ok: boolean
         canceled?: boolean
         id?: string
@@ -598,7 +622,7 @@ const baseApi = {
      * not an error).
      */
     installLocalFromDialog: () =>
-      ipcRenderer.invoke('plugins-pick-local') as Promise<{
+      ipcRenderer.invoke(IPC_PLUGINS_PICK_LOCAL) as Promise<{
         ok: boolean
         canceled?: boolean
         id?: string
@@ -615,26 +639,26 @@ const baseApi = {
      * plugin directory and leave the data in the database (still usable after reinstalling).
      */
     uninstall: (id: string, purgeData: boolean) =>
-      ipcRenderer.invoke('plugins-uninstall', id, purgeData) as Promise<PluginListEntry[]>,
+      ipcRenderer.invoke(IPC_PLUGINS_UNINSTALL, id, purgeData) as Promise<PluginListEntry[]>,
     /**
      * Report the host UI table's "key → export name" (once, very early during renderer startup).
      * The main process's `plugin://host/ui.js?m=<key>` bridge generates ESM named exports from
      * this list.
      */
     reportHostUi: (names: Record<string, string[]>) => {
-      ipcRenderer.send('plugin-host-ui-exports', names)
+      ipcRenderer.send(IPC_PLUGIN_HOST_UI_EXPORTS, names)
     },
     onStateChanged: (callback: () => void) => {
       const handler = (): void => callback()
-      ipcRenderer.on('plugin-state-changed', handler)
+      ipcRenderer.on(IPC_PLUGIN_STATE_CHANGED, handler)
       return () => {
-        ipcRenderer.off('plugin-state-changed', handler)
+        ipcRenderer.off(IPC_PLUGIN_STATE_CHANGED, handler)
       }
     },
     /** External plugin channel call: strict prefix format validation; unregistered channels throw in the main process */
     invoke: (channel: string, ...args: unknown[]) => {
       if (typeof channel !== 'string' || !PLUGIN_CHANNEL_RE.test(channel)) {
-        throw new Error(`非法插件通道名: ${String(channel)}`)
+        throw new Error(`Invalid plugin channel name: ${String(channel)}`)
       }
       return ipcRenderer.invoke(channel, ...args) as Promise<unknown>
     },
@@ -653,7 +677,7 @@ const baseApi = {
      */
     on: (channel: string, callback: (data: unknown) => void) => {
       if (typeof channel !== 'string' || !PLUGIN_CHANNEL_RE.test(channel)) {
-        throw new Error(`非法插件通道名: ${String(channel)}`)
+        throw new Error(`Invalid plugin channel name: ${String(channel)}`)
       }
       if (!enabledPluginChannels.has(channel)) {
         console.warn(
@@ -698,11 +722,11 @@ const api = { ...baseApi, ...createCloudPreloadApi() }
 // Expose the specific APIs to the renderer process
 const loadingAPI = {
   /** App version (can be shown on the startup page) */
-  getAppVersion: () => ipcRenderer.invoke('app-version') as Promise<string>,
+  getAppVersion: () => ipcRenderer.invoke(APP_CHANNELS.version) as Promise<string>,
 
   /** Initialization progress snapshot: fetched once when the startup page mounts (initialization may already be in progress or done) */
   getInitState: () =>
-    ipcRenderer.invoke('init-state') as Promise<{
+    ipcRenderer.invoke(STARTUP_CHANNELS.state) as Promise<{
       complete: boolean
       error: string | null
       vaultUnlockRequired: boolean
@@ -727,22 +751,22 @@ const loadingAPI = {
     ): void => {
       callback(data)
     }
-    ipcRenderer.on('init-progress', handler)
-    return () => ipcRenderer.off('init-progress', handler)
+    ipcRenderer.on(STARTUP_CHANNELS.progress, handler)
+    return () => ipcRenderer.off(STARTUP_CHANNELS.progress, handler)
   },
 
   /** Initialization complete (returns an unsubscribe function) */
   onInitComplete: (callback: () => void) => {
     const handler = (): void => callback()
-    ipcRenderer.on('init-complete', handler)
-    return () => ipcRenderer.off('init-complete', handler)
+    ipcRenderer.on(STARTUP_CHANNELS.complete, handler)
+    return () => ipcRenderer.off(STARTUP_CHANNELS.complete, handler)
   },
 
   /** Initialization failed (returns an unsubscribe function) */
   onInitError: (callback: (errorMessage: string) => void) => {
     const handler = (_event: Electron.IpcRendererEvent, message: string): void => callback(message)
-    ipcRenderer.on('init-error', handler)
-    return () => ipcRenderer.off('init-error', handler)
+    ipcRenderer.on(STARTUP_CHANNELS.error, handler)
+    return () => ipcRenderer.off(STARTUP_CHANNELS.error, handler)
   },
 
   /**
@@ -751,8 +775,8 @@ const loadingAPI = {
    */
   onVaultUnlockRequired: (callback: () => void) => {
     const handler = (): void => callback()
-    ipcRenderer.on('init-vault-unlock-required', handler)
-    return () => ipcRenderer.off('init-vault-unlock-required', handler)
+    ipcRenderer.on(STARTUP_CHANNELS.vaultUnlockRequired, handler)
+    return () => ipcRenderer.off(STARTUP_CHANNELS.vaultUnlockRequired, handler)
   }
 }
 // Use `contextBridge` APIs to expose Electron APIs to

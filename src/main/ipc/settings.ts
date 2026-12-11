@@ -19,6 +19,7 @@ import {
   recordSettingsAppChange
 } from '../data-platform/app/settings-sync'
 import { changeRecorder, notifyLocalChange, recordingEnabled } from '../data-platform/live'
+import { SETTINGS_CHANNELS } from '../../shared/ipc/channels'
 
 /** Current active workspace (read after settings are persisted; null/empty string when not configured) */
 function workspaceChangedPayload(): AppWorkspaceChangedPayload {
@@ -101,7 +102,7 @@ export function registerSettingsIpc(): void {
     recordingEnabled,
     notifyLocalChange
   })
-  ipcMain.handle('system-settings-get-all', async () => {
+  ipcMain.handle(SETTINGS_CHANNELS.getAll, async () => {
     try {
       await awaitInitialized()
       const all = settingsStore.store
@@ -131,7 +132,7 @@ export function registerSettingsIpc(): void {
     }
   })
 
-  ipcMain.handle('system-settings-update', async (_event, updates: Partial<SystemSettings>) => {
+  ipcMain.handle(SETTINGS_CHANNELS.update, async (_event, updates: Partial<SystemSettings>) => {
     try {
       // Key whitelist (fix: previously any top-level key/type was persisted directly — a typo'd
       // key was stored forever, or a whole lock/harness/graph key could be written as a non-object

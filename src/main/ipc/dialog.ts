@@ -2,10 +2,11 @@ import logger from 'electron-log'
 import { dialog, ipcMain } from 'electron'
 import * as fs from 'fs'
 import { mainMessages } from '../i18n'
+import { DIALOG_CHANNELS } from '../../shared/ipc/channels'
 
 /** Shared file-picker IPC (chat attachments: images/documents and text files) */
 export function registerDialogIpc(): void {
-  ipcMain.handle('select-image-file', async (_event, allowImages?: boolean) => {
+  ipcMain.handle(DIALOG_CHANNELS.selectImageFile, async (_event, allowImages?: boolean) => {
     try {
       const m = mainMessages().dialog
       const imageExts = ['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp']
@@ -50,7 +51,7 @@ export function registerDialogIpc(): void {
     }
   })
 
-  ipcMain.handle('select-text-file', async () => {
+  ipcMain.handle(DIALOG_CHANNELS.selectTextFile, async () => {
     try {
       const m = mainMessages().dialog
       const result = await dialog.showOpenDialog({

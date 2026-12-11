@@ -5,6 +5,17 @@ import { encryptApiKey, decryptApiKey } from '../../crypto/provider-key'
 import { withOrm } from '../orm'
 import { llm_providers } from '../schema'
 import { DEFAULT_MAX_TOOL_ROUNDS, type ThinkingMode } from '../../../shared/model-params'
+import type {
+  LlmProviderConfig,
+  LlmProviderInput,
+  ModelMetadata
+} from '../../../shared/provider/types'
+
+/**
+ * Re-exported so existing main-process imports keep working; the definitions themselves live in
+ * `src/shared/provider/types.ts`, shared with the preload bridge and the renderer.
+ */
+export type { LlmProviderConfig, LlmProviderInput } from '../../../shared/provider/types'
 
 // --- Type definitions ---
 
@@ -12,61 +23,10 @@ import { DEFAULT_MAX_TOOL_ROUNDS, type ThinkingMode } from '../../../shared/mode
 export type LlmProviderRow = typeof llm_providers.$inferSelect
 
 /**
- * Pin sort value: the database takes "current max + 1", so the frontend no longer fills in a sort number.
- * List order is always sort_order descending → pinned (>0) first, unpinned (0) after.
+ * Pin sort value: the database takes "current max + 1", so the frontend no longer fills in a sort
+ * number. List order is always sort_order descending → pinned (>0) first, unpinned (0) after.
  */
 const NEXT_PIN_ORDER = sql`(select coalesce(max(sort_order), 0) + 1 from ${llm_providers})`
-
-/** Provider config (api_key is decrypted only on runtime paths; it is always null in list views, so keys never reach the renderer) */
-export interface LlmProviderConfig {
-  id: number
-  name: string
-  provider: string
-  base_url: string | null
-  api_key: string | null
-  model: string
-  /** Sampling temperature: null = unset, use the provider's best default */
-  temperature: number | null
-  max_tokens: number | null
-  top_p: number | null
-  top_k: number | null
-  thinking_mode: ThinkingMode
-  /** Reasoning effort: null = unset (no tier parameter is sent, model default applies); values come from the model profile's tier table */
-  reasoning_effort: string | null
-  max_tool_rounds: number
-  extra_config: Record<string, unknown> | null
-  metadata: Record<string, unknown> | null
-  is_default: boolean
-  is_enabled: boolean
-  /** Pin sort value (>0 means pinned, taken from max+1 in SQL); used for list ordering only, never typed in the form */
-  sort_order: number
-  /** Whether pinned (projection of sort_order > 0, read directly by the UI toggle) */
-  is_pinned: boolean
-}
-
-/** Input for create/update (excluding auto-generated fields) */
-export interface LlmProviderInput {
-  name: string
-  provider: string
-  base_url?: string | null
-  api_key?: string | null // plaintext input, encrypted inside the mapper
-  model: string
-  /** Sampling params: empty (undefined/null) = not sent, use the provider's best default */
-  temperature?: number | null
-  max_tokens?: number | null
-  top_p?: number | null
-  top_k?: number | null
-  thinking_mode?: ThinkingMode
-  /** Reasoning effort: empty (undefined/null) = unset, no tier parameter is sent */
-  reasoning_effort?: string | null
-  max_tool_rounds?: number
-  extra_config?: Record<string, unknown> | null
-  metadata?: Record<string, unknown> | null
-  is_default?: boolean
-  is_enabled?: boolean
-  /** Whether pinned: true → sort_order is max+1 from SQL, false → reset to 0 */
-  pinned?: boolean
-}
 
 // --- Internal helpers ---
 
@@ -94,7 +54,7 @@ function rowToConfig(row: LlmProviderRow, includeKey = true): LlmProviderConfig 
     reasoning_effort: row.reasoning_effort ?? null,
     max_tool_rounds: row.max_tool_rounds ?? DEFAULT_MAX_TOOL_ROUNDS,
     extra_config: row.extra_config ? JSON.parse(row.extra_config) : null,
-    metadata: row.metadata ? JSON.parse(row.metadata) : null,
+    metadata: row.metadata ? (JSON.parse(row.metadata) as ModelMetadata) : null,
     is_default: row.is_default ?? false,
     is_enabled: row.is_enabled ?? true,
     sort_order: row.sort_order ?? 0,

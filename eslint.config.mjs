@@ -16,7 +16,10 @@ export default defineConfig(
     ignores: [
       '**/node_modules',
       '**/dist',
+      '**/dist-*',
       '**/out',
+      '**/.tmp',
+      '**/.tmp-*',
       '**/.dsh-vision-toolkit',
       'data/**',
       'src/main/workshop/template-files/**'

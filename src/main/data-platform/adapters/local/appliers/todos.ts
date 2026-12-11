@@ -16,6 +16,7 @@ import {
   cleanupTodoDependenciesForDeletedTodo,
   replayDeferredTodoDependencies
 } from './todo-dependencies.ts'
+import { pruneSnapshotRows } from './snapshot.ts'
 
 export interface TodoPayload {
   title: string
@@ -134,33 +135,19 @@ export class TodoApplier implements DatasetApplier {
     entities: readonly RemoteChange[]
   ): Promise<void> {
     if (dataset !== DATASET) throw new Error(`TodoApplier received ${dataset}`)
-    const present = new Set(entities.map((entity) => entity.entityId))
-    // Never delete an entity that still has an unsent local change: the snapshot predates it.
-    const pending = await tx.execute(sql`
-      select entity_id from data_change
-      where dataset = ${DATASET} and state in ('pending', 'inflight')
-    `)
-    for (const row of pending.rows as Array<{ entity_id: string }>) {
-      present.add(row.entity_id)
-    }
-    const mapped = await tx
-      .select({ syncId: data_entity_map.sync_id, localId: data_entity_map.local_id })
-      .from(data_entity_map)
-      .where(sql`${data_entity_map.dataset} = ${DATASET}`)
-    for (const row of mapped) {
-      if (present.has(row.syncId)) continue
+    await pruneSnapshotRows(tx, DATASET, entities, async (innerTx, row) => {
       const localId = Number(row.localId)
       if (Number.isSafeInteger(localId)) {
         // Edges of the todo cascade from the row; clean their identity/deferred traces first.
-        await cleanupTodoDependenciesForDeletedTodo(tx, localId)
+        await cleanupTodoDependenciesForDeletedTodo(innerTx, localId)
       }
-      await tx.delete(todo_items).where(sql`${todo_items.id} = ${Number(row.localId)}`)
-      await tx
+      await innerTx.delete(todo_items).where(sql`${todo_items.id} = ${localId}`)
+      await innerTx
         .delete(data_entity_map)
         .where(
           sql`${data_entity_map.dataset} = ${DATASET} and ${data_entity_map.local_id} = ${row.localId}`
         )
-    }
+    })
     for (const entity of entities) {
       await this.apply(tx, { ...entity, op: 'upsert' })
     }

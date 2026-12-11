@@ -30,11 +30,12 @@ import {
   LlmProviderConfig,
   LlmProviderInput
 } from '../database/mapper/provider'
+import { PROVIDER_CHANNELS } from '../../shared/ipc/channels'
 
 /** Notify all windows that the provider list changed */
 function broadcastProvidersChanged(): void {
   BrowserWindow.getAllWindows().forEach((w) => {
-    if (!w.isDestroyed()) safeSend(w.webContents, 'providers-changed')
+    if (!w.isDestroyed()) safeSend(w.webContents, PROVIDER_CHANNELS.changed)
   })
 }
 
@@ -66,7 +67,7 @@ function stripApiKeys(list: LlmProviderConfig[]): LlmProviderConfig[] {
  * still belongs to core (see src/main/provider/cache.ts).
  */
 export function registerProviderIpc(): void {
-  ipcMain.handle('provider-get-all', async () => {
+  ipcMain.handle(PROVIDER_CHANNELS.getAll, async () => {
     try {
       // List view: the mapper layer already guarantees api_key is not decrypted
       return await getAllProviderList()
@@ -76,7 +77,7 @@ export function registerProviderIpc(): void {
     }
   })
 
-  ipcMain.handle('provider-get-by-id', async (_event, id: number) => {
+  ipcMain.handle(PROVIDER_CHANNELS.getById, async (_event, id: number) => {
     try {
       return stripApiKey(await getProviderById(id))
     } catch (error) {
@@ -85,7 +86,7 @@ export function registerProviderIpc(): void {
     }
   })
 
-  ipcMain.handle('provider-get-default', async () => {
+  ipcMain.handle(PROVIDER_CHANNELS.getDefault, async () => {
     try {
       if (getCachedDefaultProvider()) return stripApiKey(getCachedDefaultProvider())
       const provider = await getDefaultProvider()
@@ -97,7 +98,7 @@ export function registerProviderIpc(): void {
     }
   })
 
-  ipcMain.handle('provider-get-enabled', async () => {
+  ipcMain.handle(PROVIDER_CHANNELS.getEnabled, async () => {
     try {
       const cached = getCachedEnabledProviders()
       if (cached) return stripApiKeys(cached)
@@ -110,7 +111,7 @@ export function registerProviderIpc(): void {
     }
   })
 
-  ipcMain.handle('provider-create', async (_event, input: LlmProviderInput) => {
+  ipcMain.handle(PROVIDER_CHANNELS.create, async (_event, input: LlmProviderInput) => {
     try {
       const id = await createProvider(input)
       clearProviderCache()
@@ -128,7 +129,7 @@ export function registerProviderIpc(): void {
    * Single-transaction insert + a single change broadcast, avoiding 29 individual creates that
    * make the renderer re-fetch everything repeatedly and freeze.
    */
-  ipcMain.handle('provider-create-batch', async (_event, inputs: LlmProviderInput[]) => {
+  ipcMain.handle(PROVIDER_CHANNELS.createBatch, async (_event, inputs: LlmProviderInput[]) => {
     try {
       const result = await createProviders(inputs)
       clearProviderCache()
@@ -142,7 +143,7 @@ export function registerProviderIpc(): void {
   })
 
   ipcMain.handle(
-    'provider-update',
+    PROVIDER_CHANNELS.update,
     async (_event, id: number, updates: Partial<LlmProviderInput>) => {
       try {
         const result = await updateProvider(id, updates)
@@ -157,7 +158,7 @@ export function registerProviderIpc(): void {
     }
   )
 
-  ipcMain.handle('provider-delete', async (_event, id: number) => {
+  ipcMain.handle(PROVIDER_CHANNELS.delete, async (_event, id: number) => {
     try {
       const result = await deleteProvider(id)
       clearProviderCache()
@@ -175,7 +176,7 @@ export function registerProviderIpc(): void {
    * Single-transaction delete + a single change broadcast; same idea as provider-create-batch to
    * avoid a refresh storm.
    */
-  ipcMain.handle('provider-delete-batch', async (_event, ids: number[]) => {
+  ipcMain.handle(PROVIDER_CHANNELS.deleteBatch, async (_event, ids: number[]) => {
     try {
       const count = await deleteProviders(ids)
       clearProviderCache()
@@ -188,7 +189,7 @@ export function registerProviderIpc(): void {
     }
   })
 
-  ipcMain.handle('provider-set-default', async (_event, id: number) => {
+  ipcMain.handle(PROVIDER_CHANNELS.setDefault, async (_event, id: number) => {
     try {
       const result = await setDefaultProvider(id)
       clearProviderCache()
@@ -204,7 +205,7 @@ export function registerProviderIpc(): void {
   // Look up the official models-profile entry by model id when adding a model manually (null when
   // not listed). On a hit the renderer auto-fills the metadata so the user does not have to retype
   // it; a failed lookup returns null silently
-  ipcMain.handle('provider-lookup-profile', async (_event, modelId: string) => {
+  ipcMain.handle(PROVIDER_CHANNELS.lookupProfile, async (_event, modelId: string) => {
     try {
       if (!modelId || typeof modelId !== 'string') return null
       return findModelProfile(modelId.trim())
@@ -218,7 +219,7 @@ export function registerProviderIpc(): void {
   // inference from name/API capabilities; models missing from the profiles are filled in with a
   // fallback profile: lowest context window / max output + language model + tool calling)
   ipcMain.handle(
-    'provider-fetch-models',
+    PROVIDER_CHANNELS.fetchModels,
     async (_event, providerType: string, baseUrl?: string, apiKey?: string) => {
       try {
         // Accept only http(s) base URLs (security audit S13): previously any string was

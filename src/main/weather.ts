@@ -7,6 +7,7 @@ import { settingsStore } from './context'
 import { getMainWindow } from './windows/window-manager'
 import { getIp } from './address'
 import { formatDate } from './shared/weather-utils'
+import { WEATHER_CHANNELS } from '../shared/ipc/channels'
 
 const DEFAULT_REFRESH_MIN = 60
 /** Request timeout cap (open-meteo has no AbortSignal support; race a timer so IPC does not hang) */
@@ -163,7 +164,7 @@ export function startWeatherAutoRefresh(): void {
   const cached = settingsStore.get('weatherData') as Record<string, unknown> | undefined
   const mainWindow = getMainWindow()
   if (cached && mainWindow && !mainWindow.isDestroyed()) {
-    safeSend(mainWindow.webContents, 'weather-update', localizeWeather(cached))
+    safeSend(mainWindow.webContents, WEATHER_CHANNELS.update, localizeWeather(cached))
   }
 
   let fetching = false
@@ -177,7 +178,7 @@ export function startWeatherAutoRefresh(): void {
       lastAutoRefreshError = null
       const win = getMainWindow()
       if (win && !win.isDestroyed()) {
-        safeSend(win.webContents, 'weather-update', localizeWeather(data))
+        safeSend(win.webContents, WEATHER_CHANNELS.update, localizeWeather(data))
       }
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err)
@@ -206,7 +207,7 @@ export function startWeatherAutoRefresh(): void {
 /** Register the weather IPC (manual refresh) */
 export function registerWeatherIpc(): void {
   ipcMain.handle(
-    'weather-get',
+    WEATHER_CHANNELS.get,
     async (_event, force?: boolean): Promise<Record<string, unknown>> => {
       if (!force) {
         const cached = settingsStore.get('weatherData') as Record<string, unknown> | undefined

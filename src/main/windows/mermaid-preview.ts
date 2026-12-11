@@ -5,6 +5,7 @@ import logger from 'electron-log'
 import mermaidPreviewHtmlPath from '../resource/mermaid-preview.html?asset'
 import { mainMessages } from '../i18n'
 import { buildMermaidPreviewHtml } from './mermaid-preview-html'
+import { MERMAID_CHANNELS } from '../../shared/ipc/channels'
 
 let mermaidPreviewWin: BrowserWindow | null = null
 let cachedHtml: string | null = null
@@ -18,7 +19,7 @@ function buildPreviewPage(svg: string): string {
 }
 
 export function registerMermaidPreviewIpc(): void {
-  ipcMain.handle('mermaid-preview', (_event, svg: string) => {
+  ipcMain.handle(MERMAID_CHANNELS.preview, (_event, svg: string) => {
     const dataUrl =
       'data:text/html;charset=utf-8,' + encodeURIComponent(buildPreviewPage(svg))
     if (mermaidPreviewWin && !mermaidPreviewWin.isDestroyed()) {

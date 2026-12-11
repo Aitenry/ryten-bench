@@ -45,6 +45,8 @@ import type { RemoteChange } from '../../../ports/cloud.ts'
 import type { DatasetApplier, PgliteTransaction } from '../sync-store.ts'
 import { replayDeferredDocumentLinks } from './document-links.ts'
 import { WIKI_DIRECTORY_LOCAL_ID_PREFIX, wikiDirectoryLocalId } from './wiki-identity.ts'
+import { pruneSnapshotRows } from './snapshot.ts'
+import { data_entity_map } from '../../../../database/schema/data-platform.ts'
 
 const DATASET = 'notes.wikis' as const
 
@@ -222,25 +224,15 @@ export class WikisApplier implements DatasetApplier {
     entities: readonly RemoteChange[]
   ): Promise<void> {
     if (dataset !== DATASET) throw new Error(`WikisApplier received ${dataset}`)
-    const present = new Set(entities.map((entity) => entity.entityId))
-    // Never delete an entity that still has an unsent local change: the snapshot predates it.
-    const pending = await tx.execute(sql`
-      select entity_id from data_change
-      where dataset = ${DATASET} and state in ('pending', 'inflight')
-    `)
-    for (const row of pending.rows as Array<{ entity_id: string }>) {
-      present.add(row.entity_id)
-    }
     // Directory mappings share this dataset id but are not wiki entities; only the bare serial
-    // local ids are wikis and only those may be removed by a snapshot.
-    const mapped = await tx.execute(sql`
-      select sync_id, local_id from data_entity_map
-      where dataset = ${DATASET} and local_id ~ '^[0-9]+$'
-    `)
-    for (const row of mapped.rows as Array<{ sync_id: string; local_id: string }>) {
-      if (present.has(row.sync_id)) continue
-      await this.deleteWiki(tx, Number(row.local_id))
-    }
+    // local ids are wikis, so only those rows may be removed by a snapshot.
+    await pruneSnapshotRows(
+      tx,
+      DATASET,
+      entities,
+      (innerTx, row) => this.deleteWiki(innerTx, Number(row.localId)),
+      sql`${data_entity_map.local_id} ~ '^[0-9]+$'`
+    )
     for (const entity of entities) {
       await this.apply(tx, { ...entity, op: 'upsert' })
     }

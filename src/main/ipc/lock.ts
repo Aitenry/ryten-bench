@@ -7,6 +7,7 @@ import {
   startLockScreenWatcher,
   unlockScreenAfterVaultUnlock
 } from '../lock/service'
+import { LOCK_SCREEN_CHANNELS } from '../../shared/ipc/channels'
 
 /**
  * Lock screen IPC (core).
@@ -20,7 +21,7 @@ export function registerLockIpc(): void {
   // The auto-lock watcher starts only once, independent of window recreation
   startLockScreenWatcher()
 
-  ipcMain.handle('lock-screen-state', () => getLockScreenSnapshot())
+  ipcMain.handle(LOCK_SCREEN_CHANNELS.state, () => getLockScreenSnapshot())
 
   /**
    * Synchronous first-frame seed for the renderer.
@@ -30,7 +31,7 @@ export function registerLockIpc(): void {
    * async `lock-screen-state` invoke resolves after that first paint, so preload reads this one
    * synchronously before any page script runs (the same pattern as `plugin-channels-sync`).
    */
-  ipcMain.on('lock-screen-state-sync', (event) => {
+  ipcMain.on(LOCK_SCREEN_CHANNELS.stateSync, (event) => {
     event.returnValue = getLockScreenSnapshot()
   })
 
@@ -38,7 +39,7 @@ export function registerLockIpc(): void {
    * Manual lock (Esc). When disabled, or when no vault exists to unlock the screen with, returns
    * the current snapshot and does nothing.
    */
-  ipcMain.handle('lock-screen-lock', async () => {
+  ipcMain.handle(LOCK_SCREEN_CHANNELS.lock, async () => {
     // Seal the local profile before the lock screen is shown (the seal may take a moment for a
     // large database); the renderer only receives the resulting snapshot.
     await lockNow('manual')
@@ -50,7 +51,7 @@ export function registerLockIpc(): void {
    * `data-platform:vault-unlock`; the lock service only clears the screen when the vault is unlocked
    * now (a locked vault means no factor has been verified).
    */
-  ipcMain.handle('lock-screen-unlock-vault', () => {
+  ipcMain.handle(LOCK_SCREEN_CHANNELS.unlockVault, () => {
     try {
       return unlockScreenAfterVaultUnlock()
     } catch (error) {
@@ -59,7 +60,7 @@ export function registerLockIpc(): void {
     }
   })
 
-  ipcMain.handle('lock-screen-configure', (_event, patch: unknown) => {
+  ipcMain.handle(LOCK_SCREEN_CHANNELS.configure, (_event, patch: unknown) => {
     const input = (patch ?? {}) as { enabled?: unknown; autoLockMinutes?: unknown }
     return configureLock({
       enabled: typeof input.enabled === 'boolean' ? input.enabled : undefined,

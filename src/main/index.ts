@@ -25,6 +25,7 @@ import { restoreStorageAfterUpdate } from './storage/update-backup'
 import { configurePluginsRoot } from './workshop/paths'
 import { settingsStore } from './context'
 import { initCloudRuntime } from '@cloud'
+import { APP_CHANNELS } from '../shared/ipc/channels'
 
 // Single-instance lock: prevents multiple launches and lets the installer detect and close the
 // running process. The lock key is userData, so dev (ryten-bench-dev) and packaged
@@ -226,7 +227,7 @@ app
     // `userData/plugins/<id>/`; toggling is driven by plugins-set-enabled)
     initPluginHost()
     // App version (shown on the loading page)
-    ipcMain.handle('app-version', () => app.getVersion())
+    ipcMain.handle(APP_CHANNELS.version, () => app.getVersion())
     // Mermaid preview window (the HTML template lives at ./resource/mermaid-preview.html)
     registerMermaidPreviewIpc()
     // Desktop pet IPC (the transparent pet window is created after the main window has painted)

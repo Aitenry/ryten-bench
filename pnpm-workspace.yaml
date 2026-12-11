@@ -4,7 +4,7 @@ packages:
 allowBuilds:
   electron-winstaller: true
   esbuild: true
-  koffi: set this to true or false
+  koffi: true
 
 onlyBuiltDependencies:
   - electron

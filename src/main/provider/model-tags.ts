@@ -15,41 +15,13 @@ import {
   FALLBACK_MODEL_TYPE
 } from '../../shared/model-params'
 
-/** Model capability fields (the capabilities structure of models-profile.json) */
-export interface ModelCapabilities {
-  supports_text_input?: boolean
-  supports_text_output?: boolean
-  supports_image_input?: boolean
-  supports_image_output?: boolean
-  supports_audio_input?: boolean
-  supports_audio_output?: boolean
-  supports_video_input?: boolean
-  supports_thinking?: boolean
-  supports_function_calling?: boolean
-  supports_streaming?: boolean
-  supports_json_mode?: boolean
-  supports_structured_output?: boolean
-  supports_batch?: boolean
-  supports_fine_tuning?: boolean
-  supports_embeddings?: boolean
-  reasoning_effort_levels?: string[]
-}
+import type { ModelMetadata } from '../../shared/provider/types'
+
+export type { ModelCapabilities } from '../../shared/provider/types'
 
 /** A single model profile entry (one item of the models array in models-profile.json) */
-export interface ModelProfileEntry {
+export interface ModelProfileEntry extends ModelMetadata {
   id: string
-  vendor?: string
-  display_name?: string
-  type?: string
-  status?: string
-  release_date?: string | null
-  knowledge_cutoff?: string | null
-  capabilities?: ModelCapabilities
-  context_window?: number | null
-  max_output_tokens?: number | null
-  image_options?: Record<string, unknown> | null
-
-  [key: string]: unknown
 }
 
 /** Return item after fetching the remote model list */

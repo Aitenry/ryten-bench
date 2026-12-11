@@ -41,6 +41,7 @@ import type { DatasetId } from '../../../../../shared/data-platform/datasets.ts'
 import { isUuid } from '../../../domain/change.ts'
 import type { RemoteChange } from '../../../ports/cloud.ts'
 import type { DatasetApplier, PgliteTransaction } from '../sync-store.ts'
+import { pruneSnapshotRows } from './snapshot.ts'
 import {
   deferEntity,
   deleteEntityMapping,
@@ -332,22 +333,9 @@ export class TopicsApplier implements DatasetApplier {
     entities: readonly RemoteChange[]
   ): Promise<void> {
     if (dataset !== DATASET) throw new Error(`TopicsApplier received ${dataset}`)
-    const present = new Set(entities.map((entity) => entity.entityId))
-    // Never delete an entity that still has an unsent local change: the snapshot predates it.
-    const pending = await tx.execute(sql`
-      select entity_id from data_change
-      where dataset = ${DATASET} and state in ('pending', 'inflight')
-    `)
-    for (const row of pending.rows as Array<{ entity_id: string }>) {
-      present.add(row.entity_id)
-    }
-    const mapped = await tx.execute(sql`
-      select sync_id from data_entity_map where dataset = ${DATASET}
-    `)
-    for (const row of mapped.rows as Array<{ sync_id: string }>) {
-      if (present.has(row.sync_id)) continue
-      await deleteTopic(tx, row.sync_id)
-    }
+    await pruneSnapshotRows(tx, DATASET, entities, (innerTx, row) =>
+      deleteTopic(innerTx, row.syncId)
+    )
     for (const entity of entities) {
       await this.apply(tx, { ...entity, op: 'upsert' })
     }

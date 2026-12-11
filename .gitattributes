@@ -1,0 +1,33 @@
+# Normalize line endings in the repository.
+#
+# The project targets LF (see `.editorconfig`), but without this file a Windows checkout with
+# `core.autocrlf=true` converts every tracked file to CRLF. Prettier then reports one
+# "Delete `␍`" warning per line, which drowns the lint output (235k+ warnings) and makes
+# `pnpm lint` unusable as a quality gate.
+#
+# `text=auto` lets Git decide text vs binary, and `eol=lf` pins the working-tree form for text.
+* text=auto eol=lf
+
+# Binary assets must never be converted or merged line-wise.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.icns binary
+*.pdf binary
+*.zip binary
+*.gz binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.mp3 binary
+*.mp4 binary
+*.webm binary
+*.glb binary
+*.asar binary
+*.exe binary
+*.dll binary
+*.node binary

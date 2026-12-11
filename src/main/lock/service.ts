@@ -16,6 +16,7 @@ import {
   hasActiveDeferredSealCriticalSection
 } from './critical-section'
 import { StartupSealGate } from './startup-seal'
+import { LOCK_SCREEN_CHANNELS } from '../../shared/ipc/channels'
 
 /**
  * Lock-screen state machine (the main process is the **single source of truth**).
@@ -137,7 +138,7 @@ export function isLockScreenLocked(): boolean {
 function broadcast(): void {
   const win = getMainWindow()
   if (win && !win.isDestroyed()) {
-    safeSend(win.webContents, 'lock-screen-changed', getLockScreenSnapshot())
+    safeSend(win.webContents, LOCK_SCREEN_CHANNELS.changed, getLockScreenSnapshot())
   }
 }
 
@@ -581,7 +582,7 @@ export function attachLockScreen(win: BrowserWindow): void {
   applyContentProtection(locked)
 
   win.webContents.on('did-finish-load', () => {
-    safeSend(win.webContents, 'lock-screen-changed', getLockScreenSnapshot())
+    safeSend(win.webContents, LOCK_SCREEN_CHANNELS.changed, getLockScreenSnapshot())
   })
 
   win.on('minimize', () => {

@@ -11,6 +11,7 @@ import {
   APP_EVENT_WORKSPACE_CHANGED,
   type AppHook
 } from '../plugins/app-hooks'
+import { APP_CHANNELS } from '../../shared/ipc/channels'
 
 /**
  * Miscellaneous IPC (core): heartbeat, initialization progress logging, and **read-only host
@@ -34,9 +35,9 @@ import {
  *     assistant and third-party plugins).
  */
 export function registerMiscIpc(): void {
-  ipcMain.on('ping', () => logger.info('pong'))
+  ipcMain.on(APP_CHANNELS.ping, () => logger.info('pong'))
 
-  ipcMain.handle('app-lifecycle-hooks', () => ({
+  ipcMain.handle(APP_CHANNELS.lifecycleHooks, () => ({
     preload: listContributions<AppHook>(APP_PRELOAD).map((h) => h.label),
     beforeQuit: listContributions<AppHook>(APP_BEFORE_QUIT).map((h) => h.label),
     memoryDump: listContributions<AppHook>(APP_RENDERER_MEMORY_DUMP).map((h) => h.label),
@@ -54,8 +55,8 @@ export function registerMiscIpc(): void {
    * the whitelist at the **call site** — the core itself does not know which plugin owns these
    * tables (`music_*` is a string passed in by the test harness, not a core constant).
    */
-  ipcMain.handle('app-table-counts', async (_event, tables: unknown) => {
-    if (!Array.isArray(tables)) throw new Error('app-table-counts 需要表名数组')
+  ipcMain.handle(APP_CHANNELS.tableCounts, async (_event, tables: unknown) => {
+    if (!Array.isArray(tables)) throw new Error('app-table-counts expects an array of table names')
     // Diagnostic call from the acceptance harness: answer "nothing available" while the profile is
     // locked/starting instead of logging "Database has not been initialized yet." on every poll.
     const orm = await getOrmIfReady()
@@ -68,7 +69,7 @@ export function registerMiscIpc(): void {
     const out: Record<string, number> = {}
     for (const table of tables) {
       if (typeof table !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(table)) {
-        throw new Error(`非法表名: ${String(table)}`)
+        throw new Error(`Invalid table name: ${String(table)}`)
       }
       // Table names are whitelisted against the identifier pattern, so injection is impossible;
       // values always use parameter binding

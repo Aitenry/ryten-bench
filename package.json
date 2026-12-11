@@ -8,8 +8,10 @@
   "license": "Apache-2.0",
   "scripts": {
     "format": "prettier --write .",
-    "lint": "eslint --cache .",
+    "lint": "eslint --cache src",
     "test": "node scripts/run-all-tests.mjs",
+    "verify": "npm run typecheck && npm run lint:errors && npm run test",
+    "audit": "node scripts/audit-codebase.mjs",
     "test:profiles": "node --no-warnings tests/profiles.test.mts",
     "test:env": "node --no-warnings tests/environment.test.mts",
     "test:lock": "node --no-warnings tests/lock-vault-merge.test.mts",

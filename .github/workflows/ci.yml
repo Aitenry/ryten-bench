@@ -23,7 +23,7 @@ concurrency:
 
 jobs:
   verify:
-    name: Typecheck & unit tests
+    name: Typecheck & lint
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

@@ -26,6 +26,7 @@ import { getIp } from '../address'
 import { startWeatherAutoRefresh } from '../weather'
 import { listContributions } from '../plugins/contributions'
 import { APP_PRELOAD, type AppHook } from '../plugins/app-hooks'
+import { STARTUP_CHANNELS } from '../../shared/ipc/channels'
 import { preloadHarness } from '../system/harness'
 import { migrateLegacyHarnessSettingsKey } from '../storage/layout'
 import { getMainWindow, markInitComplete } from './window-manager'
@@ -75,7 +76,7 @@ function sendInitProgress(
   initSnapshot.progress = Math.round(progress)
   initSnapshot.taskIndex = taskIndex
   initSnapshot.totalTasks = totalTasks
-  sendToMainWindow('init-progress', {
+  sendToMainWindow(STARTUP_CHANNELS.progress, {
     currentTask,
     progress: Math.round(progress),
     taskIndex,
@@ -89,7 +90,7 @@ export function getInitSnapshot(): InitSnapshot {
 
 /** Splash page pulls the current progress (covers initialization advancing before the renderer subscribes) */
 export function registerStartupIpc(): void {
-  ipcMain.handle('init-state', () => getInitSnapshot())
+  ipcMain.handle(STARTUP_CHANNELS.state, () => getInitSnapshot())
 }
 
 /**
@@ -337,7 +338,7 @@ function armVaultGate(): void {
     PRE_STEPS + 1,
     TOTAL_STEPS
   )
-  sendToMainWindow('init-vault-unlock-required')
+  sendToMainWindow(STARTUP_CHANNELS.vaultUnlockRequired)
 }
 
 /** Sleep helper for bounded cleanup waits (timer does not hold the process). */
@@ -458,7 +459,7 @@ async function initializeDatabase(): Promise<DatabaseInitializationOutcome> {
       // User chose to quit: tell the splash page to show the error, then quit immediately
       if (outcome === 'declined') {
         initSnapshot.error = describeErrorChain(err)
-        sendToMainWindow('init-error', initSnapshot.error)
+        sendToMainWindow(STARTUP_CHANNELS.error, initSnapshot.error)
         setTimeout(() => app.quit(), 300)
       }
       throw err
@@ -500,7 +501,7 @@ export function resumeStartupAfterVaultUnlock(): boolean {
     .catch((error) => {
       logger.error('[Init] Database initialization failed after the vault unlock:', error)
       initSnapshot.error = describeErrorChain(error)
-      sendToMainWindow('init-error', initSnapshot.error)
+      sendToMainWindow(STARTUP_CHANNELS.error, initSnapshot.error)
       gate.reject(error)
     })
     .finally(() => {
@@ -619,7 +620,7 @@ async function performStartupInitialization(): Promise<void> {
     initSnapshot.complete = true
     initSnapshot.progress = 100
     initSnapshot.error = null
-    sendToMainWindow('init-complete')
+    sendToMainWindow(STARTUP_CHANNELS.complete)
     markInitComplete()
   } catch (err) {
     logger.error('Initialization failed:', err)

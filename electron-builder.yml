@@ -38,6 +38,11 @@ files:
   - '!scripts/**'
   - '!docs/**'
   - '!mockup/**'
+  # Local-only trees: 3D/design deliverables, native build tooling and the local docker stack are
+  # not runtime resources; without these exclusions a local packaging run embeds them in the asar.
+  - '!deliverables/**'
+  - '!native/**'
+  - '!docker/**'
   - '!.tmp/**'
   - '!.tmp-cdp-profile/**'
   # Build output directories (dist by default, plus the dist-* used for local verification): must never be nested into asar

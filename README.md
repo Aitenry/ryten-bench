@@ -998,8 +998,10 @@ an `https://` node outside local development.
 | `pnpm build`         | Type-check and build the main, preload and renderer bundles            |
 | `pnpm typecheck`     | `tsc --noEmit` for the node and web projects                           |
 | `pnpm test`          | Run every offline regression test in `tests/` (`test:all` alias)       |
+| `pnpm verify`        | Run the local quality gate: typecheck + ESLint errors + the offline suite |
+| `pnpm audit`         | Static engineering audit (hotspots, duplication, hardcoding, IPC drift, cycles) into `.tmp/audit/` |
 | `pnpm test:ai`       | Run the local AI runtime self-test (`scripts/ai-selftest.mjs`)         |
-| `pnpm lint`          | ESLint over the repository (it also walks build output, so it is slow) |
+| `pnpm lint`          | ESLint over `src` (the same scope CI uses)                             |
 | `pnpm format`        | Prettier over the repository                                           |
 | `pnpm build:win`     | Sandbox assets + app bundles + Windows NSIS installer                  |
 | `pnpm build:mac`     | Sandbox assets + app bundles + macOS DMG and ZIP (not notarized)       |
@@ -1013,7 +1015,9 @@ Unit tests are zero-dependency Node scripts (`node:assert`, no test framework) a
 offline. Each `tests/*.test.mts` is executed in its own process by
 `scripts/run-all-tests.mjs`; a failing file fails the command. These directories are local
 tooling and are not tracked by git (see `.gitignore`), so they do not exist in a fresh clone and
-**CI runs only typecheck + ESLint errors**; run `pnpm test:all` locally before releasing.
+**CI runs only typecheck + ESLint errors**; run `pnpm test:all` locally before releasing. The same
+applies to `scripts/`: a fresh public clone cannot run `pnpm dev`, `build:connected`/`build:pristine`
+or `package:*` until the local scripts are present.
 
 The change-review/diff feature has its own regression entry point:
 `pnpm test:diff` runs the diff suites (stats, EOL, change-store integration against an in-memory

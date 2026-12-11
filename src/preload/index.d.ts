@@ -1,5 +1,5 @@
 import { ElectronAPI } from '@electron-toolkit/preload'
-import type { LlmProviderInput, LlmProviderConfig } from '../main/database/mapper/provider'
+import type { LlmProviderInput, LlmProviderConfig } from '../shared/provider/types'
 import type { LockScreenSnapshot, LockUnlockResult, SystemSettings } from '../main/types/settings'
 import type { PluginListEntry } from '../shared/plugin/types'
 import type { PluginInboxMessage } from '../shared/plugin/inbox'
@@ -42,28 +42,7 @@ import type {
   VaultEscrowStatusDto,
   VaultStatusDto
 } from '../shared/data-platform/api'
-import type {
-  HubDetail,
-  HubListResult,
-  LatticeAutoInstallSettingResult,
-  LatticeImportLocalDirResult,
-  LatticeInstallResult,
-  LatticeInstallSummary,
-  LatticeListQuery,
-  LatticeLoginInput,
-  LatticeLoginResult,
-  LatticeMeResult,
-  LatticeRepublishInput,
-  LatticeRepublishResult,
-  LatticeSetBaseUrlResult,
-  LatticeSetPluginRootResult,
-  LatticeStatus,
-  LatticeSyncDetails,
-  LatticeSyncInput,
-  LatticeSyncResult,
-  LatticeUploadProgress,
-  LatticeUploadResult
-} from '../main/lattice/types'
+import type { LatticePreloadApi } from './cloud/contract'
 
 /**
  * Result of installing a plugin locally (archive / folder).
@@ -404,73 +383,10 @@ interface Api {
   /**
    * Lattice plugin hub (core channels, bypassing the plugin allowlist).
    *
-   * Contract: §3; the IPC constants live in `src/main/lattice/types.ts` under `LATTICE_IPC`
-   * (shared by main and preload).
+   * The method surface is declared once in `./cloud/contract.ts`; deriving the global type from it
+   * keeps `window.api.lattice` and the bridge implementation from drifting apart.
    */
-  lattice: {
-    /** Current state (base URL / login state / user / role / latest sync summary) */
-    status: () => Promise<LatticeStatus>
-    /** Log in; on failure does not throw, returns `{ok:false,error}` (platform message) */
-    login: (input: LatticeLoginInput) => Promise<LatticeLoginResult>
-    /** Log out (best-effort server refresh revocation first, local state cleared unconditionally) */
-    logout: () => Promise<{ ok: boolean }>
-    /** Current user and role (`/v1/me`) */
-    me: () => Promise<LatticeMeResult>
-    /** Set the base URL (the RB_LATTICE_URL env var takes precedence; changing it clears the old login state) */
-    setBaseUrl: (url: string) => Promise<LatticeSetBaseUrlResult>
-    /** Plugin catalog (search / category / sort / pagination) */
-    list: (query?: LatticeListQuery) => Promise<HubListResult>
-    /** Plugin details (readme / version list / my install record) */
-    detail: (pluginId: string) => Promise<HubDetail | null>
-    /** Publish a locally installed plugin directly (install package + source, no chooser dialog) */
-    publishInstalled: (pluginId: string) => Promise<LatticeUploadResult>
-    /** Show a directory chooser and publish; user cancel → `{ok:true,canceled:true}` */
-    pickAndUpload: () => Promise<LatticeUploadResult>
-    /** Pick a .zip install package to publish */
-    pickAndUploadZip: () => Promise<LatticeUploadResult>
-    /** Pick "install package directory + source directory" to publish: the package and the source are two different zips */
-    pickAndUploadWithSource: () => Promise<LatticeUploadResult>
-    /** Publish by explicit path: `source` is the install package directory/zip; `sourcePath` is optional and uploads the source separately when given */
-    uploadSource: (source: string, sourcePath?: string) => Promise<LatticeUploadResult>
-    /** Download and install (or upgrade); on failure returns `{ok:false,error}` without throwing */
-    install: (pluginId: string, version?: string) => Promise<LatticeInstallResult>
-    /** View of locally installed plugins (local only, no network) */
-    listInstalls: () => Promise<{ items: LatticeInstallSummary[] }>
-    /** "Publish a new version": upload the whole source directory zip as both package and source */
-    republish: (input: LatticeRepublishInput) => Promise<LatticeRepublishResult>
-    /**
-     * "Import from local": show a directory chooser and publish every plugin under the chosen
-     * directory that has a `plugin.json` (both package and source are whole-directory zips);
-     * returns a success/skip summary.
-     */
-    importLocalDir: (dir?: string) => Promise<LatticeImportLocalDirResult>
-    /**
-     * Explicitly set the "plugin storage path" and apply it immediately (called after importing
-     * a local directory in the plugin hub). Only accepts a non-empty path; clearing the path
-     * goes through the settings page.
-     */
-    setPluginRoot: (dir: string) => Promise<LatticeSetPluginRootResult>
-    /**
-     * Manual sync (push / pull / both; a bare string is also accepted).
-     *
-     * Extended input: `{direction, installMissing?}` — `installMissing` controls whether this
-     * pull also installs plugins that "have an install record on the platform but no local
-     * package"; when omitted it follows the setting (enabled by default).
-     * The returned `autoInstall` carries success/failure details, `orphaned` lists install
-     * records already deleted on the platform.
-     */
-    sync: (input?: LatticeSyncInput) => Promise<LatticeSyncResult>
-    /** Sync details: auto-install success/failure details of the latest sync + orphaned records (failure reasons can be inspected) */
-    syncDetails: () => Promise<LatticeSyncDetails>
-    /** "Auto-install missing plugins" toggle (persisted setting; on by default) */
-    setAutoInstallMissing: (enabled: boolean) => Promise<LatticeAutoInstallSettingResult>
-    /** State change push (returns an unsubscribe function) */
-    onStateChanged: (callback: (status: LatticeStatus) => void) => () => void
-    /** Upload progress push (zip / meta / upload) */
-    onUploadProgress: (callback: (progress: LatticeUploadProgress) => void) => () => void
-    /** Sync result push (sent for both manual and background debounced syncs) */
-    onSyncState: (callback: (result: LatticeSyncResult) => void) => () => void
-  }
+  lattice: LatticePreloadApi
   mermaid: {
     /** Full-screen window preview of SVG (draggable/zoomable canvas) */
     preview: (svg: string) => Promise<void>

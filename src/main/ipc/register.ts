@@ -28,7 +28,7 @@ export function registerIpcHandlers(handlers: IpcHandlerMap): () => void {
   try {
     for (const [channel, handler] of Object.entries(handlers)) {
       if (typeof handler !== 'function') {
-        throw new Error(`通道 '${channel}' 缺少处理函数`)
+        throw new Error(`No handler registered for channel '${channel}'`)
       }
       ipcMain.handle(channel, async (_event, ...args: unknown[]) => {
         try {
