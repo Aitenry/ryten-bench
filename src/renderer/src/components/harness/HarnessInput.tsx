@@ -3415,7 +3415,6 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
             <Tooltip title={primaryHint}>
               <Button
                 type="primary"
-                danger={primaryAction === 'stop'}
                 shape="circle"
                 data-composer-primary={primaryAction}
                 icon={
