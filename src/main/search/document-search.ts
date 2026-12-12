@@ -46,6 +46,14 @@ export interface DocumentSearchResult {
   semanticUsed: boolean
   /** Human-readable reason semantic recall was skipped/failed; null when it worked. */
   semanticNote: string | null
+  /**
+   * True when the lexical (SQL keyword pre-filter) leg failed and its results were dropped.
+   *
+   * The caller still resolves with whatever semantic hits are available (degradation is intended),
+   * but the failure must not look like a genuine "no matches": the UI renders an inline hint and
+   * the `materials_docs_search` tool result states that keyword search is degraded.
+   */
+  lexicalFailed: boolean
 }
 
 export interface DocumentSearchOptions {
@@ -138,8 +146,15 @@ export async function searchDocumentsHybrid(
   options: DocumentSearchOptions
 ): Promise<DocumentSearchResult> {
   const query = options.query.trim()
-  const page = Math.max(1, options.page ?? 1)
-  const pageSize = Math.min(50, Math.max(1, options.pageSize ?? 10))
+  // Bound pagination at the contract boundary: callers pass user/LLM-provided numbers, and a
+  // fractional or non-finite page must not produce a fractional slice index. pageSize is capped so
+  // one result page stays a bounded IPC payload.
+  const rawPage = Number.isFinite(options.page) ? Math.floor(options.page as number) : 1
+  const rawPageSize = Number.isFinite(options.pageSize)
+    ? Math.floor(options.pageSize as number)
+    : 10
+  const page = Math.max(1, rawPage)
+  const pageSize = Math.min(50, Math.max(1, rawPageSize))
   const analysis = analyzeQuery(query)
 
   if (!query) {
@@ -173,7 +188,8 @@ export async function searchDocumentsHybrid(
       mode: 'list',
       semanticConfigured: false,
       semanticUsed: false,
-      semanticNote: null
+      semanticNote: null,
+      lexicalFailed: false
     }
   }
 
@@ -182,6 +198,7 @@ export async function searchDocumentsHybrid(
   const candidateLimit = Math.min(400, Math.max(60, page * pageSize * 8))
 
   let lexicalIds: number[] = []
+  let lexicalFailed = false
   try {
     lexicalIds = await searchDocumentIdsByTerms(
       analysis.terms.map((term) => term.text),
@@ -189,6 +206,10 @@ export async function searchDocumentsHybrid(
       options.wikiId
     )
   } catch (error) {
+    // Degrade to semantic-only results, but keep the failure observable on the result object:
+    // silently returning an empty list made a broken keyword query indistinguishable from a
+    // genuine "no matches" (SEARCH-02).
+    lexicalFailed = true
     logger.warn('[search] Lexical candidate query failed:', error)
   }
 
@@ -236,7 +257,8 @@ export async function searchDocumentsHybrid(
       mode: semanticConfigured ? 'hybrid' : 'lexical',
       semanticConfigured,
       semanticUsed,
-      semanticNote
+      semanticNote,
+      lexicalFailed
     }
   }
 
@@ -313,6 +335,7 @@ export async function searchDocumentsHybrid(
     mode,
     semanticConfigured,
     semanticUsed,
-    semanticNote
+    semanticNote,
+    lexicalFailed
   }
 }

@@ -1,19 +1,19 @@
 import { and, desc, eq, ilike, inArray, or, sql, type SQL } from 'drizzle-orm'
 import { withOrm } from '../../orm'
-import {
-  directory_documents,
-  documents,
-  documents_content,
-  images,
-  wiki_directories
-} from '../../schema'
+import { directory_documents, documents, documents_content, wiki_directories } from '../../schema'
 
 /** Escape LIKE wildcards so a literal query term cannot turn into a pattern. */
 export function escapeLikePattern(term: string): string {
   return term.replace(/[\\%_]/g, (char) => `\\${char}`)
 }
 
-/** Shared document projection for retrieval (body + computed word count). */
+/**
+ * Shared document projection for retrieval (body + computed word count).
+ *
+ * The cover image is deliberately **not** part of this projection: it is a full base64 data URL
+ * (up to several MB) that every search/list row used to carry. Search only needs the body for
+ * ranking/snippets; the editor still fetches the cover on demand through `getDocById`.
+ */
 const docColumns = {
   id: documents.id,
   title: documents.title,
@@ -21,7 +21,6 @@ const docColumns = {
   tags: documents.tags,
   created_at: documents.created_at,
   updated_at: documents.updated_at,
-  image: images.data,
   content: documents_content.content
 }
 
@@ -40,6 +39,11 @@ function inWiki(wikiId: number): SQL {
 /**
  * Candidate document IDs for a lexical query: any term occurring in title / summary / tags / body.
  * This is deliberately a broad pre-filter; exact ranking happens in the pure search module.
+ *
+ * PostgreSQL rejects `SELECT DISTINCT id ... ORDER BY updated_at` (42P10: "for SELECT DISTINCT,
+ * ORDER BY expressions must appear in select list"), so the ordering column is part of the
+ * DISTINCT projection. `id` is the primary key, so (id, updated_at) has exactly one row per
+ * document; the LIMIT still applies to the updated_at-descending order.
  */
 async function searchDocumentIdsByTerms(
   terms: string[],
@@ -61,7 +65,7 @@ async function searchDocumentIdsByTerms(
     if (wikiId != null && wikiId > 0) conditions.push(inWiki(wikiId))
 
     const rows = await db
-      .selectDistinct({ id: documents.id })
+      .selectDistinct({ id: documents.id, updated_at: documents.updated_at })
       .from(documents)
       .leftJoin(documents_content, eq(documents.id, documents_content.doc_id))
       .where(and(...conditions))
@@ -95,7 +99,6 @@ async function getDocumentsByIds(ids: number[]): Promise<
     tags: string | null
     created_at: string | null
     updated_at: string | null
-    image: string | null
     content: string | null
   }>
 > {
@@ -105,7 +108,6 @@ async function getDocumentsByIds(ids: number[]): Promise<
       .select(docColumns)
       .from(documents)
       .leftJoin(documents_content, eq(documents.id, documents_content.doc_id))
-      .leftJoin(images, eq(documents_content.image_id, images.id))
       .where(inArray(documents.id, ids))
     return rows
   })

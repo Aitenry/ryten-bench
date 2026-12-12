@@ -126,10 +126,43 @@ function toTask(row: TaskRow): ScheduledTask | null {
   }
 }
 
-/** List all tasks (newest first; rows with invalid rules are skipped) */
-export async function listScheduledTasks(): Promise<ScheduledTask[]> {
+/**
+ * Defensive upper bound for one schedule-list read.
+ *
+ * The create path caps a profile at MAX_SCHEDULED_TASKS (50), so this only clamps corrupted,
+ * hand-edited, legacy-imported or synced data: without it a database with hundreds of task rows
+ * would return an unbounded payload to the renderer (the DTO carries prompt/metadata per row) and
+ * to every scheduler tick. It also bounds the rows scanned by the list query.
+ */
+export const SCHEDULE_LIST_MAX = 200
+
+/** Optional window for {@link listScheduledTasks}; both values are clamped to safe bounds. */
+export interface ListScheduledTasksOptions {
+  limit?: number
+  offset?: number
+}
+
+/**
+ * List tasks (newest first; rows with invalid rules are skipped).
+ *
+ * Always bounded by {@link SCHEDULE_LIST_MAX}: the caller is the renderer schedule page, which has
+ * no paging UI, and the scheduler tick only needs the (≤50 by construction) configured tasks.
+ */
+export async function listScheduledTasks(
+  options: ListScheduledTasksOptions = {}
+): Promise<ScheduledTask[]> {
+  const requested = Number.isFinite(options.limit) ? Math.floor(options.limit as number) : null
+  const limit = Math.min(SCHEDULE_LIST_MAX, Math.max(1, requested ?? SCHEDULE_LIST_MAX))
+  const offset = Number.isFinite(options.offset)
+    ? Math.max(0, Math.floor(options.offset as number))
+    : 0
   return withOrm('listScheduledTasks', async (db) => {
-    const rows = await db.select().from(scheduled_tasks).orderBy(desc(scheduled_tasks.created_at))
+    const rows = await db
+      .select()
+      .from(scheduled_tasks)
+      .orderBy(desc(scheduled_tasks.created_at))
+      .limit(limit)
+      .offset(offset)
     return rows.map(toTask).filter((task): task is ScheduledTask => task !== null)
   })
 }

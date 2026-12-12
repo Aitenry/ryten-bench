@@ -24,11 +24,13 @@ import {
 import { consumePendingFile } from '../utils/harness/pending-file'
 import { resolveReviewPath } from '../utils/harness/reviewPath'
 import type { QuoteDraft } from '../utils/harness/quote'
+import type { ComposerSendPayload } from '../utils/harness/composer-content'
 import WelcomeIntro from '../components/harness/WelcomeIntro'
 import QueueDock from '../components/harness/QueueDock'
 import TaskProgressCard from '../components/harness/TaskProgressCard'
 import ModelRecoveryModal from '../components/harness/ModelRecoveryModal'
 import WorkspacePanel, { type WorkspacePanelHandle } from '../components/harness/WorkspacePanel'
+import { PanelErrorBoundary } from '../components/system/AppErrorBoundary'
 import { useSubagentConversation } from '../hooks/harness/useSubagentConversation'
 import type {
   ApprovalDecision,
@@ -87,9 +89,10 @@ const Harness: React.FC = () => {
     messages,
     inputValue,
     setInputValue,
-    pendingQuote,
+    pendingQuotes,
     handleQuoteSelection,
-    handleClearQuote,
+    handleRemoveQuote,
+    handleClearQuotes,
     focusComposer,
     copiedId,
     currentTopicId,
@@ -853,7 +856,7 @@ const Harness: React.FC = () => {
       if (planReviewPending) return
       // The composer becomes a goal editor: a quote selected for a chat question does not belong
       // to the goal text, and keeping it would attach it to whatever is sent after cancelling.
-      handleClearQuote()
+      handleClearQuotes()
       // Keep the pre-compose composer content so Esc does not delete a draft the user already wrote
       goalComposeRestoreRef.current = restoreTo ?? composerInputValueRef.current
       // Read the goal regardless of prefill: the round limit must come from the saved value
@@ -867,7 +870,7 @@ const Harness: React.FC = () => {
       setInputValue(text)
       setGoalCompose(true)
     },
-    [currentTopicId, handleClearQuote, planReviewPending, setInputValue]
+    [currentTopicId, handleClearQuotes, planReviewPending, setInputValue]
   )
 
   const cancelGoalCompose = useCallback((): void => {
@@ -1005,6 +1008,32 @@ const Harness: React.FC = () => {
   }, [currentTopicId])
 
   /**
+   * Mark the goal complete from the goal bar menu (GUI-H-02): the very same goal update IPC the
+   * model-facing `update_goal` tool uses (`action: 'complete'`), so the state machine stays the
+   * single source of truth. The record is kept; the pending round, if any, is released by main.
+   */
+  const completeCurrentGoal = useCallback(async (): Promise<{
+    ok: boolean
+    error?: string
+  }> => {
+    if (currentTopicId == null) return { ok: false, error: 'goal-missing' }
+    try {
+      const result = await harnessApi.harness.updateGoal({
+        topicId: currentTopicId,
+        action: 'complete'
+      })
+      if (result.ok) {
+        setCurrentGoal(result.goal ?? null)
+      } else {
+        message.error(result.error ?? t('harness.goalInline.actionFailed'))
+      }
+      return result
+    } catch (err) {
+      return { ok: false, error: (err as Error).message }
+    }
+  }, [currentTopicId, message, t])
+
+  /**
    * Sending while the goal is paused / disarmed starts it again.
    *
    * The user's message runs as a normal turn; because the goal is armed by the time that turn
@@ -1032,6 +1061,17 @@ const Harness: React.FC = () => {
     }
   }, [currentGoal, currentTopicId])
 
+  /**
+   * Live serializer of the composer document, in document order.
+   *
+   * Sending must use the editor's own order (quotes inline) instead of re-composing from the typed
+   * text + pending list, which hoisted every quote to the start and made the sent message differ
+   * from the draft. `HarnessInput` assigns the function; the page passes the result to `handleSend`.
+   */
+  const composerComposeRef = useRef<(() => ComposerSendPayload) | null>(null)
+  /** Synchronous composer clear supplied by HarnessInput (see its prop documentation) */
+  const composerClearRef = useRef<(() => void) | null>(null)
+
   /** Send entry for the input in goal compose mode (shared by Enter and the send button) */
   const handleComposerSend = useCallback((): void => {
     if (planReviewPending) return
@@ -1039,7 +1079,12 @@ const Harness: React.FC = () => {
       void submitGoalFromInput()
       return
     }
-    void ensureGoalWillContinueAfterSend().finally(() => void handleSend())
+    const payload = composerComposeRef.current?.()
+    // Clear before the async send: the editor's last keystroke can otherwise re-populate the box
+    // after the send and leave the text + file chips behind (user report 2026-12-12).
+    composerClearRef.current?.()
+    const composed = payload?.content ?? ''
+    void ensureGoalWillContinueAfterSend().finally(() => void handleSend(composed, payload?.draftText))
   }, [
     ensureGoalWillContinueAfterSend,
     goalCompose,
@@ -1089,17 +1134,16 @@ const Harness: React.FC = () => {
       }
       if (event.key === 'Enter' && !event.shiftKey) {
         event.preventDefault()
-        void ensureGoalWillContinueAfterSend().finally(() => void handleSend())
+        handleComposerSend()
         return
       }
       handleKeyDown(event)
     },
     [
       cancelGoalCompose,
-      ensureGoalWillContinueAfterSend,
+      handleComposerSend,
       goalCompose,
       handleKeyDown,
-      handleSend,
       planReviewPending,
       submitGoalFromInput
     ]
@@ -1190,6 +1234,9 @@ const Harness: React.FC = () => {
             selected={goalCompose}
             disabled={planReviewPending}
             onClearGoal={clearCurrentGoal}
+            onPauseGoal={pauseGoalRun}
+            onResumeGoal={startGoalRun}
+            onCompleteGoal={completeCurrentGoal}
             /* The compose controls (Enter/Esc hint, rounds limit) live in the goal card, not in the
                chat input (user request 2026-11-30) */
             roundsLimit={goalRoundsLimit}
@@ -1215,8 +1262,10 @@ const Harness: React.FC = () => {
       <HarnessInput
         inputValue={inputValue}
         onInputChange={setInputValue}
-        pendingQuote={pendingQuote}
-        onClearQuote={handleClearQuote}
+        pendingQuotes={pendingQuotes}
+        onRemoveQuote={handleRemoveQuote}
+        sendContentRef={composerComposeRef}
+        clearContentRef={composerClearRef}
         focusInputToken={focusInputToken}
         prefillFocusToken={prefillFocusToken}
         prefillNotice={prefilledActionKey ? t('harness.suggestions.prefillNotice') : null}
@@ -1606,7 +1655,9 @@ const Harness: React.FC = () => {
                      same ConversationPane (message window + bottom input area). When the target
                      switches the component instance is reused and only the data source changes —
                      per the user, the message area should also reuse the previous conversation
-                     window. */}
+                     window. The pane-local boundary keeps a render crash in the transcript
+                     (diff card / markdown / mermaid) from blanking the shell (HARNESS-U-02). */}
+                  <PanelErrorBoundary>
                   {subagentView ? (
                     <ConversationPane
                       messages={subagentConversation.messages}
@@ -1725,6 +1776,7 @@ const Harness: React.FC = () => {
                       footer={currentTopicArchived ? null : inputArea}
                     />
                   )}
+                  </PanelErrorBoundary>
                 </>
               )}
             </main>
@@ -1750,43 +1802,58 @@ const Harness: React.FC = () => {
                       isDarkMode={isDarkMode}
                     />
                   ) : terminalOpen ? (
-                    <TerminalPanel
-                      topicId={currentTopicId}
-                      isDarkMode={isDarkMode}
-                      colorBgContainer={colorBgContainer}
-                      colorText={colorText}
-                      colorTextSecondary={colorTextSecondary}
-                      colorTextTertiary={colorTextTertiary}
-                      onClosePanel={toggleTerminalPanel}
-                    />
+                    <PanelErrorBoundary
+                      label={t('harness.terminalPanel.title')}
+                      onClose={toggleTerminalPanel}
+                    >
+                      <TerminalPanel
+                        topicId={currentTopicId}
+                        isDarkMode={isDarkMode}
+                        colorBgContainer={colorBgContainer}
+                        colorText={colorText}
+                        colorTextSecondary={colorTextSecondary}
+                        colorTextTertiary={colorTextTertiary}
+                        onClosePanel={toggleTerminalPanel}
+                      />
+                    </PanelErrorBoundary>
                   ) : browserOpen ? (
-                    <BrowserPanel
-                      isDarkMode={isDarkMode}
-                      colorBgContainer={colorBgContainer}
-                      colorText={colorText}
-                      colorTextSecondary={colorTextSecondary}
-                      colorTextTertiary={colorTextTertiary}
-                      colorBorderSecondary={colorBorderSecondary}
-                      /* Closing the last tab leaves nothing to browse: collapse the panel */
-                      onClosePanel={collapseRightPanels}
-                    />
+                    <PanelErrorBoundary
+                      label={t('harness.startPage.browser.title')}
+                      onClose={collapseRightPanels}
+                    >
+                      <BrowserPanel
+                        isDarkMode={isDarkMode}
+                        colorBgContainer={colorBgContainer}
+                        colorText={colorText}
+                        colorTextSecondary={colorTextSecondary}
+                        colorTextTertiary={colorTextTertiary}
+                        colorBorderSecondary={colorBorderSecondary}
+                        /* Closing the last tab leaves nothing to browse: collapse the panel */
+                        onClosePanel={collapseRightPanels}
+                      />
+                    </PanelErrorBoundary>
                   ) : (
-                    <WorkspacePanel
-                      ref={workspacePanelRef}
-                      workspacePath={workspacePath}
-                      changes={workspaceChanges}
-                      isDarkMode={isDarkMode}
-                      colorBgContainer={colorBgContainer}
-                      borderRadiusLG={borderRadiusLG}
-                      colorText={colorText}
-                      colorTextSecondary={colorTextSecondary}
-                      colorTextTertiary={colorTextTertiary}
-                      onQuoteSelection={
-                        currentTopicArchived || goalCompose ? undefined : handleQuoteFromEditor
-                      }
-                      onHasOpenFilesChange={setPanelHasEditor}
-                      onClosePanel={collapseRightPanels}
-                    />
+                    <PanelErrorBoundary
+                      label={t('harness.header.togglePanel')}
+                      onClose={collapseRightPanels}
+                    >
+                      <WorkspacePanel
+                        ref={workspacePanelRef}
+                        workspacePath={workspacePath}
+                        changes={workspaceChanges}
+                        isDarkMode={isDarkMode}
+                        colorBgContainer={colorBgContainer}
+                        borderRadiusLG={borderRadiusLG}
+                        colorText={colorText}
+                        colorTextSecondary={colorTextSecondary}
+                        colorTextTertiary={colorTextTertiary}
+                        onQuoteSelection={
+                          currentTopicArchived || goalCompose ? undefined : handleQuoteFromEditor
+                        }
+                        onHasOpenFilesChange={setPanelHasEditor}
+                        onClosePanel={collapseRightPanels}
+                      />
+                    </PanelErrorBoundary>
                   )}
                 </div>
               </>

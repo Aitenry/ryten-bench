@@ -1,6 +1,12 @@
 import * as fs from 'fs'
 import * as path from 'path'
 import { PLUGIN_MANIFEST_FILE, WORKSHOP_MANIFEST_FILE } from '../../shared/plugin/package'
+import {
+  PLUGIN_ID_MAX_LENGTH,
+  PLUGIN_ID_MIN_LENGTH,
+  RESERVED_PLUGIN_IDS,
+  WINDOWS_RESERVED_DEVICE_NAMES
+} from '../../shared/plugin/manifest'
 
 /**
  * Workshop directory conventions and **path safety** (single source of truth).
@@ -146,45 +152,53 @@ export function reportPath(id: string): string {
 /**
  * Plugin id rules (draft directory name = plugin id).
  *
- * Stricter than the `isValidManifest` regex: **lowercase kebab only**. The reason is that this
- * id is simultaneously a directory name, an IPC namespace (`plugin:<id>:*`) and an address
- * segment of `plugin://<id>/…`; mixing in uppercase or dots would split "two spellings of the
- * same plugin" across uninstall and routing. Built-in plugins (notes / harness) already have
- * this form.
+ * **Deliberately a strict subset of the shared platform contract** (`shared/plugin/manifest.ts`):
+ * the draft id may only use lowercase kebab (`pomodoro-timer`), while the platform also allows
+ * dots/underscores and a digit-leading id. The reason is that this id is simultaneously a
+ * directory name, an IPC namespace (`plugin:<id>:*`) and an address segment of
+ * `plugin://<id>/…`; mixing in uppercase or dots would split "two spellings of the same plugin"
+ * across uninstall and routing, so the workshop only generates ids that are safe for all three.
+ *
+ * What this rule must **not** do is accept a draft id the installer/publish path rejects: that
+ * produced "verify passes, build produces a package the installer refuses" (NEW-4). The length
+ * minimum, the platform maximum, the host-reserved set and the Windows device-name set are
+ * therefore taken from the shared contract (not duplicated here); only the character grammar is
+ * stricter, and it is documented as such.
  */
 const DRAFT_ID_RE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
-/** Maximum length of a single segment (enough for both directory name and namespace) */
-const DRAFT_ID_MAX = 40
+/**
+ * Maximum length of a single segment. Stricter than the platform maximum (`PLUGIN_ID_MAX_LENGTH`,
+ * 64): draft ids are also directory/namespace UI names, so keeping them short is intentional. The
+ * smaller of the two is used so a future platform maximum drop cannot be missed here.
+ */
+const DRAFT_ID_MAX = Math.min(40, PLUGIN_ID_MAX_LENGTH)
 
 /**
  * Host-reserved ids: `plugin://host/…` is the address of the renderer host UI bridge (see the
- * note in scanner.ts), so a plugin whose directory is called host can never reach its own
- * files — block it at **draft generation** time instead of waiting for a blank screen after
- * installation.
+ * note in scanner.ts), and `harness` / `notes` are system-level features — a draft with one of
+ * these ids builds a package every install/publish path rejects. Keep the shared set.
  */
-export const RESERVED_DRAFT_IDS: ReadonlySet<string> = new Set(['host'])
+export const RESERVED_DRAFT_IDS: ReadonlySet<string> = RESERVED_PLUGIN_IDS
 
 /**
  * Windows reserved device names: `con` / `prn` / `aux` / `nul` / `com1..9` / `lpt1..9`.
  *
  * These names fully satisfy the kebab rule, but on Windows `mkdir('con')` fails (or is treated
  * as a device); since the plugin id is also the directory name they must be blocked here rather
- * than surfacing as a system error while creating the directory. Other platforms do not need
- * this, but "the same draft can be created anywhere" is simpler than branching per platform.
+ * than surfacing as a system error while creating the directory. The set is single-sourced with
+ * the installer/publish contract (`WINDOWS_RESERVED_DEVICE_NAMES`).
  */
-const WINDOWS_DEVICE_NAMES: ReadonlySet<string> = new Set([
-  'con',
-  'prn',
-  'aux',
-  'nul',
-  ...Array.from({ length: 9 }, (_, index) => `com${index + 1}`),
-  ...Array.from({ length: 9 }, (_, index) => `lpt${index + 1}`)
-])
+const WINDOWS_DEVICE_NAMES: ReadonlySet<string> = WINDOWS_RESERVED_DEVICE_NAMES
 
 /** Validate a draft id (throws a readable error when invalid) */
 export function assertDraftId(id: unknown): string {
   if (typeof id !== 'string' || id === '') {
     throw new Error('Draft id cannot be empty')
+  }
+  if (id.length < PLUGIN_ID_MIN_LENGTH) {
+    throw new Error(
+      `Draft id is too short (${id.length} < ${PLUGIN_ID_MIN_LENGTH}): the platform requires plugin ids of at least ${PLUGIN_ID_MIN_LENGTH} characters (e.g. 'ab')`
+    )
   }
   if (id.length > DRAFT_ID_MAX) {
     throw new Error(`Draft id is too long (${id.length} > ${DRAFT_ID_MAX}): ${id}`)

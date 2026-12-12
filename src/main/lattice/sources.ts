@@ -8,6 +8,8 @@ import { releaseWorkspaceWatcherFor, withWorkspaceWatcherReleased } from '../wor
 import { extractZipToTemp } from '../plugins/package-install'
 import { assertDraftId, draftDir, hasPluginsRoot } from '../workshop/paths'
 import { renameSyncWithRetry } from '../shared/rename-with-retry.ts'
+import { assertPluginId, isValidPluginId } from '../../shared/plugin/manifest'
+import { readPluginJsonFile, tryReadPluginJsonFile } from '../../shared/plugin/manifest-read'
 import type { LatticeSourceManaged } from './types'
 import { PLUGIN_MANIFEST_FILE, WORKSHOP_MANIFEST_FILE } from '../../shared/plugin/package'
 
@@ -55,8 +57,6 @@ const NOISE_NAMES: ReadonlySet<string> = new Set([
   '.git'
 ])
 
-/** Plugin id safety rule (consistent with the platform; also guarantees it can be used as a directory name) */
-const PLUGIN_ID_RE = /^[a-z0-9][a-z0-9._-]{1,63}$/
 /** Safety rule for version numbers used as directory names (semver plus prerelease/build tags, no path separators) */
 const VERSION_SAFE_RE = /^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$/
 
@@ -141,15 +141,11 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : null
 }
 
-/** Validate a plugin id (throws a readable error when invalid) */
+/** Validate a plugin id through the shared manifest contract (throws a readable error when invalid) */
 export function assertSourcePluginId(value: unknown): string {
   const id = typeof value === 'string' ? value.trim() : ''
   if (!id) throw new Error('Missing plugin id')
-  if (!PLUGIN_ID_RE.test(id))
-    throw new Error(
-      `Invalid plugin id (the platform requires lowercase letters/digits/./_/-): ${id}`
-    )
-  return id
+  return assertPluginId(id)
 }
 
 /** Validate a version number (used as a directory name; legally formatted but non-semver versions are re-validated by the platform at publish time) */
@@ -400,19 +396,15 @@ function computeDirHash(dir: string): string {
 
 /** Read plugin.json from the directory (for version/name; returns null when missing or when the JSON is invalid) */
 function readManifestInfo(dir: string): { version?: string; name?: string } | null {
-  const file = path.join(dir, PLUGIN_MANIFEST_FILE)
-  try {
-    const parsed = JSON.parse(fs.readFileSync(file, 'utf-8').replace(/^\uFEFF/u, '')) as unknown
-    const record = asRecord(parsed)
-    if (!record) return null
-    const version = readString(record.version)
-    const name = readString(record.name)
-    return {
-      ...(version ? { version } : {}),
-      ...(name ? { name } : {})
-    }
-  } catch {
-    return null
+  // Shared BOM-tolerant reader (same one the installer/scanner/hub use): a BOM pasted into a
+  // downloaded source plugin.json must not hide its version/name.
+  const record = asRecord(tryReadPluginJsonFile(path.join(dir, PLUGIN_MANIFEST_FILE)))
+  if (!record) return null
+  const version = readString(record.version)
+  const name = readString(record.name)
+  return {
+    ...(version ? { version } : {}),
+    ...(name ? { name } : {})
   }
 }
 
@@ -701,9 +693,9 @@ function ensureRootManifest(dir: string, pluginId: string): void {
   if (fs.existsSync(path.join(dir, PLUGIN_MANIFEST_FILE))) return
   const installed = path.join(app.getPath('userData'), 'plugins', pluginId, PLUGIN_MANIFEST_FILE)
   try {
-    const parsed = JSON.parse(
-      fs.readFileSync(installed, 'utf-8').replace(/^\uFEFF/u, '')
-    ) as unknown
+    // Shared BOM-tolerant reader: an installed package manifest with a BOM is copied as JSON
+    // (without the BOM), so the source sidebar sees it.
+    const parsed = readPluginJsonFile(installed)
     if (asRecord(parsed) === null) return
     fs.writeFileSync(
       path.join(dir, PLUGIN_MANIFEST_FILE),
@@ -886,7 +878,7 @@ function scanUserDataSource(pluginId: string): ResolvedPluginSource | null {
  */
 export function resolvePluginSource(rawPluginId: unknown): ResolvedPluginSource | null {
   const pluginId = typeof rawPluginId === 'string' ? rawPluginId.trim() : ''
-  if (!pluginId || !PLUGIN_ID_RE.test(pluginId)) return null
+  if (!pluginId || !isValidPluginId(pluginId)) return null
 
   const draft = workshopDraftDirFor(pluginId)
   if (draft && dirExists(draft)) {

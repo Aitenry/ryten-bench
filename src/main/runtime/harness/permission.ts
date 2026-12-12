@@ -1,6 +1,6 @@
 /**
- * **Pure logic** of the sandbox permission policy (the only import is the pure tool-name table;
- * loadable directly by node for offline regression).
+ * **Pure logic** of the sandbox permission policy (imports: `node:path` and the pure tool-name
+ * table; loadable directly by node for offline regression).
  *
  * Why a separate file: the policy is the source of truth for "under which mode, which call
  * should be allowed / asked / denied", and it is the most likely to drift silently with later
@@ -29,8 +29,10 @@
  * merely ask once more.
  */
 
+import * as path from 'node:path'
 import {
   CODE_EXEC_TOOL_NAMES,
+  DANGER_FULL_ACCESS_TOOL_NAMES,
   EXEC_TOOL_NAMES,
   READ_TOOL_NAMES,
   WRITE_TOOL_NAMES
@@ -80,6 +82,52 @@ export function isStrictlyWider(next: PermissionMode, current: PermissionMode): 
   return widerModes(current).includes(next)
 }
 
+/* ────────────────────────── Per-topic state reconciliation ────────────────────────── */
+
+/**
+ * Persisted permission shape (pure data; the electron-store provider implements the port below).
+ *
+ * `byTopic` is keyed by the numeric topic id — a database auto-increment serial that is scoped to
+ * **one account's database**. Topic ids restart at 1 for a new account, so this map must not
+ * survive an in-place account data-space switch.
+ */
+export interface TopicPermissionConfig {
+  defaultMode: PermissionMode
+  byTopic: Record<string, PermissionMode>
+}
+
+/**
+ * Account-switch reconciliation: drops the per-topic overrides while keeping the machine-level
+ * default mode.
+ *
+ * Why clear instead of remap: after a swap the old numeric topic ids belong to another account's
+ * conversations and there is no stable machine-level key to translate them to. An inherited
+ * `danger-full-access` would disable approval interception for the new account's conversation
+ * without the mode-switch risk confirmation; an inherited `read-only` would deny its writes. The
+ * default mode is a machine-level user preference (like the UI language), so it is kept.
+ */
+export function reconcileTopicPermissions(config: TopicPermissionConfig): TopicPermissionConfig {
+  return { defaultMode: config.defaultMode, byTopic: {} }
+}
+
+/** Minimal persistence port: lets the reconciliation provider be driven by a fake in offline tests. */
+export interface TopicPermissionConfigPort {
+  read(): TopicPermissionConfig
+  write(config: TopicPermissionConfig): void
+}
+
+/**
+ * Reconciles the persisted permission state after an account data-space switch.
+ *
+ * @returns the number of per-topic overrides that were cleared (0 = nothing to do / no write)
+ */
+export function reconcileAccountTopicPermissions(port: TopicPermissionConfigPort): number {
+  const config = port.read()
+  const cleared = Object.keys(config.byTopic).length
+  if (cleared > 0) port.write(reconcileTopicPermissions(config))
+  return cleared
+}
+
 /* ────────────────────────── Tool classification ────────────────────────── */
 
 /**
@@ -89,6 +137,9 @@ export function isStrictlyWider(next: PermissionMode, current: PermissionMode): 
  * - `write`    writes workspace files (virtual paths are already constrained to the workspace by
  *              the mount table);
  * - `exec`     runs shell commands (the only capability that can reach outside the workspace);
+ * - `unsandboxed` tools the tool layer only offers in `danger-full-access` (persistent terminal /
+ *              in-process model-written code) — under every restricted mode the policy denies them,
+ *              matching the tool layer instead of silently allowing a call it then refuses;
  * - `code`     **builds/executes "model-written code"** (the plugin workshop's build/verify/
  *              publish: verify `require`s the model-produced `main.cjs` in the main process and
  *              runs `install`; build/publish also install it into the app) — under restricted
@@ -96,10 +147,13 @@ export function isStrictlyWider(next: PermissionMode, current: PermissionMode): 
  * - `external` external tools with unknown semantics (MCP servers / plugin-contributed tools) —
  *              whether they are read-only cannot be determined.
  */
-export type ToolAccess = 'read' | 'write' | 'exec' | 'code' | 'external'
+export type ToolAccess = 'read' | 'write' | 'exec' | 'unsandboxed' | 'code' | 'external'
 
 /** Write tools (in-workspace writes are covered by the mount table; the permission plane only decides whether writing is allowed under this mode) */
 const WRITE_TOOLS = new Set<string>(WRITE_TOOL_NAMES)
+
+/** Tools the tool layer restricts to `danger-full-access` (see the shared contract for the reason) */
+const DANGER_FULL_ACCESS_TOOLS = new Set<string>(DANGER_FULL_ACCESS_TOOL_NAMES)
 
 /**
  * Tools that build/execute "model-written code" (plugin workshop).
@@ -129,6 +183,7 @@ const READ_TOOLS = new Set<string>(READ_TOOL_NAMES)
 
 /** Classifies a tool by name; unknown names fall into `external` (MCP/plugin tools take this path) */
 export function classifyTool(name: string): ToolAccess {
+  if (DANGER_FULL_ACCESS_TOOLS.has(name)) return 'unsandboxed'
   if (CODE_EXEC_TOOLS.has(name)) return 'code'
   if (WRITE_TOOLS.has(name)) return 'write'
   if (EXEC_TOOLS.has(name)) return 'exec'
@@ -208,9 +263,16 @@ const UNCONDITIONAL_RISKS: { code: CommandRiskCode; re: RegExp }[] = [
   }
 ]
 
-/** Environment variable expansion: always treated as outside the workspace (%TEMP% and the like included — ask once more rather than miss it) */
+/**
+ * Environment variable expansion: always treated as outside the workspace (%TEMP% and the like
+ * included — ask once more rather than miss it).
+ *
+ * The percent form matches **any** `%VAR%`, not only the documented system variables: a command may
+ * expand a custom variable that points anywhere (`%FOO%\secret.txt`), and the expansion cannot be
+ * known statically. Batch files use `%%` for a literal percent, so a lone pair is not matched.
+ */
 const ENV_PATH_RE =
-  /(%(USERPROFILE|APPDATA|LOCALAPPDATA|TEMP|TMP|SystemRoot|SystemDrive|ProgramFiles|ProgramData|HOMEPATH|HOMEDRIVE)%)|(\$env:[A-Za-z_]+)|(\$\{?(HOME|USERPROFILE|APPDATA)\}?)/i
+  /(%[A-Za-z_][A-Za-z0-9_]*%)|(\$env:[A-Za-z_]+)|(\$\{?(HOME|USERPROFILE|APPDATA)\}?)/i
 
 /** Delete verbs (upgraded to dangerous when combined with recursion/wildcards/root targets) */
 const DELETE_VERB_RE =
@@ -223,16 +285,31 @@ const RECURSIVE_FLAG_RE =
 /** git operations that lose uncommitted work */
 const DESTRUCTIVE_GIT_RE = /\bgit\s+(reset\s+--hard|clean\s+-[a-z]*[fd]|checkout\s+(--\s+)?\.)\b/i
 
+/** Windows drive-qualified path (`C:\...` / `c:/...`) */
+const WINDOWS_PATH_RE = /^[A-Za-z]:[\\/]/
+
 /**
  * Path token check: is this token a path outside the workspace?
  *
  * Conservative principle: return false only when it is **certain to be inside the workspace**
  * (relative paths are resolved with cwd = workspace). Single-letter switches such as `/s`, `-rf`
  * are not path tokens.
+ *
+ * Both sides are always normalized to absolute paths and compared with `path.relative` semantics,
+ * never with a raw string prefix: a string-prefix test classified `C:\workspace-evil` as inside a
+ * `C:\work` workspace and never normalized `..` segments, so out-of-workspace reads ran without the
+ * documented approval prompt. Mixed separators and trailing dots/spaces are handled by the platform
+ * path implementation.
  */
 function isOutsidePathToken(token: string, workspaceRoot?: string): boolean {
   // Strip surrounding quotes and trailing punctuation
-  const raw = token.replace(/^["'`]+|["'`,;)]+$/g, '')
+  const stripped = token.replace(/^["'`]+|["'`,;)]+$/g, '')
+  if (!stripped) return false
+  // Attached option values are still paths: PowerShell's `-Path:C:\...` and long options such as
+  // `--input=C:\...`. Peeling the option prefix before the switch early-return is what makes the
+  // value visible at all (a leading `-` used to hide the whole token).
+  const attached = /^--?[\w-]+[=:](.+)$/.exec(stripped)
+  const raw = attached ? attached[1] : stripped
   if (!raw) return false
   // Switch: /s /q -rf --flag /p:Name
   if (/^-/.test(raw)) return false
@@ -245,23 +322,91 @@ function isOutsidePathToken(token: string, workspaceRoot?: string): boolean {
   // UNC (\\server\share) and //server/share
   if (/^(\\\\|\/\/)[^\\/]/.test(raw)) return true
 
-  const driveQualified = /^[A-Za-z]:[\\/]/.test(raw)
-  if (driveQualified) {
-    if (!workspaceRoot) return true
-    const norm = (p: string): string =>
-      p
-        .replace(/[\\/]+/g, '\\')
-        .replace(/\\+$/, '')
-        .toLowerCase()
-    return !norm(raw).startsWith(norm(workspaceRoot))
+  const root = workspaceRoot?.trim()
+  if (!root) {
+    // No workspace root known: every absolute form is out of bounds, plain relative tokens are
+    // assumed to be inside (same fallback as before).
+    return isAbsolutePathToken(raw)
   }
-  // Root-relative paths without a drive letter (\Windows\... / /etc/passwd)
-  if (/^\\/.test(raw)) return true
-  if (/^\/(etc|usr|var|home|root|opt|tmp|bin|sbin|dev|proc|sys|mnt|media|windows)\b/i.test(raw)) {
-    return true
+  const rootIsWindows = WINDOWS_PATH_RE.test(root)
+  if (rootIsWindows) return !isInsideWindowsWorkspace(root, raw)
+  return !isInsidePosixWorkspace(root, raw)
+}
+
+/**
+ * The first token containing a path outside the workspace, or null.
+ *
+ * A quoted compound command (`cmd /c "type C:\...\secret.txt"`) is kept as one token by the
+ * tokenizer because a quoted path may itself contain spaces. Re-check the suffixes that begin after
+ * a whitespace boundary, so the path after the command word is inspected (`type` is skipped).
+ * Checking suffixes only — not every word — keeps a quoted in-workspace path with spaces
+ * (`"C:\work\My Project\a b.txt"`) from being split apart and over-flagged.
+ */
+function outsidePathToken(token: string, workspaceRoot?: string): string | null {
+  if (isOutsidePathToken(token, workspaceRoot)) return token
+  const parts = token.split(/\s+/)
+  if (parts.length < 2) return null
+  for (let index = 1; index < parts.length; index += 1) {
+    const suffix = parts.slice(index).join(' ')
+    if (isOutsidePathToken(suffix, workspaceRoot)) return suffix
   }
-  // Other relative paths are treated as "inside the workspace" (cwd = workspace)
-  return false
+  return null
+}
+
+/** Absolute-path forms recognized without a workspace root (drive, drive-relative, root-relative, POSIX absolute) */
+function isAbsolutePathToken(raw: string): boolean {
+  return (
+    /^[A-Za-z]:/.test(raw) || // C:\... or drive-relative C:foo
+    /^\\/.test(raw) || // \Windows\... (current drive root)
+    /^\//.test(raw) // /etc/passwd or /root-relative on Windows
+  )
+}
+
+/**
+ * `path.relative`-based boundary test: true when `target` equals the root or is a descendant.
+ *
+ * Relative tokens are resolved against the workspace root (the cwd of `execute`), never against the
+ * app process cwd. A sibling directory whose name merely shares the root prefix (`C:\workspace-evil`
+ * vs `C:\work`) yields a `..`-relative result and is therefore outside.
+ */
+function isWithin(root: string, target: string, api: typeof path.win32): boolean {
+  const resolvedRoot = api.resolve(root)
+  const rel = api.relative(resolvedRoot, api.resolve(resolvedRoot, target))
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${api.sep}`) && !api.isAbsolute(rel))
+}
+
+/**
+ * Win32 ignores trailing dots and spaces on a path segment (`C:\work.\src` names `C:\work\src`).
+ * Normalize before the boundary test so a trailing-dot spelling of an in-workspace path is not
+ * over-flagged (approval noise), while the resolved boundary is still enforced.
+ */
+function stripWindowsSegmentTrailingDots(raw: string): string {
+  return raw.replace(/[^\\/]+/g, (segment) => {
+    // `.` / `..` are relative segments, not names
+    if (segment === '.' || segment === '..') return segment
+    const trimmed = segment.replace(/[. ]+$/g, '')
+    return trimmed === '' ? segment : trimmed
+  })
+}
+
+/** Workspace root is a Windows path: resolve Windows-qualified, drive-root-relative and relative tokens against it */
+function isInsideWindowsWorkspace(root: string, raw: string): boolean {
+  // `C:foo` is relative to that drive's current directory (not to the workspace): not verifiable.
+  if (/^[A-Za-z]:[^\\/]/.test(raw)) return false
+  // A leading `/` is "current drive root relative" under Windows semantics; POSIX-style absolute
+  // paths such as `/etc/passwd` therefore resolve outside the workspace root and are flagged.
+  return isWithin(
+    stripWindowsSegmentTrailingDots(root),
+    stripWindowsSegmentTrailingDots(raw),
+    path.win32
+  )
+}
+
+/** Workspace root is a POSIX path: resolve POSIX absolute and relative tokens against it */
+function isInsidePosixWorkspace(root: string, raw: string): boolean {
+  // A Windows drive-qualified token can never be inside a POSIX workspace root.
+  if (WINDOWS_PATH_RE.test(raw)) return false
+  return isWithin(root, raw, path.posix)
 }
 
 /** Splits a command into tokens (whitespace and non-path separators only; good enough, and does not shred `C:\Program Files` except in quoting cases) */
@@ -294,8 +439,9 @@ export function inspectCommand(command: string, workspaceRoot?: string): Command
 
   // 2) Paths outside the workspace
   for (const token of tokenize(text)) {
-    if (isOutsidePathToken(token, workspaceRoot)) {
-      return { risky: true, code: 'outside-path', evidence: token.slice(0, 120) }
+    const outside = outsidePathToken(token, workspaceRoot)
+    if (outside) {
+      return { risky: true, code: 'outside-path', evidence: outside.slice(0, 120) }
     }
   }
 
@@ -322,6 +468,8 @@ export type DenyReason =
   | 'outside-path'
   | 'risky-command'
   | 'code-exec'
+  /** The tool layer only runs this tool in `danger-full-access` (unsandboxed shell / in-process code) */
+  | 'danger-only'
 
 /** Decision action */
 export type PermissionAction = 'allow' | 'approve' | 'deny'
@@ -350,15 +498,21 @@ export interface CallContext {
  *
  * Decision table:
  *
- * | mode \ category | read | write | exec (safe command) | exec (dangerous command) | code (build/run model-written code) | external |
- * |---|---|---|---|---|---|---|
- * | read-only        | allow | deny + escalation hint | allow | deny + escalation hint | deny + escalation hint | prompt |
- * | workspace-write  | allow | allow | allow | **prompt** | **prompt** | allow |
- * | danger-full-access | allow | allow | allow | allow | allow | allow |
+ * | mode \ category | read | write | exec (safe command) | exec (dangerous command) | unsandboxed (danger-full-access only) | code (build/run model-written code) | external |
+ * |---|---|---|---|---|---|---|---|
+ * | read-only        | allow | deny + escalation hint | allow | deny + escalation hint | deny + escalation hint | deny + escalation hint | prompt |
+ * | workspace-write  | allow | allow | allow | **prompt** | deny + escalation hint | **prompt** | allow |
+ * | danger-full-access | allow | allow | allow | allow | allow | allow | allow |
  *
  * Why read-only is "deny + escalation hint" rather than a direct prompt: the mode is the user's
  * explicit "don't touch" choice, and prompting on every violation would become noise; the model
  * can request escalation with the same call, and only then is a dialog shown.
+ *
+ * The `unsandboxed` category is the policy plane's copy of the tool layer's own rule
+ * (`requiresDangerFullAccessTool`): a restricted mode denies the call and the escalation path is
+ * the only way to get the user's one-off confirmation. Allowing it here (the old `write`
+ * classification) produced no prompt at all — the tool then refused on its own — i.e. the two
+ * planes disagreed about the same rule.
  */
 export function evaluateCall(input: CallContext): Verdict {
   const { mode, toolName, args, workspaceRoot } = input
@@ -370,6 +524,12 @@ export function evaluateCall(input: CallContext): Verdict {
 
   if (access === 'read') {
     return { action: 'allow', effectiveMode: mode, access }
+  }
+
+  if (access === 'unsandboxed') {
+    // Same mode rule as the tool layer; escalation (see the deny contract) is the only path that
+    // gives this call a wider effective mode.
+    return { action: 'deny', reason: 'danger-only', effectiveMode: mode, access }
   }
 
   if (access === 'code') {

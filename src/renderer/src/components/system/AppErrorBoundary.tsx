@@ -1,5 +1,5 @@
 import React from 'react'
-import { theme } from 'antd'
+import { Button, theme } from 'antd'
 import { useTranslation } from '@renderer/i18n'
 
 /**
@@ -33,6 +33,173 @@ export class AppErrorBoundary extends React.Component<
     }
     return this.props.children
   }
+}
+
+export interface PanelErrorBoundaryProps {
+  children: React.ReactNode
+  /**
+   * Localized name of the panel the user is looking at (shown in the fallback). Optional: the
+   * fallback already renders where the panel was, so it stays meaningful without one.
+   */
+  label?: string
+  /**
+   * Identity of the content currently mounted (file path, tab id, conversation id…). When it
+   * changes a previous failure is cleared, so switching away from the broken content recovers
+   * without a reload.
+   */
+  resetKey?: unknown
+  /** Optional "close the broken panel/tab" action rendered next to Retry. */
+  onClose?: () => void
+}
+
+interface PanelErrorBoundaryState {
+  error: Error | null
+  resetKey: unknown
+}
+
+/**
+ * Pane-local error boundary for heavy assistant panels (HARNESS-U-02).
+ *
+ * The app root already has {@link AppErrorBoundary}, but that boundary is intentionally coarse: a
+ * render error in the diff view, the markdown/mermaid renderer, the browser panel, the workspace
+ * editor or the terminal would unmount the entire shell and destroy an in-flight turn view. This
+ * boundary contains the failure to the pane that threw and offers a recover affordance (retry, or
+ * close when the panel owns a close action), so the rest of the assistant UI keeps working.
+ *
+ * Two members are pure/testable without a DOM:
+ * - {@link PanelErrorBoundary.getDerivedStateFromError} records the failure;
+ * - {@link PanelErrorBoundary.getDerivedStateFromProps} clears it when `resetKey` changes.
+ */
+export class PanelErrorBoundary extends React.Component<
+  PanelErrorBoundaryProps,
+  PanelErrorBoundaryState
+> {
+  state: PanelErrorBoundaryState = { error: null, resetKey: this.props.resetKey }
+
+  static getDerivedStateFromError(error: Error): Partial<PanelErrorBoundaryState> {
+    return { error }
+  }
+
+  static getDerivedStateFromProps(
+    props: PanelErrorBoundaryProps,
+    state: PanelErrorBoundaryState
+  ): Partial<PanelErrorBoundaryState> | null {
+    if (props.resetKey !== state.resetKey) {
+      return { resetKey: props.resetKey, error: null }
+    }
+    return null
+  }
+
+  componentDidCatch(error: Error, info: React.ErrorInfo): void {
+    console.error(
+      `[PanelErrorBoundary] Isolated a render failure in the ${
+        this.props.label ?? 'assistant'
+      } panel:`,
+      error,
+      info.componentStack
+    )
+  }
+
+  private handleRetry = (): void => {
+    this.setState({ error: null })
+  }
+
+  render(): React.ReactNode {
+    const { error } = this.state
+    if (!error) return <>{this.props.children}</>
+    return (
+      <PanelCrashCard
+        label={this.props.label}
+        error={error}
+        onRetry={this.handleRetry}
+        onClose={this.props.onClose}
+      />
+    )
+  }
+}
+
+/**
+ * Fallback card of a failed panel. Exported so the offline regression suite can render it (and so
+ * the panel wrapper stays free of presentation details).
+ */
+export const PanelCrashCard: React.FC<{
+  label?: string
+  error: Error
+  onRetry?: () => void
+  onClose?: () => void
+}> = ({ label, error, onRetry, onClose }) => {
+  const { token } = theme.useToken()
+  const { t } = useTranslation()
+  const eyebrow = label
+    ? `${t('shell.errorBoundary.eyebrow')} · ${label}`
+    : t('shell.errorBoundary.eyebrow')
+  return (
+    <div
+      data-panel-error-boundary="1"
+      style={{
+        flex: 1,
+        minHeight: 0,
+        height: '100%',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: 16,
+        overflow: 'auto'
+      }}
+    >
+      <div
+        style={{
+          maxWidth: 420,
+          width: '100%',
+          background: token.colorFillQuaternary,
+          border: `1px solid ${token.colorBorderSecondary}`,
+          borderRadius: 12,
+          padding: '16px 18px 14px'
+        }}
+      >
+        <div
+          style={{
+            fontFamily: 'ui-monospace, SFMono-Regular, Consolas, monospace',
+            fontSize: 10.5,
+            letterSpacing: '0.12em',
+            color: token.colorError,
+            marginBottom: 8
+          }}
+        >
+          {eyebrow}
+        </div>
+        <div style={{ fontSize: 13, fontWeight: 600, color: token.colorText, marginBottom: 8 }}>
+          {t('shell.errorBoundary.title')}
+        </div>
+        <div
+          style={{
+            fontSize: 11.5,
+            lineHeight: 1.6,
+            color: token.colorTextSecondary,
+            marginBottom: 14,
+            fontFamily: 'ui-monospace, SFMono-Regular, Consolas, monospace',
+            wordBreak: 'break-all',
+            maxHeight: 96,
+            overflowY: 'auto'
+          }}
+        >
+          {error.message || String(error)}
+        </div>
+        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+          {onClose && (
+            <Button size="small" onClick={onClose}>
+              {t('common.action.close')}
+            </Button>
+          )}
+          {onRetry && (
+            <Button size="small" type="primary" onClick={onRetry}>
+              {t('common.action.retry')}
+            </Button>
+          )}
+        </div>
+      </div>
+    </div>
+  )
 }
 
 const BoundaryCard: React.FC<{ error: Error; onReload: () => void }> = ({ error, onReload }) => {

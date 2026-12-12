@@ -59,7 +59,9 @@ export const notesEnUS: typeof notesZhCN = {
     /* In-tree search */
     search: {
       placeholder: 'Search documents, todos, knowledge bases',
-      noResults: 'No matches'
+      noResults: 'No matches',
+      /* Inline hint when the keyword (SQL) leg of hybrid search failed: results may be incomplete */
+      degraded: 'Keyword search is unavailable right now — results may be incomplete'
     },
     /* Documents */
     doc: {
@@ -69,6 +71,7 @@ export const notesEnUS: typeof notesZhCN = {
       importing: 'Importing document...',
       importSuccess: 'Document imported',
       importFailed: 'Failed to import document',
+      importFailedWithReason: 'Failed to import document: {{reason}}',
       creating: 'Creating document...',
       createSuccess: 'Document created',
       createFailed: 'Failed to create document',
@@ -86,7 +89,12 @@ export const notesEnUS: typeof notesZhCN = {
       empty: 'No documents',
       propsSaved: 'Document properties saved',
       propsSaveFailed: 'Failed to save document properties',
-      flushFailed: 'Saving on document switch failed — recent edits may not be saved'
+      flushFailed: 'Saving on document switch failed — recent edits may not be saved',
+      export: 'Export Markdown',
+      exporting: 'Exporting…',
+      exportSuccess: 'Markdown exported',
+      exportCanceled: 'Export canceled',
+      exportFailed: 'Failed to export Markdown'
     },
     /* Todos */
     todo: {
@@ -119,7 +127,14 @@ export const notesEnUS: typeof notesZhCN = {
       metaStarted: 'Started {{time}}',
       metaCompleted: 'Completed {{time}}',
       empty: 'No todos',
-      notFound: 'Todo not found or deleted'
+      notFound: 'Todo not found or deleted',
+      /* Task dependency editor (a task depends on prerequisite tasks) */
+      dependency: {
+        dependsOn: 'Depends on',
+        placeholder: 'Select prerequisite tasks',
+        addFailed: 'Failed to add the dependency',
+        removeFailed: 'Failed to remove the dependency'
+      }
     },
     /* Knowledge bases */
     wiki: {
@@ -313,8 +328,6 @@ export const notesEnUS: typeof notesZhCN = {
       confirmContent:
         'The knowledge graph for "{{title}}" will be rebuilt and the existing graph data will be cleared. Continue?',
       confirmOk: 'Confirm and build',
-      starting: 'Starting graph build...',
-      started: 'Graph build started',
       startFailed: 'Failed to start the build: {{reason}}',
       completed: 'Graph build complete! Entities {{entityCount}}, relations {{relationCount}}',
       failed: 'Graph build failed: {{reason}}'

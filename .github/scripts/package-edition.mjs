@@ -24,9 +24,16 @@
  * `src/main/update/service.ts` can refuse a manifest of the other edition.
  *
  * Usage:
- *   node .github/scripts/package-edition.mjs <connected|pristine> --platform <windows|macos|linux>
+ *   node .github/scripts/package-edition.mjs <connected|pristine> [--platform <windows|macos|linux>]
  *        [--dir] [--output <dir>]
- *   `--dir` stops after the unpacked app (fast smoke check, no installer and no metadata).
+ *   `--dir` stops after the unpacked app (fast smoke check, no installer and no update metadata).
+ *   `--platform` defaults to the host platform; `--output` overrides `dist/<edition>`.
+ *
+ * The packaging sequence is single-sourced as `PACKAGE_STEPS`: the sandbox assets are built first
+ * (a packaged app without `resources/sandbox/` silently loses every sandbox-gated tool), then the
+ * edition bundles, then electron-builder. The release workflow runs `pnpm build:sandbox` as an
+ * early, separately visible step as well; that is idempotent and keeps a sandbox toolchain failure
+ * out of the 90-minute packaging job.
  */
 import { spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, rmSync } from 'node:fs'
@@ -48,15 +55,37 @@ export const EDITION_CHANNELS = {
   pristine: 'pristine'
 }
 
-/** electron-builder arguments per release platform. */
+/** Package phases, in execution order. The sandbox assets must exist before electron-builder copies
+ * `resources/sandbox/` into the artifact; building them inside the packager keeps a local
+ * `pnpm package:*` run from silently shipping an app without a working sandbox backend. */
+export const PACKAGE_STEPS = Object.freeze(['sandbox', 'edition-build', 'electron-builder'])
+
+/** electron-builder platform flags and release targets per platform. */
 const PLATFORMS = {
-  windows: { args: ['--win', 'nsis'], stageElectron: true },
-  macos: { args: ['--mac', 'dmg', 'zip'], stageElectron: false },
-  linux: { args: ['--linux', 'AppImage', 'deb'], stageElectron: false }
+  windows: { platformArgs: ['--win'], targets: ['nsis'], stageElectron: true },
+  macos: { platformArgs: ['--mac'], targets: ['dmg', 'zip'], stageElectron: false },
+  linux: { platformArgs: ['--linux'], targets: ['AppImage', 'deb'], stageElectron: false }
+}
+
+/** Node `process.platform` → electron-builder platform name. */
+export const HOST_PLATFORM_BY_NODE = Object.freeze({
+  win32: 'windows',
+  darwin: 'macos',
+  linux: 'linux'
+})
+
+/** Host platform for the local wrapper's default `--platform`. Throws on an unsupported host. */
+export function platformForHost(nodePlatform = process.platform) {
+  const platform = HOST_PLATFORM_BY_NODE[nodePlatform]
+  if (!platform) {
+    throw new Error(`unsupported host platform '${nodePlatform}' (expected win32, darwin or linux)`)
+  }
+  return platform
 }
 
 const ELECTRON_DIST = join(ROOT, 'node_modules', 'electron', 'dist')
 const STAGED_ELECTRON = join(ROOT, 'dist', '.electron-dist')
+const SANDBOX_BIN = join(ROOT, 'native', 'build-sandbox.mjs')
 
 /** Runs a child process and throws with its exit code, so CI logs show which step failed. */
 function run(command, args, options = {}) {
@@ -94,6 +123,21 @@ function stageElectron() {
   return STAGED_ELECTRON
 }
 
+/**
+ * Builds the sandbox assets into `resources/sandbox/` (the packaged artifact copies them via
+ * electron-builder's `extraResources`).
+ *
+ * The release workflow also runs `pnpm build:sandbox` as a separate early step; this call keeps a
+ * local `pnpm package:*` run honest on its own (INFRA-B-06), and is idempotent in CI.
+ */
+function buildSandboxAssets() {
+  if (!existsSync(SANDBOX_BIN)) {
+    throw new Error(`sandbox asset builder not found: ${SANDBOX_BIN}`)
+  }
+  console.log('\n[package] building sandbox assets (resources/sandbox)')
+  run(process.execPath, [SANDBOX_BIN])
+}
+
 /** Artifact name templates: edition-suffixed so both installers fit one release tag. */
 function artifactNames(edition) {
   const productName = `RytenBench-\${version}-${edition}`
@@ -117,11 +161,12 @@ function cleanOutput(outDir) {
 }
 
 /**
- * Builds and packs one edition, then stamps its metadata.
+ * Resolve and validate everything a packaging run needs except the build itself.
  *
- * Returns the absolute output directory.
+ * Exported so the local/tracked scripts share one interpretation of `--dir` / `--platform` /
+ * `--output` and so `tests/tooling-contracts.test.mts` can assert the contract without building.
  */
-export async function packageEdition({ edition, platform, dirOnly = false, outputDir = null }) {
+export function planPackage({ edition, platform, dirOnly = false, outputDir = null }) {
   if (!Object.hasOwn(EDITION_CONFIG_FILES, edition ?? '')) {
     throw new Error(`unknown edition '${edition}' (expected connected or pristine)`)
   }
@@ -131,59 +176,104 @@ export async function packageEdition({ edition, platform, dirOnly = false, outpu
       `unknown platform '${platform}' (expected ${Object.keys(PLATFORMS).join(' / ')})`
     )
   }
-
-  buildEdition(edition)
-
   const outDir = resolve(ROOT, outputDir ?? join('dist', edition))
-  cleanOutput(outDir)
-  const relativeOutput = relative(ROOT, outDir).replaceAll('\\', '/')
-
-  const channel = EDITION_CHANNELS[edition]
-  const names = artifactNames(edition)
-  const electronDist = target.stageElectron ? stageElectron() : null
-  const builderBin = join(ROOT, 'node_modules', 'electron-builder', 'out', 'cli', 'cli.js')
-  if (!existsSync(builderBin)) {
-    throw new Error(`electron-builder is not installed (missing ${builderBin})`)
+  return {
+    edition,
+    platform,
+    dirOnly: dirOnly === true,
+    target,
+    outDir,
+    relativeOutput: relative(ROOT, outDir).replaceAll('\\', '/'),
+    channel: EDITION_CHANNELS[edition],
+    names: artifactNames(edition)
   }
+}
 
-  const args = [
+/**
+ * electron-builder argument list.
+ *
+ * `--dir` must be passed **without** an explicit target list: electron-builder 26 treats an
+ * explicit target (`--win nsis`) as authoritative and silently ignores `--dir`, which made the
+ * documented "fast directory-only smoke build" spend two minutes producing a full NSIS installer
+ * plus an unstamped update manifest (INFRA-B-09).
+ */
+export function builderArgs({ edition, platform, dirOnly = false, outputDir = null, electronDist = null }) {
+  const plan = planPackage({ edition, platform, dirOnly, outputDir })
+  const builderBin = join(ROOT, 'node_modules', 'electron-builder', 'out', 'cli', 'cli.js')
+  return [
     builderBin,
-    ...target.args,
+    ...plan.target.platformArgs,
+    ...(plan.dirOnly ? ['--dir'] : plan.target.targets),
     '--publish',
     'never',
     '--config',
     'electron-builder.yml',
-    `--config.directories.output=${relativeOutput}`,
+    `--config.directories.output=${plan.relativeOutput}`,
     // `publish.channel` is what names the metadata file (`latest*.yml` / `pristine*.yml`); there is
     // no top-level `channel` option in electron-builder 26, the schema rejects it.
-    `--config.publish.channel=${channel}`,
-    `--config.nsis.artifactName=${names.nsis}`,
-    `--config.dmg.artifactName=${names.dmg}`,
-    `--config.mac.artifactName=${names.mac}`,
-    `--config.appImage.artifactName=${names.appImage}`,
-    `--config.deb.artifactName=${names.deb}`,
-    ...(electronDist ? [`--config.electronDist=${relative(ROOT, electronDist).replaceAll('\\', '/')}`] : []),
-    ...(dirOnly ? ['--dir'] : [])
+    `--config.publish.channel=${plan.channel}`,
+    `--config.nsis.artifactName=${plan.names.nsis}`,
+    `--config.dmg.artifactName=${plan.names.dmg}`,
+    `--config.mac.artifactName=${plan.names.mac}`,
+    `--config.appImage.artifactName=${plan.names.appImage}`,
+    `--config.deb.artifactName=${plan.names.deb}`,
+    ...(electronDist ? [`--config.electronDist=${electronDist}`] : [])
   ]
-
-  console.log(`\n[package] ${edition} / ${platform} → ${relativeOutput} (channel ${channel})`)
-  run(process.execPath, args)
-
-  if (!dirOnly) {
-    await stampManifests({ distDir: relativeOutput, channel, edition })
-  }
-  console.log(`\n[package] '${edition}' ${platform} artifacts in ${relativeOutput}`)
-  return outDir
 }
 
-function parseArgs(argv) {
-  const options = { edition: argv[0], platform: 'windows', dirOnly: false, outputDir: null }
+/**
+ * Builds and packs one edition, then stamps its metadata.
+ *
+ * Returns the absolute output directory.
+ */
+export async function packageEdition({ edition, platform, dirOnly = false, outputDir = null }) {
+  const plan = planPackage({ edition, platform, dirOnly, outputDir })
+  const builderBin = join(ROOT, 'node_modules', 'electron-builder', 'out', 'cli', 'cli.js')
+  if (!existsSync(builderBin)) {
+    throw new Error(`electron-builder is not installed (missing ${builderBin}); run pnpm install first`)
+  }
+
+  for (const step of PACKAGE_STEPS) {
+    if (step === 'sandbox') {
+      buildSandboxAssets()
+    } else if (step === 'edition-build') {
+      buildEdition(edition)
+    } else {
+      cleanOutput(plan.outDir)
+      const electronDist = plan.target.stageElectron ? stageElectron() : null
+      console.log(`\n[package] ${edition} / ${platform} → ${plan.relativeOutput} (channel ${plan.channel}${plan.dirOnly ? ', dir only' : ''})`)
+      run(
+        process.execPath,
+        builderArgs({
+          edition,
+          platform,
+          dirOnly,
+          outputDir,
+          electronDist: electronDist ? relative(ROOT, electronDist).replaceAll('\\', '/') : null
+        })
+      )
+      if (!plan.dirOnly) {
+        await stampManifests({ distDir: plan.relativeOutput, channel: plan.channel, edition })
+      }
+    }
+  }
+
+  console.log(`\n[package] '${edition}' ${platform} artifacts in ${plan.relativeOutput}`)
+  return plan.outDir
+}
+
+/** CLI options for `<edition> [--platform …] [--dir] [--output …]`. */
+export function parseArgs(argv) {
+  // The host default is computed lazily: an explicit `--platform` must also work on a host that
+  // `platformForHost()` does not know (cross-packaging from an unusual OS).
+  const options = { edition: argv[0], platform: null, dirOnly: false, outputDir: null }
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]
     if (arg === '--platform' && argv[index + 1]) options.platform = argv[(index += 1)]
     else if (arg === '--output' && argv[index + 1]) options.outputDir = argv[(index += 1)]
     else if (arg === '--dir') options.dirOnly = true
   }
+  options.platform ??= platformForHost()
   return options
 }
 

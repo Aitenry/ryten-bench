@@ -1,5 +1,6 @@
 import logger from 'electron-log'
 import { ensureLatticeAccessToken, latticeRequest, type LatticeRequestOptions } from './client'
+import { assertLatticePluginPath } from './plugin-path'
 import { getLatticeSessionSnapshot, hasLatticeSession } from './session'
 import { getLatticeBaseUrl, getLatticeDeviceFingerprint } from './settings'
 import type {
@@ -24,45 +25,19 @@ export type { LatticePluginRequestOptions, LatticeSessionView }
  * host's identity), and `/v1/ws` is intentionally absent — the WebSocket handshake needs a
  * long-lived connection owned by the plugin; it receives a short-lived access token instead.
  *
+ * The allowlist check itself lives in `plugin-path.ts` (pure, offline-testable) and runs on the
+ * **canonical parsed path**, not on the raw string: the WHATWG URL parser normalizes percent-encoded
+ * dot segments, so checking `'/v1/me/%2e%2e/hub/installs'` as a raw string allowed it while the
+ * client actually requested `'/v1/hub/installs'` (PLUGIN-01). Re-exported here to keep the public
+ * entry point stable; `latticePluginRequest` checks it before any network work and forwards the
+ * canonical path.
+ *
  * Permission gates (`plugin.json.permissions`) are enforced in `plugins/context.ts`:
  * `lattice-session` for the view/token, `lattice-request` for the proxy.
  */
 
-/**
- * Path families a plugin may reach through the proxy.
- *
- * Prefix matching is boundary-aware: `/v1/messages` allows `/v1/messages/{id}` but not
- * `/v1/messages-admin`. Keep this list to the IM/user-facing API.
- */
-const ALLOWED_PREFIXES: readonly string[] = [
-  '/v1/conversations',
-  '/v1/messages',
-  '/v1/topics',
-  '/v1/uploads',
-  '/v1/chunks',
-  '/v1/media/turn-credentials',
-  '/v1/users',
-  '/v1/me',
-  '/v1/devices'
-]
-
-/** Throws a readable error for a path outside the plugin allowlist */
-export function assertLatticePluginPath(pathname: string): void {
-  const path = typeof pathname === 'string' ? pathname.trim() : ''
-  const allowed =
-    path.startsWith('/v1/') &&
-    !path.includes('://') &&
-    !path.includes('..') &&
-    ALLOWED_PREFIXES.some(
-      (prefix) => path === prefix || path.startsWith(`${prefix}/`) || path.startsWith(`${prefix}?`)
-    )
-  if (!allowed) {
-    throw new Error(
-      `A plugin cannot access the Lattice path '${path || '(empty)'}': only IM/user-facing endpoints are exposed (${ALLOWED_PREFIXES.join(', ')}); ` +
-        `/v1/admin/** and /v1/hub/** are host capabilities, and /v1/ws requires the plugin to establish its own connection`
-    )
-  }
-}
+export { ALLOWED_LATTICE_PLUGIN_PREFIXES } from './plugin-path'
+export { assertLatticePluginPath }
 
 /** Current session view (never throws; a missing session is a view with `loggedIn: false`) */
 export function getLatticePluginSessionView(): LatticeSessionView {
@@ -104,13 +79,15 @@ export async function getLatticePluginAccessToken(): Promise<string | null> {
 
 /**
  * Proxy one REST call through the host's authenticated transport (Authorization + 401 refresh/retry
- * are handled by `latticeRequest`). The allowlist is checked before any network work.
+ * are handled by `latticeRequest`). The allowlist is checked on the canonical parsed path before
+ * any network work, and the canonical path is what gets forwarded (defense in depth: the client
+ * validates it again in its single URL choke point).
  */
 export async function latticePluginRequest<T>(
   pathname: string,
   options: LatticePluginRequestOptions = {}
 ): Promise<T> {
-  assertLatticePluginPath(pathname)
+  const canonicalPath = assertLatticePluginPath(pathname)
   if (!hasLatticeSession()) {
     throw new Error(
       'Not logged in to the plugin hub: log in from the account area before using ctx.lattice.request'
@@ -122,7 +99,7 @@ export async function latticePluginRequest<T>(
     query: options.query,
     timeoutMs: options.timeoutMs
   }
-  return await latticeRequest<T>(pathname, requestOptions)
+  return await latticeRequest<T>(canonicalPath, requestOptions)
 }
 
 // ---------- Session change notifications ----------

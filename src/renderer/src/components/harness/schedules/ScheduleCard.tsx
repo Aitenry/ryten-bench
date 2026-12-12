@@ -171,6 +171,7 @@ const ScheduleCard: React.FC<{ task: ScheduleView; topicTitle?: string } & Sched
               type="text"
               size="small"
               disabled={busy}
+              aria-label={task.enabled ? t('schedulesPage.pause') : t('schedulesPage.resume')}
               icon={
                 task.enabled ? <RiPauseLine size={ICON_SIZE} /> : <RiPlayLine size={ICON_SIZE} />
               }
@@ -182,6 +183,7 @@ const ScheduleCard: React.FC<{ task: ScheduleView; topicTitle?: string } & Sched
               type="text"
               size="small"
               disabled={busy}
+              aria-label={t('schedulesPage.edit')}
               icon={<RiPencilLine size={ICON_SIZE} />}
               onClick={() => onEdit(task)}
             />
@@ -192,6 +194,7 @@ const ScheduleCard: React.FC<{ task: ScheduleView; topicTitle?: string } & Sched
               size="small"
               danger
               disabled={busy}
+              aria-label={t('schedulesPage.delete')}
               icon={<RiDeleteBin6Line size={ICON_SIZE} />}
               onClick={() => onDelete(task)}
             />
@@ -209,7 +212,12 @@ const ScheduleCard: React.FC<{ task: ScheduleView; topicTitle?: string } & Sched
               }
             }}
           >
-            <Button type="text" size="small" icon={<RiMore2Fill size={ICON_SIZE} />} />
+            <Button
+              type="text"
+              size="small"
+              aria-label={t('schedulesPage.moreActions')}
+              icon={<RiMore2Fill size={ICON_SIZE} />}
+            />
           </Dropdown>
         </div>
       </div>

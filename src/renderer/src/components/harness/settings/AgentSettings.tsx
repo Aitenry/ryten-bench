@@ -851,6 +851,7 @@ const AgentSettings: React.FC = () => {
                         <Button
                           type="text"
                           size="small"
+                          aria-label={t('common.action.edit')}
                           icon={<EditOutlined />}
                           onClick={() => openEditModal(agent)}
                         />
@@ -858,6 +859,7 @@ const AgentSettings: React.FC = () => {
                           type="text"
                           size="small"
                           danger
+                          aria-label={t('common.action.delete')}
                           icon={<DeleteOutlined />}
                           onClick={() => handleDelete(agent)}
                         />

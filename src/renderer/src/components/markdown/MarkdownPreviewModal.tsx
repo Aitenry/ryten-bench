@@ -23,6 +23,13 @@ export interface MarkdownPreviewModalProps {
   emptyText: string
   /** Data is still loading (skill bodies are read from disk on demand): show the loading state first, no empty-state flash */
   loading?: boolean
+  /**
+   * Hide a leading YAML front-matter block (default: on — the modal previews a *stored document*:
+   * Notes documents and plugin SKILL.md files carry metadata before the body). This is an explicit
+   * opt-in at the rendered component; assistant messages / the plugin hub README keep such a block
+   * verbatim (N-01).
+   */
+  hideFrontMatter?: boolean
 }
 
 const MarkdownPreviewModal: React.FC<MarkdownPreviewModalProps> = ({
@@ -31,7 +38,8 @@ const MarkdownPreviewModal: React.FC<MarkdownPreviewModalProps> = ({
   title,
   content,
   emptyText,
-  loading = false
+  loading = false,
+  hideFrontMatter = true
 }) => {
   const { effectiveTheme } = useTheme()
 
@@ -61,7 +69,11 @@ const MarkdownPreviewModal: React.FC<MarkdownPreviewModalProps> = ({
               <Spin />
             </div>
           ) : content ? (
-            <MarkdownView content={content} isDarkMode={effectiveTheme === 'dark'} />
+            <MarkdownView
+              content={content}
+              isDarkMode={effectiveTheme === 'dark'}
+              hideFrontMatter={hideFrontMatter}
+            />
           ) : (
             <Empty description={emptyText} />
           )}

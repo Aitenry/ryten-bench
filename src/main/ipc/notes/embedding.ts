@@ -2,7 +2,7 @@ import logger from 'electron-log'
 import { getEmbeddingIndexStats } from '../../database/mapper/notes/embedding'
 import { getEntityIndexStats } from '../../database/mapper/notes/entity-index'
 import { resolveEmbeddingConfig } from '../../embedding/config'
-import { getIndexRuntimeStatus, rebuildDocumentIndex, runIndexBackfill } from '../../search/indexer'
+import { getIndexRuntimeStatus, rebuildDocumentIndex } from '../../search/indexer'
 import type { IpcHandlerMap } from '../register'
 
 /**
@@ -61,18 +61,6 @@ export const embeddingIpcHandlers: IpcHandlerMap = {
       return await describeIndex()
     } catch (error) {
       logger.error('Error in notes:embedding-index-status:', error)
-      throw error
-    }
-  },
-
-  'notes:embedding-index-run': async (limit?: number) => {
-    try {
-      const documents = await runIndexBackfill(
-        typeof limit === 'number' && Number.isFinite(limit) ? limit : 40
-      )
-      return { documents }
-    } catch (error) {
-      logger.error('Error in notes:embedding-index-run:', error)
       throw error
     }
   },

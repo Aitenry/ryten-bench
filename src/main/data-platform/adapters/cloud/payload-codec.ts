@@ -21,9 +21,12 @@
  *   exactly as before);
  * - a larger payload becomes `gz1:` followed by the standard base64 of a deterministic gzip stream
  *   (fixed level, no filename, zero mtime), so the same input always produces the same marker and
- *   the server still stores a single opaque value. When gzip would produce a **larger** string
+ *   the server still stores a single opaque value. When gzip would produce a **larger wire form**
  *   (incompressible data), the raw payload is kept instead: wire compression must never turn a
- *   payload that fits the server cap into one that does not.
+ *   payload that fits the server cap into one that does not. The comparison is made on **UTF-8
+ *   bytes**, not on string lengths: the marker is pure ASCII (one byte per character) while the raw
+ *   payload can be up to three bytes per character, so a multibyte payload can be smaller on the
+ *   wire after gzip even when the marker string is longer than the raw string.
  *
  * On the way in, {@link decodePayloadFromWire} detects the marker and gunzips it back to the exact
  * original string. Decoding is deliberately strict: an unknown marker version (or a marker that is
@@ -80,9 +83,13 @@ export class PayloadCodecError extends Error {
  * Encodes one plaintext payload for the wire.
  *
  * Below the threshold the exact input string is returned; above it the deterministic gzip marker is
- * returned, unless gzip would make the payload **larger** (incompressible data, for example a
- * snapshot that embeds a base64 blob) — then the raw payload is kept, so wire compression can never
- * turn a payload that fits the server cap into one that does not. The result is always valid UTF-8.
+ * returned, unless gzip would make the payload **larger on the wire** (incompressible data, for
+ * example a snapshot that embeds a base64 blob) — then the raw payload is kept, so wire compression
+ * can never turn a payload that fits the server cap into one that does not. The decision compares
+ * UTF-8 byte lengths, which is what the account server counts: a wide payload whose gzip form is
+ * smaller in bytes must be compressed even when its marker string is longer than the raw string
+ * (DATA-01: comparing UTF-16 string lengths kept large CJK snapshots raw and stalled them as
+ * `payload-too-large`). The result is always valid UTF-8.
  */
 export function encodePayloadForWire(payload: string): string {
   if (typeof payload !== 'string') {
@@ -95,7 +102,7 @@ export function encodePayloadForWire(payload: string): string {
   // byte-comparable.
   const compressed = gzipSync(Buffer.from(payload, 'utf8'), { level: GZIP_LEVEL })
   const marker = `${COMPRESSED_PAYLOAD_PREFIX}${compressed.toString('base64')}`
-  return marker.length < payload.length ? marker : payload
+  return Buffer.byteLength(marker, 'utf8') < Buffer.byteLength(payload, 'utf8') ? marker : payload
 }
 
 /**

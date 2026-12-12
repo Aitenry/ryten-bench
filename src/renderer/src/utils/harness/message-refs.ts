@@ -1,13 +1,14 @@
 /**
- * Inline message markup helpers: turn file / folder paths in a sent user message into the same
+ * Inline message markup helpers: turn file / folder mentions in a sent user message into the same
  * chip visual the composer uses for `@` references.
  *
- * The composer serializes chips as plain path text (folders keep a trailing `/`): the model must
- * receive paths, not mention syntax, and no extra metadata is persisted for a user message. A sent
- * bubble therefore has only its content to work with, so this module recognizes the path shapes the
- * composer can produce:
+ * Since 2026-12-12 the composer serializes every chip as an explicit mention (`@src/foo.ts`;
+ * folders keep a trailing `/`), so the model prompt carries the same `@` form the user sees. Older
+ * messages (and hand-typed paths) have no marker, so a sent bubble still recognizes the bare path
+ * shapes the composer used to produce:
  *
- * - `src/components/Button.tsx` — a nested path with a file extension;
+ * - `@src/components/Button.tsx` — an explicit mention (the current spelling);
+ * - `src/components/Button.tsx` — a nested path with a file extension (older messages);
  * - `src/components/` — a folder (the composer appends the slash);
  * - `README.md` — a root file with a known extension;
  * - `@src/components` / `@Makefile` — an explicit mention typed by hand (no slash needed).
@@ -204,8 +205,8 @@ export function classifyMessageFileRef(raw: string): ClassifiedToken | null {
  * Split a user message body into plain text and file-reference chips.
  *
  * Matches are only accepted at word boundaries: a path inside a longer token (or the tail of a URL)
- * is left as text, and the scan never drops characters — concatenating every part reproduces the
- * original body exactly.
+ * is left as text. Plain paths are kept character-for-character; an explicit `@` marker is dropped
+ * from the chip's `path` (the chip itself represents the mention).
  */
 export function splitMessageReferences(text: string): MessageContentPart[] {
   if (!text) return []

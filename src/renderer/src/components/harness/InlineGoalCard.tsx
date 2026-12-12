@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react'
-import { App, Popconfirm, theme, Tooltip } from 'antd'
-import { RiCloseLine, RiFlag2Line } from '@remixicon/react'
+import { App, Dropdown, Popconfirm, theme, Tooltip, type MenuProps } from 'antd'
+import { RiCloseLine, RiFlag2Line, RiMoreLine } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
 
 import type { GoalView } from '../../../../shared/harness/types'
@@ -8,11 +8,13 @@ import type { GoalView } from '../../../../shared/harness/types'
 /**
  * Goal card (inline) — the first layer above the input box.
  *
- * The card is a status row, not a control panel: the composer's primary button owns pause / start
- * (see resolveComposerPrimaryAction), and the only action here is closing the goal. That matches the
- * plan row's single close icon (user requirement 2026-12-10: the goal bar keeps only a close icon
- * on the right, consistent with the plan row). Editing still works through `/goal`, which prefills
- * the composer.
+ * The card is a status row: the composer's primary button owns the frequent pause / start
+ * transitions (see resolveComposerPrimaryAction), and the bar itself keeps the compact controls:
+ * - a "⋯" overflow menu with pause / resume / **mark complete** (GUI-H-02: complete had no GUI
+ *   affordance at all; it uses the same goal update IPC as the model-facing tool);
+ * - a close icon with a confirmation that clears (deletes) the goal, visually consistent with the
+ *   plan row (user requirement 2026-12-10: the goal bar keeps a close icon on the right). Editing
+ *   still works through `/goal`, which prefills the composer.
  *
  * The compose controls (the Enter/Esc hint and the rounds limit) belong to this card, not to the
  * chat input: they are goal settings, and keeping them inside the input card made it taller and
@@ -27,6 +29,12 @@ interface InlineGoalCardProps {
   disabled?: boolean
   /** Close (delete) this goal; resolves with the main process result */
   onClearGoal: () => Promise<{ ok: boolean; error?: string }>
+  /** Pause a running goal (goal bar menu; the composer primary button also does this) */
+  onPauseGoal?: () => Promise<unknown>
+  /** Resume a paused goal (goal bar menu; the composer primary button also does this) */
+  onResumeGoal?: () => Promise<unknown>
+  /** Mark the goal complete: kept in the database, automatic continuation stops (GUI-H-02) */
+  onCompleteGoal?: () => Promise<{ ok: boolean; error?: string }>
   /** Rounds limit while composing (null = backend default); only rendered in compose mode */
   roundsLimit?: number | null
   onRoundsLimitChange?: (rounds: number | null) => void
@@ -44,13 +52,16 @@ const InlineGoalCard: React.FC<InlineGoalCardProps> = ({
   selected = false,
   disabled = false,
   onClearGoal,
+  onPauseGoal,
+  onResumeGoal,
+  onCompleteGoal,
   roundsLimit = null,
   onRoundsLimitChange
 }) => {
   const { token } = theme.useToken()
   const { message } = App.useApp()
   const { t } = useTranslation()
-  const [clearing, setClearing] = useState(false)
+  const [busy, setBusy] = useState(false)
 
   /**
    * Rounds limit as a text draft ('' = backend default).
@@ -74,8 +85,8 @@ const InlineGoalCard: React.FC<InlineGoalCardProps> = ({
   }, [onRoundsLimitChange, roundsDraft, roundsLimit])
 
   const clearGoal = useCallback(async (): Promise<void> => {
-    if (disabled || clearing) return
-    setClearing(true)
+    if (disabled || busy) return
+    setBusy(true)
     try {
       const result = await onClearGoal()
       if (!result.ok) {
@@ -85,9 +96,29 @@ const InlineGoalCard: React.FC<InlineGoalCardProps> = ({
     } catch (err) {
       message.error(t('harness.goalInline.actionFailed') + (err as Error).message)
     } finally {
-      setClearing(false)
+      setBusy(false)
     }
-  }, [clearing, disabled, message, onClearGoal, t])
+  }, [busy, disabled, message, onClearGoal, t])
+
+  /**
+   * Run one goal-bar menu action behind the shared `busy` gate (the same gate the close button
+   * uses), so a second click while the IPC round-trip is pending is ignored and the menu is
+   * disabled meanwhile.
+   */
+  const runGoalAction = useCallback(
+    async (action: () => Promise<unknown>): Promise<void> => {
+      if (disabled || busy) return
+      setBusy(true)
+      try {
+        await action()
+      } catch (err) {
+        message.error(t('harness.goalInline.actionFailed') + (err as Error).message)
+      } finally {
+        setBusy(false)
+      }
+    },
+    [busy, disabled, message, t]
+  )
 
   /**
    * Compose-only controls (keyboard hint + rounds limit) shown **inline in the goal bar**, on the
@@ -184,6 +215,29 @@ const InlineGoalCard: React.FC<InlineGoalCardProps> = ({
   const displayPhase =
     goal.phase === 'active' && goal.activation !== 'armed' ? 'paused' : goal.phase
 
+  /**
+   * Goal-bar overflow menu (GUI-H-02): "mark complete" had no GUI control at all (pause/resume were
+   * only on the composer primary button, clear only on the close icon). The menu restores the
+   * complete action and the matching phase transition, wired to the existing goal update IPC.
+   */
+  const menuItems: MenuProps['items'] = []
+  if (displayPhase !== 'complete') {
+    if (displayPhase === 'paused' && onResumeGoal) {
+      menuItems.push({ key: 'resume', label: t('harness.goalDialog.resume') })
+    } else if (displayPhase === 'active' && onPauseGoal) {
+      menuItems.push({ key: 'pause', label: t('harness.goalDialog.pause') })
+    }
+    if (onCompleteGoal) {
+      menuItems.push({ key: 'complete', label: t('harness.goalDialog.complete') })
+    }
+  }
+  const handleMenuClick: MenuProps['onClick'] = ({ key }) => {
+    if (busy || disabled) return
+    if (key === 'pause' && onPauseGoal) void runGoalAction(() => onPauseGoal())
+    else if (key === 'resume' && onResumeGoal) void runGoalAction(() => onResumeGoal())
+    else if (key === 'complete' && onCompleteGoal) void runGoalAction(() => onCompleteGoal())
+  }
+
   return (
     <div
       className={`inline-goal${disabled ? ' is-disabled' : ''}`}
@@ -231,6 +285,26 @@ const InlineGoalCard: React.FC<InlineGoalCardProps> = ({
                 {t(phaseLabelKeys[displayPhase])}
               </span>
             </Tooltip>
+            {/* Goal life-cycle overflow menu: mark complete / pause / resume (GUI-H-02). */}
+            {menuItems.length > 0 && (
+              <Dropdown
+                menu={{ items: menuItems, onClick: handleMenuClick }}
+                trigger={['click']}
+                placement="bottomRight"
+                disabled={disabled || busy}
+              >
+                <button
+                  type="button"
+                  className="inline-goal-icon"
+                  disabled={disabled || busy}
+                  title={t('harness.goalDialog.title')}
+                  aria-label={t('harness.goalDialog.title')}
+                  style={{ color: token.colorTextTertiary }}
+                >
+                  <RiMoreLine size={14} />
+                </button>
+              </Dropdown>
+            )}
             {/* The only action on the bar, visually identical to the plan row's exit icon. */}
             <Popconfirm
               title={t('harness.goalDialog.clearConfirmTitle')}
@@ -238,13 +312,13 @@ const InlineGoalCard: React.FC<InlineGoalCardProps> = ({
               okText={t('harness.goalDialog.clearConfirmOk')}
               cancelText={t('harness.goalDialog.cancel')}
               okButtonProps={{ danger: true }}
-              disabled={disabled || clearing}
+              disabled={disabled || busy}
               onConfirm={() => void clearGoal()}
             >
               <button
                 type="button"
                 className="inline-goal-icon"
-                disabled={disabled || clearing}
+                disabled={disabled || busy}
                 title={t('harness.goalInline.closeTitle')}
                 aria-label={t('harness.goalInline.closeTitle')}
                 style={{ color: token.colorTextTertiary }}

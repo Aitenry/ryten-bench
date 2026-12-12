@@ -4,6 +4,8 @@ import { DATABASE_NOT_INITIALIZED_MESSAGE } from './readiness'
 
 // Database singleton (kept as a module-level variable)
 let database: Database | null = null
+// Monotonic counter of installed instances (see getDatabaseGeneration).
+let databaseGeneration = 0
 // Used to track the initialization process
 let initializationPromise: Promise<void> | null = null
 // True once the initialization promise settled (successfully or not): callers can then tell
@@ -89,9 +91,24 @@ export function setDatabaseInstance(db: Database | null): void {
     databaseAvailableWaiters = []
     for (const resolve of waiters) resolve()
   }
-  // Notify on install *and* on detach (the old instance is closed at that point): a loop bound to
-  // either side must rebuild, and detaching is the moment the old binding becomes invalid.
-  if (db !== previous) notifyDatabaseInstanceChanged(db)
+  if (db !== previous) {
+    // An actual swap (install, close, lock, account switch): work that captured the previous
+    // generation must not be recorded against the new instance. See getDatabaseGeneration.
+    databaseGeneration += 1
+    notifyDatabaseInstanceChanged(db)
+  }
+}
+
+/**
+ * Generation of the currently installed database instance.
+ *
+ * Increments on every install/detach. Work that can outlive a swap (a scheduled run finishing
+ * while an in-place account switch reconnects another account's database) captures the generation
+ * before it starts and checks it before recording anything: a parked write must be dropped rather
+ * than silently land in the new account's data space.
+ */
+export function getDatabaseGeneration(): number {
+  return databaseGeneration
 }
 
 /** Inject the initialization Promise (called by the loading-window creation flow) */
@@ -136,7 +153,10 @@ export function getDatabaseRef(): Database | null {
  * than a failure.
  */
 export function isDatabaseReady(): boolean {
-  return database !== null
+  // A closed store is not ready even while its instance is still installed: `close()` flushes the
+  // final encrypted snapshot first (about a second for a large database) and every query during
+  // that window throws "The database connection is closed". Background loops must stay quiet then.
+  return database !== null && database.isOpen
 }
 
 /**

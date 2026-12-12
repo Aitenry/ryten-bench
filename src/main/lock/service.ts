@@ -3,7 +3,10 @@ import logger from 'electron-log'
 import { activeHarnessStreams, settingsStore } from '../context'
 import { getDatabaseRef } from '../database/instance'
 import { backupSeam } from '@backup'
-import { sealProfileForLock } from '../data-platform/vault/profile-vault-runtime'
+import {
+  isVaultInitializedOnDisk,
+  sealProfileForLock
+} from '../data-platform/vault/profile-vault-runtime'
 import { getVaultService } from '../data-platform/vault/runtime'
 import { scheduleRunner } from '../runtime/harness/schedule-runner'
 import { safeSend } from '../safe-send'
@@ -113,6 +116,27 @@ function readVaultState(): 'uninitialized' | 'locked' | 'unlocked' {
     logger.debug('[LockScreen] Vault state unavailable:', error)
     return 'uninitialized'
   }
+}
+
+/**
+ * Single source of truth for "this profile has an unlock factor, so the lock screen can be cleared".
+ *
+ * Every lock-screen gate must use this predicate — the startup forced-lock decision (SHELL-04), the
+ * settings switch (`configureLock`), the lock transition (`enterLocked`) and the no-vault repair
+ * (`reconcileLockScreenWithoutVault`) — otherwise they can disagree about whether a lock would be
+ * clearable and one of them silently skips the lock (R6-N2).
+ *
+ * The durable `vault/vault.json` marker is authoritative. The vault **service** state is derived
+ * from a service instance and can transiently report `uninitialized` for an initialized profile
+ * (instance constructed against a different profile directory / before the metadata was visible);
+ * gating on it made startup's file check and the settings switch disagree and skip a forced lock
+ * after settings recovery. In the other direction a stale in-memory `initialized=true` after the
+ * metadata file disappeared must not count, because the unlock handler would have no factor to
+ * verify and the screen would be a dead end. A profile without the marker (including a
+ * device-key-only profile) is never locked.
+ */
+export function isVaultAvailableForLockScreen(userDataDir = app.getPath('userData')): boolean {
+  return isVaultInitializedOnDisk(userDataDir)
 }
 
 /** Lock screen snapshot held by the main process (the renderer gets it via `lock-screen-state` / `lock-screen-changed`) */
@@ -332,7 +356,7 @@ function enterLocked(reason: string): boolean {
   if (locked) return false
   if (!lock.view) return false
   // A profile without a vault has no unlock factor, so the screen would be a dead end.
-  if (readVaultState() === 'uninitialized') {
+  if (!isVaultAvailableForLockScreen()) {
     logger.debug('[LockScreen] Not locking: no vault exists to unlock the screen with')
     return false
   }
@@ -442,14 +466,48 @@ export function cancelDeferredSealForQuit(): void {
 export function reconcileLockScreenWithoutVault(): void {
   const lock = readStoredLock()
   if (!lock.view) return
-  if (readVaultState() !== 'uninitialized') return
+  if (isVaultAvailableForLockScreen()) return
   writeStoredLock({ view: false })
   logger.warn(
     '[LockScreen] The lock screen was enabled without a vault; disabling it (there is no unlock factor)'
   )
 }
 
-/** Settings-page switch / auto-lock duration (both can be changed through dedicated channels besides the general settings channel) */
+/**
+ * Keystore-copy removal started by {@link configureLock} when the lock screen is enabled.
+ *
+ * Tracked instead of fire-and-forget so the startup settings-recovery forced-lock path can await it
+ * before `tryAutoUnlockProfileWithDeviceKey()`: the device-key restore must never observe a
+ * half-removed copy (R6-N3). `awaitDeviceKeyRemoval()` is the only consumer.
+ */
+let pendingDeviceKeyRemoval: Promise<void> | null = null
+
+/**
+ * Resolves after the keystore data-key copy removal triggered by the last
+ * `configureLock({ enabled: true })` has settled. No-op when no removal was started.
+ *
+ * The tracked promise never rejects (a failed removal is logged where it happens and the screen
+ * stays up with the copy still present, which is the same failure mode as before the sequencing).
+ */
+export async function awaitDeviceKeyRemoval(): Promise<void> {
+  const pending = pendingDeviceKeyRemoval
+  if (!pending) return
+  try {
+    await pending
+  } finally {
+    if (pendingDeviceKeyRemoval === pending) pendingDeviceKeyRemoval = null
+  }
+}
+
+/**
+ * Settings-page switch / auto-lock duration (both can be changed through dedicated channels besides
+ * the general settings channel).
+ *
+ * Also the write path for the startup settings-recovery forced lock (SHELL-04): that path
+ * deliberately persists `view=true` through this function instead of using a session-only override
+ * (R6-N3). When the lock-screen preference cannot be recovered, the safe value is written; the user
+ * can turn the switch off again (which re-provisions the keystore copy).
+ */
 export function configureLock(patch: {
   enabled?: boolean
   autoLockMinutes?: number
@@ -457,7 +515,8 @@ export function configureLock(patch: {
   const next: Partial<Lock> = {}
   if (typeof patch.enabled === 'boolean') {
     // The vault is the unlock factor: enabling the screen without a vault would lock the user out.
-    next.view = patch.enabled && readVaultState() !== 'uninitialized'
+    // Same predicate as the startup forced-lock decision, so the two gates cannot disagree (R6-N2).
+    next.view = patch.enabled && isVaultAvailableForLockScreen()
     if (patch.enabled && !next.view) {
       logger.info('[LockScreen] Cannot enable the lock screen before a vault exists')
     }
@@ -475,10 +534,13 @@ export function configureLock(patch: {
 
   // Enabling the lock must remove the keystore copy, otherwise a restart would unlock the profile
   // without a factor and the lock would be cosmetic. Disabling it re-copies the current key so the
-  // next launch starts transparently again.
+  // next launch starts transparently again. The removal promise is tracked so the startup forced-lock
+  // path can await it before the device-key auto-unlock (`awaitDeviceKeyRemoval`, R6-N3).
   const vault = getVaultService(app.getPath('userData'))
   if (next.view === true) {
-    void vault.forgetDeviceKey()
+    pendingDeviceKeyRemoval = vault.forgetDeviceKey().catch((error: unknown) => {
+      logger.warn('[LockScreen] Failed to remove the keystore data-key copy:', error)
+    })
   } else if (next.view === false && vault.status.state === 'unlocked') {
     void vault.persistDeviceKey()
   }
@@ -521,10 +583,14 @@ function checkIdleLock(): void {
  * startup is about to open the database / run migrations, and dropping the vault key in the middle
  * of that would make initialization fail. `releaseStartupDeferredSeal()` is called by the startup
  * flow once initialization finished or is parked at the vault gate.
+ *
+ * The settings-recovery forced lock (SHELL-04) reuses this function with its own `reason` after it
+ * persisted the switch during initialization: same screen phase, same `StartupSealGate` arming, so
+ * the forced lock cannot drop the vault key in the middle of the startup preload.
  */
-export function lockOnStartup(): boolean {
+export function lockOnStartup(reason = 'startup'): boolean {
   // Synchronous on purpose: the first frame of every launch must already be behind the lock screen.
-  const entered = enterLocked('startup')
+  const entered = enterLocked(reason)
   if (entered) {
     startupSealGate.arm()
     logger.info(

@@ -122,6 +122,13 @@ export interface UseHarnessStreamResult {
   /** Restore a session from the cache into the current chat window */
   restoreSessionFromCache: (topicId: number) => boolean
   /**
+   * Drop the cached composer draft of a topic after its message was sent.
+   *
+   * The cache may have been written before the send (topic switch), so clearing only the live
+   * `inputValue` would still let the old draft reappear when that topic is opened again.
+   */
+  clearSessionDraft: (topicId: number) => void
+  /**
    * Register this topic's stream listeners.
    *
    * @param expectedTurnId turn id for this listener (sent by the main process). When provided,
@@ -242,6 +249,13 @@ export function useHarnessStream(options: UseHarnessStreamOptions): UseHarnessSt
     },
     [setMessages, setInputValue, setAttachments, currentSessionIdRef]
   )
+
+  /** Clear a topic's cached draft after its message was sent (see the interface note above) */
+  const clearSessionDraft = useCallback((topicId: number): void => {
+    const cached = sessionsRef.current.get(topicId)
+    if (!cached) return
+    sessionsRef.current.set(topicId, { ...cached, inputValue: '', attachments: [] })
+  }, [])
 
   // ── Start stream listeners (independent per topic) ──
 
@@ -964,6 +978,7 @@ export function useHarnessStream(options: UseHarnessStreamOptions): UseHarnessSt
     syncLoadingTopics,
     saveSessionToCache,
     restoreSessionFromCache,
+    clearSessionDraft,
     startStreamListener
   }
 }

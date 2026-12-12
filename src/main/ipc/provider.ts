@@ -32,6 +32,22 @@ import {
 } from '../database/mapper/provider'
 import { PROVIDER_CHANNELS } from '../../shared/ipc/channels'
 import { MODELS_FETCH_TIMEOUT_MS, PROVIDER_ENDPOINTS } from '../../shared/provider/catalog'
+import {
+  isInsertableProviderInput,
+  normalizeProviderInput,
+  validateProviderCreateInput,
+  validateProviderId,
+  validateProviderUpdateInput
+} from '../provider/validation'
+
+/**
+ * Readable error for a rejected provider payload (SHELL-01). The localized `invalidRequest`
+ * prefix is reused so the renderer toast stays in the UI language; the detail is the rule that
+ * failed (English, like other validation details in the codebase).
+ */
+function invalidProviderInputError(errors: string[]): Error {
+  return new Error(`${mainFormat(mainMessages().error.invalidRequest, {})}: ${errors.join('; ')}`)
+}
 
 /** Notify all windows that the provider list changed */
 function broadcastProvidersChanged(): void {
@@ -114,7 +130,9 @@ export function registerProviderIpc(): void {
 
   ipcMain.handle(PROVIDER_CHANNELS.create, async (_event, input: LlmProviderInput) => {
     try {
-      const id = await createProvider(input)
+      const errors = validateProviderCreateInput(input)
+      if (errors.length > 0) throw invalidProviderInputError(errors)
+      const id = await createProvider(normalizeProviderInput(input))
       clearProviderCache()
       getProviderService().clearCache()
       broadcastProvidersChanged()
@@ -132,7 +150,13 @@ export function registerProviderIpc(): void {
    */
   ipcMain.handle(PROVIDER_CHANNELS.createBatch, async (_event, inputs: LlmProviderInput[]) => {
     try {
-      const result = await createProviders(inputs)
+      // Same rules as single create, but batch add keeps its contract: invalid entries are
+      // skipped and counted instead of failing the whole request.
+      const list = Array.isArray(inputs) ? inputs.map((input) => normalizeProviderInput(input)) : []
+      const insertable = list.filter(isInsertableProviderInput)
+      const rejected = list.length - insertable.length
+      const result = await createProviders(insertable)
+      result.skipped += rejected
       clearProviderCache()
       getProviderService().clearCache()
       broadcastProvidersChanged()
@@ -147,7 +171,9 @@ export function registerProviderIpc(): void {
     PROVIDER_CHANNELS.update,
     async (_event, id: number, updates: Partial<LlmProviderInput>) => {
       try {
-        const result = await updateProvider(id, updates)
+        const errors = [...validateProviderId(id), ...validateProviderUpdateInput(updates)]
+        if (errors.length > 0) throw invalidProviderInputError(errors)
+        const result = await updateProvider(id, normalizeProviderInput(updates))
         clearProviderCache()
         getProviderService().clearCache()
         broadcastProvidersChanged()

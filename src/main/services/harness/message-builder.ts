@@ -25,9 +25,13 @@ export function buildHumanMessage(
 ): HumanMessage {
   let fullText = text
 
-  // Tell the agent where uploaded files live so it can read them on demand with read_file
+  // Tell the agent where uploaded files live so it can read them on demand with read_file. The
+  // `@` marker is the same mention form the composer writes into a user message (2026-12-12), and
+  // the filesystem tools accept it, so the prompt has one spelling for a referenced file.
   if (documents && documents.length > 0) {
-    const fileList = documents.map((doc) => `- \`${doc.virtualPath}\` (${doc.fileName})`).join('\n')
+    const fileList = documents
+      .map((doc) => `- \`@${doc.virtualPath}\` (${doc.fileName})`)
+      .join('\n')
     fullText += `\n\n## Uploaded files\nThe following files are now available in your filesystem. Use the read_file tool to read them as needed:\n${fileList}`
   }
 

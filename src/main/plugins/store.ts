@@ -1,5 +1,5 @@
-import _Store from 'electron-store'
 import logger from 'electron-log'
+import { createGuardedStore } from '../storage/guarded-electron-store.ts'
 
 /**
  * Plugin enabled-state persistence (userData/plugins.json).
@@ -10,10 +10,12 @@ import logger from 'electron-log'
  * The same file also stores one kind of **install state**:
  * - `removedInstalls`: ids of plugins the user uninstalled on this machine (skipped by the plugin
  *   center's new-machine auto-backfill).
+ *
+ * Crash-proof construction (PKG-01): this store is created at module evaluation time, so a corrupt
+ * `plugins.json` used to abort loading the whole main bundle. `createGuardedStore` archives invalid
+ * JSON as `plugins.invalid-<timestamp>.json` and starts from defaults instead of throwing.
  */
-export const Store = _Store['default'] || _Store
-
-export const pluginsStore = new Store<{
+export const pluginsStore = createGuardedStore<{
   states?: Record<string, boolean>
   /**
    * Ids of plugins the user explicitly uninstalled on this machine.
@@ -25,9 +27,7 @@ export const pluginsStore = new Store<{
    * cleared when the user reinstalls the plugin (see installPackageDir in package-install).
    */
   removedInstalls?: string[]
-}>({
-  name: 'plugins'
-})
+}>({ name: 'plugins' })
 
 /** Read a plugin's explicit enabled override; undefined = no override (defaults to false) */
 export function getEnabledOverride(id: string): boolean | undefined {

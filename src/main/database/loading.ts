@@ -6,6 +6,7 @@ import { DatabaseStore, type FlushSnapshotOptions } from './store'
 import type { SnapshotStats } from '../data-platform/vault/encrypted-fs/index.ts'
 import { getDatabaseEncryptionKey } from './encryption-key'
 import { DATABASE_DIR_NAME } from '../storage/account-data'
+import { DATABASE_STORE_DETACHED_MESSAGE } from './readiness'
 
 // Note: do not change `logger.transports.file.fileName` inside database modules.
 // electron-log is a process-wide singleton; setting it again here (historically to database.log)
@@ -73,13 +74,25 @@ export class Database {
 
   getDatabase(): PGlite {
     if (!this.store) {
-      throw new Error('Database not initialized. Call connect() first.')
+      // Single-sourced with `isDatabaseUnavailableError`: a caller racing `close()` must classify
+      // this as the normal teardown transition, not as an unexpected database failure (COMBO-05).
+      throw new Error(DATABASE_STORE_DETACHED_MESSAGE)
     }
     return this.store.getClient()
   }
 
   isInitialized(): boolean {
     return this.store !== null
+  }
+
+  /**
+   * Whether the connection is still usable; `false` as soon as {@link close} has started.
+   *
+   * The store detaches only after the final snapshot finished, so "an instance is installed" is not
+   * the same as "queries can run": readiness checks must use this flag.
+   */
+  get isOpen(): boolean {
+    return this.store !== null && this.store.isOpen
   }
 
   /** True when the database is encrypted at rest (snapshot layout) rather than the legacy nodefs cluster. */

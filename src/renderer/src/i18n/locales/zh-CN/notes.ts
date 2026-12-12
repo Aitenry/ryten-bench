@@ -67,7 +67,9 @@ export const notesZhCN = {
     /* Search within the tree */
     search: {
       placeholder: '搜索文档 / 待办 / 知识库',
-      noResults: '无匹配结果'
+      noResults: '无匹配结果',
+      /* Inline hint when the keyword (SQL) leg of hybrid search failed: results may be incomplete */
+      degraded: '关键词检索暂不可用，结果可能不完整'
     },
     /* Documents */
     doc: {
@@ -77,6 +79,7 @@ export const notesZhCN = {
       importing: '正在导入文档...',
       importSuccess: '文档导入成功',
       importFailed: '导入文档失败',
+      importFailedWithReason: '导入文档失败：{{reason}}',
       creating: '正在创建文档...',
       createSuccess: '文档创建成功',
       createFailed: '创建文档失败',
@@ -94,7 +97,12 @@ export const notesZhCN = {
       empty: '暂无文档',
       propsSaved: '文档属性已保存',
       propsSaveFailed: '保存文档属性失败',
-      flushFailed: '切换文档时保存失败，刚才的修改可能没有保存'
+      flushFailed: '切换文档时保存失败，刚才的修改可能没有保存',
+      export: '导出 Markdown',
+      exporting: '正在导出…',
+      exportSuccess: '已导出 Markdown',
+      exportCanceled: '已取消导出',
+      exportFailed: '导出 Markdown 失败'
     },
     /* To-dos */
     todo: {
@@ -127,7 +135,14 @@ export const notesZhCN = {
       metaStarted: '开始 {{time}}',
       metaCompleted: '完成 {{time}}',
       empty: '暂无待办',
-      notFound: '待办不存在或已被删除'
+      notFound: '待办不存在或已被删除',
+      /* Task dependency editor (a task depends on prerequisite tasks) */
+      dependency: {
+        dependsOn: '依赖',
+        placeholder: '选择前置任务',
+        addFailed: '添加依赖失败',
+        removeFailed: '移除依赖失败'
+      }
     },
     /* Wikis */
     wiki: {
@@ -315,8 +330,6 @@ export const notesZhCN = {
       confirmTitle: '确认构建图谱',
       confirmContent: '将为知识库「{{title}}」重新构建知识图谱，已有图谱数据将被清除。确定继续吗？',
       confirmOk: '确定构建',
-      starting: '正在启动图谱构建...',
-      started: '图谱构建已启动',
       startFailed: '启动构建失败: {{reason}}',
       completed: '图谱构建完成！实体 {{entityCount}}，关系 {{relationCount}}',
       failed: '图谱构建失败: {{reason}}'

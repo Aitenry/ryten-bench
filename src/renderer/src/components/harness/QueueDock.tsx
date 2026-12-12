@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { App, Button, Input, Tooltip } from 'antd'
 import {
   RiCheckLine,
@@ -10,6 +10,7 @@ import {
 } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
 import type { QueuedMessageView } from '../../../../shared/harness/types'
+import { InFlightActionGuard } from './queueDockGuard'
 
 interface QueueDockProps {
   queue: QueuedMessageView[]
@@ -44,6 +45,9 @@ interface QueueDockProps {
  * marked held (the model no longer calls tools, so no boundary is available), shown as "will be
  * sent with the next send", so nothing the user wrote is silently lost.
  *
+ * Every row action (edit-save / remove / steer) shares one in-flight guard: a second click while
+ * the IPC round-trip is pending is dropped instead of dispatching twice (HARNESS-U-03).
+ *
  * Nothing renders when both the queue and the feedback are empty.
  */
 const QueueDock: React.FC<QueueDockProps> = ({
@@ -63,13 +67,21 @@ const QueueDock: React.FC<QueueDockProps> = ({
   const { message } = App.useApp()
   const [editingId, setEditingId] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
-  const [busyId, setBusyId] = useState<string | null>(null)
+  // Synchronous double-dispatch guard; the `pendingId` state below is only for the disabled UI.
+  const guardRef = useRef<InFlightActionGuard>(new InFlightActionGuard())
+  const [pendingId, setPendingId] = useState<string | null>(null)
 
   // Leave edit mode automatically once that queue entry is consumed or deleted (so the editor
   // does not hang on a row that disappeared)
   useEffect(() => {
     if (editingId && !queue.some((item) => item.id === editingId)) setEditingId(null)
   }, [editingId, queue])
+
+  // The dock unmounts when the last entry is consumed: drop the guard's markers with it
+  useEffect(() => {
+    const guard = guardRef.current
+    return () => guard.clear()
+  }, [])
 
   // Entries that did not reach an injection boundary this turn (the model no longer calls tools,
   // so no boundary is available): keep them in the queue so they go out with the next send,
@@ -87,20 +99,40 @@ const QueueDock: React.FC<QueueDockProps> = ({
     }
   }, [steeredNotice, message, t])
 
+  /**
+   * Runs one row action behind the in-flight guard: the first call for an entry acquires it, any
+   * concurrent call returns immediately; the row is disabled while the action settles.
+   */
+  const runAction = useCallback(
+    async (itemId: string, action: () => Promise<void>, failedMessage: string): Promise<void> => {
+      const guard = guardRef.current
+      if (!guard.tryStart(itemId)) return
+      setPendingId(itemId)
+      try {
+        await action()
+      } catch {
+        message.error(failedMessage)
+      } finally {
+        guard.finish(itemId)
+        setPendingId((current) => (current === itemId ? null : current))
+      }
+    },
+    [message]
+  )
+
   if (count === 0) return null
 
   const saveEdit = async (itemId: string): Promise<void> => {
     const text = draft.trim()
     if (!text) return
-    setBusyId(itemId)
-    try {
-      await onUpdate(itemId, text)
-      setEditingId(null)
-    } catch {
-      message.error(t('harness.queue.editFailed'))
-    } finally {
-      setBusyId(null)
-    }
+    await runAction(
+      itemId,
+      async () => {
+        await onUpdate(itemId, text)
+        setEditingId(null)
+      },
+      t('harness.queue.editFailed')
+    )
   }
 
   return (
@@ -120,109 +152,136 @@ const QueueDock: React.FC<QueueDockProps> = ({
         </span>
       </div>
       <ul className="m-0 p-0" style={{ listStyle: 'none' }}>
-        {queue.map((item, index) => (
-          <li
-            key={item.id}
-            className="flex items-center gap-2 px-3 py-1.5"
-            style={{
-              borderTop: index === 0 ? undefined : `1px solid ${colorBorderSecondary}`
-            }}
-          >
-            <span
-              className="shrink-0 tabular-nums text-xs"
-              style={{ color: colorTextTertiary, minWidth: 14 }}
+        {queue.map((item, index) => {
+          const rowBusy = pendingId === item.id
+          return (
+            <li
+              key={item.id}
+              className="flex items-center gap-2 px-3 py-1.5"
+              style={{
+                borderTop: index === 0 ? undefined : `1px solid ${colorBorderSecondary}`
+              }}
             >
-              {index + 1}
-            </span>
-            {editingId === item.id ? (
-              <Input
-                size="small"
-                autoFocus
-                variant="borderless"
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') {
-                    setEditingId(null)
-                    return
-                  }
-                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                    e.preventDefault()
-                    void saveEdit(item.id)
-                  }
-                }}
-                style={{ flex: 1, padding: 0, color: colorText }}
-              />
-            ) : (
-              <span className="flex-1 min-w-0 truncate text-xs" style={{ color: colorText }}>
-                {item.attachments.length > 0 && (
-                  <span style={{ color: colorTextTertiary }}>
-                    {t('harness.queue.attachmentCount', { count: item.attachments.length })}
-                  </span>
-                )}
-                {item.text}
+              <span
+                className="shrink-0 tabular-nums text-xs"
+                style={{ color: colorTextTertiary, minWidth: 14 }}
+              >
+                {index + 1}
               </span>
-            )}
-            <span className="shrink-0 flex items-center gap-0.5">
               {editingId === item.id ? (
-                <>
-                  <Tooltip title={t('harness.queue.save')}>
-                    <Button
-                      type="text"
-                      size="small"
-                      icon={<RiCheckLine size={13} />}
-                      disabled={busyId === item.id || draft.trim() === ''}
-                      onClick={() => void saveEdit(item.id)}
-                    />
-                  </Tooltip>
-                  <Tooltip title={t('harness.queue.cancelEdit')}>
-                    <Button
-                      type="text"
-                      size="small"
-                      icon={<RiCloseLine size={13} />}
-                      onClick={() => setEditingId(null)}
-                    />
-                  </Tooltip>
-                </>
+                <Input
+                  size="small"
+                  autoFocus
+                  variant="borderless"
+                  value={draft}
+                  aria-label={t('harness.queue.edit')}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      setEditingId(null)
+                      return
+                    }
+                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      e.preventDefault()
+                      void saveEdit(item.id)
+                    }
+                  }}
+                  style={{ flex: 1, padding: 0, color: colorText }}
+                />
               ) : (
-                <>
-                  <Tooltip title={t('harness.queue.edit')}>
-                    <Button
-                      type="text"
-                      size="small"
-                      icon={<RiEditLine size={13} />}
-                      onClick={() => {
-                        setEditingId(item.id)
-                        setDraft(item.text)
-                      }}
-                    />
-                  </Tooltip>
-                  <Tooltip title={t('harness.queue.remove')}>
-                    <Button
-                      type="text"
-                      size="small"
-                      icon={<RiDeleteBin6Line size={13} />}
-                      onClick={() => void onRemove(item.id)}
-                    />
-                  </Tooltip>
-                  <Tooltip
-                    title={running ? t('harness.queue.steer') : t('harness.queue.steerUnavailable')}
-                  >
-                    <Button
-                      type="text"
-                      size="small"
-                      // Steering is only possible while generating: when idle this entry goes out
-                      // naturally as a new turn
-                      disabled={!running}
-                      icon={<RiArrowUpLine size={13} />}
-                      onClick={() => void onSteer(item.id)}
-                    />
-                  </Tooltip>
-                </>
+                <span className="flex-1 min-w-0 truncate text-xs" style={{ color: colorText }}>
+                  {item.attachments.length > 0 && (
+                    <span style={{ color: colorTextTertiary }}>
+                      {t('harness.queue.attachmentCount', { count: item.attachments.length })}
+                    </span>
+                  )}
+                  {item.text}
+                </span>
               )}
-            </span>
-          </li>
-        ))}
+              <span className="shrink-0 flex items-center gap-0.5">
+                {editingId === item.id ? (
+                  <>
+                    <Tooltip title={t('harness.queue.save')}>
+                      <Button
+                        type="text"
+                        size="small"
+                        aria-label={t('harness.queue.save')}
+                        icon={<RiCheckLine size={13} />}
+                        disabled={rowBusy || draft.trim() === ''}
+                        onClick={() => void saveEdit(item.id)}
+                      />
+                    </Tooltip>
+                    <Tooltip title={t('harness.queue.cancelEdit')}>
+                      <Button
+                        type="text"
+                        size="small"
+                        aria-label={t('harness.queue.cancelEdit')}
+                        icon={<RiCloseLine size={13} />}
+                        onClick={() => setEditingId(null)}
+                      />
+                    </Tooltip>
+                  </>
+                ) : (
+                  <>
+                    <Tooltip title={t('harness.queue.edit')}>
+                      <Button
+                        type="text"
+                        size="small"
+                        aria-label={t('harness.queue.edit')}
+                        icon={<RiEditLine size={13} />}
+                        disabled={rowBusy}
+                        onClick={() => {
+                          if (!guardRef.current.has(item.id)) {
+                            setEditingId(item.id)
+                            setDraft(item.text)
+                          }
+                        }}
+                      />
+                    </Tooltip>
+                    <Tooltip title={t('harness.queue.remove')}>
+                      <Button
+                        type="text"
+                        size="small"
+                        aria-label={t('harness.queue.remove')}
+                        icon={<RiDeleteBin6Line size={13} />}
+                        loading={rowBusy}
+                        onClick={() =>
+                          void runAction(
+                            item.id,
+                            () => onRemove(item.id),
+                            t('common.message.operationFailed')
+                          )
+                        }
+                      />
+                    </Tooltip>
+                    <Tooltip
+                      title={running ? t('harness.queue.steer') : t('harness.queue.steerUnavailable')}
+                    >
+                      <Button
+                        type="text"
+                        size="small"
+                        aria-label={
+                          running ? t('harness.queue.steer') : t('harness.queue.steerUnavailable')
+                        }
+                        // Steering is only possible while generating: when idle this entry goes out
+                        // naturally as a new turn
+                        disabled={!running || rowBusy}
+                        icon={<RiArrowUpLine size={13} />}
+                        onClick={() =>
+                          void runAction(
+                            item.id,
+                            () => onSteer(item.id),
+                            t('common.message.operationFailed')
+                          )
+                        }
+                      />
+                    </Tooltip>
+                  </>
+                )}
+              </span>
+            </li>
+          )
+        })}
       </ul>
     </div>
   )

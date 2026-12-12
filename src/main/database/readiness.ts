@@ -21,6 +21,16 @@ import { DATABASE_KEY_REQUIRED_MESSAGE } from './encrypted-migration.ts'
 /** Message used by `getDatabaseInstance()` when no instance is available. */
 export const DATABASE_NOT_INITIALIZED_MESSAGE = 'Database has not been initialized yet.'
 
+/**
+ * Message used by `Database.getDatabase()` after `Database.close()` detached the store.
+ *
+ * It is the same "no connection available right now" transition as
+ * {@link DATABASE_NOT_INITIALIZED_MESSAGE}, but it is thrown from a different layer (the connection
+ * object still exists, its store was released after the final snapshot). Both literals are
+ * defined here so the classifier and the throw site cannot drift apart (COMBO-05).
+ */
+export const DATABASE_STORE_DETACHED_MESSAGE = 'Database not initialized. Call connect() first.'
+
 /** Minimal logger surface (electron-log's debug/error accept an error object as second argument). */
 export interface DatabaseReadinessLogger {
   debug(message: string, error?: unknown): void
@@ -29,11 +39,16 @@ export interface DatabaseReadinessLogger {
 
 /**
  * True when the error only says "no database connection is available right now" (locked profile,
- * startup not finished, connection closed during teardown). Callers should stay quiet for these.
+ * startup not finished, connection closed/detached during teardown). Callers should stay quiet for
+ * these.
  */
 export function isDatabaseUnavailableError(error: unknown): boolean {
   if (error instanceof VaultError && error.code === 'locked') return true
-  return error instanceof Error && error.message === DATABASE_NOT_INITIALIZED_MESSAGE
+  if (!(error instanceof Error)) return false
+  return (
+    error.message === DATABASE_NOT_INITIALIZED_MESSAGE ||
+    error.message === DATABASE_STORE_DETACHED_MESSAGE
+  )
 }
 
 /**

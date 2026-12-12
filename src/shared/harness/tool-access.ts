@@ -16,14 +16,33 @@ export const WRITE_TOOL_NAMES = [
   'write_file',
   'edit_file',
   'apply_patch',
-  // Persistent terminal: open/send execute arbitrary commands as the user.
-  'terminal_open',
-  'terminal_send',
-  // PTC: model-written JS runs in-process.
-  'run_code',
   // Plugin workshop draft edits happen in the workshop directory but still count as writes.
   'plugin_draft'
 ] as const
+
+/**
+ * Tools the tool layer only offers in the `danger-full-access` permission mode.
+ *
+ * - `terminal_open` / `terminal_send` drive a persistent shell that runs arbitrary commands as the
+ *   user and is **not sandboxed**;
+ * - `run_code` executes model-written JavaScript inside the app process (`node:vm` is not a
+ *   security boundary).
+ *
+ * The tool implementations refuse these calls in every other mode. The permission plane must use
+ * the **same** mode rule (a dedicated access category + `danger-only` denial) instead of treating
+ * them as ordinary workspace writes: otherwise the policy says "allow" and the tool then hard-refuses,
+ * so no approval prompt is ever shown and the model reads two different refusal wordings.
+ */
+export const DANGER_FULL_ACCESS_TOOL_NAMES = [
+  'terminal_open',
+  'terminal_send',
+  'run_code'
+] as const
+
+/** True when the tool layer only allows this tool in `danger-full-access`. */
+export function requiresDangerFullAccessTool(toolName: string): boolean {
+  return (DANGER_FULL_ACCESS_TOOL_NAMES as readonly string[]).includes(toolName)
+}
 
 /**
  * Tools that build or execute **model-written code** (the plugin workshop). `plugin_verify`
@@ -123,6 +142,7 @@ export const READ_TOOL_NAMES = [
 /** Union of every explicitly classified tool name. */
 export const CLASSIFIED_TOOL_NAMES = [
   ...WRITE_TOOL_NAMES,
+  ...DANGER_FULL_ACCESS_TOOL_NAMES,
   ...CODE_EXEC_TOOL_NAMES,
   ...EXEC_TOOL_NAMES,
   ...READ_TOOL_NAMES

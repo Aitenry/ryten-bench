@@ -16,7 +16,7 @@ import {
   setProfileSwitchInProgress
 } from './runtime'
 import { createDatabase } from '../database/loading'
-import { getDatabaseRef, setDatabaseInstance } from '../database/instance'
+import { getDatabaseRef, isDatabaseReady, setDatabaseInstance } from '../database/instance'
 import { runMigrations } from '../database/orm'
 import { applyWorkspaceSettings } from '../database/workspace-settings'
 import { backupSeam } from '@backup'
@@ -25,6 +25,8 @@ import { activeHarnessStreams, streamAbortControllers } from '../context'
 import { reloadAllExternalMains, unloadAllExternalMains } from '../plugins/host'
 import { waitForPluginOperations } from '../plugins/operation-lock'
 import { closeAllMcp } from '../runtime/harness/mcp'
+import { reconcilePermissionsAfterAccountSwitch } from '../runtime/harness/permission-store'
+import { scheduleRunner } from '../runtime/harness/schedule-runner'
 import { closeAllMnemon } from '../services/harness/mnemon-singleton'
 import { startSystemModules, stopSystemModules } from '../system'
 import { resetHarnessAccountState } from '../system/harness'
@@ -91,6 +93,13 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
+/**
+ * Budget for draining an in-flight scheduled run before the data-space swap. Same order of
+ * magnitude as the sync / plugin budgets below: a turn that cannot finish in this window cancels
+ * the switch (a restart is safer than letting the turn write across the swap).
+ */
+const SWITCH_SCHEDULE_DRAIN_MS = 15_000
+
 /** Bounded wait: steps like database close / sync shutdown that "may be held up by running tasks" must not block an account switch indefinitely */
 async function withTimeout(task: Promise<unknown>, ms: number): Promise<boolean> {
   let timer: NodeJS.Timeout | null = null
@@ -121,8 +130,10 @@ async function withTimeout(task: Promise<unknown>, ms: number): Promise<boolean>
 function canSwitchInPlace(): boolean {
   if (!isAccountProfileReady()) return false
   if (!isInitComplete()) return false
-  const db = getDatabaseRef()
-  return db !== null && db.isInitialized()
+  // `isDatabaseReady()` means "installed **and open**": an instance whose store is already closing
+  // (the final encrypted snapshot flush) or detached is not "actually connected" even though the
+  // reference is still installed, so the switch falls back to the restart path (HARNESS-R-04).
+  return isDatabaseReady()
 }
 
 /** (1) Quiesce: make everything that may read/write account data stop (order = dependency unload order) */
@@ -177,6 +188,21 @@ async function quiesceForSwitch(): Promise<void> {
     stopSystemModules()
   } catch (err) {
     logger.warn('[Profiles] Failed to stop system modules before switch:', err)
+  }
+
+  /**
+   * Drain the scheduler. Stopping the system modules disposes the periodic timer and revokes the
+   * scheduled-turn drive, but a tick that is already inside its scheduled turn keeps running: unlike
+   * a chat stream it is not registered in `activeHarnessStreams`, so the abort/wait above does not
+   * cover it (COMBO-03). Let it finish before the database is closed; on timeout cancel the switch
+   * (the caller restarts instead), because a turn still writing across the swap would park in
+   * `getDatabaseInstanceWhenAvailable()` and resume against the **new** account's database.
+   */
+  const scheduleIdle = await scheduleRunner.waitIdle(SWITCH_SCHEDULE_DRAIN_MS)
+  if (!scheduleIdle) {
+    throw new Error(
+      'A scheduled task is still running; this account switch was canceled — retry shortly'
+    )
   }
 
   // Third-party plugin main modules: they may have opened plugin-state / database handles at load time
@@ -313,6 +339,21 @@ export async function switchAccountProfile(
     const result: ApplyProfileResult = applyProfile(userDataDir, desired, identity)
     logApplyResult(result, desired)
     setActiveProfileKey(desired)
+
+    /**
+     * Per-topic permission modes live in machine-level settings but are keyed by the **previous**
+     * account's numeric topic ids (a per-account database serial). Reconcile them immediately after
+     * the swap — before anything reads or writes the new space — so the new account's conversation
+     * cannot silently inherit the old mode (including `danger-full-access` without the mode-switch
+     * risk confirmation, COMBO-04). Doing it here (not in the restore step) also covers a failed
+     * reconnect/relaunch, where restore never runs.
+     */
+    const clearedPermissionModes = reconcilePermissionsAfterAccountSwitch()
+    if (clearedPermissionModes > 0) {
+      logger.info(
+        `[Profiles] Cleared ${clearedPermissionModes} per-topic permission mode override(s) from the previous account`
+      )
+    }
 
     await reconnectDatabase()
     restoreRuntimeAfterSwitch()

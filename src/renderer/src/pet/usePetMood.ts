@@ -5,6 +5,7 @@ import {
   type PetAction,
   type PetExpression
 } from '@shared/pet'
+import { isPetAction, showcaseStep } from './showcase-cycle'
 
 /**
  * Behaviour state machine for the desktop pet.
@@ -130,6 +131,9 @@ export function usePetMood(preview = false): PetMood {
   )
 
   const triggerAction = useCallback((next: PetAction) => {
+    // The showcase used to call this with `undefined` (fractional array index), which scheduled a
+    // `NaN` timer; refuse anything that is not a real action instead of arming a dead animation.
+    if (!isPetAction(next)) return
     if (actionTimerRef.current !== null) window.clearTimeout(actionTimerRef.current)
     if (actionStartTimerRef.current !== null) window.clearTimeout(actionStartTimerRef.current)
     // A 20ms gap lets the CSS animation restart even when the same action is triggered twice.
@@ -317,15 +321,12 @@ export function usePetMood(preview = false): PetMood {
     if (!showcase) return
     clearExpressionTimer()
     let index = 0
-    setExpressionState(PET_EXPRESSION_ORDER[0])
+    setExpressionState(showcaseStep(0).expression)
     const timer = window.setInterval(() => {
       index = (index + 1) % PET_EXPRESSION_ORDER.length
-      const next = PET_EXPRESSION_ORDER[index]
-      setExpressionState(next)
-      if (index % 3 === 1) {
-        const actions: PetAction[] = ['bounce', 'flare', 'spin', 'hug']
-        triggerAction(actions[(index / 3) % actions.length])
-      }
+      const step = showcaseStep(index)
+      setExpressionState(step.expression)
+      if (step.action) triggerAction(step.action)
     }, 2200)
     return () => window.clearInterval(timer)
   }, [showcase, clearExpressionTimer, triggerAction])

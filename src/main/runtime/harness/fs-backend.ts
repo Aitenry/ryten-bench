@@ -382,6 +382,10 @@ function resolveVirtualPath(
 
   // Normalize to POSIX separators
   let normalized = vp.replace(/\\/g, '/')
+  // A file mention is written as `@/uploads/report.md` in the prompt (the composer's `@` form).
+  // Models copy that spelling into tool arguments; strip the single mention marker so the same
+  // virtual path resolves with or without it.
+  if (normalized.startsWith('@')) normalized = normalized.slice(1)
   // Reject Windows absolute paths (e.g. E:\...) outright to prevent drive scanning
   if (/^[a-zA-Z]:\//.test(normalized)) {
     return { error: mainFormat(tr.path.absolute, { path: vp }) }

@@ -277,6 +277,7 @@ const RuntimeEntryRow: React.FC<{
           type="text"
           size="small"
           danger
+          aria-label={translate('common.action.delete')}
           icon={<DeleteOutlined />}
           className="opacity-0 group-hover:opacity-100 transition-opacity"
         />
@@ -1313,6 +1314,7 @@ const MemorySettings: React.FC = () => {
               <Button
                 type="text"
                 size="small"
+                aria-label={translate('common.action.refresh')}
                 icon={<ReloadOutlined />}
                 loading={loadingSnapshot}
                 onClick={() => loadSnapshot()}

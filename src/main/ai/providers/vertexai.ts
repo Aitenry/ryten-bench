@@ -91,6 +91,11 @@ export class ChatVertexAI extends GoogleChatModelBase {
     const method = streaming ? 'streamGenerateContent' : 'generateContent'
     const query = streaming ? '?alt=sse' : ''
     if (this.apiKey) {
+      // Vertex AI Express Mode: the upstream contract is the `key` query parameter (the header
+      // alternative is not part of the documented Express-Mode surface, so it is not used here to
+      // avoid breaking existing users). Residual risk (PRIV-05) is contained by the base class:
+      // every transport error passes through `maskProviderRequestError`, which redacts this value
+      // and the URL's credential parameters before the text can reach a log or the UI.
       const key = `key=${encodeURIComponent(this.apiKey)}`
       return `${this.endpointHost()}/v1/publishers/google/models/${model}:${method}?${streaming ? `alt=sse&${key}` : key}`
     }
@@ -105,5 +110,11 @@ export class ChatVertexAI extends GoogleChatModelBase {
     if (this.apiKey) return {}
     const token = await this.accessTokenValue()
     return { authorization: `Bearer ${token}` }
+  }
+
+  /** Express-Mode key travels in the URL; also mask it explicitly from transport errors. */
+  protected requestSecrets(): string[] {
+    const apiKey = this.apiKey
+    return apiKey ? [apiKey] : []
   }
 }

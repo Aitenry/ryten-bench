@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { theme, Input, Empty, Tag, Tooltip } from 'antd'
+import { theme, Input, Empty, Tag, Tooltip, Popover, Select } from 'antd'
 import { SkeletonTodoPane } from '@renderer/components/system/Skeleton'
 import {
   RiPlayLine,
@@ -11,10 +11,12 @@ import {
   RiFlag2Line,
   RiPriceTag3Line,
   RiLoader2Line,
-  RiErrorWarningLine
+  RiErrorWarningLine,
+  RiLinkM
 } from '@remixicon/react'
 import dayjs from 'dayjs'
 import TipTapMarkdownEditor from '@renderer/components/markdown/TipTapMarkdownEditor'
+import { useMessage } from '@renderer/hooks/useMessage'
 import { useTranslation } from '@renderer/i18n'
 import SpinningIcon from '@renderer/components/SpinningIcon'
 import { notesApi } from '../../api/notes'
@@ -22,6 +24,12 @@ import type { TodoItem } from '../../types/notes'
 
 interface TodoPaneProps {
   todoId: number
+  /**
+   * All todo items, used as the candidate list of the dependency editor.
+   * The page already loads them for the tree, so the pane reuses that bounded list instead of
+   * issuing another all-rows query when it opens.
+   */
+  allTodos: TodoItem[]
   /** Parent token: bumped after the tree row "⋯" changes status/metadata, so this page re-reads the store */
   reloadToken?: number
   /** Status transition: shares one implementation with the tree row "⋯" (write to store + refresh tree + make this page re-read) */
@@ -59,17 +67,23 @@ const AUTO_SAVE_DELAY = 1500
 
 const TodoPane: React.FC<TodoPaneProps> = ({
   todoId,
+  allTodos,
   reloadToken = 0,
   onSetStatus,
   onOpenProperties,
   onTitleSaved
 }) => {
   const { token } = theme.useToken()
+  const { viewMessage } = useMessage()
   const { t } = useTranslation()
 
   const [todo, setTodo] = useState<TodoItem | null>(null)
   const [loading, setLoading] = useState(true)
   const [notFound, setNotFound] = useState(false)
+  /* ── Dependency graph (GUI-N-03): the backend IPC and data model existed, no UI consumed them ── */
+  /** Ids of the prerequisite tasks this task depends on (blocked-by list) */
+  const [dependencyIds, setDependencyIds] = useState<number[]>([])
+  const [dependencySaving, setDependencySaving] = useState(false)
 
   /* ── Title + body (Markdown): same source as the document page, both edited inline here ── */
   const [title, setTitle] = useState('')
@@ -187,6 +201,62 @@ const TodoPane: React.FC<TodoPaneProps> = ({
     setNotFound(false)
     load().then()
   }, [load])
+
+  /**
+   * Load this task's prerequisites. `getAll` returns only the lightweight dependency rows
+   * (task id pairs), not every todo body; the candidate titles come from the `allTodos` prop the
+   * page already loaded for the tree.
+   */
+  const loadDependencies = useCallback(async (): Promise<void> => {
+    try {
+      const rows = await notesApi.taskDependencies.getAll()
+      setDependencyIds(
+        rows.filter((row) => row.task_id === todoId).map((row) => row.depends_on_task_id)
+      )
+    } catch (error) {
+      console.error('Failed to load task dependencies:', error)
+    }
+  }, [todoId])
+
+  useEffect(() => {
+    void loadDependencies()
+  }, [loadDependencies])
+
+  /** Add/remove prerequisite tasks (the main-process transaction validates cycles/self-edges). */
+  const handleDependencyChange = useCallback(
+    async (nextIds: number[]): Promise<void> => {
+      const messageKey = 'todo-dependencies'
+      const added = nextIds.filter((id) => !dependencyIds.includes(id))
+      const removed = dependencyIds.filter((id) => !nextIds.includes(id))
+      if (added.length === 0 && removed.length === 0) return
+      setDependencySaving(true)
+      try {
+        for (const dependsOnTaskId of removed) {
+          await notesApi.taskDependencies.delete(todoId, dependsOnTaskId)
+        }
+        for (const dependsOnTaskId of added) {
+          await notesApi.taskDependencies.add(todoId, dependsOnTaskId)
+        }
+        await loadDependencies()
+      } catch (error) {
+        console.error('Failed to update task dependencies:', error)
+        viewMessage(
+          messageKey,
+          'error',
+          t(
+            removed.length > 0
+              ? 'notes.todo.dependency.removeFailed'
+              : 'notes.todo.dependency.addFailed'
+          )
+        )
+        // Re-read so the UI never shows an optimistic state the database rejected (e.g. a cycle).
+        await loadDependencies()
+      } finally {
+        setDependencySaving(false)
+      }
+    },
+    [dependencyIds, todoId, loadDependencies, viewMessage, t]
+  )
 
   /* Flush unsaved title and body on unmount (switching todo / leaving the page) */
   useEffect(() => {
@@ -548,6 +618,85 @@ const TodoPane: React.FC<TodoPaneProps> = ({
               <RiSettings3Line size={12} />
               {t('notes.term.properties')}
             </span>
+            {/* Dependencies (GUI-N-03): chips for the prerequisites this task depends on plus a
+                multi-select editor; writes go through the existing taskDeps IPC. */}
+            {dependencyIds.map((depId) => (
+              <Tag
+                key={`dep-${depId}`}
+                variant="filled"
+                closable
+                onClose={(e) => {
+                  e.preventDefault()
+                  void handleDependencyChange(dependencyIds.filter((id) => id !== depId))
+                }}
+                style={{
+                  margin: 0,
+                  fontSize: 12,
+                  padding: '1px 10px',
+                  borderRadius: 10,
+                  color: token.colorTextSecondary,
+                  background: token.colorFillTertiary,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4
+                }}
+              >
+                <RiLinkM size={12} />
+                {allTodos.find((item) => item.id === depId)?.title ??
+                  t('notes.breadcrumb.todoWithId', { id: depId })}
+              </Tag>
+            ))}
+            <Popover
+              trigger="click"
+              placement="bottomLeft"
+              content={
+                <div style={{ width: 260 }}>
+                  <Select
+                    mode="multiple"
+                    allowClear
+                    loading={dependencySaving}
+                    value={dependencyIds}
+                    placeholder={t('notes.todo.dependency.placeholder')}
+                    style={{ width: '100%' }}
+                    optionFilterProp="label"
+                    onChange={(next: number[]) => {
+                      void handleDependencyChange(next)
+                    }}
+                    options={allTodos
+                      .filter((item) => item.id !== todoId)
+                      .map((item) => ({ value: item.id, label: item.title }))}
+                  />
+                </div>
+              }
+            >
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  cursor: 'pointer',
+                  fontSize: 12,
+                  padding: '1px 10px',
+                  borderRadius: 10,
+                  border: `1px solid ${token.colorBorderSecondary}`,
+                  color: token.colorTextTertiary,
+                  background: 'transparent',
+                  transition: 'all 0.15s'
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.background = token.colorFillTertiary
+                  e.currentTarget.style.color = token.colorTextSecondary
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.background = 'transparent'
+                  e.currentTarget.style.color = token.colorTextTertiary
+                }}
+              >
+                <RiLinkM size={12} />
+                {t('notes.todo.dependency.dependsOn')}
+                {dependencyIds.length > 0 ? ` · ${dependencyIds.length}` : ''}
+              </span>
+            </Popover>
           </div>
         </div>
 

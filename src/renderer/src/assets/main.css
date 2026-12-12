@@ -1649,6 +1649,11 @@ body.home-resizing * {
   margin: 0 2px;
   padding: 0 5px;
   vertical-align: middle;
+  /* Optical centering against the message text: a 19px pill on the normal text line reads ~2px
+     low because CJK glyphs sit higher in the line box than the pill's geometric center. A
+     relative offset corrects the eye without changing the line box or the chip's hit area. */
+  position: relative;
+  top: -2px;
   border: 1px solid var(--urf-border);
   border-radius: 6px;
   background: var(--urf-bg);
@@ -1663,6 +1668,72 @@ body.home-resizing * {
   opacity: 0.8;
 }
 .harness-user-fileref-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/**
+ * Quote tag in a sent user message: the same pill as the composer's quote chip (the user asked for
+ * the two to match on 2026-12-12). The full excerpt/source stays in the native tooltip; the tag
+ * shows the file name or a short excerpt.
+ */
+.harness-user-quote-tag {
+  max-width: min(360px, 100%);
+  cursor: default;
+}
+.harness-user-quote-tag > svg {
+  flex: 0 0 auto;
+  opacity: 0.8;
+}
+.harness-user-quote-range {
+  flex: 0 0 auto;
+  margin-left: 2px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.65;
+}
+
+/**
+ * Document attachment of a sent user message: a real button that opens the uploaded copy in the
+ * workspace viewer (same target the agent reads at `/uploads/<name>`). It replaces the old static
+ * blue tag and is also the chip shown when the message carries no text at all. Colors are injected
+ * as CSS variables by UserMessage, so both themes follow antd without duplicating the palette.
+ */
+.harness-user-attachment {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 6px 11px;
+  border: 1px solid var(--ura-border);
+  border-radius: 8px;
+  background: var(--ura-bg);
+  color: var(--ura-text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.2;
+  text-align: left;
+}
+.harness-user-attachment[data-openable='true'] {
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease;
+}
+.harness-user-attachment[data-openable='true']:hover {
+  border-color: var(--ura-border-hover);
+  background: var(--ura-bg-hover);
+}
+.harness-user-attachment:focus-visible {
+  outline: 2px solid var(--ura-focus);
+  outline-offset: 2px;
+}
+.harness-user-attachment__label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

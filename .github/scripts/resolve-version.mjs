@@ -61,7 +61,7 @@ function git(...args) {
 function parseVersion(raw) {
   const text = String(raw).trim()
   const match = STABLE_TAG.exec(text)
-  if (!match) throw new Error(`不是合法的正式版本号：${JSON.stringify(raw)}`)
+  if (!match) throw new Error(`not a valid stable version number: ${JSON.stringify(raw)}`)
   return [Number(match[1]), Number(match[2]), Number(match[3])]
 }
 
@@ -142,7 +142,7 @@ function main() {
   let kind
 
   if (republish) {
-    if (!latest) throw new Error('没有可复用的正式版本 tag，无法执行同版本重发')
+    if (!latest) throw new Error('no stable version tag to reuse; cannot republish the same version')
     // Same-version content rebuild: reuse the latest stable version. The release job overwrites
     // the existing assets; clients see a new contentSha256 in latest*.yml.
     version = format(latest.parts)
@@ -190,9 +190,9 @@ function main() {
   console.log(lines.join('\n'))
   if (!shouldRelease) {
     const reason = alreadyReleased
-      ? `tag ${releaseTag} 已经存在（工作流重跑？）`
-      : `上次发版（${latest ? latest.tag : '无'}）之后没有新的提交`
-    console.log(`::notice::这次没有可发布的版本：${reason}`)
+      ? `tag ${releaseTag} already exists (workflow rerun?)`
+      : `no new commits since the last release (${latest ? latest.tag : 'none'})`
+    console.log(`::notice::nothing to release this time: ${reason}`)
   }
 }
 

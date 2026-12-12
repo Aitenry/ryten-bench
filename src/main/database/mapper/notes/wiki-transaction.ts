@@ -49,8 +49,16 @@ import {
   type WikiDirectorySourceRow
 } from '../../../data-platform/adapters/local/payloads.ts'
 import { deleteImageInTransaction, saveImageInTransaction } from './image-transaction.ts'
+import { cleanGraphRefs } from './document-transaction.ts'
 
 const DATASET = 'notes.wikis' as const
+
+/**
+ * Dataset of the documents that the cascade may delete. Their tombstones are recorded in the same
+ * transaction: without them a peer that already holds the document can re-create it as an orphan
+ * through last-write-wins, because the document row disappearing locally was never announced.
+ */
+const DOCUMENT_DATASET = 'notes.documents' as const
 
 /** Edition gate shared by every write core: `record: false` is what a pristine build passes. */
 export interface WikiWriteOptions {
@@ -285,13 +293,16 @@ export async function updateWikiTx(
 }
 
 /**
- * Deletes a wiki, its cover image when free, and records the outbox tombstone in one transaction.
+ * Deletes a wiki, its cover image when free, and records the outbox tombstones in one transaction.
  * The directories are embedded in the wiki entity, so their rows are removed by the cascade and only
  * their `dir:` identity mappings are cleaned explicitly; the wiki mapping itself survives so the
  * tombstone can still be replayed/pushed (same rule as documents/todos).
  *
- * The document cleanup keeps the mapper's historical rule: workspace-level documents are deleted
- * only when no wiki directory references them any more.
+ * Documents whose last directory link disappears with the wiki are deleted too (NOTES-01) and each
+ * one records its own `notes.documents` tombstone in the same transaction (N5): the cascade is a
+ * local consequence of the wiki tombstone, but a peer that already holds the document would
+ * otherwise re-create it as an orphan via last-write-wins because that device never saw its delete.
+ * The graph-reference cleanup runs for the same documents, mirroring `deleteDocTx`.
  */
 export async function deleteWikiTx(
   db: Orm,
@@ -323,30 +334,52 @@ export async function deleteWikiTx(
     `)
     const directoryIds = (directoryResult.rows as Array<{ id: number }>).map((row) => row.id)
 
-    // 4. Delete shared documents only when no directory references them any more.
-    if (documentIds.length > 0) {
-      const docIds = sql.join(
-        documentIds.map((documentId) => sql`${documentId}`),
-        sql`, `
-      )
-      await tx.execute(sql`
-        delete from documents
-        where id in (${docIds})
-          and not exists (
-            select 1 from directory_documents dd where dd.doc_id = documents.id
-          )
-      `)
-    }
-
-    // 5. Record the tombstone while the wiki still exists (an upsert needs a row to build a payload;
+    // 4. Record the tombstone while the wiki still exists (an upsert needs a row to build a payload;
     //    a delete only needs the identity mapping).
     if (wikiRow !== undefined && options.record !== false) {
       await recorder.recordDelete(tx, { dataset: DATASET, localId: String(id), baseCursor: 0 })
       recorded = true
     }
 
-    // 6. Remove the wiki row; foreign keys cascade wiki_directories and directory_documents.
+    // 5. Remove the wiki row; foreign keys cascade wiki_directories and directory_documents.
     await tx.execute(sql`delete from wiki where id = ${id}`)
+
+    // 6. Delete documents whose last directory link disappeared with this wiki; documents still
+    //    referenced by another wiki's directory survive. This must run *after* the wiki delete:
+    //    before it, the "no directory references it" predicate still saw this wiki's own links, so
+    //    no document was ever deleted and the rows were orphaned (NOTES-01).
+    if (documentIds.length > 0) {
+      const docIds = sql.join(
+        documentIds.map((documentId) => sql`${documentId}`),
+        sql`, `
+      )
+      const deletedDocuments = await tx.execute(sql`
+        delete from documents
+        where id in (${docIds})
+          and not exists (
+            select 1 from directory_documents dd where dd.doc_id = documents.id
+          )
+        returning id
+      `)
+      const removedDocumentIds = (deletedDocuments.rows as Array<{ id: number }>).map(
+        (row) => row.id
+      )
+      // A removed document must not leave graph references behind (same rule as deleteDocTx).
+      await cleanGraphRefs(tx, removedDocumentIds)
+      // ...and its deletion must be announced to the peer devices in the same transaction, or a
+      // later `notes.documents` upsert from a peer would re-create the document as an orphan (N5).
+      // The identity mapping survives (same rule as deleteDocTx), so replay/push can resolve it.
+      if (removedDocumentIds.length > 0 && options.record !== false) {
+        for (const documentId of removedDocumentIds) {
+          await recorder.recordDelete(tx, {
+            dataset: DOCUMENT_DATASET,
+            localId: String(documentId),
+            baseCursor: 0
+          })
+        }
+        recorded = true
+      }
+    }
 
     // 7. The directory mappings no longer describe live rows (the directories were embedded).
     await deleteDirectoryMappings(tx, directoryIds)

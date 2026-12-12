@@ -16,6 +16,8 @@
 import logger from 'electron-log'
 import { nextRunAfterRun, selectDueTaskIds } from './schedule-core'
 import { scheduleStore, type ScheduleStore } from './schedule-store'
+import { getDatabaseGeneration } from '../../database/instance'
+import { isDatabaseUnavailableError } from '../../database/readiness'
 import type {
   ScheduledTask,
   ScheduleRunArtifact,
@@ -158,6 +160,27 @@ export class ScheduleRunner {
   }
 
   /**
+   * Wait until no scheduled work is in flight.
+   *
+   * Used by the in-place account switch: a tick that is already inside its scheduled turn is not a
+   * chat stream (it is not registered in `activeHarnessStreams`), so the switch must drain it
+   * explicitly before closing the old database. A turn still writing across the swap would have its
+   * database work park in `getDatabaseInstanceWhenAvailable()` and resume against the **new**
+   * account's database.
+   *
+   * @returns true when idle, false when the timeout elapsed first.
+   */
+  async waitIdle(timeoutMs = 15_000, pollMs = 50): Promise<boolean> {
+    const deadline = Date.now() + Math.max(0, timeoutMs)
+    const interval = Math.max(1, pollMs)
+    for (;;) {
+      if (!this.isBusy()) return true
+      if (Date.now() >= deadline) return false
+      await new Promise<void>((resolve) => setTimeout(resolve, interval))
+    }
+  }
+
+  /**
    * Check and execute due tasks; returns how many were actually executed this round.
    *
    * Safe to call repeatedly (manual trigger / tests); a failure only affects that task, which is
@@ -184,7 +207,23 @@ export class ScheduleRunner {
   private async runTick(now: Date): Promise<number> {
     const drive = this.drive
     if (!drive) return 0
-    const tasks = await this.store.list()
+    // Captured before any await: an in-place account switch replaces the database instance while a
+    // scheduled turn is running, and the run record must then not be written into the new account's
+    // database (the task id belongs to the previous data space). COMBO-03.
+    const generation = getDatabaseGeneration()
+    let tasks: ScheduledTask[]
+    try {
+      tasks = await this.store.list()
+    } catch (err) {
+      // `canRun()` is a pre-check and the connection can close right after it (the lock screen or
+      // quit closes the database, and the final encrypted snapshot takes about a second). That is a
+      // normal transition, not a scheduler failure: stay quiet and try again after the next open.
+      if (isDatabaseUnavailableError(err)) {
+        logger.debug('[Schedule] Tick skipped: the database became unavailable (locked/starting)')
+        return 0
+      }
+      throw err
+    }
     const dueIds = selectDueTaskIds(tasks, now, {
       running: this.running,
       limit: MAX_TASKS_PER_TICK
@@ -216,6 +255,15 @@ export class ScheduleRunner {
 
       // Next trigger: a one-off task is disabled after running; others recompute from "now"
       // (missed triggers are not caught up)
+      // A swap that happened while the turn was running: the run executed against the previous data
+      // space, so its record is dropped instead of being attached to the new account's database.
+      if (generation !== getDatabaseGeneration()) {
+        logger.debug(
+          `[Schedule] Run of task #${task.id} not recorded: the database instance was replaced`
+        )
+        executed += 1
+        continue
+      }
       const nextRunAt = nextRunAfterRun(task.when, now)
       try {
         await this.store.markRun(task.id, {
@@ -232,8 +280,15 @@ export class ScheduleRunner {
         })
       } catch (err) {
         // A recording failure does not undo the turn just executed, but a stale schedule would
-        // re-trigger or stop triggering, so it must be logged
-        logger.warn(`[Schedule] Failed to record run for task #${task.id}:`, err)
+        // re-trigger or stop triggering, so it must be logged. A connection closed by the lock
+        // transition is the expected race and only worth a debug line.
+        if (isDatabaseUnavailableError(err)) {
+          logger.debug(
+            `[Schedule] Run of task #${task.id} not recorded: the database became unavailable`
+          )
+        } else {
+          logger.warn(`[Schedule] Failed to record run for task #${task.id}:`, err)
+        }
       }
       // Scheduled runs are headless: there is no renderer event to tell the user the task finished,
       // so the OS notification is the only completion signal (fire-and-forget).
@@ -262,21 +317,36 @@ export class ScheduleRunner {
     if (!drive) return { ok: false, error: 'unavailable' }
     // A manual re-run needs the database: report it as unavailable while the profile is sealed.
     if (!this.canRun()) return { ok: false, error: 'unavailable' }
+    // Same swap guard as the tick path (see runTick): a data-space switch during the turn must not
+    // make this re-run overwrite a record in the new account's database.
+    const generation = getDatabaseGeneration()
     if (this.running.has(taskId)) return { ok: false, error: 'busy' }
     // Claim the task synchronously, before the first await: otherwise a tick could start the same
     // task while this lookup is in flight and both turns would run concurrently.
     this.running.add(taskId)
     let task: ScheduledTask
     let existing: ScheduleRunRecord | undefined
+    /**
+     * The claim must be released on **every** path that does not start the drive. Only the drive
+     * phase's finally used to clear it, so `not-found` / `run-not-found` / store errors left the id
+     * in `running` forever: `isBusy()` stayed true, `waitIdle()` could never succeed again, and every
+     * later account switch timed out on the scheduler drain and fell back to a full relaunch.
+     */
+    let prepared = false
     try {
       const found = await this.store.get(taskId)
       if (!found) return { ok: false, error: 'not-found' }
       task = found
       existing = await this.store.getRun(taskId, runId)
       if (!existing) return { ok: false, error: 'run-not-found' }
+      prepared = true
     } catch (err) {
       logger.warn(`[Schedule] Failed to prepare re-run of task #${taskId}:`, err)
       return { ok: false, error: 'not-executed' }
+    } finally {
+      // Do not release here when the drive is about to start: the drive phase holds the claim in its
+      // own finally (single flight until the turn actually ends).
+      if (!prepared) this.running.delete(taskId)
     }
 
     let status: ScheduleRunStatus = 'completed'
@@ -302,6 +372,15 @@ export class ScheduleRunner {
         ok: false,
         error: run.detail === 'target-missing' ? 'target-missing' : 'not-executed'
       }
+    }
+
+    // A swap that happened while the re-run executed: drop the update instead of writing the
+    // previous account's record into the new data space.
+    if (generation !== getDatabaseGeneration()) {
+      logger.debug(
+        `[Schedule] Re-run of task #${task.id} not recorded: the database instance was replaced`
+      )
+      return { ok: false, error: 'not-executed' }
     }
 
     try {

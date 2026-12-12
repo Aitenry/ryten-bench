@@ -30,6 +30,38 @@ const NEXT_PIN_ORDER = sql`(select coalesce(max(sort_order), 0) + 1 from ${llm_p
 
 // --- Internal helpers ---
 
+/** Corrupt JSON columns already reported, so a repeated list load does not spam the log. */
+const warnedCorruptJsonColumns = new Set<string>()
+
+/**
+ * Parse a JSON text column written by this mapper.
+ *
+ * A row can be hand-edited or left half-written by a failed migration/partial write, and one
+ * damaged column must not blank out the whole provider settings list (SHELL-03). On a parse
+ * failure the column degrades to "unset" and the list keeps returning the row, so the user can
+ * still see, repair and delete it; the raw value is never rewritten or deleted here.
+ */
+function parseJsonColumn(
+  rowId: number,
+  column: 'metadata' | 'extra_config',
+  raw: string | null
+): unknown {
+  if (!raw) return null
+  try {
+    return JSON.parse(raw)
+  } catch (error) {
+    const warningKey = `${rowId}:${column}`
+    if (!warnedCorruptJsonColumns.has(warningKey)) {
+      warnedCorruptJsonColumns.add(warningKey)
+      logger.warn(
+        `[provider] Corrupt ${column} JSON in provider row id=${rowId}; listing the provider with the column unset:`,
+        error
+      )
+    }
+    return null
+  }
+}
+
 /**
  * Build the config from a row. When includeKey=false, api_key is always null (list/read-only
  * scenarios where the decrypted key must never leave the main process); runtime read paths
@@ -53,8 +85,11 @@ function rowToConfig(row: LlmProviderRow, includeKey = true): LlmProviderConfig 
     thinking_mode: (row.thinking_mode as ThinkingMode | null) ?? 'auto',
     reasoning_effort: row.reasoning_effort ?? null,
     max_tool_rounds: row.max_tool_rounds ?? DEFAULT_MAX_TOOL_ROUNDS,
-    extra_config: row.extra_config ? JSON.parse(row.extra_config) : null,
-    metadata: row.metadata ? (JSON.parse(row.metadata) as ModelMetadata) : null,
+    extra_config: parseJsonColumn(row.id, 'extra_config', row.extra_config) as Record<
+      string,
+      unknown
+    > | null,
+    metadata: parseJsonColumn(row.id, 'metadata', row.metadata) as ModelMetadata | null,
     is_default: row.is_default ?? false,
     is_enabled: row.is_enabled ?? true,
     sort_order: row.sort_order ?? 0,
@@ -328,13 +363,23 @@ async function deleteProviders(ids: number[]): Promise<number> {
     ]
     if (unique.length === 0) return 0
 
+    let deletedCount = 0
     await db.transaction(async (tx) => {
       for (const id of unique) {
-        await tx.delete(llm_providers).where(eq(llm_providers.id, id))
+        // Count the rows the database actually deleted: a cached/stale id (the row was removed in
+        // another window) must not be reported as deleted, otherwise the success toast lies
+        // (SHELL-02).
+        const deleted = await tx
+          .delete(llm_providers)
+          .where(eq(llm_providers.id, id))
+          .returning({ id: llm_providers.id })
+        deletedCount += deleted.length
       }
     })
-    logger.info(`Batch deleted ${unique.length} provider(s).`)
-    return unique.length
+    logger.info(
+      `Batch delete requested ${unique.length} provider(s), deleted ${deletedCount} row(s).`
+    )
+    return deletedCount
   })
 }
 

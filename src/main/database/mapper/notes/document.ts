@@ -23,17 +23,24 @@ type DocumentsTableRow = typeof documents.$inferSelect
 /** Base document row (fields inferred from the schema) */
 export type DocRow = DocumentsTableRow
 
-/** Document list item: document row + body cover + word count (derived from documents_content) */
+/**
+ * Document list item: metadata + body length (derived from documents_content).
+ *
+ * The cover image is **not** part of the list payload: it is a full base64 data URL (up to several
+ * MB) and the list/search pages only render metadata. Opening a document fetches the cover on
+ * demand through {@link DocWithContent} (`getDocById`).
+ */
 export type DocListItem = Pick<
   DocumentsTableRow,
   'id' | 'title' | 'summary' | 'tags' | 'created_at' | 'updated_at'
 > & {
-  image: string | null
   word_count: number
 }
 
+/** One document opened in the editor: the list item plus body and cover image (on-demand load). */
 export type DocWithContent = DocListItem & {
   content: string | null
+  image: string | null
 }
 
 export interface PaginatedResult<T> {
@@ -42,7 +49,23 @@ export interface PaginatedResult<T> {
   total: number
 }
 
-/** Shared projection for list/search: body cover + word count (LENGTH returns NULL for NULL; callers fall back to 0) */
+/** Hard upper bound for one list/search page (the notes page loads documents 500 at a time). */
+export const MAX_DOC_PAGE_SIZE = 500
+const DEFAULT_DOC_LIST_PAGE_SIZE = 10
+const DEFAULT_DOC_SEARCH_PAGE_SIZE = 20
+
+/** Clamp a 1-based page number; invalid input falls back to page 1. */
+function clampPage(page: number | undefined): number {
+  return Number.isFinite(page) ? Math.max(1, Math.floor(page as number)) : 1
+}
+
+/** Clamp a page size to 1..MAX_DOC_PAGE_SIZE; invalid input falls back to `fallback`. */
+function clampPageSize(pageSize: number | undefined, fallback: number): number {
+  const value = Number.isFinite(pageSize) ? Math.floor(pageSize as number) : fallback
+  return Math.min(MAX_DOC_PAGE_SIZE, Math.max(1, value))
+}
+
+/** Shared projection for list/search pages: metadata + body length, **no cover image data**. */
 const docListColumns = {
   id: documents.id,
   title: documents.title,
@@ -50,7 +73,6 @@ const docListColumns = {
   tags: documents.tags,
   created_at: documents.created_at,
   updated_at: documents.updated_at,
-  image: images.data,
   word_count: sql<number | null>`LENGTH(${documents_content.content})`
 }
 
@@ -81,7 +103,7 @@ function notInAnyDirectory(db: Orm): SQL {
 async function getDocById(id: number): Promise<DocWithContent | null> {
   return withOrm('getDocById', async (db) => {
     const rows = await db
-      .select({ ...docListColumns, content: documents_content.content })
+      .select({ ...docListColumns, content: documents_content.content, image: images.data })
       .from(documents)
       .leftJoin(documents_content, eq(documents.id, documents_content.doc_id))
       .leftJoin(images, eq(documents_content.image_id, images.id))
@@ -95,12 +117,14 @@ async function getDocById(id: number): Promise<DocWithContent | null> {
 
 async function getAllDocs(
   page: number = 1,
-  pageSize: number = 10,
+  pageSize: number = DEFAULT_DOC_LIST_PAGE_SIZE,
   excludeWikiId?: number,
   search?: string
 ): Promise<PaginatedResult<DocListItem>> {
   return withOrm('getAllDocs', async (db) => {
-    const offset = (page - 1) * pageSize
+    const safePage = clampPage(page)
+    const safePageSize = clampPageSize(pageSize, DEFAULT_DOC_LIST_PAGE_SIZE)
+    const offset = (safePage - 1) * safePageSize
     const hasExclude = excludeWikiId != null && (excludeWikiId === -1 || excludeWikiId > 0)
 
     const conditions: SQL[] = []
@@ -124,10 +148,9 @@ async function getAllDocs(
       .select(docListColumns)
       .from(documents)
       .leftJoin(documents_content, eq(documents.id, documents_content.doc_id))
-      .leftJoin(images, eq(documents_content.image_id, images.id))
       .where(where)
       .orderBy(desc(documents.updated_at))
-      .limit(pageSize)
+      .limit(safePageSize)
       .offset(offset)
 
     const items = rows.map(normalizeListItem)
@@ -148,13 +171,29 @@ async function getDocTitlesByIds(ids: number[]): Promise<Map<number, string>> {
   })
 }
 
+/**
+ * Search documents by keyword (title / summary / tags / body) with an exact total.
+ *
+ * The page rows and the total come from **one** statement: `count(*) over ()` is computed by the
+ * same content scan that produces the page, instead of running a separate `count(*)` over every
+ * body first (the previous implementation scanned all bodies twice per query; measured in
+ * `tests/manual/qa-2026-12-12/fixes/search/probe-doc-page.mts`).
+ * Only an out-of-range page — where the window count has no row to ride on — falls back to one
+ * exact count query, so pagination metadata stays correct for pages past the end.
+ *
+ * Plain `ILIKE '%term%'` cannot use a b-tree index, so the cost still grows with total body bytes;
+ * a pg_trgm/FTS index would be needed for that, and PGlite only exposes pg_trgm when the database
+ * client is constructed with the extension loaded (see database/store.ts).
+ */
 async function getDocPage(
   query: string,
   page: number = 1,
-  pageSize: number = 20
+  pageSize: number = DEFAULT_DOC_SEARCH_PAGE_SIZE
 ): Promise<PaginatedResult<DocListItem>> {
   return withOrm('getDocPage', async (db) => {
-    const offset = (page - 1) * pageSize
+    const safePage = clampPage(page)
+    const safePageSize = clampPageSize(pageSize, DEFAULT_DOC_SEARCH_PAGE_SIZE)
+    const offset = (safePage - 1) * safePageSize
 
     // Use ILIKE-based search across title, summary, tags, and doc content.
     const pattern = `%${query}%`
@@ -166,28 +205,33 @@ async function getDocPage(
         ilike(documents_content.content, pattern)
       )!
 
-    const countRows = await db
-      .select({ total: count() })
+    const rawRows = await db
+      .select({ ...docListColumns, total_count: sql<number | null>`count(*) over ()` })
       .from(documents)
       .leftJoin(documents_content, eq(documents.id, documents_content.doc_id))
-      .where(matches())
-    const total = Number(countRows[0]?.total) || 0
-
-    if (total === 0) {
-      return { items: [], hasMore: false, total: 0 }
-    }
-
-    const rows = await db
-      .select(docListColumns)
-      .from(documents)
-      .leftJoin(documents_content, eq(documents.id, documents_content.doc_id))
-      .leftJoin(images, eq(documents_content.image_id, images.id))
       .where(matches())
       .orderBy(desc(documents.updated_at))
-      .limit(pageSize)
+      .limit(safePageSize)
       .offset(offset)
 
-    const items = rows.map(normalizeListItem)
+    let total = rawRows.length > 0 ? Number(rawRows[0].total_count) || 0 : 0
+    if (rawRows.length === 0 && offset > 0) {
+      // Requested page is past the last row: no window value available. This is the only path
+      // that still runs a second (count-only) statement; normal pages stay single-scan.
+      const countRows = await db
+        .select({ total: count() })
+        .from(documents)
+        .leftJoin(documents_content, eq(documents.id, documents_content.doc_id))
+        .where(matches())
+      total = Number(countRows[0]?.total) || 0
+    }
+
+    const items = rawRows.map((row) => {
+      const item = normalizeListItem(row)
+      // Drop the window-count helper column: it is not part of the list DTO.
+      delete (item as { total_count?: number | null }).total_count
+      return item
+    })
     const hasMore = offset + items.length < total
     return { items, hasMore, total }
   })

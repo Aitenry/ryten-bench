@@ -60,6 +60,12 @@ export interface ApprovalRequestView {
 /** User decision (only "allow once" and "deny" as temporary decisions; there is no "always allow") */
 export type ApprovalDecision = 'allow-once' | 'deny'
 
+/** Extra context for mode texts that depend on the evaluated tool (e.g. danger-only refusals) */
+export interface ReasonTextContext {
+  toolName?: string
+  mode?: PermissionMode
+}
+
 /** Text source (the wiring layer injects it per UI language; the English fallbacks below are used when unwired) */
 export interface GateTexts {
   /** Text given to the model on denial (including protocol marker and escalation hint) */
@@ -68,10 +74,12 @@ export interface GateTexts {
     reason: DenyReason
     evidence?: string
     detail: string
+    /** The evaluated tool name (texts that mirror the tool layer's own refusal need it) */
+    toolName?: string
   }): string
 
   /** Reason shown in the dialog */
-  reason(code: DenyReason, evidence?: string): string
+  reason(code: DenyReason, evidence?: string, context?: ReasonTextContext): string
 
   /** Text given to the model when escalation parameters are invalid */
   escalationUnavailable(error: EscalationError): string
@@ -135,6 +143,15 @@ export class PermissionGate {
   private readonly pending = new Map<string, PendingApproval>()
   /** Signatures of denied calls: the credential for "may request escalation" */
   private readonly deniedCalls = new Set<string>()
+  /**
+   * Denial reason remembered per denied-call signature.
+   *
+   * The escalation retry must explain the denial with the same wording as the denial itself: a
+   * danger-only tool (`run_code` / `terminal_*`) asks for a "risky command" explanation otherwise,
+   * while the actual rule is "only available in danger-full-access". Populated wherever a call is
+   * recorded as denied (the escalation credential), cleared with it.
+   */
+  private readonly deniedReasons = new Map<string, DenyReason>()
   /** Signatures the user explicitly rejected: identical signatures are not asked again (prevents dialog spam) */
   private readonly rejectedCalls = new Set<string>()
 
@@ -185,7 +202,19 @@ export class PermissionGate {
   /** Clears escalation credentials (called on topic switch / new turn; one denial should not last indefinitely across turns) */
   reset(): void {
     this.deniedCalls.clear()
+    this.deniedReasons.clear()
     this.rejectedCalls.clear()
+  }
+
+  /** Records a denial: the signature becomes the escalation credential and its reason is kept for the wording */
+  private recordDenial(signature: string, reason: DenyReason): void {
+    this.deniedCalls.add(signature)
+    this.deniedReasons.set(signature, reason)
+  }
+
+  /** Reason the same call was denied with (the escalation dialog must explain the same rule) */
+  private denialReasonFor(signature: string): DenyReason {
+    return this.deniedReasons.get(signature) ?? 'risky-command'
   }
 
   /* ── Authorization ── */
@@ -217,11 +246,13 @@ export class PermissionGate {
 
     // 0) The user already rejected this call: no dialog, no execution (the model may ask again only with different arguments)
     if (this.rejectedCalls.has(signature)) {
+      const reason = this.denialReasonFor(signature)
       return {
         run: false,
         text: `${APPROVAL_REJECTED} (${detail})`,
-        cardMessage: this.texts.reason('risky-command', detail),
-        effectiveMode: mode
+        cardMessage: this.texts.reason(reason, detail, { toolName, mode }),
+        effectiveMode: mode,
+        reason
       }
     }
 
@@ -239,20 +270,29 @@ export class PermissionGate {
         }
       }
       const { request } = parsed
+      // Escalation belongs to a call that was just denied: explain that same denial. A danger-only
+      // tool (`run_code` / `terminal_*`) keeps its own "only available in danger-full-access"
+      // wording instead of the generic "risky command" explanation (N3).
+      const denialReason = this.denialReasonFor(signature)
+      const escalationReasonText = this.texts.reason(denialReason, request.justification, {
+        toolName,
+        mode
+      })
       // Nobody can answer an escalation prompt during a scheduled run: fail closed right away
       if (input.nonInteractive) {
-        this.deniedCalls.add(signature)
+        this.recordDenial(signature, denialReason)
         return {
           run: false,
           text: this.texts.denial({
             mode,
-            reason: 'risky-command',
+            reason: denialReason,
             evidence: request.justification,
-            detail
+            detail,
+            toolName
           }),
-          cardMessage: this.texts.reason('risky-command', request.justification),
+          cardMessage: escalationReasonText,
           effectiveMode: mode,
-          reason: 'risky-command'
+          reason: denialReason
         }
       }
       const approved = await this.ask(
@@ -260,8 +300,8 @@ export class PermissionGate {
           topicId,
           toolName,
           detail,
-          reason: this.texts.reason('risky-command', request.justification),
-          reasonCode: 'risky-command',
+          reason: escalationReasonText,
+          reasonCode: denialReason,
           requestedMode: request.mode,
           justification: request.justification
         },
@@ -272,8 +312,9 @@ export class PermissionGate {
         return {
           run: false,
           text: `${APPROVAL_REJECTED} (${detail})`,
-          cardMessage: this.texts.reason('risky-command', detail),
+          cardMessage: escalationReasonText,
           effectiveMode: mode,
+          reason: denialReason,
           asked: true
         }
       }
@@ -288,18 +329,21 @@ export class PermissionGate {
     }
 
     if (verdict.action === 'deny') {
-      // Record as an escalation credential: the model may request a wider mode once for this call
-      this.deniedCalls.add(signature)
+      // Record as an escalation credential: the model may request a wider mode once for this call.
+      // The reason is remembered too, so a later escalation can explain the same rule.
+      const reason = verdict.reason ?? 'risky-command'
+      this.recordDenial(signature, reason)
       const text = this.texts.denial({
         mode,
-        reason: verdict.reason ?? 'risky-command',
+        reason,
         evidence: verdict.evidence,
-        detail
+        detail,
+        toolName
       })
       return {
         run: false,
         text,
-        cardMessage: this.texts.reason(verdict.reason ?? 'risky-command', verdict.evidence),
+        cardMessage: this.texts.reason(reason, verdict.evidence, { toolName, mode }),
         effectiveMode: mode,
         reason: verdict.reason
       }
@@ -308,12 +352,12 @@ export class PermissionGate {
     // 3) Approval required: ask the user (out-of-bounds / dangerous command / external tool under read-only)
     // An unattended run has no user to ask, so deny immediately (fail closed) instead of hanging.
     if (input.nonInteractive) {
-      this.deniedCalls.add(signature)
       const reason = verdict.reason ?? 'risky-command'
+      this.recordDenial(signature, reason)
       return {
         run: false,
-        text: this.texts.denial({ mode, reason, evidence: verdict.evidence, detail }),
-        cardMessage: this.texts.reason(reason, verdict.evidence),
+        text: this.texts.denial({ mode, reason, evidence: verdict.evidence, detail, toolName }),
+        cardMessage: this.texts.reason(reason, verdict.evidence, { toolName, mode }),
         effectiveMode: mode,
         reason: verdict.reason
       }
@@ -323,7 +367,10 @@ export class PermissionGate {
         topicId,
         toolName,
         detail,
-        reason: this.texts.reason(verdict.reason ?? 'risky-command', verdict.evidence),
+        reason: this.texts.reason(verdict.reason ?? 'risky-command', verdict.evidence, {
+          toolName,
+          mode
+        }),
         reasonCode: verdict.reason ?? 'risky-command'
       },
       signal
@@ -335,7 +382,10 @@ export class PermissionGate {
     return {
       run: false,
       text: `${APPROVAL_REJECTED} (${detail})`,
-      cardMessage: this.texts.reason(verdict.reason ?? 'risky-command', verdict.evidence),
+      cardMessage: this.texts.reason(verdict.reason ?? 'risky-command', verdict.evidence, {
+        toolName,
+        mode
+      }),
       effectiveMode: mode,
       reason: verdict.reason,
       asked: true

@@ -224,6 +224,18 @@ export const enUSData: typeof zhCNData = {
     dataApiTitle: 'Data API',
     dataApiSupported: 'Supported (v{{version}})',
     dataApiUnsupported: 'Not supported',
+    /* Sync loop paused for a temporary reason: localized explanation per known cause (GUI-C-01) */
+    dataApiPaused: 'Paused',
+    dataApiPausedSignedOut: 'Sync is paused: sign in and it resumes automatically.',
+    dataApiPausedDatabaseReplacing:
+      'Sync is paused: the local database is being replaced; it resumes automatically.',
+    dataApiPausedAccountChanged:
+      'Sync is paused: the account changed and is reconnecting; it resumes automatically.',
+    dataApiPausedAccountSwitching:
+      'Sync is paused: the account data space is switching; it resumes automatically.',
+    dataApiPausedKeyConflict:
+      "Sync is paused: this device's data key does not match the account key. Resolve the conflict under Vault to resume.",
+    dataApiPausedUnknown: 'Sync is paused for now; it retries automatically.',
     schedulerLastRun: 'Last sync',
     schedulerNextRun: 'Next sync',
     schedulerNever: 'Not yet',

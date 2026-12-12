@@ -41,6 +41,73 @@ export function getUpdateChannel(edition: EditionName = BUILD_EDITION): string {
   return UPDATE_CHANNEL_BY_EDITION[edition]
 }
 
+/** Production feed identity: the release repository both editions update from. */
+export const DEFAULT_GITHUB_OWNER = 'Aitenry'
+export const DEFAULT_GITHUB_REPO = 'ryten-bench'
+
+/** GitHub owner/repo names are path segments; keep them slug-shaped so the feed URL stays valid. */
+const GITHUB_SLUG_PATTERN = /^[A-Za-z0-9_.-]+$/
+
+/**
+ * Validate the GitHub owner/repo the feed resolves to (override-friendly for forks/staging builds,
+ * but the value still has to be a usable repository identity rather than an arbitrary URL path).
+ */
+export function validateGitHubSlug(value: unknown, field: 'owner' | 'repo'): string {
+  if (typeof value !== 'string' || value.trim() === '') {
+    throw new Error(`Update feed GitHub ${field} must be a non-empty string`)
+  }
+  const trimmed = value.trim()
+  // "." / ".." are not repository names and would turn into path segments in the feed URL.
+  if (trimmed === '.' || trimmed === '..' || trimmed.length > 100 || !GITHUB_SLUG_PATTERN.test(trimmed)) {
+    throw new Error(
+      `Update feed GitHub ${field} is not a valid repository ${field}: "${trimmed}" (letters, digits, ".", "_" and "-" only)`
+    )
+  }
+  return trimmed
+}
+
+/**
+ * Validate the Lattice update feed base URL (staging switch, env-only).
+ *
+ * The feed serves electron-updater manifests plus installers, so it has the same trust level as an
+ * installer download: it must be HTTPS (no MITM substitution), must be an absolute base URL
+ * without embedded credentials/query/fragment, and must not point at a specific manifest — the
+ * generic provider appends the channel file, and that channel is derived from the running edition
+ * (`latest*.yml` for connected, `pristine*.yml` for pristine), so a feed for the other edition
+ * would be a misconfiguration that this check rejects.
+ */
+export function validateLatticeUpdateUrl(raw: unknown, edition: EditionName = BUILD_EDITION): string {
+  if (typeof raw !== 'string' || raw.trim() === '') {
+    throw new Error('RYTENBENCH_LATTICE_UPDATE_URL must be a non-empty URL')
+  }
+  const trimmed = raw.trim()
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    throw new Error(`RYTENBENCH_LATTICE_UPDATE_URL is not a valid URL: "${trimmed}"`)
+  }
+  if (parsed.protocol !== 'https:') {
+    throw new Error(
+      `RYTENBENCH_LATTICE_UPDATE_URL must use https (got "${parsed.protocol}"): an update feed over plaintext can be replaced in transit`
+    )
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('RYTENBENCH_LATTICE_UPDATE_URL must not embed credentials')
+  }
+  if (parsed.search || parsed.hash) {
+    throw new Error('RYTENBENCH_LATTICE_UPDATE_URL must be a base URL without query string or fragment')
+  }
+  const lastSegment = parsed.pathname.split('/').filter(Boolean).pop() ?? ''
+  if (/^[a-z0-9-]+(-mac|-linux)?\.ya?ml$/i.test(lastSegment)) {
+    throw new Error(
+      `RYTENBENCH_LATTICE_UPDATE_URL must point at the feed directory, not at a manifest file ` +
+        `(the running ${edition} edition reads "${getUpdateChannel(edition)}*.yml" from it)`
+    )
+  }
+  return trimmed.replace(/\/+$/, '')
+}
+
 export type UpdateFeed =
   | {
       provider: 'github'
@@ -82,9 +149,15 @@ export class GitHubUpdateSource implements UpdateSource {
   readonly allowPrerelease = false
 
   constructor(
-    private readonly owner = process.env.RYTENBENCH_GITHUB_OWNER?.trim() || 'Aitenry',
-    private readonly repo = process.env.RYTENBENCH_GITHUB_REPO?.trim() || 'ryten-bench'
-  ) {}
+    owner = process.env.RYTENBENCH_GITHUB_OWNER?.trim() || DEFAULT_GITHUB_OWNER,
+    repo = process.env.RYTENBENCH_GITHUB_REPO?.trim() || DEFAULT_GITHUB_REPO
+  ) {
+    this.owner = validateGitHubSlug(owner, 'owner')
+    this.repo = validateGitHubSlug(repo, 'repo')
+  }
+
+  private readonly owner: string
+  private readonly repo: string
 
   async resolveFeed(): Promise<UpdateFeed> {
     return {
@@ -108,10 +181,17 @@ export class LatticeUpdateSource implements UpdateSource {
   readonly channel = getUpdateChannel()
   readonly allowPrerelease = false
 
+  private readonly baseUrl: string
+  private readonly requestHeaders?: Record<string, string>
+
   constructor(
-    private readonly baseUrl: string,
-    private readonly requestHeaders?: Record<string, string>
-  ) {}
+    baseUrl: string,
+    requestHeaders?: Record<string, string>,
+    edition: EditionName = BUILD_EDITION
+  ) {
+    this.baseUrl = validateLatticeUpdateUrl(baseUrl, edition)
+    this.requestHeaders = requestHeaders
+  }
 
   async resolveFeed(): Promise<UpdateFeed> {
     return {

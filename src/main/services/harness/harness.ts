@@ -41,6 +41,11 @@ import { buildHumanMessage } from './message-builder'
 import type { UploadedFileRef } from './message-builder'
 import { runStream } from './stream-handler'
 import { DEFAULT_MAX_TOOL_ROUNDS } from '../../../shared/model-params'
+import {
+  UPLOAD_DIR_NAME,
+  uploadVirtualPath,
+  uploadStorageName
+} from '../../../shared/harness/upload-path'
 import type { EvolutionConfig } from '../../runtime/harness/evolution/types'
 
 class HarnessService {
@@ -191,7 +196,7 @@ class HarnessService {
   ): Promise<UploadedFileRef[] | undefined> {
     if (!docs || docs.length === 0 || !this.workspacePath) return undefined
 
-    const uploadsDir = path.join(this.workspacePath, 'uploads')
+    const uploadsDir = path.join(this.workspacePath, UPLOAD_DIR_NAME)
     if (!fs.existsSync(uploadsDir)) {
       fs.mkdirSync(uploadsDir, { recursive: true })
     }
@@ -200,8 +205,9 @@ class HarnessService {
     for (const doc of docs) {
       try {
         // Sanitize the file name: the renderer-supplied fileName may contain path separators or
-        // .., which would write outside the uploads directory if joined directly
-        const safeName = path.basename(doc.fileName)
+        // .., which would write outside the uploads directory if joined directly. The same helper
+        // maps the stored name to the virtual path the UI later opens.
+        const safeName = uploadStorageName(doc.fileName)
         if (!safeName) {
           logger.warn(`[Harness] Ignoring invalid upload file name: ${doc.fileName}`)
           continue
@@ -210,7 +216,7 @@ class HarnessService {
         fs.copyFileSync(doc.filePath, destPath)
         refs.push({
           fileName: safeName,
-          virtualPath: `/uploads/${safeName}`
+          virtualPath: uploadVirtualPath(safeName)
         })
       } catch (err) {
         logger.warn(`Failed to copy uploaded file ${doc.fileName}:`, err)

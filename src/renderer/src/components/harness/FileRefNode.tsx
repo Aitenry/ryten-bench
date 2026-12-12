@@ -2,7 +2,7 @@ import React from 'react'
 import { Node, mergeAttributes } from '@tiptap/core'
 import { ReactNodeViewRenderer, NodeViewWrapper, type NodeViewProps } from '@tiptap/react'
 import FileRefIcon from './FileRefIcon'
-import { fileRefText } from '../../utils/harness/file-ref'
+import { fileRefLabel, fileRefText } from '../../utils/harness/file-ref'
 
 /**
  * Inline file reference node (chip).
@@ -56,18 +56,10 @@ const FileRef = Node.create({
 
 const FileRefView: React.FC<NodeViewProps> = ({ node, deleteNode, editor }) => {
   const path: string = node.attrs.path ?? ''
-  // Windows paths use `\`: split on both separators (a plain split('/') kept the whole absolute
-  // path as the label, so the chip showed a truncated path instead of the file name).
-  const baseName =
-    path
-      .replace(/[\\/]+$/, '')
-      .split(/[\\/]/)
-      .filter(Boolean)
-      .pop() || path
-  const label: string = node.attrs.label || baseName
   const isDir =
     node.attrs.isDirectory === true ||
-    (node.attrs.isDirectory == null && !/\.[^./\\]+$/.test(baseName))
+    (node.attrs.isDirectory == null && !/\.[^./\\]+$/.test(fileRefLabel(path, false)))
+  const label: string = node.attrs.label || fileRefLabel(path, isDir)
 
   return (
     <NodeViewWrapper

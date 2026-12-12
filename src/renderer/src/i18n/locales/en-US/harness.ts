@@ -212,9 +212,9 @@ export const harnessEnUS: typeof harnessZhCN = {
       fileMention: {
         aria: 'Reference a workspace file',
         title: 'Reference file',
-        hint: '↑↓ select · Enter reference · Esc close',
-        hintDir: '↑↓ select · Tab open folder · Enter reference · Esc close',
-        enterHint: 'Tab to open',
+        hint: '↑↓ select · Enter reference file · Esc close',
+        hintDir: '↑↓ select · Enter/Tab open folder · Esc close',
+        enterHint: 'Enter to open',
         loading: 'Reading workspace files…',
         empty: 'No matching files',
         truncated: 'Many files — showing the first {{count}} results',
@@ -264,43 +264,12 @@ export const harnessEnUS: typeof harnessZhCN = {
       saveFailed: 'Failed to save goal: ',
       actionFailed: 'Goal action failed: '
     },
-    /** Goal dialog (opened from the composer command menu) */
+    /** Goal-bar overflow menu (pause / resume / mark complete) and the clear confirmation */
     goalDialog: {
       title: 'Goal',
-      subtitle:
-        "Set or view this conversation's long-term goal. A goal keeps running automatically until it completes, is paused, or reaches its round limit.",
-      emptyHint:
-        'No goal yet. Describe what should be pursued over multiple rounds; Rita continues automatically after each round.',
-      objectiveLabel: 'Objective',
-      objectivePlaceholder: 'e.g. implement the migration plan, add tests and open a PR',
-      roundsLabel: 'Round limit',
-      roundsHint: 'Maximum automatic continuation rounds (default 256)',
-      create: 'Create goal',
-      save: 'Save changes',
       pause: 'Pause',
       resume: 'Resume',
       complete: 'Mark complete',
-      clear: 'Clear goal',
-      newGoal: 'New goal',
-      phaseActive: 'Active',
-      phasePaused: 'Paused',
-      phaseBlocked: 'Blocked',
-      phaseComplete: 'Complete',
-      rounds: '{{current}} / {{max}} rounds started',
-      blockedReason: 'Blocked: {{code}} · {{message}}',
-      activeHint:
-        'The goal continues automatically after each round until it is complete or paused.',
-      pausedHint: 'The goal is paused; click Resume to re-enable automatic continuation.',
-      completeHint: 'The goal is complete; you can start a new one.',
-      objectiveRequired: 'Describe the goal first',
-      missingGoal: 'This conversation has no goal',
-      created: 'Goal created',
-      saved: 'Goal saved',
-      cleared: 'Goal cleared',
-      close: 'Close',
-      createFailed: 'Failed to create the goal: {{message}}',
-      updateFailed: 'Failed to update the goal: {{message}}',
-      clearFailed: 'Failed to clear the goal: {{message}}',
       clearConfirmTitle: 'Clear this goal?',
       clearConfirmBody:
         'The goal is deleted and automatic continuation stops; the conversation itself is untouched.',
@@ -749,6 +718,7 @@ export const harnessEnUS: typeof harnessZhCN = {
       foldCollapse: 'Collapse',
       edit: 'Edit this prompt (in place, Enter to resend)',
       editHint: 'Enter to send · Shift+Enter for newline · Esc to cancel',
+      openAttachment: 'View file: {{name}}',
       deleteOrphan: 'Delete this prompt',
       deleteOrphanTitle: 'Delete this prompt?',
       deleteOrphanContent: 'This prompt has no reply yet. Deleting it cannot be undone.'
@@ -1468,6 +1438,7 @@ export const harnessEnUS: typeof harnessZhCN = {
     resume: 'Resume',
     edit: 'Edit',
     delete: 'Delete',
+    moreActions: 'Task actions',
     runOnce: 'Run now',
     viewRuns: 'View runs',
     duplicate: 'Duplicate',

@@ -1,9 +1,14 @@
-import { asc, count, desc, eq, ne } from 'drizzle-orm'
+import { and, asc, count, desc, eq, ne, sql, type SQL } from 'drizzle-orm'
 import logger from 'electron-log'
 import { changeRecorder, recordingEnabled } from '../../../data-platform/live.ts'
 import { withOrm } from '../../orm'
 import { todo_items } from '../../schema'
 import { addTodoItemTx, deleteTodoItemTx, updateTodoItemTx } from './todo-transaction'
+import {
+  clampTodoListLimit,
+  clampTodoListOffset,
+  TODO_LIST_DEFAULT_LIMIT
+} from './todo-list-limits'
 
 /** Todo item row (fields inferred from schema) */
 export type TodoItemRow = typeof todo_items.$inferSelect
@@ -13,6 +18,72 @@ export interface PaginatedResult<T> {
   hasMore: boolean
   total: number
 }
+
+/**
+ * Server-side filter of the todo list (the mapping of the `materials_todos_search` parameters).
+ * Rows with a NULL status/priority semantically hold the default 0, so a `0` filter includes them.
+ */
+export interface TodoListFilter {
+  status?: number
+  priority?: number
+  category?: string
+  /** Case-insensitive substring over title / content / category. */
+  query?: string
+  /** Defaults to `true` (the UI default); `false` hides completed rows. */
+  includeDone?: boolean
+}
+
+/** One accurate page of todos: `total` is the exact size of the filtered set, not the page size. */
+export interface TodoListPage {
+  items: TodoItemRow[]
+  total: number
+  hasMore: boolean
+}
+
+/** Default/ceiling page size of the filtered tool query (the tool schema caps pageSize at 100). */
+export const TODO_LIST_QUERY_DEFAULT_PAGE_SIZE = 20
+export const TODO_LIST_QUERY_MAX_PAGE_SIZE = 100
+
+/**
+ * Builds the SQL predicate of {@link queryTodoItems}. Filtering happens in the database so paging and
+ * `total` are exact for any number of rows: filtering an already-bounded page in memory silently
+ * omitted rows beyond the page ceiling and reported a wrong total (PERF-05/N4).
+ */
+function todoFilterConditions(filter: TodoListFilter): SQL[] {
+  const conditions: SQL[] = []
+  if (filter.includeDone === false) {
+    // `status` is nullable and semantically defaults to 0, so NULL rows are not completed.
+    conditions.push(sql`(${todo_items.status} is null or ${todo_items.status} <> 2)`)
+  }
+  if (filter.status !== undefined) {
+    conditions.push(
+      filter.status === 0
+        ? sql`(${todo_items.status} is null or ${todo_items.status} = 0)`
+        : sql`${todo_items.status} = ${filter.status}`
+    )
+  }
+  if (filter.priority !== undefined) {
+    conditions.push(
+      filter.priority === 0
+        ? sql`(${todo_items.priority} is null or ${todo_items.priority} = 0)`
+        : sql`${todo_items.priority} = ${filter.priority}`
+    )
+  }
+  const category = filter.category?.trim()
+  if (category) conditions.push(sql`${todo_items.category} = ${category}`)
+  const query = filter.query?.trim().toLowerCase()
+  if (query) {
+    // `strpos` keeps the query literal (no LIKE wildcard interpretation) and matches the previous
+    // in-memory behaviour: case-insensitive substring of title, body or category.
+    conditions.push(sql`(
+      strpos(lower(coalesce(${todo_items.title}, '')), ${query}) > 0
+      or strpos(lower(coalesce(${todo_items.content}, '')), ${query}) > 0
+      or strpos(lower(coalesce(${todo_items.category}, '')), ${query}) > 0
+    )`)
+  }
+  return conditions
+}
+
 
 // --- Query by id ---
 async function getTodoItemById(id: number): Promise<TodoItemRow[]> {
@@ -58,15 +129,90 @@ async function getTodoItemsByStatus(status: number): Promise<TodoItemRow[]> {
   })
 }
 
-// --- Get all todo items ---
-async function getAllTodoItems(): Promise<TodoItemRow[]> {
+// --- Get all todo items (bounded page, PERF-05) ---
+async function getAllTodoItems(
+  limit: number = TODO_LIST_DEFAULT_LIMIT,
+  offset: number = 0
+): Promise<TodoItemRow[]> {
   return withOrm('getAllTodoItems', async (db) => {
+    const safeLimit = clampTodoListLimit(limit)
+    const safeOffset = clampTodoListOffset(offset)
+    // Read one row past the page to learn whether another page exists. A page of exactly `limit`
+    // rows is not proof of truncation (the last page may be exactly full), so the warning is based
+    // on this probe instead of `rows.length === safeLimit` (N6).
     const rows = await db
       .select()
       .from(todo_items)
-      .orderBy(asc(todo_items.priority), asc(todo_items.due_date))
-    logger.info(`Query for all todo items returned ${rows.length} rows.`)
-    return rows
+      .orderBy(asc(todo_items.priority), asc(todo_items.due_date), asc(todo_items.id))
+      .limit(safeLimit + 1)
+      .offset(safeOffset)
+    const hasMore = rows.length > safeLimit
+    const page = hasMore ? rows.slice(0, safeLimit) : rows
+    if (hasMore) {
+      logger.warn(
+        `Query for todo items returned a full page (limit=${safeLimit}, offset=${safeOffset}); ` +
+          'additional rows exist and are not included in this response.'
+      )
+    }
+    logger.info(
+      `Query for todo items returned ${page.length} rows ` +
+        `(limit=${safeLimit}, offset=${safeOffset}, hasMore=${hasMore}).`
+    )
+    return page
+  })
+}
+
+/**
+ * One filtered, exactly counted page of the todo list (PERF-05/N4).
+ *
+ * The notes tree used to receive a truncated default page and the `materials_todos_search` tool
+ * filtered that page in memory, so rows beyond it were unreachable and its `total`/page count were
+ * wrong. Filtering and counting happen in SQL, and `hasMore` is derived from the exact total.
+ */
+async function queryTodoItems(
+  filter: TodoListFilter = {},
+  options: { page?: number; pageSize?: number } = {}
+): Promise<TodoListPage> {
+  return withOrm('queryTodoItems', async (db) => {
+    const requestedPage = options.page
+    const requestedPageSize = options.pageSize
+    const safePage = Math.max(
+      1,
+      typeof requestedPage === 'number' && Number.isFinite(requestedPage)
+        ? Math.floor(requestedPage)
+        : 1
+    )
+    const safePageSize = Math.min(
+      TODO_LIST_QUERY_MAX_PAGE_SIZE,
+      Math.max(
+        1,
+        typeof requestedPageSize === 'number' && Number.isFinite(requestedPageSize)
+          ? Math.floor(requestedPageSize)
+          : TODO_LIST_QUERY_DEFAULT_PAGE_SIZE
+      )
+    )
+    const offset = (safePage - 1) * safePageSize
+
+    const conditions = todoFilterConditions(filter)
+    const where = conditions.length > 0 ? and(...conditions) : undefined
+
+    const countRows = await db.select({ total: count() }).from(todo_items).where(where)
+    const total = Number(countRows[0]?.total) || 0
+
+    const rows = await db
+      .select()
+      .from(todo_items)
+      .where(where)
+      .orderBy(asc(todo_items.priority), asc(todo_items.due_date), asc(todo_items.id))
+      .limit(safePageSize)
+      .offset(offset)
+
+    const hasMore = offset + rows.length < total
+    logger.info(
+      `Query for todo items (filtered) page=${safePage} pageSize=${safePageSize}: ` +
+        `${rows.length} rows, total=${total}, hasMore=${hasMore}`
+    )
+    return { items: rows, total, hasMore }
   })
 }
 
@@ -181,6 +327,7 @@ export {
   getTodoItemsByStatus,
   getAllTodoItems,
   getTodoItemsPaginated,
+  queryTodoItems,
   getTodoItemsByDueDate,
   getTodoItemsByCategory,
   addTodoItem,

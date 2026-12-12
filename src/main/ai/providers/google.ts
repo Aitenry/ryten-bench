@@ -10,6 +10,11 @@
  * - Tool results: functionResponse in the user turn (name is looked up from the tool_call id in
  *   history).
  *
+ * Auth: the Gemini API always uses the `x-goog-api-key` header, so the key never appears in the
+ * request URL. Vertex AI keeps the key in the `key` query parameter (upstream Express-Mode
+ * contract, see vertexai.ts); the shared request wrapper masks credentials from any transport
+ * error text so no error/log path can echo the live key.
+ *
  * Vertex differs only in URL / auth; see vertexai.ts.
  */
 import {
@@ -35,7 +40,8 @@ import {
   parseSseStream,
   providerPayloadError,
   safeReadText,
-  shouldTryNonStreamingFallback
+  shouldTryNonStreamingFallback,
+  type HttpRequestOptions
 } from '../http'
 import { jsonSchemaOf, StructuredToolInterface } from '../tools'
 
@@ -59,6 +65,79 @@ export interface GoogleFields {
 /** Strip the `models/` prefix from the model name (the URL template adds it back) */
 function bareModelName(model: string): string {
   return model.replace(/^models\//, '')
+}
+
+/**
+ * Query parameters that carry credentials in provider request URLs. Only the Vertex AI express
+ * mode still uses one (`?key=`, upstream contract); Gemini sends its key as a header.
+ */
+const SENSITIVE_URL_QUERY_PARAMS = ['key', 'api_key', 'apikey', 'access_token', 'token'] as const
+
+/**
+ * Redact credential values from a provider request URL before it is logged or embedded in an
+ * error message (PRIV-05 residual risk: proxies, crash dumps, future log statements).
+ */
+export function redactProviderUrl(url: string): string {
+  try {
+    const parsed = new URL(url)
+    for (const name of SENSITIVE_URL_QUERY_PARAMS) {
+      if (parsed.searchParams.has(name)) parsed.searchParams.set(name, '***')
+    }
+    if (parsed.username || parsed.password) {
+      parsed.username = ''
+      parsed.password = ''
+    }
+    return parsed.toString()
+  } catch {
+    // Not a parseable URL: scrub the well-known parameter shapes conservatively.
+    return url.replace(/([?&](?:key|api_key|apikey|access_token|token)=)[^&#]*/gi, '$1***')
+  }
+}
+
+/**
+ * Mask every occurrence of the credentials embedded in `url` (sensitive query values, the
+ * userinfo password) plus explicit `secrets` in arbitrary text — an upstream gateway or a
+ * transport error can echo the request URL back, and that text reaches logs/toasts.
+ */
+export function maskProviderSecrets(
+  text: string,
+  url: string,
+  secrets: readonly (string | undefined)[] = []
+): string {
+  const candidates = new Set<string>()
+  for (const secret of secrets) {
+    if (typeof secret === 'string' && secret.length > 0) candidates.add(secret)
+  }
+  try {
+    const parsed = new URL(url)
+    for (const name of SENSITIVE_URL_QUERY_PARAMS) {
+      const value = parsed.searchParams.get(name)
+      if (value) candidates.add(value)
+    }
+    if (parsed.password) candidates.add(parsed.password)
+  } catch {
+    // A malformed URL extracts nothing; the explicit secret list is still masked.
+  }
+
+  let masked = text
+  for (const secret of candidates) masked = masked.split(secret).join('***')
+  if (masked.includes(url)) masked = masked.split(url).join(redactProviderUrl(url))
+  return masked
+}
+
+/**
+ * Mask provider credentials in a transport error in place. The class is kept (API error classes
+ * carry the status code used for retry classification), only the message/cause text is scrubbed.
+ */
+function maskProviderRequestError<T>(error: T, url: string, secrets: readonly string[]): T {
+  if (error instanceof Error) {
+    error.message = maskProviderSecrets(error.message, url, secrets)
+    const cause = (error as { cause?: unknown }).cause
+    if (cause instanceof Error) {
+      cause.message = maskProviderSecrets(cause.message, url, secrets)
+    }
+  }
+  return error
 }
 
 /** Gemini only accepts a subset of OpenAPI: drop JSON Schema keywords it does not recognize */
@@ -277,6 +356,20 @@ export abstract class GoogleChatModelBase extends BaseChatModel {
   /** Subclass: auth headers */
   protected abstract buildRequestHeaders(): Promise<Record<string, string>>
 
+  /** Subclass: literal secrets sent outside the URL (header auth) to mask from transport errors. */
+  protected requestSecrets(): string[] {
+    return []
+  }
+
+  /** Send one request; credentials are masked from any transport error text (never echoed). */
+  private async sendRequest(url: string, init: HttpRequestOptions): Promise<Response> {
+    try {
+      return await httpRequest(url, init)
+    } catch (error) {
+      throw maskProviderRequestError(error, url, this.requestSecrets())
+    }
+  }
+
   /** Assemble the request body */
   protected buildBody(
     messages: BaseMessage[],
@@ -412,7 +505,7 @@ export abstract class GoogleChatModelBase extends BaseChatModel {
     const headers = await this.buildRequestHeaders()
     const collector = new ModelStreamCollector(options.onModelChunk)
     const state = { nextToolIndex: 0, thoughtSignatures: [] as string[] }
-    const response = await httpRequest(url, {
+    const response = await this.sendRequest(url, {
       headers: { 'content-type': 'application/json', accept: 'application/json', ...headers },
       body: JSON.stringify(this.buildBody(messages, tools)),
       signal: options.signal,
@@ -440,7 +533,7 @@ export abstract class GoogleChatModelBase extends BaseChatModel {
     const state = { nextToolIndex: 0, thoughtSignatures: [] as string[] }
     let response: Response
     try {
-      response = await httpRequest(url, {
+      response = await this.sendRequest(url, {
         headers: {
           'content-type': 'application/json',
           accept: 'text/event-stream',
@@ -557,11 +650,20 @@ export class ChatGoogleGenerativeAI extends GoogleChatModelBase {
       PROVIDER_ENDPOINTS['google-genai']
     ).replace(/\/+$/, '')
     const method = streaming ? 'streamGenerateContent' : 'generateContent'
-    const key = `key=${encodeURIComponent(this.apiKey)}`
-    return `${base}/v1beta/models/${bareModelName(this.model)}:${method}?${streaming ? `alt=sse&${key}` : key}`
+    // The key is sent as the `x-goog-api-key` header (see buildRequestHeaders) instead of the
+    // upstream's alternative `?key=` query parameter: URLs end up in proxy logs, crash dumps and
+    // provider error bodies far more often than headers do (PRIV-05 residual risk).
+    return `${base}/v1beta/models/${bareModelName(this.model)}:${method}${streaming ? '?alt=sse' : ''}`
   }
 
   protected async buildRequestHeaders(): Promise<Record<string, string>> {
-    return {}
+    const apiKey = this.apiKey
+    if (!apiKey) return {}
+    return { 'x-goog-api-key': apiKey }
+  }
+
+  protected requestSecrets(): string[] {
+    const apiKey = this.apiKey
+    return apiKey ? [apiKey] : []
   }
 }

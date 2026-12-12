@@ -60,3 +60,10 @@ export type {
   TextChunk,
   EntityStats
 } from './types'
+
+export {
+  GRAPH_MAX_CHUNK_SIZE_DEFAULT,
+  GRAPH_MAX_CHUNK_SIZE_MAX,
+  GRAPH_MAX_CHUNK_SIZE_MIN,
+  normalizeMaxChunkSize
+} from './config'

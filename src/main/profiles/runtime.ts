@@ -1,6 +1,7 @@
 import { app, dialog } from 'electron'
 import logger from 'electron-log'
 import { settingsStore } from '../context'
+import { reconcilePermissionsAfterAccountSwitch } from '../runtime/harness/permission-store'
 import type { HarnessSettings } from '../types/settings'
 import {
   ANONYMOUS_PROFILE,
@@ -74,6 +75,40 @@ export function clearAccountScopedContentSelections(): void {
   }
 }
 
+/**
+ * Startup/restart counterpart of the in-place switch reconciliation in `profiles/live.ts`.
+ *
+ * A restart-based account swap is still a real swap: `canSwitchInPlace()` false, a failed in-place
+ * switch relaunch, auth lost, or a discarded startup session all come back through
+ * `initAccountProfile()`. `permissions.byTopic` lives in **machine-level** settings and is keyed by
+ * the account database's numeric topic id, so without reconciliation the new account's conversation
+ * can inherit the previous account's `danger-full-access` without the mode-switch risk confirmation
+ * (COMBO-04 residual / N1). The same single provider is used, and the machine-level default mode is
+ * kept (it is a user preference, like the UI language).
+ *
+ * Reconcile only when the account identity actually changed:
+ * - `result.from !== desired`: the startup apply swapped the account containers;
+ * - `result.recovered`: an interrupted swap was resumed — the account changed even when the marker
+ *   already names the target (e.g. the restart fallback of a failed in-place switch).
+ * A normal same-account start keeps the user's per-topic choices.
+ */
+function reconcileStartupPermissions(result: ApplyProfileResult, desired: string): void {
+  const identityChanged = result.from !== null && result.from !== desired
+  if (!identityChanged && !result.recovered) return
+  try {
+    const cleared = reconcilePermissionsAfterAccountSwitch()
+    if (cleared > 0) {
+      logger.info(
+        `[Profiles] Cleared ${cleared} per-topic permission mode override(s) from the previous account (startup)`
+      )
+    }
+  } catch (err) {
+    // Machine-level settings are readable/writable here (the same store the startup apply used), so a
+    // failure means a broken store: log it and continue starting, the default mode still applies.
+    logger.warn('[Profiles] Failed to reconcile per-topic permission modes at startup:', err)
+  }
+}
+
 /** Called once early at app startup (must be before initPluginHost / opening the database); returns false when the app has exited */
 export function initAccountProfile(): boolean {
   const userDataDir = app.getPath('userData')
@@ -91,6 +126,9 @@ export function initAccountProfile(): boolean {
      * new account's conversations.
      */
     if (result.from && result.from !== desired) clearAccountScopedContentSelections()
+    // Per-topic permission modes are account-scoped ids too: same rule, same provider as the in-place
+    // switch. Runs before the database/renderer read a mode.
+    reconcileStartupPermissions(result, desired)
     return true
   } catch (err) {
     activeKey = null

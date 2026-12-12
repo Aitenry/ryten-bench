@@ -14,7 +14,6 @@ import { getTodoToolTexts } from '../../i18n/tool-results-todos'
 
 const MIN_PRIORITY = 0
 const MAX_PRIORITY = 7
-const MAX_PAGE_SIZE = 100
 
 function priorityText(priority: number | null | undefined): string {
   return mainFormat(getTodoToolTexts().todos.priorityValue, { priority: priority ?? 0 })
@@ -51,33 +50,31 @@ export async function listTodosHandler(params: {
   pageSize?: number
 }): Promise<string> {
   const tr = getTodoToolTexts()
-  const { getAllTodoItems } = await import('../../database/mapper/notes/todo')
-  const all = await getAllTodoItems()
+  // Filtering, counting and paging happen in the mapper's SQL: filtering an already-truncated
+  // in-memory page silently hid rows beyond the page ceiling and reported a wrong total (N4).
+  const { queryTodoItems, TODO_LIST_QUERY_MAX_PAGE_SIZE } = await import(
+    '../../database/mapper/notes/todo'
+  )
 
-  const includeDone = params.includeDone ?? true
-  const query = params.query?.trim().toLowerCase()
-  const category = params.category?.trim()
-  const filtered = all.filter((item) => {
-    const status = item.status ?? 0
-    if (!includeDone && status === 2) return false
-    if (params.status !== undefined && status !== params.status) return false
-    if (params.priority !== undefined && (item.priority ?? 0) !== params.priority) return false
-    if (category && (item.category ?? '') !== category) return false
-    if (query) {
-      const haystack = [item.title, item.content, item.category]
-        .filter((part): part is string => typeof part === 'string')
-        .join('\n')
-        .toLowerCase()
-      if (!haystack.includes(query)) return false
-    }
-    return true
-  })
-
-  const total = filtered.length
-  if (total === 0) return tr.todos.empty
   const page = Math.max(1, Math.floor(params.page ?? 1))
-  const pageSize = Math.min(MAX_PAGE_SIZE, Math.max(1, Math.floor(params.pageSize ?? 20)))
-  const items = filtered.slice((page - 1) * pageSize, page * pageSize)
+  const pageSize = Math.min(
+    TODO_LIST_QUERY_MAX_PAGE_SIZE,
+    Math.max(1, Math.floor(params.pageSize ?? 20))
+  )
+  const result = await queryTodoItems(
+    {
+      status: params.status,
+      priority: params.priority,
+      category: params.category,
+      query: params.query,
+      includeDone: params.includeDone
+    },
+    { page, pageSize }
+  )
+
+  const total = result.total
+  if (total === 0) return tr.todos.empty
+  const items = result.items
   if (items.length === 0) {
     return mainFormat(tr.todos.pageEmpty, { page, total })
   }

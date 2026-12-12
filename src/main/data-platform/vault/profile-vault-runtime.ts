@@ -21,8 +21,9 @@
  * same scope as before.
  */
 import { existsSync, readdirSync } from 'node:fs'
+import { rename } from 'node:fs/promises'
 import { join } from 'node:path'
-import { app } from 'electron'
+import { app, dialog } from 'electron'
 import logger from 'electron-log'
 import { settingsStore } from '../../context.ts'
 import {
@@ -38,6 +39,7 @@ import {
 } from '../../database/encryption-key.ts'
 import { runMigrations } from '../../database/orm.ts'
 import { applyWorkspaceSettings } from '../../database/workspace-settings.ts'
+import { mainMessages } from '../../i18n/index.ts'
 import { VAULT_DIR_NAME, getVaultService } from './runtime.ts'
 import { VAULT_FILE_NAME } from './service.ts'
 import {
@@ -47,6 +49,10 @@ import {
   type ProfileVaultResult,
   type ProfileVaultStatus
 } from './profile-vault.ts'
+import {
+  decideSnapshotRecovery,
+  describeSnapshotOpenFailure
+} from './snapshot-recovery.ts'
 
 /** File name of the sealed profile container inside Electron's `userData`. */
 export const PROFILE_CONTAINER_FILE = 'vault-profile.bin'
@@ -284,23 +290,8 @@ export async function sealProfileForQuit(): Promise<ProfileVaultResult> {
   }
 }
 
-/**
- * Opens the encrypted-at-rest database after a successful unlock.
- *
- * The database directory is not a sealed container in this layout: it either already holds the
- * encrypted snapshot or a legacy nodefs cluster that `Database.connect()` migrates (crash-safe) on
- * open. An older build's `vault-profile.bin` is still handled first by the profile controller, so
- * upgrading users keep their data; the extracted plaintext cluster is then migrated to ciphertext.
- */
-async function openEncryptedDatabaseAfterUnlock(): Promise<ProfileVaultResult> {
-  const userDataDir = app.getPath('userData')
-  if (existsSync(getProfileContainerPath(userDataDir))) {
-    const opened = await getProfileVaultController().openAfterUnlock()
-    if (!opened.ok) return opened
-  }
-  if (getDatabaseRef()?.isInitialized()) {
-    return { ok: true, action: 'skipped', reason: 'encrypted-database-already-open' }
-  }
+/** Connects and prepares the encrypted-at-rest database (connect + migrations + workspace + snapshot). */
+async function connectAndPrepareEncryptedDatabase(): Promise<void> {
   const database = await createDatabase()
   try {
     await runMigrations(database.getDatabase())
@@ -313,20 +304,134 @@ async function openEncryptedDatabaseAfterUnlock(): Promise<ProfileVaultResult> {
     throw error
   }
   setDatabaseInstance(database)
-  logger.info('[ProfileVault] Encrypted database opened after the vault unlock')
-  return { ok: true, action: 'opened', reason: null }
+}
+
+/**
+ * Offers the documented "Back up and start empty / Quit" recovery for an unusable encrypted
+ * snapshot (PKG-02).
+ *
+ * Mirrors `windows/startup.ts` → `offerDatabaseReset` (the plaintext-cluster recovery) with the same
+ * localized dialog and the same contract: **archive, never delete**. Archiving the whole database
+ * directory keeps the encrypted snapshot (and any leftover legacy cluster) for inspection or
+ * `scripts/recover-pglite.mjs`; the retried open then creates a fresh empty store with the vault key
+ * that was already verified by the explicit unlock.
+ *
+ * Returns whether the caller may retry the open. "Quit" schedules the app quit and returns false.
+ */
+async function offerCorruptSnapshotRecovery(error: unknown): Promise<boolean> {
+  const m = mainMessages().dialog
+  const dbDir = getDatabaseDir()
+  logger.error(
+    '[Init] Encrypted database snapshot could not be opened, data directory may be corrupted: ' +
+      describeSnapshotOpenFailure(error)
+  )
+  const { response } = await dialog.showMessageBox({
+    type: 'error',
+    noLink: true,
+    title: m.dbStartupFailedTitle,
+    message: m.dbStartupFailedMessage,
+    detail: m.dbStartupFailedDetail,
+    buttons: [m.dbStartupFailedReset, m.dbStartupFailedQuit],
+    defaultId: 0,
+    cancelId: 1
+  })
+  if (response !== 0) {
+    // Same behaviour as the plaintext-cluster recovery: the app cannot run without a database.
+    setTimeout(() => app.quit(), 300)
+    return false
+  }
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+  const backupDir = `${dbDir}.corrupt-${stamp}`
+  try {
+    await rename(dbDir, backupDir)
+    logger.warn(`[Init] Corrupt encrypted database directory archived: ${backupDir}`)
+  } catch (renameErr) {
+    logger.error(
+      '[Init] Failed to archive corrupt encrypted database directory (may be in use by another process):',
+      renameErr
+    )
+    // Archiving failed, so "back up and start empty" cannot keep its no-data-loss promise: quit like
+    // the user declined instead of leaving the splash in a retry loop.
+    setTimeout(() => app.quit(), 300)
+    return false
+  }
+  return true
+}
+
+/**
+ * Opens the encrypted-at-rest database after a successful unlock.
+ *
+ * The database directory is not a sealed container in this layout: it either already holds the
+ * encrypted snapshot or a legacy nodefs cluster that `Database.connect()` migrates (crash-safe) on
+ * open. An older build's `vault-profile.bin` is still handled first by the profile controller, so
+ * upgrading users keep their data; the extracted plaintext cluster is then migrated to ciphertext.
+ *
+ * A snapshot that fails to authenticate after an **explicit** vault unlock is routed into the
+ * documented back-up-and-start-empty recovery instead of returning a generic failure that leaves
+ * the splash page with only "retry passphrase" (PKG-02).
+ */
+async function openEncryptedDatabaseAfterUnlock(options: {
+  vaultUnlockVerified: boolean
+}): Promise<ProfileVaultResult> {
+  const userDataDir = app.getPath('userData')
+  if (existsSync(getProfileContainerPath(userDataDir))) {
+    const opened = await getProfileVaultController().openAfterUnlock()
+    if (!opened.ok) return opened
+  }
+  if (getDatabaseRef()?.isInitialized()) {
+    return { ok: true, action: 'skipped', reason: 'encrypted-database-already-open' }
+  }
+  let recoveryOffered = false
+  for (;;) {
+    try {
+      await connectAndPrepareEncryptedDatabase()
+      logger.info('[ProfileVault] Encrypted database opened after the vault unlock')
+      return { ok: true, action: 'opened', reason: null }
+    } catch (error) {
+      const decision = decideSnapshotRecovery(error, {
+        vaultUnlockVerified: options.vaultUnlockVerified,
+        recoveryOffered
+      })
+      if (decision !== 'offer-recovery') throw error
+      recoveryOffered = true
+      const accepted = await offerCorruptSnapshotRecovery(error)
+      if (!accepted) {
+        return {
+          ok: false,
+          action: 'failed',
+          reason: 'The encrypted database snapshot is corrupt and the recovery was declined'
+        }
+      }
+    }
+  }
+}
+
+/** Options for {@link openProfileAfterUnlock}. */
+export interface OpenProfileAfterUnlockOptions {
+  /**
+   * Whether the caller verified the master key with an explicit user factor. Defaults to true
+   * (the IPC unlock handler); the silent device-key auto-unlock passes false so a stale keystore
+   * copy can never trigger the destructive-looking recovery offer.
+   */
+  vaultUnlockVerified?: boolean
 }
 
 /**
  * Open the profile after a successful unlock (lock screen code, vault passphrase/recovery/PRF or
  * the startup vault gate). Never throws.
  */
-export async function openProfileAfterUnlock(): Promise<ProfileVaultResult> {
+export async function openProfileAfterUnlock(
+  options: OpenProfileAfterUnlockOptions = {}
+): Promise<ProfileVaultResult> {
   try {
     // Encrypted storage: opening the database requires the vault key (already installed by the
     // unlock handler), and the database stays open across lock/unlock cycles, so a normal runtime
     // unlock is a no-op. Only the startup gate / legacy upgrade actually opens it here.
-    if (isEncryptedDatabaseStorageActive()) return await openEncryptedDatabaseAfterUnlock()
+    if (isEncryptedDatabaseStorageActive()) {
+      return await openEncryptedDatabaseAfterUnlock({
+        vaultUnlockVerified: options.vaultUnlockVerified ?? true
+      })
+    }
     return await getProfileVaultController().openAfterUnlock()
   } catch (error) {
     logger.error('[ProfileVault] Unexpected error while opening the profile:', error)
@@ -363,7 +468,7 @@ export async function tryAutoUnlockProfileWithDeviceKey(): Promise<boolean> {
     vault.lock()
     return false
   }
-  const opened = await openProfileAfterUnlock()
+  const opened = await openProfileAfterUnlock({ vaultUnlockVerified: false })
   if (!opened.ok) {
     logger.warn(
       `[ProfileVault] Startup device-key unlock could not open the profile (${opened.reason ?? 'unknown reason'}); falling back to the vault gate`

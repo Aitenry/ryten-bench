@@ -15,6 +15,7 @@ export const zhCNDocsToolTexts = {
     searchScoreLabel: '相关度 {{score}}',
     searchMatchedLabel: '命中：{{fields}}',
     searchSemanticNote: '语义检索未生效：{{note}}',
+    searchLexicalFailed: '关键词检索暂不可用，结果可能不完整；请稍后重试。',
     searchIndexEmpty: '语义索引为空，可在 设置 → 图谱 中重建索引。',
     listHeader: '**文档列表**（{{count}}）\n',
     listEmpty: '资料库里还没有文档。',
@@ -181,6 +182,8 @@ export const enUSDocsToolTexts: typeof zhCNDocsToolTexts = {
     searchScoreLabel: 'relevance {{score}}',
     searchMatchedLabel: 'matched: {{fields}}',
     searchSemanticNote: 'Semantic recall unavailable: {{note}}',
+    searchLexicalFailed:
+      'Keyword search is unavailable right now, so these results may be incomplete; try again shortly.',
     searchIndexEmpty: 'The semantic index is empty; rebuild it in Settings → Graph.',
     listHeader: '**Documents** ({{count}})\n',
     listEmpty: 'No documents yet.',

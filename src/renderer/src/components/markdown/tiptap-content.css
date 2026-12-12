@@ -153,10 +153,29 @@
   margin: 1em 0 0.35em;
 }
 
+/* Levels 5-6 are part of the schema so DOCX/HTML imports keep their heading level; they render as
+   compact sub-headings (mirrors .markdown-body h5/h6 in the read-only view). */
+.tiptap-editor h5 {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.5;
+  margin: 0.9em 0 0.3em;
+}
+
+.tiptap-editor h6 {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+  margin: 0.85em 0 0.3em;
+  opacity: 0.85;
+}
+
 .tiptap-editor h1:first-child,
 .tiptap-editor h2:first-child,
 .tiptap-editor h3:first-child,
-.tiptap-editor h4:first-child {
+.tiptap-editor h4:first-child,
+.tiptap-editor h5:first-child,
+.tiptap-editor h6:first-child {
   margin-top: 0;
 }
 

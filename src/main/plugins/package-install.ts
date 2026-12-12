@@ -18,9 +18,13 @@ import { PLUGIN_MANIFEST_FILE } from '../../shared/plugin/package'
  *
  * "Package directory" = a directory containing `plugin.json` (extracted from a zip, or picked
  * directly by the user). Conventions and validation:
- * - `plugin.json` must have complete fields (`isValidManifest`);
+ * - `plugin.json` must satisfy the shared manifest contract (`shared/plugin/manifest.ts`; the id is
+ *   a platform-safe single path segment and not host-reserved/Windows-reserved, PLUGIN-02/03) — the
+ *   scanner and the hub publish path use the same contract, so anything installed here is loadable
+ *   and publishable;
  * - the files pointed to by `entry.main` / `entry.renderer` must really be in the package (a
  *   package missing entries is useless even if installed);
+ * - every write/delete target is asserted to stay inside the plugin directory;
  * - on upgrade (same id already installed) delete files that only existed in the old version, to
  *   avoid mixing old hashed chunks with the new entry.
  */
@@ -45,6 +49,18 @@ const NOISE_NAMES: ReadonlySet<string> = new Set([
   'desktop.ini',
   '__MACOSX'
 ])
+
+/**
+ * Defense in depth for the install directory: every target the install kernel writes or deletes
+ * must stay inside the plugin directory. The id/file-list validation already guarantees this; the
+ * assertion makes a future validator change fail closed instead of writing outside the root.
+ */
+function assertContainedIn(root: string, target: string): void {
+  const relative = path.relative(path.resolve(root), path.resolve(target))
+  if (relative === '' || relative.startsWith('..') || path.isAbsolute(relative)) {
+    throw new Error(`Refusing to write outside the plugin directory: ${target} (root: ${root})`)
+  }
+}
 
 function isNoise(relPath: string): boolean {
   return relPath
@@ -193,11 +209,14 @@ export function installPackageDir(
     throw new Error(`The plugin package is missing its renderer entry: ${rendererEntry}`)
   }
 
-  const dest = path.join(externalPluginsRoot(), manifest.id)
+  const pluginsRoot = externalPluginsRoot()
+  const dest = path.join(pluginsRoot, manifest.id)
+  assertContainedIn(pluginsRoot, dest)
   const upgraded = Boolean(findExternalPlugin(manifest.id))
   fs.mkdirSync(dest, { recursive: true })
   for (const rel of files) {
     const target = path.join(dest, rel)
+    assertContainedIn(dest, target)
     fs.mkdirSync(path.dirname(target), { recursive: true })
     fs.copyFileSync(path.join(sourceDir, rel), target)
   }
@@ -205,7 +224,9 @@ export function installPackageDir(
   if (upgraded) {
     const incoming = new Set(files)
     for (const rel of listFilesRel(dest)) {
-      if (!incoming.has(rel)) fs.rmSync(path.join(dest, rel), { force: true })
+      const stale = path.join(dest, rel)
+      assertContainedIn(dest, stale)
+      if (!incoming.has(rel)) fs.rmSync(stale, { force: true })
     }
   }
   invalidateInstalledPluginIds()

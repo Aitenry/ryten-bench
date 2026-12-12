@@ -961,6 +961,7 @@ const KeyValueList: React.FC<{
   extra?: string
 }> = ({ name, label, keyPlaceholder, addLabel, extra }) => {
   const { colorTextTertiary } = theme.useToken().token
+  const { t } = useTranslation()
   return (
     <Form.Item label={label} extra={extra} style={{ marginBottom: 12 }}>
       <Form.List name={name}>
@@ -977,6 +978,7 @@ const KeyValueList: React.FC<{
                 <Button
                   type="text"
                   size="small"
+                  aria-label={t('common.action.delete')}
                   icon={<RiDeleteBin6Line size={14} />}
                   onClick={() => remove(field.name)}
                 />

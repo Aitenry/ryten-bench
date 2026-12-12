@@ -2,10 +2,18 @@ import * as crypto from 'crypto'
 import * as os from 'os'
 import { app } from 'electron'
 import logger from 'electron-log'
-import _Store from 'electron-store'
+import { createGuardedStore } from '../storage/guarded-electron-store.ts'
 
-const Store = _Store['default'] || _Store
-const keystore = new Store({ name: 'provider-keystore' })
+/**
+ * Provider keystore (`userData/provider-keystore.json`), constructed at module evaluation time.
+ *
+ * Guarded so a corrupt keystore file cannot abort the main bundle load (PKG-01): invalid JSON is
+ * archived as `provider-keystore.invalid-<timestamp>.json` and the store starts from defaults; the
+ * encrypted provider API keys themselves live in the database and are unaffected by this file.
+ */
+const keystore = createGuardedStore<{ key_verification_token?: string }>({
+  name: 'provider-keystore'
+})
 
 const ALGORITHM = 'aes-256-gcm'
 const IV_LENGTH = 16
@@ -24,8 +32,17 @@ const SALT = 'ryten-bench-provider-salt-v1' // Fixed salt, mixed with machine at
 let cachedMachineKey: Buffer | null = null
 
 /**
- * Derive the encryption key from the current machine attributes
- * Based on a combination of hostname + username + userData path, unique per machine
+ * Derive the encryption key from the current machine attributes.
+ *
+ * Honest description (PRIV-07): this is a **derivable machine fingerprint**, not an OS-keystore
+ * secret. `PBKDF2-SHA512(hostname:username:userDataPath, fixed salt)` binds the ciphertext to the
+ * machine/profile path, so a copied profile does not decrypt on another machine; but every input is
+ * knowable to an attacker who holds the profile, and `provider-keystore.json` stores the plaintext
+ * `sha256(machineKey)` verification token, which allows offline guessing of the key material (the
+ * stored API keys are still AES-256-GCM encrypted per key, so this weakens, not removes, the
+ * at-rest protection). Wrapping the data key with `safeStorage` (as the vault device key does) is
+ * the recorded follow-up; this comment must not claim OS-keystore-grade protection before that
+ * lands.
  */
 function deriveMachineKey(): Buffer {
   if (cachedMachineKey) return cachedMachineKey
@@ -33,7 +50,8 @@ function deriveMachineKey(): Buffer {
   const username = os.userInfo().username
   const userDataPath = app.getPath('userData')
 
-  // Combine the machine-unique identifier
+  // Combine the machine fingerprint (see the caveat above: dependable for machine binding, not a
+  // secret stored in the OS keystore)
   const machineFingerprint = `${hostname}:${username}:${userDataPath}`
 
   cachedMachineKey = crypto.pbkdf2Sync(

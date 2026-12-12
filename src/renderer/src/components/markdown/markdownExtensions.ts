@@ -16,6 +16,7 @@ import type MarkdownIt from 'markdown-it'
 import { taskCheckboxPlugin } from './taskCheckboxPlugin'
 import { MathInline, MathBlock, mathPlugin } from './markdownMath'
 import { MdxBlock, MdxInline, setupMdxParse } from './mdx'
+import { FrontMatter, setupFrontMatterParse } from './frontMatter'
 import { Mermaid } from './mermaid'
 import { Media } from './media'
 import { MarkdownImage } from './image-extension'
@@ -186,6 +187,9 @@ const MarkdownContentExtras = Extension.create({
           setup(md: MarkdownIt) {
             setupMdxParse(md)
             md.use(mathPlugin)
+            // Registered last so its `render` wrapper runs first: the raw YAML block must be
+            // protected before the MDX hook (which walks lines) can see it.
+            setupFrontMatterParse(md)
           }
         }
       }
@@ -197,16 +201,20 @@ const MarkdownContentExtras = Extension.create({
 export function buildMarkdownEditorExtensions(placeholder: string): Extensions {
   return [
     /* Custom block/inline nodes must be registered before CodeBlockLowlight (pre code):
-       parseDOM matches in schema order, so pre[data-mermaid] / pre[data-mdx-src] are hit first */
+       parseDOM matches in schema order, so pre[data-mermaid] / pre[data-mdx-src] /
+       pre[data-front-matter-src] are hit first */
     Mermaid,
     MdxBlock,
     MdxInline,
+    FrontMatter,
     MathInline,
     MathBlock,
     Media,
     MarkdownContentExtras,
     StarterKit.configure({
-      heading: { levels: [1, 2, 3, 4] },
+      // Levels 5-6 keep imported DOCX/HTML heading semantics (the schema supports all six levels;
+      // clamping to 4 would silently demote `#####` to a paragraph on the first save).
+      heading: { levels: [1, 2, 3, 4, 5, 6] },
       // Code blocks use CodeBlockLowlight (with syntax highlighting)
       codeBlock: false,
       // StarterKit bundles Link/Underline: Link is configured directly;

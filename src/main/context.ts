@@ -1,14 +1,22 @@
-import _Store from 'electron-store'
+import { createGuardedStore } from './storage/guarded-electron-store'
 import { HarnessSettings } from './types/settings'
 import { setActiveWorkspaceIdProvider } from './database/workspace-context'
 import { recoverSettingsAtStartup, startSettingsBackupWatcher } from './settings-backup'
 
-// electron-store instance: global settings (shared by the IPC layer and the AI tool layer)
-// Self-check settings.json before construction: if missing/corrupt, restore it from
-// settings.backup.json (see settings-file.ts)
+// electron-store instance: global settings (shared by the IPC layer and the AI tool layer).
+//
+// Startup order (PKG-01 / R6-N1):
+// 1. self-check settings.json before the store is constructed: a missing/invalid file is restored
+//    from settings.backup.json and the invalid file is quarantined (settings-file.ts);
+// 2. construct the store through the shared guarded factory as the last-resort fallback: if the
+//    pre-flight repair itself fails (read-only/busy profile — the corrupt file cannot be renamed and
+//    no backup can be restored), a plain `new Store()` would still throw while parsing settings.json
+//    and abort the whole main bundle before any window/log exists. The guarded factory inspects the
+//    file once more, quarantines invalid JSON when it can, and lets a file that cannot be moved aside
+//    start from defaults via `clearInvalidConfig` instead of crashing. The normal path is unchanged:
+//    the pre-flight repair makes the file valid first, so the guard has nothing to do.
 export const settingsStartupRecovery = recoverSettingsAtStartup()
-export const Store = _Store['default'] || _Store
-export const settingsStore = new Store({ name: 'settings' })
+export const settingsStore = createGuardedStore<Record<string, unknown>>({ name: 'settings' })
 // Refresh the backup in the same directory after every settings change; do one more pass before exit
 startSettingsBackupWatcher(settingsStore)
 

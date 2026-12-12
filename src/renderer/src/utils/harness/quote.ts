@@ -197,23 +197,39 @@ export function formatQuoteBlock(quote: string | QuoteDraft): string {
 }
 
 /**
- * Compose the content that is persisted and sent: the quote block first, then the user's own
- * question, separated by one blank line. An empty quote returns the trimmed body unchanged.
+ * Compose the content that is persisted and sent: the quote blocks first (in attachment order),
+ * then the user's own question, separated by one blank line. An empty quote returns the trimmed
+ * body unchanged.
+ *
+ * Multiple quotes are written as consecutive blockquotes separated by one **empty** line. A blank
+ * line inside a quote is written as `>` (see `formatQuoteBlock`), so empty lines only ever separate
+ * quotes and `splitQuotedMessage` can round-trip them without ambiguity.
  */
-export function composeQuotedMessage(body: string, quote?: string | QuoteDraft | null): string {
+export function composeQuotedMessage(
+  body: string,
+  quote?: string | QuoteDraft | QuoteDraft[] | null
+): string {
   const trimmedBody = body.trim()
   if (!quote) return trimmedBody
-  const block = formatQuoteBlock(quote)
-  if (!block) return trimmedBody
-  return trimmedBody ? `${block}\n\n${trimmedBody}` : block
+  const blocks = (Array.isArray(quote) ? quote : [quote])
+    .map((item) => formatQuoteBlock(item))
+    .filter(Boolean)
+  if (blocks.length === 0) return trimmedBody
+  const quoteBlock = blocks.join('\n\n')
+  return trimmedBody ? `${quoteBlock}\n\n${trimmedBody}` : quoteBlock
 }
 
 export interface ParsedQuotedContent {
-  /** Quote carried by this message (text + optional file source); null when there is no quote */
+  /** First quote (kept for callers that only render one block); null when there is no quote */
   quote: QuoteDraft | null
-  /** The question the user typed (content without the quote block) */
+  /** Every quote block, in message order (empty when there is no quote) */
+  quotes: QuoteDraft[]
+  /** The typed text outside the quote blocks */
   body: string
 }
+
+/** Content section of a sent message: plain text or one quoted excerpt, in document order. */
+export type MessageSection = { type: 'text'; text: string } | { type: 'quote'; quote: QuoteDraft }
 
 /** Parse the optional `[source: …]` header of a file quote; null for ordinary quote lines. */
 function parseSourceHeader(line: string): QuoteSource | null {
@@ -226,43 +242,93 @@ function parseSourceHeader(line: string): QuoteSource | null {
   return { kind: 'file', path, startLine, endLine }
 }
 
+/** Parse the inner lines of one blockquote into a quote; null when it has no text. */
+function parseQuoteLines(lines: string[]): QuoteDraft | null {
+  if (lines.length === 0) return null
+  const quoteLines = [...lines]
+  const header = parseSourceHeader(quoteLines[0])
+  if (header) quoteLines.shift()
+  const text = quoteLines.join('\n').trim()
+  if (!text) return null
+  return header ? { text, source: header } : { text }
+}
+
 /**
- * Split a stored user message back into its quote and its body.
+ * Split a stored user message into text and quote sections **in document order**.
  *
- * Only the canonical shape written by `composeQuotedMessage` is recognized: every leading line is
- * `>` or `> …`, and the block ends at the end of the content or after exactly one blank line. A
- * body that merely starts with `>` and continues directly on the next line (no separator) is left
- * untouched, so ordinary typed text is not reinterpreted as a quote. The optional first
- * `[source: path:start-end]` line becomes structured source metadata (never part of the quote text).
+ * The composer writes quotes inline, so a quote can appear anywhere between text runs (not only at
+ * the start). The canonical spelling separates a blockquote from surrounding text with a blank
+ * line: text, empty line, `> …` lines, empty line, text. A `>` line without that separation is
+ * treated as ordinary typed text, so a hand-written quote-looking line is not re-rendered as a
+ * quote card.
  */
-export function splitQuotedMessage(content: string): ParsedQuotedContent {
+export function splitMessageSections(content: string): MessageSection[] {
   const normalized = content.replace(/\r\n?/g, '\n')
   const lines = normalized.split('\n')
-  const quoteLines: string[] = []
+  const sections: MessageSection[] = []
+  let textLines: string[] = []
+  const flushText = (): void => {
+    const text = textLines.join('\n').trim()
+    if (text) sections.push({ type: 'text', text })
+    textLines = []
+  }
   let index = 0
   while (index < lines.length) {
     const line = lines[index]
-    if (line === '>') quoteLines.push('')
-    else if (line.startsWith('> ')) quoteLines.push(line.slice(2))
-    else break
+    if (line === '>' || line.startsWith('> ')) {
+      const separatedBefore = index === 0 || lines[index - 1] === ''
+      if (!separatedBefore) {
+        textLines.push(line)
+        index += 1
+        continue
+      }
+      const start = index
+      const blockLines: string[] = []
+      while (index < lines.length && (lines[index] === '>' || lines[index].startsWith('> '))) {
+        blockLines.push(lines[index] === '>' ? '' : lines[index].slice(2))
+        index += 1
+      }
+      const separatedAfter = index >= lines.length || lines[index] === ''
+      const quote = separatedAfter ? parseQuoteLines(blockLines) : null
+      if (!quote) {
+        // Not a canonical quote section: keep every line as ordinary text
+        for (let i = start; i < index; i += 1) textLines.push(lines[i])
+        continue
+      }
+      flushText()
+      sections.push({ type: 'quote', quote })
+      continue
+    }
+    textLines.push(line)
     index += 1
   }
-  if (quoteLines.length === 0) return { quote: null, body: normalized }
-  if (index < lines.length && lines[index] !== '') {
-    return { quote: null, body: normalized }
+  flushText()
+  return sections
+}
+
+/**
+ * Split a stored user message into its quote blocks and its typed text.
+ *
+ * Quotes may sit anywhere between text runs (inline attachment); `body` is the text outside them.
+ * Content without any canonical quote section keeps its exact original text (`body` is the
+ * normalized content), which keeps plain messages byte-for-byte renderable.
+ */
+export function splitQuotedMessage(content: string): ParsedQuotedContent {
+  const sections = splitMessageSections(content)
+  const quotes = sections.flatMap((section) => (section.type === 'quote' ? [section.quote] : []))
+  if (quotes.length === 0) {
+    return { quote: null, quotes: [], body: content.replace(/\r\n?/g, '\n') }
   }
-  if (index < lines.length) index += 1
-  const source = quoteLines.length > 0 ? parseSourceHeader(quoteLines[0]) : null
-  if (source) quoteLines.shift()
-  const text = quoteLines.join('\n').trim()
-  if (!text) return { quote: null, body: normalized }
-  return { quote: { text, source }, body: lines.slice(index).join('\n').trim() }
+  const body = sections
+    .flatMap((section) => (section.type === 'text' ? [section.text] : []))
+    .join('\n\n')
+  return { quote: quotes[0], quotes, body }
 }
 
 export interface QuotedContentParts {
-  /** Selected text carried by this message; null when the content has no leading quote block */
+  /** Selected text carried by this message; null when the content has no quote block */
   quote: string | null
-  /** The question the user typed (content without the quote block) */
+  /** The typed text outside the quote blocks */
   body: string
 }
 

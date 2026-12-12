@@ -155,7 +155,9 @@ export async function searchDocsHandler(params: {
       result.semanticConfigured && result.semanticNote
         ? `\n${mainFormat(tr.docs.searchSemanticNote, { note: result.semanticNote })}`
         : ''
-    return `${mainFormat(tr.docs.searchEmpty, { query })}${extra}`
+    // The keyword pre-filter failing must not read like a genuine "no documents match".
+    const lexicallyDegraded = result.lexicalFailed ? `\n${tr.docs.searchLexicalFailed}` : ''
+    return `${mainFormat(tr.docs.searchEmpty, { query })}${extra}${lexicallyDegraded}`
   }
 
   const count = mainPlural(tr.docs.searchCount_one, tr.docs.searchCount_other, result.total)
@@ -193,6 +195,11 @@ export async function searchDocsHandler(params: {
 
   if (!isList && result.semanticConfigured && !result.semanticUsed && result.semanticNote) {
     lines.push(mainFormat(tr.docs.searchSemanticNote, { note: result.semanticNote }))
+  }
+  // Semantic-only results are not wrong, but the missing keyword leg explains why an exact
+  // keyword hit may be absent (SEARCH-02).
+  if (!isList && result.lexicalFailed) {
+    lines.push(tr.docs.searchLexicalFailed)
   }
   if (result.total > pageSize) {
     lines.push(

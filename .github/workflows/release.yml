@@ -171,8 +171,10 @@ jobs:
       - name: Lint (errors only)
         run: pnpm lint:errors
 
-      # Sandbox assets (resources/sandbox) are produced by build:sandbox, which the packaging
-      # script does not run itself: build them once per job and let both editions pack them.
+      # Sandbox assets (resources/sandbox) are produced by build:sandbox. The packaging script also
+      # builds them (INFRA-B-06), but running it here first surfaces a sandbox toolchain failure in
+      # an early, separately visible step instead of deep inside the packaging job. The second run
+      # inside the packaging script is idempotent.
       - name: Build sandbox assets
         run: pnpm build:sandbox
 
@@ -213,10 +215,10 @@ jobs:
             }
           "
 
-      # Sandbox assets (resources/sandbox) are produced by build:sandbox, which the first packaging
-      # step used to run; the next two steps verify "assets built successfully" and "packed into the
-      # artifact" respectively, and any failure stops the release — otherwise "works right out of the
-      # box" breaks: a missing backend → commands are disabled and rejected outright.
+      # Sandbox assets (resources/sandbox) are produced by build:sandbox. The steps below verify
+      # "assets built successfully" and "packed into the artifact" respectively; any failure stops
+      # the release — otherwise "works right out of the box" breaks: a missing backend → commands
+      # are disabled and rejected outright.
       - name: Verify sandbox assets were built
         shell: bash
         run: |
@@ -229,10 +231,10 @@ jobs:
               test -x "${launcher}"
               # Actually run it once: prove that "self-limit + exec" really works on this kernel (not just that a file was compiled)
               "${launcher}" --ro / --rw /dev -- true
-              echo "Linux 启动器可用：${launcher}"
+              echo "Linux launcher works: ${launcher}"
               ;;
             macos)
-              echo "macOS 用系统自带 sandbox-exec，无需自带二进制"
+              echo "macOS uses the built-in sandbox-exec; no bundled binary needed"
               ;;
           esac
           ls -la resources/sandbox
@@ -315,7 +317,7 @@ jobs:
           fi
           head -n 60 all-changes.txt > changes.txt || true
           if [ ! -s changes.txt ]; then
-            printf '%s\n' '- 版本号回写与文档更新。' > changes.txt
+            printf '%s\n' '- Version bump and documentation update.' > changes.txt
           fi
           {
             echo '## Changes'
@@ -395,7 +397,7 @@ jobs:
             fs.writeFileSync(file, JSON.stringify(pkg, null, 2) + '\n')
           "
           if git diff --quiet -- package.json; then
-            echo "package.json 已经是 ${VERSION}，无需回写"
+            echo "package.json is already ${VERSION}; nothing to write back"
             exit 0
           fi
           git add package.json

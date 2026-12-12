@@ -136,12 +136,5 @@ export function ptyTerminalIpcHandlers(): IpcHandlerMap {
     return { ok: true, ...ptyTerminals.stats() }
   })
 
-  handle('pty-terminal-close-topic', (payload: { topicId?: unknown }) => {
-    const raw = Number(payload?.topicId)
-    const topicId = Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0
-    ptyTerminals.closeTopic(topicId)
-    return { ok: true }
-  })
-
   return handlers
 }

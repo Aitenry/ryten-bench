@@ -1,4 +1,4 @@
-import { execFile, spawn } from 'child_process'
+import { execFile } from 'child_process'
 import { existsSync, readdirSync } from 'fs'
 import { join } from 'path'
 import { promisify } from 'util'
@@ -13,16 +13,12 @@ import {
   type OpenInAppTarget,
   type WindowsInstallEntry
 } from './open-in-app-detect'
+import { launchDetached, type OpenInAppResult } from './open-in-app-spawn'
 
 const execFileAsync = promisify(execFile)
 
 export type { OpenInAppTarget } from './open-in-app-detect'
-
-/** Result of opening a workspace directory (same as the workshop's: no throw on failure; the UI shows the raw error) */
-export interface OpenInAppResult {
-  ok: boolean
-  error?: string
-}
+export type { OpenInAppResult } from './open-in-app-spawn'
 
 /** Uninstall-registry scan cache (60s; whether an app is installed does not change twice in a second) */
 let windowsCache: { at: number; entries: WindowsInstallEntry[] } | null = null
@@ -239,15 +235,14 @@ export async function openPathInApp(dir: string, appId: string): Promise<OpenInA
     return { ok: false, error: messages.notAvailable }
   }
 
-  try {
-    spawn(target.command, [...(target.commandArgs ?? []), dir], {
-      detached: true,
-      stdio: 'ignore',
-      windowsHide: false
-    }).unref()
-    return { ok: true }
-  } catch (error) {
-    logger.error(`[OpenInApp] Failed to open "${dir}" in ${appId}:`, error)
-    return { ok: false, error: (error as Error).message }
+  const launched = await launchDetached(target.command, [...(target.commandArgs ?? []), dir])
+  if (!launched.ok) {
+    // The app disappeared/changed permission between detection and the click (or the OS refused
+    // the launch). Drop the detection cache so the next menu open re-detects instead of offering
+    // the same broken command; the caller gets the raw error to display.
+    detectedCache = null
+    logger.error(`[OpenInApp] Failed to open "${dir}" in ${appId}: ${launched.error ?? ''}`)
+    return launched
   }
+  return { ok: true }
 }

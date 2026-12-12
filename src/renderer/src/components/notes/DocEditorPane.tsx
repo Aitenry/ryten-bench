@@ -7,7 +7,8 @@ import {
   RiLoader2Line,
   RiErrorWarningLine,
   RiEditLine,
-  RiSettings3Line
+  RiSettings3Line,
+  RiDownloadLine
 } from '@remixicon/react'
 import type { Editor } from '@tiptap/react'
 import TipTapMarkdownEditor from '@renderer/components/markdown/TipTapMarkdownEditor'
@@ -45,6 +46,55 @@ export interface DocMeta {
 type SaveState = 'saved' | 'saving' | 'dirty' | 'error'
 
 const AUTO_SAVE_DELAY = 1500
+
+/** Icon + label action pill in the document header (Properties / Export Markdown). */
+const HeaderActionPill: React.FC<{
+  icon: React.ReactNode
+  label: string
+  onClick: () => void
+  color: string
+  hoverColor: string
+  hoverBackground: string
+}> = ({ icon, label, onClick, color, hoverColor, hoverBackground }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    aria-label={label}
+    title={label}
+    style={{
+      display: 'inline-flex',
+      alignItems: 'center',
+      gap: 4,
+      cursor: 'pointer',
+      padding: '1px 8px',
+      borderRadius: 6,
+      border: 'none',
+      background: 'transparent',
+      font: 'inherit',
+      color,
+      transition: 'all 0.15s'
+    }}
+    onMouseEnter={(e) => {
+      e.currentTarget.style.background = hoverBackground
+      e.currentTarget.style.color = hoverColor
+    }}
+    onMouseLeave={(e) => {
+      e.currentTarget.style.background = 'transparent'
+      e.currentTarget.style.color = color
+    }}
+    onFocus={(e) => {
+      e.currentTarget.style.background = hoverBackground
+      e.currentTarget.style.color = hoverColor
+    }}
+    onBlur={(e) => {
+      e.currentTarget.style.background = 'transparent'
+      e.currentTarget.style.color = color
+    }}
+  >
+    {icon}
+    {label}
+  </button>
+)
 
 const DocEditorPane: React.FC<DocEditorPaneProps> = ({
   docId,
@@ -356,6 +406,29 @@ const DocEditorPane: React.FC<DocEditorPaneProps> = ({
     [viewMessage, t]
   )
 
+  /* ── Export the current document as Markdown ──
+     The IPC channel and the `notesApi.docs.exportDocument` wrapper existed but had no caller; the
+     README documents export, so the editor header exposes it (GUI-N-02). */
+  const handleExport = useCallback(async (): Promise<void> => {
+    const messageKey = 'doc-export'
+    try {
+      // Flush pending edits first so the exported file matches what the editor shows.
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
+      await doSave()
+      viewMessage(messageKey, 'loading', t('notes.doc.exporting'))
+      const exported = await notesApi.docs.exportDocument(docIdRef.current)
+      if (exported) {
+        viewMessage(messageKey, 'success', t('notes.doc.exportSuccess'), 2)
+      } else {
+        // The save dialog was cancelled: not an error, just neutral feedback.
+        viewMessage(messageKey, 'info', t('notes.doc.exportCanceled'), 2)
+      }
+    } catch (error) {
+      console.error('Failed to export document:', error)
+      viewMessage(messageKey, 'error', t('notes.doc.exportFailed'))
+    }
+  }, [doSave, viewMessage, t])
+
   /* Clear onEditorReady on unmount */
   useEffect(() => {
     return () => {
@@ -487,31 +560,24 @@ const DocEditorPane: React.FC<DocEditorPaneProps> = ({
                 ))}
               </span>
             )}
-            <span
+            <HeaderActionPill
+              icon={<RiSettings3Line size={12} />}
+              label={t('notes.term.properties')}
               onClick={() => setPropsOpen(true)}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 4,
-                cursor: 'pointer',
-                padding: '1px 8px',
-                borderRadius: 6,
-                color: token.colorTextTertiary,
-                background: 'transparent',
-                transition: 'all 0.15s'
+              color={token.colorTextTertiary}
+              hoverColor={token.colorTextSecondary}
+              hoverBackground={token.colorFillTertiary}
+            />
+            <HeaderActionPill
+              icon={<RiDownloadLine size={12} />}
+              label={t('notes.doc.export')}
+              onClick={() => {
+                void handleExport()
               }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.background = token.colorFillTertiary
-                e.currentTarget.style.color = token.colorTextSecondary
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.background = 'transparent'
-                e.currentTarget.style.color = token.colorTextTertiary
-              }}
-            >
-              <RiSettings3Line size={12} />
-              {t('notes.term.properties')}
-            </span>
+              color={token.colorTextTertiary}
+              hoverColor={token.colorTextSecondary}
+              hoverBackground={token.colorFillTertiary}
+            />
           </div>
         </div>
 

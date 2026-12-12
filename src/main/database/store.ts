@@ -242,6 +242,16 @@ export class DatabaseStore {
     return this.client
   }
 
+  /**
+   * Whether the connection is still usable.
+   *
+   * `false` as soon as {@link close} has started: the encrypted layout flushes its final snapshot
+   * first, so the engine is already closed while the file write is still running.
+   */
+  get isOpen(): boolean {
+    return !this.closed
+  }
+
   /** Stats of the last successful encrypted snapshot, or `null` for the legacy layout. */
   get lastSnapshot(): SnapshotStats | null {
     return this.encrypted?.lastSnapshot ?? null

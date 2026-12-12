@@ -748,11 +748,27 @@ export interface HarnessDialogueSearchRow {
 }
 
 /**
+ * Upper bound on how many of the newest dialogue rows one `session_search` query may examine.
+ *
+ * `session_search` is documented as returning the **newest** hits, so only the newest messages need
+ * to be searchable; the bound keeps the worst-case cost constant on very long histories instead of
+ * growing linearly with the unindexed `ILIKE '%term%'` scan (measured 2026-12-12: 200k messages
+ * scanned in 237 ms unbounded vs 43 ms bounded, while tens of thousands of messages are searched in
+ * full; see `tests/manual/qa-2026-12-12/fixes/search/probe-session-search.mts`).
+ *
+ * The window is expressed as `id > max(id) - N`: `harness_dialogue.id` is the local auto-increment
+ * key, so ids grow with insertion order and the range is served by the primary-key index
+ * (`Index Cond: (id > ...)` in EXPLAIN) — a genuinely bounded index range scan, not a full scan.
+ */
+export const SESSION_SEARCH_CANDIDATE_WINDOW = 50_000
+
+/**
  * Search historical messages across topics (isolated per workspace).
  *
  * - `%` / `_` / `\` in `query` are escaped: user input is literal text, not LIKE wildcards;
  * - only topics in the **current workspace** are returned (searching across workspaces would
  *   bring in the history of other projects);
+ * - only the newest `SESSION_SEARCH_CANDIDATE_WINDOW` messages are examined (bounded scan);
  * - newest first, capped at 50 hits, which is enough for the model to locate "which conversation
  *   discussed this"; details are then read per topic.
  */
@@ -777,7 +793,11 @@ async function searchDialogues(
       .from(harness_dialogue)
       .innerJoin(harness_topic, eq(harness_dialogue.topic_id, harness_topic.id))
       .where(
-        and(eq(harness_topic.workspace_id, workspaceId), ilike(harness_dialogue.content, pattern))
+        and(
+          eq(harness_topic.workspace_id, workspaceId),
+          ilike(harness_dialogue.content, pattern),
+          sql`${harness_dialogue.id} > coalesce((select max("w"."id") from ${harness_dialogue} "w"), 0) - ${SESSION_SEARCH_CANDIDATE_WINDOW}`
+        )
       )
       .orderBy(desc(harness_dialogue.created_at))
       .limit(safeLimit)

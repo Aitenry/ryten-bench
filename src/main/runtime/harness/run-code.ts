@@ -157,6 +157,7 @@ export async function executeRunCode(options: ExecuteRunCodeOptions): Promise<Ru
   const logLines: string[] = []
   let logChars = 0
   let logsTruncated = false
+  const omissionMarker = `… (log exceeded ${maxLogChars} characters; remaining lines omitted)`
   const capture =
     (level: string) =>
     (...args: unknown[]) => {
@@ -166,15 +167,34 @@ export async function executeRunCode(options: ExecuteRunCodeOptions): Promise<Ru
           : `[${level}] ${formatConsoleArgs(args)}`
       if (logChars + line.length + 1 > maxLogChars) {
         if (!logsTruncated) {
-          logChars += 1
-          logLines.push(`… (log exceeded ${maxLogChars} characters; remaining lines omitted)`)
           logsTruncated = true
+          // The omission marker is part of the captured output and is charged to the same budget:
+          // append it only when it fits next to the accepted lines, otherwise keep the head of the
+          // output and reserve the tail for the marker. The joined result then never exceeds the cap.
+          const joined = logLines.join('\n')
+          const room = maxLogChars - (joined ? joined.length + 1 : 0)
+          if (omissionMarker.length <= room) {
+            logLines.push(omissionMarker)
+            logChars = joined.length + (joined ? 1 : 0) + omissionMarker.length + 1
+          } else {
+            const keep = Math.max(0, maxLogChars - omissionMarker.length - 1)
+            logLines.length = 0
+            const head = joined.slice(0, keep)
+            if (head) logLines.push(head)
+            logLines.push(omissionMarker)
+          }
         }
         return
       }
       logChars += line.length + 1
       logLines.push(line)
     }
+  // Last-resort hard cap: the arithmetic above keeps the join within the budget, but a cap smaller
+  // than the marker itself (custom `maxLogChars`) still must not overshoot the documented contract.
+  const finalLogs = (): string => {
+    const joined = logLines.join('\n')
+    return joined.length <= maxLogChars ? joined : joined.slice(0, maxLogChars)
+  }
 
   // ── Tool bridge (rejects calls after close; tool-call cap) ──────────────────────────
   let closed = false
@@ -236,7 +256,7 @@ export async function executeRunCode(options: ExecuteRunCodeOptions): Promise<Ru
   const serialized = serializeValue(result, maxResultChars)
   return {
     ok: !timedOut && errorMessage === undefined,
-    logs: logLines.join('\n'),
+    logs: finalLogs(),
     result: serialized.text,
     error: errorMessage,
     timedOut,

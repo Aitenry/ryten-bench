@@ -45,8 +45,14 @@ import type { EditorView } from '@tiptap/pm/view'
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
 import FileRef from './FileRefNode'
 import QuoteRef from './QuoteRefNode'
-import { fileRefText } from '../../utils/harness/file-ref'
-import { hasQuoteChip, syncQuoteChip } from '../../utils/harness/quote-chip'
+import { fileRefChip, fileRefText, virtualWorkspacePath } from '../../utils/harness/file-ref'
+import { splitMessageReferences } from '../../utils/harness/message-refs'
+import { parseDroppedFileRef } from '../../utils/harness/file-drop'
+import {
+  composeEditorContent,
+  type ComposerSendPayload
+} from '../../utils/harness/composer-content'
+import { quoteChipIds, syncQuoteChips } from '../../utils/harness/quote-chip'
 import HarnessAttachmentBar from './HarnessAttachmentBar'
 import HarnessUsageMeter from './HarnessUsageMeter'
 import HarnessSlashMenu from './HarnessSlashMenu'
@@ -195,6 +201,31 @@ function readFileAsDataUrl(file: File): Promise<string> {
   })
 }
 
+/**
+ * Build editor inline nodes for a serialized draft (cached draft / input history).
+ *
+ * The cache stores the editor text, where every file chip is `@path`. Restoring it as plain text
+ * made a sent draft reappear as "a string of text" with absolute paths; recognizing the mentions
+ * again keeps the composer's chip visual on restore.
+ */
+function draftContentNodes(ed: Editor, text: string): ProseMirrorNode[] {
+  const nodes: ProseMirrorNode[] = []
+  const lines = text.replace(/\r\n?/g, '\n').split('\n')
+  lines.forEach((line, lineIndex) => {
+    if (lineIndex > 0) nodes.push(ed.schema.nodes.hardBreak.create())
+    for (const part of splitMessageReferences(line)) {
+      if (part.type === 'text') {
+        if (part.text) nodes.push(ed.schema.text(part.text))
+      } else {
+        nodes.push(
+          ed.schema.nodes.fileRef.create(fileRefChip(part.path, undefined, part.isDirectory))
+        )
+      }
+    }
+  })
+  return nodes
+}
+
 interface HarnessInputProps {
   inputValue: string
   onInputChange: (value: string) => void
@@ -221,16 +252,34 @@ interface HarnessInputProps {
   attachments: Attachment[]
   onAttachmentsChange: (attachments: Attachment[]) => void
   /**
-   * Quote attached to the next message.
+   * Quotes attached to the next message, in attachment order.
    *
-   * Rendered as an inline chip **inside the editor** (user, 2026-12-10: "the quoted content should
-   * be a tag inside the input, like files and folders, not above it"). The chip is not editor
-   * text: the page keeps the quote and composes it into the sent message, so the user can edit the
-   * question independently and never deals with `>` markers. Null = no pending quote.
+   * Rendered as inline chips **inside the editor** (user, 2026-12-10: "the quoted content should
+   * be a tag inside the input, like files and folders, not above it") and inserted at the caret.
+   * The chips are not editor text: the page keeps the quotes and composes them into the sent
+   * message, so the user can edit the question independently and never deals with `>` markers.
+   * Empty = no pending quote.
    */
-  pendingQuote?: QuoteItem | null
-  /** Drop the pending quote (chip close button, or deleting the chip in the editor). */
-  onClearQuote?: () => void
+  pendingQuotes?: QuoteItem[]
+  /** Remove one pending quote (its chip close button, or deleting the chip in the editor). */
+  onRemoveQuote?: (id: string) => void
+  /**
+   * Receives a function that serializes the editor for sending: the final content (quote chips
+   * expanded inline) **and** the draft text the composer currently shows.
+   *
+   * The page sends both: the content becomes the message, while the draft text lets the send path
+   * clear the input by comparing against the latest editor state (the React `inputValue` can be one
+   * keystroke behind, which made the old clear guard silently keep the sent text).
+   */
+  sendContentRef?: React.MutableRefObject<(() => ComposerSendPayload) | null>
+  /**
+   * Clears the composer synchronously when the page sends.
+   *
+   * Necessary because the page's `setInputValue('')` can be overtaken by the editor's last
+   * `onInputChange` (a keystroke right before Enter), which re-populated the input after the send
+   * and left the text + file chips in the box while only the quote state was cleared.
+   */
+  clearContentRef?: React.MutableRefObject<(() => void) | null>
   isLoading: boolean
   selectedProviderId: number | null
   onSelectProvider: (value: number) => void
@@ -366,8 +415,10 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
   inputHistoryRef,
   attachments,
   onAttachmentsChange,
-  pendingQuote = null,
-  onClearQuote = () => {},
+  pendingQuotes = [],
+  onRemoveQuote = () => {},
+  sendContentRef,
+  clearContentRef,
   isLoading,
   selectedProviderId,
   onSelectProvider,
@@ -1071,11 +1122,11 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
   onInputChangeRef.current = onInputChange
   const onKeyDownRef = useRef(onKeyDown)
   onKeyDownRef.current = onKeyDown
-  /** Pending quote readable from the one-time TipTap update callback / history restore paths */
-  const pendingQuoteRef = useRef(pendingQuote)
-  pendingQuoteRef.current = pendingQuote
-  const onClearQuoteRef = useRef(onClearQuote)
-  onClearQuoteRef.current = onClearQuote
+  /** Pending quotes readable from the one-time TipTap update callback / history restore paths */
+  const pendingQuotesRef = useRef(pendingQuotes)
+  pendingQuotesRef.current = pendingQuotes
+  const onRemoveQuoteRef = useRef(onRemoveQuote)
+  onRemoveQuoteRef.current = onRemoveQuote
   /**
    * Suppresses the "chip disappeared" feedback while the composer itself is rewriting the chip
    * (insert / replace / external clear). Without it a programmatic removal would look like the user
@@ -1161,13 +1212,8 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
 
       historyIndexRef.current = next
       const text = next === -1 ? '' : history[next]
-      // Restore as plain text: rebuild line by line (hard breaks as hardBreak), fileRef as its path text
-      const lines = text.replace(/\r\n?/g, '\n').split('\n')
-      const nodes: ProseMirrorNode[] = []
-      lines.forEach((line, i) => {
-        if (i > 0) nodes.push(ed.schema.nodes.hardBreak.create())
-        if (line) nodes.push(ed.schema.text(line))
-      })
+      // Restore with `@` mentions recognized as chips (the history stores the serialized draft)
+      const nodes = draftContentNodes(ed, text)
       // emitUpdate:false: keeps onUpdate from treating it as a user edit and resetting browse state
       ed.commands.setContent(
         {
@@ -1176,12 +1222,12 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
         },
         { emitUpdate: false }
       )
-      // History navigation replaces the doc, chips included; keep the pending quote visible
-      const quote = pendingQuoteRef.current
-      if (quote) {
+      // History navigation replaces the doc, chips included; keep every pending quote visible
+      const quotes = pendingQuotesRef.current
+      if (quotes.length > 0) {
         suppressQuoteRemovalRef.current = true
         try {
-          syncQuoteChip(ed, quote)
+          syncQuoteChips(ed, quotes)
         } finally {
           suppressQuoteRemovalRef.current = false
         }
@@ -1572,13 +1618,17 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
               }
               return true
             }
-            if ((event.key === 'Enter' || event.key === 'Tab') && rows.length > 0) {
+            if (event.key === 'Enter' || event.key === 'Tab') {
+              // The picker owns these keys even while its rows are still loading (or the filter has
+              // no match): falling through would send the message with the raw `@query`, which is
+              // exactly the "two references / full path in the prompt" report (2026-12-12).
               event.preventDefault()
-              const row = rows[Math.min(fileStateRef.current.index, rows.length - 1)]
+              const row = rows[Math.min(fileStateRef.current.index, Math.max(0, rows.length - 1))]
               if (row) {
-                // Tab walks the folder tree level by level (`@src/` → its children); Enter
-                // references whatever is highlighted, including a folder
-                if (event.key === 'Tab' && row.isDirectory) {
+                // Folders are navigation only: Enter or Tab opens the folder and keeps the picker
+                // open at its children (user report 2026-12-12: pressing Enter on a folder used to
+                // insert a folder chip, so picking a file inside produced two references).
+                if (row.isDirectory) {
                   enterFileMentionDirectoryRef.current(row)
                 } else {
                   pickFileMentionRef.current(row)
@@ -1738,11 +1788,17 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
           historyIndexRef.current = -1
         }
         onInputChangeRef.current(text)
-        // The quote chip is not editor text, so removing it does not change `text`. Report that
-        // separately; programmatic chip rewrites are suppressed by the sync effect.
+        // Quote chips are not editor text, so removing one does not change `text`. Report every
+        // chip that disappeared separately; programmatic chip rewrites are suppressed by the sync
+        // effect, so a report here can only come from a user deletion.
         if (!suppressQuoteRemovalRef.current) {
-          const expected = pendingQuoteRef.current
-          if (expected && !hasQuoteChip(editor)) onClearQuoteRef.current()
+          const expected = pendingQuotesRef.current
+          if (expected.length > 0) {
+            const present = new Set(quoteChipIds(editor))
+            for (const quote of expected) {
+              if (!present.has(quote.id)) onRemoveQuoteRef.current(quote.id)
+            }
+          }
         }
       },
       onSelectionUpdate: ({ editor: current }) => {
@@ -1771,24 +1827,78 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
   editorRef.current = editor ?? null
 
   /**
-   * Keep the editor chip in sync with the page's pending quote.
+   * Hand the page a live serializer for the current document.
    *
-   * The page is the owner (it also composes the quote into the message); this effect is the view
-   * side: a newly attached quote becomes a chip at the start of the draft, a cleared/replaced quote
-   * removes the old chip. Removal feedback is suppressed because `onUpdate` cannot tell a
-   * programmatic rewrite from a user deleting the chip.
+   * It reads `editorRef` at call time, so the send path always sees the latest document (including
+   * a quote chip that was just inserted) without recomputing the content on every keystroke. The
+   * draft text comes from the same document, so the send path can clear the composer without racing
+   * the React `inputValue` state.
+   */
+  useEffect(() => {
+    const ref = sendContentRef
+    if (!ref) return
+    ref.current = () => {
+      const ed = editorRef.current
+      if (!ed || ed.isDestroyed) return { content: '', draftText: '' }
+      return {
+        content: composeEditorContent(ed.state.doc),
+        draftText: getEditorText(ed)
+      }
+    }
+    return () => {
+      ref.current = null
+    }
+  }, [sendContentRef, getEditorText])
+
+  /**
+   * Clear the composer synchronously for a send.
+   *
+   * `clearContent(false)` avoids feeding a programmatic deletion through onUpdate; the page's
+   * `inputValue` is reset explicitly, and the pending quote removal feedback is suppressed (the
+   * page clears the quote list itself). Doing this before the async send is what prevents the last
+   * keystroke's `onInputChange` from restoring the sent text in the box.
+   */
+  useEffect(() => {
+    const ref = clearContentRef
+    if (!ref) return
+    ref.current = () => {
+      const ed = editorRef.current
+      if (!ed || ed.isDestroyed) return
+      suppressQuoteRemovalRef.current = true
+      try {
+        ed.commands.clearContent(false)
+      } finally {
+        suppressQuoteRemovalRef.current = false
+      }
+      historyIndexRef.current = -1
+      onInputChangeRef.current('')
+      updateCaretRef.current()
+    }
+    return () => {
+      ref.current = null
+    }
+  }, [clearContentRef])
+
+  /**
+   * Keep the editor chips in sync with the page's pending quotes.
+   *
+   * The page is the owner (it also composes the quotes into the message); this effect is the view
+   * side: a newly attached quote becomes a chip at the caret (so it no longer always lands at the
+   * start), a removed quote loses exactly its chip, and the others stay where the user put them.
+   * Removal feedback is suppressed because `onUpdate` cannot tell a programmatic rewrite from a
+   * user deleting a chip.
    */
   useEffect(() => {
     const ed = editorRef.current
     if (!ed || ed.isDestroyed) return
     suppressQuoteRemovalRef.current = true
     try {
-      syncQuoteChip(ed, pendingQuote)
+      syncQuoteChips(ed, pendingQuotes)
     } finally {
       suppressQuoteRemovalRef.current = false
     }
     requestAnimationFrame(() => updateCaretRef.current())
-  }, [editor, pendingQuote])
+  }, [editor, pendingQuotes])
 
   // Lock the input while plan review is pending: no editing, no sending; review feedback stays in the plan card.
   useEffect(() => {
@@ -1969,14 +2079,9 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
   }, [getViewDom])
   updateCaretRef.current = updateCaret
 
-  /** Restore plain text into the editor (line→hardBreak, same shape as navigateHistory's restore) */
+  /** Restore a serialized draft into the editor (`@` mentions become file chips again) */
   const restorePlainText = useCallback((ed: Editor, text: string): void => {
-    const lines = text.replace(/\r\n?/g, '\n').split('\n')
-    const nodes: ProseMirrorNode[] = []
-    lines.forEach((line, i) => {
-      if (i > 0) nodes.push(ed.schema.nodes.hardBreak.create())
-      if (line) nodes.push(ed.schema.text(line))
-    })
+    const nodes = draftContentNodes(ed, text)
     ed.commands.setContent(
       {
         type: 'doc',
@@ -1984,12 +2089,12 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
       },
       { emitUpdate: false }
     )
-    // setContent replaces the whole doc, chips included; give the pending quote its chip back
-    const quote = pendingQuoteRef.current
-    if (quote) {
+    // setContent replaces the whole doc, chips included; give every pending quote its chip back
+    const quotes = pendingQuotesRef.current
+    if (quotes.length > 0) {
       suppressQuoteRemovalRef.current = true
       try {
-        syncQuoteChip(ed, quote)
+        syncQuoteChips(ed, quotes)
       } finally {
         suppressQuoteRemovalRef.current = false
       }
@@ -2014,11 +2119,11 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
         ed.commands.focus()
         // Reset the history browse position when the input is cleared externally (send/new chat/topic switch)
         historyIndexRef.current = -1
-        const quote = pendingQuoteRef.current
-        if (quote) {
+        const quotes = pendingQuotesRef.current
+        if (quotes.length > 0) {
           suppressQuoteRemovalRef.current = true
           try {
-            syncQuoteChip(ed, quote)
+            syncQuoteChips(ed, quotes)
           } finally {
             suppressQuoteRemovalRef.current = false
           }
@@ -2106,20 +2211,13 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
     ): void => {
       const ed = editorRef.current
       if (!ed || ed.isDestroyed) return
-      // Windows paths use `\`: split on both separators so the chip label is the file name, never
-      // the whole absolute path (drag & drop passes a raw OS path).
-      const cleanPath = path.replace(/[\\/]+$/, '')
-      const label = labelOverride || cleanPath.split(/[\\/]/).filter(Boolean).pop() || path
+      const chip = fileRefChip(path, labelOverride, isDirectory)
       const { from, to } = range ?? {
         from: ed.state.selection.from,
         to: ed.state.selection.from
       }
       if (from < 0 || to < from || to > ed.state.doc.content.size) return
-      const node = ed.schema.nodes.fileRef.create({
-        path,
-        label,
-        isDirectory: isDirectory ?? null
-      })
+      const node = ed.schema.nodes.fileRef.create(chip)
       const tr = ed.state.tr.replaceWith(from, to, node)
       const afterChip = from + node.nodeSize
       // A trailing space separates the chip from what follows and lets typing continue naturally
@@ -2145,6 +2243,11 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
    * The mention can sit anywhere in the draft, so the token range is derived from the caret
    * (`query.length + 1` includes the `@`). The token is measured live: a keystroke may still be in
    * flight when Enter lands.
+   *
+   * The chip stores the **virtual** path (`/relPath`), not the index's absolute `path`: that is what
+   * drag & drop writes, what the agent mount resolves and what the user expects to read in the
+   * prompt (`@/src/a.ts`). Folders only navigate (see the key handler), so they do not reach here
+   * from the picker.
    */
   const pickFileMention = useCallback(
     (entry: WorkspaceFileIndexEntry): void => {
@@ -2157,8 +2260,9 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
       const liveQuery = parseMentionQuery(mentionTextBeforeCaret(ed.state.doc, from))
       const query = liveQuery ?? fileStateRef.current.query
       const start = Math.max(0, from - query.length - 1)
+      const virtualPath = virtualWorkspacePath(entry.relPath)
       insertFileRef(
-        entry.path,
+        virtualPath,
         entry.isDirectory ? `${entry.name}/` : entry.name,
         entry.isDirectory,
         { from: start, to: from }
@@ -2212,9 +2316,11 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
     (e: React.DragEvent) => {
       e.preventDefault()
       setIsDragOver(false)
-      const path = e.dataTransfer.getData('text/plain')
-      if (!path) return
-      insertFileRef(path)
+      // The workspace explorer also writes `{ path, isDirectory }`: without the kind a dragged
+      // folder would serialize as `@path` (no trailing slash) and come back as a file chip.
+      const dropped = parseDroppedFileRef(e.dataTransfer)
+      if (!dropped) return
+      insertFileRef(dropped.path, undefined, dropped.isDirectory ?? undefined)
     },
     [insertFileRef]
   )
@@ -2236,7 +2342,8 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
   // only text counted, so the primary button stayed disabled after an upload and the attachment
   // could never be sent. A quote is content as well: a message that only carries quoted context
   // is valid and must be sendable.
-  const hasContent = inputValue.trim().length > 0 || attachments.length > 0 || pendingQuote != null
+  const hasContent =
+    inputValue.trim().length > 0 || attachments.length > 0 || pendingQuotes.length > 0
 
   /**
    * Primary button semantics (one control, see resolveComposerPrimaryAction):
@@ -2832,7 +2939,11 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
                 loading={fileLoading}
                 activeIndex={fileIndex}
                 onActiveIndexChange={setFileIndex}
-                onPick={pickFileMention}
+                onPick={(entry) =>
+                  entry.isDirectory
+                    ? enterFileMentionDirectoryRef.current(entry)
+                    : pickFileMentionRef.current(entry)
+                }
                 menuRef={fileMenuRef}
               />
             </div>,
@@ -3342,6 +3453,7 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
                 <Button
                   type="dashed"
                   shape="circle"
+                  aria-label={t('harness.input.attachTooltip')}
                   icon={<RiAttachment2 size={16} />}
                   onClick={async () => {
                     const result = await window.api.file.selectImageFile(modelSupportsVision)
@@ -3417,6 +3529,7 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
                 type="primary"
                 shape="circle"
                 data-composer-primary={primaryAction}
+                aria-label={primaryHint}
                 icon={
                   primaryAction === 'stop' ? (
                     <RiStopFill size={16} />

@@ -10,9 +10,19 @@ import {
   withDeferredSealCriticalSection,
   enterDeferredSealCriticalSection
 } from '../lock/critical-section'
-import { releaseStartupDeferredSeal, reconcileLockScreenWithoutVault } from '../lock/service'
+import {
+  releaseStartupDeferredSeal,
+  reconcileLockScreenWithoutVault,
+  configureLock,
+  getPublicLockSettings,
+  lockOnStartup,
+  isVaultAvailableForLockScreen,
+  awaitDeviceKeyRemoval
+} from '../lock/service'
 import { initKeystore } from '../crypto/provider-key'
 import { settingsStore } from '../context'
+import { getSettingsRecovery } from '../settings-backup'
+import { applySettingsRecoveryLockPolicy, SETTINGS_RECOVERY_LOCK_REASON } from '../settings-file'
 import {
   isProfileSealedOnDisk,
   tryAutoUnlockProfileWithDeviceKey
@@ -178,6 +188,60 @@ async function loadConfig(): Promise<void> {
     await Promise.all(configPromises)
   } catch (error) {
     logger.error('Error loading config:', error)
+  }
+}
+
+/**
+ * Consumes the settings-recovery outcome at startup (SHELL-04; follow-ups R6-N2/N3).
+ *
+ * The documented contract ("deleting the settings file must not be a way around the lock screen")
+ * was only a comment: `settingsStartupRecovery` / `getSettingsRecovery()` were computed at module
+ * load but never read, so a profile whose `settings.json` **and** `settings.backup.json` were
+ * corrupt started with defaults (lock screen off) and no forced lock.
+ *
+ * When recovery could not restore a trustworthy lock setting, startup re-enables the lock switch
+ * through the lock service and puts the screen up. The forced lock is **persisted** (chosen
+ * semantics): the recovered preference is not trustworthy, so the safe value is written and stays
+ * until the user turns the switch off again; a launch-scoped override would leave the settings UI
+ * disagreeing with the actual state and would have to keep the keystore copy, which the silent
+ * device-key auto-unlock could then use behind the forced screen.
+ *
+ * Two gates must agree for the switch to take effect (R6-N2): the decision and the lock service use
+ * the same `isVaultAvailableForLockScreen()` predicate, so an inconsistent-vault profile (metadata
+ * on disk while the vault service instance reports uninitialized) cannot silently skip the lock.
+ *
+ * Ordering (R6-N3): the policy resolves only after the keystore-copy removal that enabling the
+ * lock started has settled. The device-key auto-unlock below therefore cannot race a pending
+ * removal: the copy is either gone (the startup falls back to the vault gate) or the removal failed
+ * and was logged, while the screen stays up either way. The screen phase reuses `lockOnStartup`
+ * (same reason-scoped entry as a normal launch), which arms the startup seal gate so the at-rest
+ * transition keeps waiting for initialization/preload instead of dropping the vault key mid-startup.
+ *
+ * A profile without a vault is left alone: forcing a lock screen it cannot clear would strand the
+ * user, and `reconcileLockScreenWithoutVault()` has already repaired that inconsistent state.
+ */
+async function enforceSettingsRecoveryLockPolicy(): Promise<void> {
+  const lock = getPublicLockSettings()
+  const outcome = await applySettingsRecoveryLockPolicy({
+    recovery: getSettingsRecovery(),
+    lockEnabled: lock.view,
+    vaultAvailable: isVaultAvailableForLockScreen(),
+    ports: {
+      enableLock: () => configureLock({ enabled: true }),
+      putScreenUp: () => {
+        lockOnStartup(SETTINGS_RECOVERY_LOCK_REASON)
+      },
+      awaitDeviceKeyRemoval
+    }
+  })
+  if (outcome === 'forced') {
+    logger.warn(
+      '[Init] Settings recovery could not confirm the lock-screen state; the lock screen was enabled (persisted) and is up for this launch'
+    )
+  } else if (outcome === 'unavailable') {
+    logger.warn(
+      '[Init] Settings recovery could not confirm the lock-screen state, but no unlock factor is available; starting without a forced lock'
+    )
   }
 }
 
@@ -523,7 +587,9 @@ async function performInitializationTasks(): Promise<boolean> {
         await loadConfig()
         // "Lock on startup" is handled in one place by startLockScreenWatcher() (before the window
         // is created), and restoring the settings file from a backup happens even earlier (restore
-        // runs during context module evaluation), so do not call lockNow separately here.
+        // runs during context module evaluation). `enforceSettingsRecoveryLockPolicy()` below is the
+        // only extra lock trigger: it covers an unrecoverable settings loss, where the persisted
+        // lock switch cannot be trusted any more.
       }
     },
     {
@@ -542,6 +608,13 @@ async function performInitializationTasks(): Promise<boolean> {
   // A persisted lock-screen switch without a vault cannot be cleared by any factor; repair it before
   // the data key is restored, otherwise the stale switch keeps the keystore copy disabled forever.
   reconcileLockScreenWithoutVault()
+
+  // Consume the settings-recovery outcome before the data key is restored: an unrecoverable settings
+  // loss must force the vault-backed lock screen instead of silently starting with defaults
+  // (SHELL-04). This needs the window (created before startup initialization) for the screen phase.
+  // Awaiting is required: the helper only resolves after the keystore-copy removal that enabling the
+  // lock started has settled, so the device-key auto-unlock below cannot race it (R6-N3).
+  await enforceSettingsRecoveryLockPolicy()
 
   // Zero-setup profiles: restore the data key from the OS keystore before deciding whether the
   // splash must ask for a vault factor. A user who never created a vault (or who left the lock

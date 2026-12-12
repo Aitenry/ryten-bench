@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Session-history retrieval tools: `session_search` (search messages across topics) and
  * `conversation_read` (read recent messages of one topic).
  *
@@ -31,13 +31,23 @@ import {
 
 /** core handles snippet clipping; this module only fetches data and handles errors */
 
+/**
+ * Upper bound for one literal search pattern.
+ *
+ * `searchDialogues` matches with `ILIKE '%term%'`, whose evaluation cost grows with the pattern
+ * length as well as the corpus; the tool takes free-form model output, so clamp it here instead of
+ * letting one call hand an arbitrarily long pattern to the database scan.
+ */
+export const SESSION_SEARCH_MAX_QUERY_CHARS = 200
+
 /** Build the session retrieval tools (mounted only in sessions that have a workspace) */
 export function buildSessionSearchTools(workspaceId: number): StructuredToolInterface[] {
   const sessionSearch = tool(
     async ({ query, limit }) => {
       const texts = getSessionToolTexts()
       try {
-        const rows = await searchDialogues(workspaceId, query, limit ?? 8)
+        const literal = query.slice(0, SESSION_SEARCH_MAX_QUERY_CHARS)
+        const rows = await searchDialogues(workspaceId, literal, limit ?? 8)
         const hits: SessionSearchHit[] = rows.map((row) => ({
           topicId: row.topic_id,
           topicTitle: row.topic_title ?? '',
@@ -59,7 +69,11 @@ export function buildSessionSearchTools(workspaceId: number): StructuredToolInte
       description:
         'Search past messages of this workspace (all conversations) by a literal keyword and return the most recent hits with topic id/title, role, time and a snippet around the match. Use it when the user refers to earlier conversations; then use conversation_read with a topic id to read that conversation.',
       schema: z.object({
-        query: z.string().min(1).describe('Literal text to look for (case-insensitive substring)'),
+        query: z
+          .string()
+          .min(1)
+          .max(SESSION_SEARCH_MAX_QUERY_CHARS)
+          .describe('Literal text to look for (case-insensitive substring)'),
         limit: z
           .number()
           .int()

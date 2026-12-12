@@ -19,6 +19,7 @@ import { defaultSchema } from 'hast-util-sanitize'
 import type { Pluggable, PluggableList } from 'unified'
 import remarkMdxSource from './remarkMdxSource'
 import remarkMathBridge from './remarkMathBridge'
+import { stripFrontMatter } from './frontMatterSource'
 import MermaidDiagram from './MermaidDiagram'
 import { MarkdownImage } from './WorkspaceImage'
 import { rehypeMediaSrcGuard } from './media-safety'
@@ -342,11 +343,34 @@ const TableOfContents = ({
   )
 }
 
+/** Props accepted by `MarkdownView` on top of the shared contract. */
+interface MarkdownViewInternalProps extends MarkdownViewProps {
+  /**
+   * Hide a leading YAML front-matter block instead of rendering it as a rule + heading.
+   *
+   * Only the *stored-document preview* surfaces opt in (Notes document preview, plugin SKILL.md
+   * preview) because their leading YAML is metadata, not body content. Shared renderers that show
+   * arbitrary Markdown — the assistant stream/conversation (`MarkdownLoad`) and the plugin hub
+   * README (`PluginDetail` → `MarkdownView` default) — must keep the block verbatim (N-01).
+   */
+  hideFrontMatter?: boolean
+}
+
 const MarkdownView = React.memo(
-  ({ content, isDarkMode = false }: MarkdownViewProps): React.ReactNode => {
+  ({
+    content,
+    isDarkMode = false,
+    hideFrontMatter = false
+  }: MarkdownViewInternalProps): React.ReactNode => {
     const { t } = useTranslation()
     const contentRef = useRef<HTMLDivElement>(null)
-    const headings = useMemo(() => parseHeadings(content), [content])
+    // YAML front matter is metadata, not body content. Opt-in only (`MarkdownPreviewModal`), so
+    // assistant/plugin Markdown that merely starts with `---` is not silently omitted (N-01).
+    const body = useMemo(
+      () => (hideFrontMatter ? stripFrontMatter(content) : content),
+      [content, hideFrontMatter]
+    )
+    const headings = useMemo(() => parseHeadings(body), [body])
 
     // Build a flat ID list in document order, matching ReactMarkdown's render order
     const headingFlatIds = useMemo(() => {
@@ -679,7 +703,7 @@ const MarkdownView = React.memo(
                 rehypePlugins={rehypePlugins}
                 components={components}
               >
-                {content}
+                {body}
               </ReactMarkdown>
             </div>
           </div>

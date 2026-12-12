@@ -6,7 +6,7 @@ import { mainMessages } from '../../i18n'
 import { settingsStore } from '../../context'
 import { getProviderService } from '../../provider/service'
 import type { IpcHandlerMap } from '../register'
-import { KnowledgeGraphService, BuildConfig } from '../../graph'
+import { KnowledgeGraphService, BuildConfig, normalizeMaxChunkSize } from '../../graph'
 import { GraphSettings } from '../../types/settings'
 import {
   getEntityById,
@@ -92,7 +92,10 @@ const graphBuildStartHandler: IpcHandlerMap = {
         return
       }
       const graphService = new KnowledgeGraphService(model)
-      // Read graph build defaults from system settings; values passed by the caller override them
+      // Read graph build defaults from system settings; values passed by the caller override them.
+      // `maxChunkSize` crosses an IPC boundary reachable from plugins/devtools, so it is normalized
+      // against the shared 500..20000 range instead of being cast blind (NOTES-S1/PERF-04): a
+      // non-finite value falls back to the default and out-of-range values are clamped.
       const graphSettings = settingsStore.get('graph') as GraphSettings | undefined
       const mergedConfig: BuildConfig = {
         maxConcurrency: (config?.maxConcurrency as number) ?? graphSettings?.maxConcurrency ?? 8,
@@ -100,7 +103,7 @@ const graphBuildStartHandler: IpcHandlerMap = {
           (config?.enableGleaning as boolean) ?? graphSettings?.enableGleaning ?? true,
         gleaningThreshold:
           (config?.gleaningThreshold as number) ?? graphSettings?.gleaningThreshold ?? 50,
-        maxChunkSize: (config?.maxChunkSize as number) ?? graphSettings?.maxChunkSize ?? 2000,
+        maxChunkSize: normalizeMaxChunkSize(config?.maxChunkSize ?? graphSettings?.maxChunkSize),
         force: config?.force as boolean | undefined
       }
       try {

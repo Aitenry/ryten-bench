@@ -32,6 +32,11 @@ import { datasetLabelKey, mergePolicyKey } from './datasetLabels'
 import EmbeddedDataHeader from './EmbeddedDataHeader'
 import { failureFromError } from './errors'
 import { formatCount, formatDateTime, formatEpochTime } from './format'
+import {
+  SYNC_PAUSED_LABEL_KEY,
+  classifySyncAvailability,
+  syncPauseReasonI18nKey
+} from './syncAvailability'
 import { useDataResource } from './useDataResource'
 
 /** One sync counter tile. */
@@ -292,6 +297,9 @@ const SyncView: React.FC<{
     ? DATASETS.filter((dataset) => scope[dataset.id] === false).length
     : 0
   const syncStatus = status.data
+  // GUI-C-01: split "the server does not support the data API" from "the loop is paused for now"
+  // instead of printing the main process's raw English stop reason for both.
+  const availabilityState = classifySyncAvailability(syncStatus?.availability ?? null)
 
   const headerActions = (
     <>
@@ -363,28 +371,31 @@ const SyncView: React.FC<{
               }
             />
             {/* Live runtime rows: only a connected build reports a scheduler / data API. */}
-            {syncStatus?.availability && (
+            {availabilityState && (
               <SettingRow
                 title={t('data.sync.dataApiTitle')}
                 description={
-                  syncStatus.availability.enabled
-                    ? undefined
-                    : (syncStatus.availability.reason ?? undefined)
+                  availabilityState.kind === 'paused'
+                    ? t(syncPauseReasonI18nKey(availabilityState.reason) as never)
+                    : undefined
                 }
                 control={
                   <span
                     style={{
                       fontSize: 12.5,
-                      color: syncStatus.availability.enabled
-                        ? token.colorTextSecondary
-                        : token.colorWarningText
+                      color:
+                        availabilityState.kind === 'supported'
+                          ? token.colorTextSecondary
+                          : token.colorWarningText
                     }}
                   >
-                    {syncStatus.availability.enabled
+                    {availabilityState.kind === 'supported'
                       ? t('data.sync.dataApiSupported', {
-                          version: String(syncStatus.availability.dataApiVersion)
+                          version: String(availabilityState.dataApiVersion)
                         })
-                      : t('data.sync.dataApiUnsupported')}
+                      : availabilityState.kind === 'unsupported'
+                        ? t('data.sync.dataApiUnsupported')
+                        : t(SYNC_PAUSED_LABEL_KEY as never)}
                   </span>
                 }
               />

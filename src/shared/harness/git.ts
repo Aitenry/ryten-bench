@@ -73,6 +73,11 @@ export interface GitGraphRow {
   /** Number of lanes used by/after this row (at most the renderer's cap). */
   laneCount: number
   merge: boolean
+  /**
+   * Extra parents of an octopus merge that could not be drawn because the renderer lane cap was
+   * already reached (silently overwriting an occupied lane used to collapse their edges).
+   */
+  overflowParents?: number
 }
 
 /** One Git repository discovered under (or containing) the workspace. */
@@ -666,6 +671,20 @@ function workingStatus(code: string, untracked = false): GitWorkingFileStatus {
   return 'unknown'
 }
 
+/**
+ * Porcelain v1 lists an unmerged entry with one of seven `XY` pairs: `DD`, `AU`, `UD`, `UA`, `DU`,
+ * `AA`, `UU` (`git status` man page, "Unmerged paths"). Only `AA` (both added) and `DD` (both
+ * deleted) contain no `U`, so checking for a `U` side alone let add/add and delete/delete conflicts
+ * fall through to the normal staged/unstaged split and shown as two ordinary changes.
+ */
+function isUnmergedEntry(entry: GitStatusEntry): boolean {
+  if (entry.index === 'U' || entry.worktree === 'U') return true
+  return (
+    (entry.index === 'A' && entry.worktree === 'A') ||
+    (entry.index === 'D' && entry.worktree === 'D')
+  )
+}
+
 /** Merge porcelain entries with the staged/unstaged numstat maps. */
 export function buildWorkingTree(
   entries: GitStatusEntry[],
@@ -688,7 +707,7 @@ export function buildWorkingTree(
       })
       continue
     }
-    if (entry.index === 'U' || entry.worktree === 'U') {
+    if (isUnmergedEntry(entry)) {
       const stats = unstagedMap.get(entry.path) ?? stagedMap.get(entry.path)
       unstaged.push({
         path: entry.path,
@@ -738,8 +757,12 @@ export function buildWorkingTree(
  * Assign lanes to a topologically ordered commit list (newest first).
  *
  * Up to `maxLanes` columns; the first parent stays in the commit lane, extra parents get the
- * nearest free lane (a curve). Rendering is SVG per row; the model is pure so merges/crossings
- * can be regression-tested without a DOM.
+ * nearest free lane (a curve). A merge with more parents than free lanes (an octopus merge) only
+ * draws the parents that fit: reusing an occupied lane would overwrite the in-flight parent that
+ * lane is carrying, collapsing two edges onto one column and corrupting the rows below. The rest
+ * are reported through `overflowParents` instead of being drawn wrong.
+ * Rendering is SVG per row; the model is pure so merges/crossings can be regression-tested without
+ * a DOM.
  */
 export function layoutCommitGraph(commits: GitCommitInfo[], maxLanes = 3): GitGraphRow[] {
   const lanes = Math.max(1, Math.min(4, maxLanes))
@@ -772,6 +795,7 @@ export function layoutCommitGraph(commits: GitCommitInfo[], maxLanes = 3): GitGr
       edges.push({ toLane: lane, parentHash: firstParent })
     }
 
+    let overflowParents = 0
     for (const parent of parents.slice(1)) {
       if (!parent) continue
       const existing = active.findIndex((value, index) => index !== lane && value === parent)
@@ -787,12 +811,12 @@ export function layoutCommitGraph(commits: GitCommitInfo[], maxLanes = 3): GitGr
         active.push(null)
       }
       if (target < 0) {
-        target = active.findIndex((_, index) => index !== lane)
+        // No free lane inside the renderer cap: do not overwrite another parent's lane.
+        overflowParents += 1
+        continue
       }
-      if (target >= 0) {
-        active[target] = parent
-        edges.push({ toLane: target, parentHash: parent })
-      }
+      active[target] = parent
+      edges.push({ toLane: target, parentHash: parent })
     }
 
     while (active.length > 0 && active[active.length - 1] === null) active.pop()
@@ -807,7 +831,8 @@ export function layoutCommitGraph(commits: GitCommitInfo[], maxLanes = 3): GitGr
       incomingLanes,
       edges,
       laneCount: Math.min(lanes, highestLane),
-      merge: parents.length > 1
+      merge: parents.length > 1,
+      ...(overflowParents > 0 ? { overflowParents } : {})
     })
   }
   return rows

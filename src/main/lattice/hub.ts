@@ -55,6 +55,12 @@ import type {
   LatticeUploadResult
 } from './types'
 import { PLUGIN_MANIFEST_FILE, WORKSHOP_MANIFEST_FILE } from '../../shared/plugin/package'
+import { assertPluginId, assertPluginVersion } from '../../shared/plugin/manifest'
+import {
+  readPluginManifestFile,
+  tryReadPluginJsonFile
+} from '../../shared/plugin/manifest-read'
+import { packageAssetName } from './asset-name'
 
 /**
  * Plugin hub (`/v1/hub`) main-process business logic: catalog / detail / publish upload / download install.
@@ -90,8 +96,6 @@ const DESCRIPTION_MAX_CHARS = 500
 const CHANGELOG_MAX_CHARS = 2000
 const ICON_MAX_CHARS = 512
 const CATEGORY_VALUES = new Set(['productivity', 'ai', 'media', 'devtools', 'data', 'other'])
-const PLUGIN_ID_RE = /^[a-z0-9][a-z0-9._-]{1,63}$/
-const VERSION_RE = /^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]{1,32})?$/
 /** Noise entries produced by archiving tools (same policy as package-install.ts; never uploaded) */
 const NOISE_NAMES = new Set(['.DS_Store', 'Thumbs.db', 'desktop.ini', '__MACOSX'])
 /**
@@ -378,39 +382,13 @@ function readLocalPackageManifest(
       'The plugin package directory has no plugin.json: select the plugin build output directory (for example dist/<id> in the plugin repository)'
     )
   }
-  const rawText = fs.readFileSync(manifestPath, 'utf-8')
-  let parsed: unknown
-  try {
-    // Some build scripts emit a UTF-8 BOM: JSON.parse rejects a BOM, so strip it before parsing
-    parsed = JSON.parse(rawText.replace(/^\uFEFF/u, '')) as unknown
-  } catch (err) {
-    throw new Error(
-      `plugin.json is not valid JSON: ${err instanceof Error ? err.message : String(err)}`
-    )
-  }
-  const record = asRecord(parsed)
-  if (!record) throw new Error('plugin.json must be a JSON object')
-  const manifest = record as unknown as LocalPackageManifest
-  if (typeof manifest.id !== 'string' || !PLUGIN_ID_RE.test(manifest.id)) {
-    throw new Error(
-      `Invalid plugin id (the platform requires 2–64 lower-case letters/digits/./_/-, starting with a letter or digit): ${String(manifest.id)}`
-    )
-  }
-  if (typeof manifest.name !== 'string' || manifest.name.trim() === '') {
-    throw new Error('plugin.json is missing name')
-  }
-  if (typeof manifest.version !== 'string' || !VERSION_RE.test(manifest.version)) {
-    throw new Error(
-      `Invalid version (the platform requires semver, e.g. 1.2.0 or 1.2.0-beta.1): ${String(manifest.version)}`
-    )
-  }
+  // Shared BOM-tolerant reader + strict contract (the same decision as the local installer and the
+  // scanner): a package with a UTF-8 BOM is publishable instead of failing with a BOM parse error,
+  // and the id/version rules are the ones the installer enforces (PLUGIN-02, NEW-1).
+  const { manifest: validated, rawText } = readPluginManifestFile(manifestPath)
+  const manifest = validated as unknown as LocalPackageManifest
   const mainEntry = typeof manifest.entry?.main === 'string' ? manifest.entry.main : ''
   const rendererEntry = typeof manifest.entry?.renderer === 'string' ? manifest.entry.renderer : ''
-  if (!mainEntry || !rendererEntry) {
-    throw new Error(
-      'plugin.json entry is missing main / renderer: the package needs both entry points'
-    )
-  }
   const relSet = new Set(files.map((file) => file.rel))
   if (!relSet.has(mainEntry))
     throw new Error(`The plugin package is missing its main entry: ${mainEntry}`)
@@ -573,6 +551,16 @@ function publishPhaseError(
         'The version must be greater than the current latest version, and the same version cannot be published with different content'
     )
   }
+  if (phase === 'meta' && err.status >= 400 && err.status < 500) {
+    // Fail loud with the platform's own reason instead of a bare "request failed": a 400/422 here
+    // means the metadata (version grammar, asset name, manifest snapshot, …) did not pass the
+    // platform validation. The local contract already rejects most of these before sending, so a
+    // remaining 4xx is a contract drift the user should see verbatim (NEW-5).
+    return new Error(
+      `Publishing ${pluginId}@${version} was rejected by the platform (${err.status} ${err.code}): ${err.message}. ` +
+        'The plugin metadata did not pass the platform validation (version grammar, package asset name or manifest); fix the field named above and retry'
+    )
+  }
   if (phase === 'source') {
     if (err.status === 409 && err.code === 'source_published') {
       return new Error(
@@ -638,13 +626,8 @@ async function publishPackageDir(
   const files = collectPackageFiles(root)
   if (files.length === 0) throw new Error('The plugin package directory is empty')
   const { manifest, rawText } = readLocalPackageManifest(root, files)
-  const pluginId = manifest.id
-  const version = (options.versionOverride ?? manifest.version).trim()
-  if (!VERSION_RE.test(version)) {
-    throw new Error(
-      `Invalid version (the platform requires semver, e.g. 1.2.0 or 1.2.0-beta.1): ${version || '(empty)'}`
-    )
-  }
+  const pluginId = assertPluginId(manifest.id)
+  const version = assertPluginVersion((options.versionOverride ?? manifest.version).trim())
 
   // Version override (republish): the in-package plugin.json version must match the published version, otherwise the platform manifest does not line up
   const overrides = new Map<string, Buffer>()
@@ -701,14 +684,17 @@ async function publishPackageDir(
     version,
     name: clampChars(effectiveManifest.name.trim(), NAME_MAX_CHARS),
     category,
-    asset_name: `${pluginId}-${version}.zip`,
+    // Platform asset name grammar: `<id>-<version>.zip` must not contain `+`/spaces (live check
+    // 2026-12-12); build metadata is valid semver, so the version is sanitized instead of failing
+    // at the server with "invalid asset_name" (NEW-5).
+    asset_name: packageAssetName(pluginId, version),
     size: buffer.length,
     sha256,
     manifest: manifestForPublish(effectiveManifest, effectiveRawText)
   }
   if (sourceArchive) {
     meta.source = {
-      asset_name: `${pluginId}-${version}-src.zip`,
+      asset_name: packageAssetName(pluginId, version, 'source'),
       size: sourceArchive.size,
       sha256: sourceArchive.sha256
     }
@@ -903,13 +889,9 @@ export async function uploadLatticePackage(
 function sourceDirForInstalledPublish(pluginId: string): string | undefined {
   const resolved = resolvePluginSource(pluginId)
   if (!resolved?.path) return undefined
-  try {
-    const raw = fs.readFileSync(path.join(resolved.path, PLUGIN_MANIFEST_FILE), 'utf-8')
-    const manifest = JSON.parse(raw.replace(/^\uFEFF/u, '')) as { id?: unknown }
-    return manifest?.id === pluginId ? resolved.path : undefined
-  } catch {
-    return undefined
-  }
+  // Shared BOM-tolerant reader: a source manifest with a BOM is scanned the same way everywhere
+  const manifest = asRecord(tryReadPluginJsonFile(path.join(resolved.path, PLUGIN_MANIFEST_FILE)))
+  return manifest?.id === pluginId ? resolved.path : undefined
 }
 
 /**
@@ -1491,33 +1473,24 @@ function assertNotInstalledPackageRoot(pluginId: string, dir: string): void {
  * must not be published.
  */
 function isBuiltPackageDir(dir: string): boolean {
-  try {
-    const raw = fs.readFileSync(path.join(dir, PLUGIN_MANIFEST_FILE), 'utf-8')
-    const parsed = JSON.parse(raw.replace(/^\uFEFF/u, '')) as {
-      entry?: { main?: unknown; renderer?: unknown }
-    }
-    const main = typeof parsed?.entry?.main === 'string' ? parsed.entry.main : ''
-    const renderer = typeof parsed?.entry?.renderer === 'string' ? parsed.entry.renderer : ''
-    return (
-      main !== '' &&
-      renderer !== '' &&
-      fs.existsSync(path.join(dir, main)) &&
-      fs.existsSync(path.join(dir, renderer))
-    )
-  } catch {
-    return false
-  }
+  // Shared BOM-tolerant reader (NEW-1): a built package with a BOM must be recognized as build output
+  const parsed = asRecord(tryReadPluginJsonFile(path.join(dir, PLUGIN_MANIFEST_FILE)))
+  if (!parsed) return false
+  const entry = asRecord(parsed.entry)
+  const main = typeof entry?.main === 'string' ? entry.main : ''
+  const renderer = typeof entry?.renderer === 'string' ? entry.renderer : ''
+  return (
+    main !== '' &&
+    renderer !== '' &&
+    fs.existsSync(path.join(dir, main)) &&
+    fs.existsSync(path.join(dir, renderer))
+  )
 }
 
 /** Read a source directory's plugin.json (a source manifest may have no entry; returns null when unreadable/invalid) */
 function readSourceManifest(dir: string): LocalPackageManifest | null {
-  try {
-    const raw = fs.readFileSync(path.join(dir, PLUGIN_MANIFEST_FILE), 'utf-8')
-    const parsed = JSON.parse(raw.replace(/^\uFEFF/u, '')) as unknown
-    return asRecord(parsed) ? (parsed as LocalPackageManifest) : null
-  } catch {
-    return null
-  }
+  const record = asRecord(tryReadPluginJsonFile(path.join(dir, PLUGIN_MANIFEST_FILE)))
+  return record ? (record as unknown as LocalPackageManifest) : null
 }
 
 /**
@@ -1592,14 +1565,8 @@ export async function republishLatticePlugin(
   input: LatticeRepublishInput
 ): Promise<LatticeRepublishResult> {
   try {
-    const pluginId = String(input?.pluginId ?? '').trim()
-    if (!PLUGIN_ID_RE.test(pluginId)) throw new Error(`Invalid plugin id: ${pluginId || '(empty)'}`)
-    const version = String(input?.version ?? '').trim()
-    if (!VERSION_RE.test(version)) {
-      throw new Error(
-        `Version is required and must be semver (for example 1.4.2): ${version || '(empty)'}`
-      )
-    }
+    const pluginId = assertPluginId(String(input?.pluginId ?? '').trim())
+    const version = assertPluginVersion(String(input?.version ?? '').trim())
     const sourceRoot = resolveRepublishRoot(pluginId, input?.sourceDir)
     /**
      * The source directory is **not** the install package: a workshop/repository source `plugin.json` has no entry
@@ -1790,10 +1757,8 @@ export async function importLocalPluginsFromDir(
         const files = collectPackageFiles(dir)
         if (files.length === 0) throw new Error('The plugin directory is empty')
         const { manifest } = readLocalPackageManifest(dir, files)
-        const version = typeof manifest.version === 'string' ? manifest.version.trim() : ''
-        if (!VERSION_RE.test(version)) {
-          throw new Error(`Invalid plugin.json.version (semver required): ${version || '(empty)'}`)
-        }
+        // readLocalPackageManifest already validated the manifest through the shared contract
+        const version = manifest.version.trim()
         // Install package and source package are both the whole-directory zip; batch imports emit no progress events (progress is meaningless across several pipelines)
         await publishPackageDir(dir, {
           includeSource: true,

@@ -21,9 +21,30 @@ import type { DocSourceInfo, Selection } from '../../types/notes'
 import { OPEN_WIKI_GRAPH_EVENT } from '../../providers/notes/build-progress'
 import { consumePendingDocument } from '../../utils/notes/open-doc-request'
 import { pickArchiveDirectory, toDocSource } from '../../utils/notes/doc-location'
+import { fetchAllTodoPages } from './todo-list-paging'
 
 /** How long the create-document guard stays armed after a creation finishes (see handleCreateDoc). */
 const CREATE_COOLDOWN_MS = 500
+
+/**
+ * Readable reason of a rejected Notes import.
+ *
+ * The picker, size cap and format validation live in the main process, which rejects with a
+ * human-readable reason ("the file is too large…", "not a valid .docx…"). Electron wraps IPC
+ * rejections as `Error invoking remote method 'notes:doc-import': Error: <reason>` and the main
+ * handler prefixes its own context; strip both wrappers so the toast can show the actionable
+ * sentence (localized by main) instead of the generic fallback. Returns '' when no usable reason is
+ * available, so callers keep the generic copy.
+ */
+function importRejectionReason(error: unknown): string {
+  if (!(error instanceof Error)) return ''
+  const raw = error.message || ''
+  const ipcMarker = raw.lastIndexOf('Error: ')
+  const unwrapped = ipcMarker >= 0 ? raw.slice(ipcMarker + 'Error: '.length) : raw
+  return unwrapped
+    .replace(/^Notes import rejected:\s*/i, '')
+    .trim()
+}
 
 const NotesView: React.FC = () => {
   const { token } = theme.useToken()
@@ -180,6 +201,20 @@ const NotesView: React.FC = () => {
         }
         return items
       }
+      const fetchAllTodos = async (): Promise<TodoItemRow[]> => {
+        // The list channel returns a bounded page (PERF-05); walk every page so the tree, dashboard
+        // and dependency selector can see all todos instead of the first page only (N4).
+        const result = await fetchAllTodoPages((limit, offset) =>
+          notesApi.todoItems.getAll(limit, offset)
+        )
+        if (result.truncated) {
+          console.warn(
+            `Todo list truncated after ${result.pages} pages (${result.items.length} rows); ` +
+              'the page safety cap was reached.'
+          )
+        }
+        return result.items
+      }
       const fetchAllWikis = async (): Promise<WikiRow[]> => {
         const items: WikiRow[] = []
         let page = 1
@@ -196,7 +231,7 @@ const NotesView: React.FC = () => {
         fetchAllDocs(),
         /* exclude=-1: only docs that are not archived (not linked to any wiki directory) */
         fetchAllDocs(-1),
-        notesApi.todoItems.getAll(),
+        fetchAllTodos(),
         fetchAllWikis()
       ])
       setAllDocs(allResult)
@@ -319,9 +354,26 @@ const NotesView: React.FC = () => {
   const handleImportDocToDirectory = useCallback(
     async (directoryId: number, context?: { wikiId: number; dirName: string }): Promise<void> => {
       const messageKey = 'notes-import-doc'
+      // Split the main-process import from the local write: only the import rejection carries a
+      // readable, actionable reason (file too large / unsupported or invalid document). Local write
+      // failures keep the generic copy so raw internal errors never reach the UI.
+      let imported: Awaited<ReturnType<typeof notesApi.docs.importDocument>>
       try {
-        const imported = await notesApi.docs.importDocument()
-        if (!imported) return // user cancelled the file picker
+        imported = await notesApi.docs.importDocument()
+      } catch (error) {
+        console.error('Failed to import document:', error)
+        const reason = importRejectionReason(error)
+        viewMessage(
+          messageKey,
+          'error',
+          reason
+            ? t('notes.doc.importFailedWithReason', { reason })
+            : t('notes.doc.importFailed')
+        )
+        return
+      }
+      if (!imported) return // user cancelled the file picker
+      try {
         viewMessage(messageKey, 'loading', t('notes.doc.importing'))
         const docId = await notesApi.docs.add({
           title: imported.title,
@@ -727,6 +779,7 @@ const NotesView: React.FC = () => {
       <TodoPane
         key={selection.todoId}
         todoId={selection.todoId}
+        allTodos={todos}
         reloadToken={todoRefreshKey}
         onSetStatus={handleSetTodoStatus}
         onOpenProperties={setEditTodo}

@@ -1,8 +1,10 @@
 import { settingsStore } from '../../context'
 import { mainFormat } from '../../i18n'
 import { getFsToolTexts } from '../../i18n/tool-results-fs'
+import { getRunCodeTexts } from '../../i18n/tool-results-run-code'
+import { getTerminalToolTexts } from '../../i18n/tool-results-terminal'
 import type { HarnessSettings } from '../../types/settings'
-import { permissionGate, type GateTexts } from './permission-gate'
+import { permissionGate, type GateTexts, type ReasonTextContext } from './permission-gate'
 import {
   APPROVAL_REJECTED,
   APPROVAL_UNAVAILABLE,
@@ -11,9 +13,11 @@ import {
   ESCALATION_UNAVAILABLE,
   denyMarker,
   normalizeMode,
+  reconcileAccountTopicPermissions,
   type DenyReason,
   type EscalationError,
-  type PermissionMode
+  type PermissionMode,
+  type TopicPermissionConfigPort
 } from './permission'
 
 /**
@@ -107,10 +111,76 @@ export function setDefaultPermissionMode(mode: PermissionMode): PermissionMode {
   return next.defaultMode
 }
 
+/* ────────────────────────── Account-switch reconciliation ────────────────────────── */
+
+/**
+ * Persistence port for the pure reconciliation provider in permission.ts. Kept here so the pure
+ * logic stays offline-testable while electron-store remains a wiring detail.
+ */
+const PERMISSION_CONFIG_PORT: TopicPermissionConfigPort = {
+  read: () => readPermissionsConfig(),
+  write: (config) => {
+    writePermissionsConfig(config)
+  }
+}
+
+/**
+ * Reconciles the per-topic permission modes after an in-place account data-space switch.
+ *
+ * `byTopic` is keyed by numeric topic ids that are a **per-account database serial** (a fresh
+ * account restarts them at 1): keeping the map would let the new account's conversation silently
+ * inherit the previous account's mode — including `danger-full-access` without the mode-switch risk
+ * confirmation (COMBO-04). The machine-level default mode is a user preference and is kept.
+ * Escalation credentials from the outgoing account are cleared as well.
+ *
+ * @returns the number of cleared per-topic overrides (0 = nothing was stored)
+ */
+export function reconcilePermissionsAfterAccountSwitch(): number {
+  const cleared = reconcileAccountTopicPermissions(PERMISSION_CONFIG_PORT)
+  permissionGate.reset()
+  return cleared
+}
+
 /* ────────────────────────── Text wiring ────────────────────────── */
 
+/** The localized mode-name fields shared by the run_code / terminal text trees */
+interface ModeLabels {
+  modeReadOnly: string
+  modeWorkspace: string
+  modeDanger: string
+}
+
+/** Localized permission-mode name for a tool text tree */
+function modeLabelOf(labels: ModeLabels, mode: PermissionMode): string {
+  if (mode === 'read-only') return labels.modeReadOnly
+  if (mode === 'workspace-write') return labels.modeWorkspace
+  return labels.modeDanger
+}
+
+/**
+ * Refusal body for the tools the tool layer restricts to `danger-full-access` (COMBO-02).
+ *
+ * Reuses the tool layer's own localized refusal text, so the policy plane and the tool plane state
+ * the same rule in the same words (the old `write` classification allowed the call silently and the
+ * model only saw the tool's later refusal — two different contracts).
+ */
+function dangerOnlyText(toolName?: string, mode?: PermissionMode): string {
+  const effectiveMode = normalizeMode(mode)
+  if (toolName === 'run_code') {
+    const texts = getRunCodeTexts()
+    return mainFormat(texts.denied, { mode: modeLabelOf(texts, effectiveMode) })
+  }
+  if (toolName === 'terminal_open' || toolName === 'terminal_send') {
+    const texts = getTerminalToolTexts()
+    return mainFormat(texts.denied, { mode: modeLabelOf(texts, effectiveMode) })
+  }
+  // A tool newly added to the shared danger-only list must get its localized wording here; keep a
+  // readable English fallback instead of ever showing a raw reason code.
+  return `${toolName ?? 'This tool'} is only available in the "danger-full-access" permission mode.`
+}
+
 /** Looks up the localized explanation by reason code (shared by the model-visible denial text and the dialog reason) */
-function reasonText(code: DenyReason, evidence?: string): string {
+function reasonText(code: DenyReason, evidence?: string, context?: ReasonTextContext): string {
   const tr = getFsToolTexts().sandbox
   switch (code) {
     case 'read-only-write':
@@ -123,6 +193,8 @@ function reasonText(code: DenyReason, evidence?: string): string {
       return mainFormat(tr.reason.outsidePath, { evidence: evidence ?? '' })
     case 'code-exec':
       return tr.reason.codeExec
+    case 'danger-only':
+      return dangerOnlyText(context?.toolName, context?.mode)
     case 'risky-command':
     default:
       return evidence ? mainFormat(tr.reason.riskyCommand, { evidence }) : tr.reason.riskyCommand
@@ -147,9 +219,9 @@ function escalationText(error: EscalationError): string {
 
 /** Gate texts (denial / reason / escalation unavailable): markers are protocol, the body follows the UI language */
 const GATE_TEXTS: GateTexts = {
-  denial: ({ mode, reason, evidence, detail }) =>
-    `${denyMarker(mode)} ${reasonText(reason, evidence)}\n${ESCALATION_HINT}${detail ? `\n(${detail})` : ''}`,
-  reason: (code, evidence) => reasonText(code, evidence),
+  denial: ({ mode, reason, evidence, detail, toolName }) =>
+    `${denyMarker(mode)} ${reasonText(reason, evidence, { toolName, mode })}\n${ESCALATION_HINT}${detail ? `\n(${detail})` : ''}`,
+  reason: (code, evidence, context) => reasonText(code, evidence, context),
   escalationUnavailable: (error) => `${ESCALATION_UNAVAILABLE} ${escalationText(error)}`
 }
 

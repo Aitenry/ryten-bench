@@ -57,7 +57,8 @@ from the hub or from a local package, and both paths end in the same host instal
   a slash (`/`) block menu, an insert menu for **images, video, audio and embedded pages**, image
   width presets (auto/25/50/75/100%) and captions (`<figure>` round-trip), table controls
   (add/remove rows and columns), find/replace (`Ctrl+F`), a raw Markdown source mode, task lists,
-  code blocks with syntax highlighting, KaTeX math and Mermaid diagrams with pan/zoom controls. MDX constructs (`import` / `export` /
+  code blocks with syntax highlighting, KaTeX math and Mermaid diagrams with pan/zoom controls and
+  a full-screen preview window. MDX constructs (`import` / `export` /
   JSX) survive both editing and preview untouched. Pasted and dropped images are compressed on the
   fly (screenshots stay PNG, other formats become JPEG q0.85, GIF is passed through); small
   audio/video files are inlined, larger ones should use a URL. The read-only preview accepts the
@@ -65,11 +66,12 @@ from the hub or from a local package, and both paths end in the same host instal
   save-state indicator, a breadcrumb bar and an outline panel that scrolls in sync with the document.
 - **Documents** — title, summary, tags and per-document properties; import from `txt` / `md` /
   `docx` / `html` (DOCX via mammoth, HTML article extraction via Readability, both converted to
-  Markdown), export back to Markdown.
+  Markdown) and export a document back to Markdown from its document actions.
 - **Knowledge bases** — wikis with a nested directory tree, summaries, tags and cover images.
   Documents are linked into directories through a many-to-many model, so one document can live in
   several knowledge bases; an archive dialog moves a document straight into a chosen directory.
-- **Todos** — priority, status, category and Markdown body, with a dependency graph between tasks.
+- **Todos** — priority, status, category and Markdown body, plus dependency links between tasks
+  (editable from the task detail, with the resulting dependency graph available in the todo pane).
   The notes view has a dedicated todo pane next to the outline panel.
 - **Knowledge graph** — extracted from the documents of a knowledge base by the configured model:
   heading-aware chunking, entity and relation extraction with a persistent prompt cache (an
@@ -275,8 +277,10 @@ from the hub or from a local package, and both paths end in the same host instal
 - **Memory (Mnemon)** — a three-layer memory system in every workspace: runtime memory (a user
   profile plus a project memory file, injected every turn), project documents (Markdown archives
   with hot/cold tiering) and long-term memory spaces (graph relations with deep recall, backed by
-  PGlite). It is exposed to the model as 13 `mnemon_*` tools and is configurable under
-  More → Memory.
+  PGlite). It is exposed to the model as 13 `memory_*` tools (`memory_hot`, `memory_recall`,
+  `memory_remember`, `memory_related`, `memory_link`, `memory_forget`, `memory_spaces`,
+  `memory_space_create` / `_update` / `_merge`, `memory_document_search` / `_manage` and
+  `memory_evolution_status`) and is configurable under More → Memory.
 - **Skills** — a local directory of skills, where every sub-directory containing a `SKILL.md`
   (YAML frontmatter with `name` / `description`) is a skill. Skills are **never enabled by default**:
   pick them under the chat input (or in a scheduled task). The prompt carries only a short
@@ -329,6 +333,13 @@ from the hub or from a local package, and both paths end in the same host instal
   confirms, and command-time changes are recorded as trace-only entries (no diff) instead of
   pretending to be reviewable. Snapshots are versioned, written atomically and isolated per
   account.
+- **Git integration** — a Git view for the active workspace, opened from the Start panel (or
+  `Ctrl+Shift+G`): the current branch / HEAD summary with ahead/behind against `origin/<current>`,
+  a three-pane detail (uncommitted changes, refs and the topological commit history), a commit graph
+  with merge/pass-through lanes, commit search by subject / author / hash, commit detail cards with
+  copy-hash actions and an "unpushed" grouping. Data comes from the local `git` binary through the
+  typed `harness:git-read` / `harness:git-commit-detail` channels; a missing repository, missing git
+  binary or timeout is reported with its own explanation instead of an empty list.
 - **Sandboxed commands & permission modes** — every session runs under one of three modes —
   **Read only** (`read-only`), **Workspace write** (`workspace-write`, the default) and
   **Full access** (`danger-full-access`) — and the `execute` tool wraps shell commands in an
@@ -424,8 +435,11 @@ from the hub or from a local package, and both paths end in the same host instal
 
 ### Model providers
 
-- Multiple providers and models with **AES-256-GCM encrypted API keys**, encrypted with a
-  machine-specific key — credentials are bound to the machine that created them.
+- Multiple providers and models with **AES-256-GCM encrypted API keys**. The encryption key is
+  derived with PBKDF2-SHA512 (600k iterations) from the machine profile — hostname, OS username and
+  the app's `userData` path — so credentials are bound to that machine profile; a SHA-256 fingerprint
+  of the derived key is stored in `provider-keystore.json` to detect an environment change and tell
+  the user to re-enter the keys. The OS keystore (`safeStorage`) is not used for this key.
 - Protocol-based configuration: pick a known platform or type any protocol identifier, and any
   unknown protocol is called in an OpenAI-compatible way. Custom endpoints can be OpenAI- or
   Anthropic-compatible.
@@ -451,30 +465,45 @@ from the hub or from a local package, and both paths end in the same host instal
   to sign-in, or the signed-in avatar, display name, role and live sync state above
   its account menu. The old frameless shell — bottom bar, right bar, plugin-registered navigation —
   is gone; plugin routes still render in the content area but no longer own the chrome.
-- **System pages** — the assistant (`/harness`, the default route), Library (`/notes`), Plugin
-  repository (`/plugins`, with a per-plugin detail page at `/plugins/:pluginId`) and More
-  (`/more/:tab`), with the shared assistant sidebar on the left. The sign-in page (`/login`) is the
-  one full-window route: no sidebar, user dock or title strip.
+- **System pages** — the assistant (`/harness`, the default route), Library (`/notes`), Schedules
+  (`/schedules`, scheduled tasks and their run history), Plugin repository (`/plugins`, with a
+  per-plugin detail page at `/plugins/:pluginId`) and More (`/more/:tab`), with the shared assistant
+  sidebar on the left. The sign-in page (`/login`) is the one full-window route: no sidebar, user
+  dock or title strip.
 - **More** — the assistant's own settings pages (Agents, Skills, Memory and MCP) are standalone
   screens under `/more/:tab`, chosen from the sidebar's More dropdown and laid out as a hero header
   above the same settings cards; the Settings modal no longer carries an assistant group.
-- **Weather** — local conditions and a three-day forecast from Open-Meteo, located through IP
-  geolocation and cached by the main process (exposed through `window.api.weather`).
-- **Settings** — a single-group modal: General (interface language, theme, tray behaviour, lock
-  screen), Models, Web search, Knowledge graph, System data (the local data platform: vault,
-  backups, sync scope) and System info. Plugin management lives on the Plugin repository's detail
-  page; the plugin workshop and third-party plugin settings pages are dialogs inside Plugin
-  repository; Settings itself only holds the app's own configuration.
+- **Weather** — the assistant's `get_weather` tool returns current conditions and up to a 16-day
+  forecast from Open-Meteo, using the configured IP-based location when no place is given. The main
+  process caches the local conditions and exposes them over `window.api.weather`; there is no
+  standalone weather page or card — the user-facing surface is the tool (and the weather-themed
+  welcome copy).
+- **Settings** — a single-group modal: General (interface language, theme, tray behaviour, desktop
+  pet, OS notifications), Models, Web search, Knowledge graph, System data (the local data platform:
+  vault + lock screen, backups, sync scope) and System info. Plugin management lives on the Plugin
+  repository's detail page; the plugin workshop and third-party plugin settings pages are dialogs
+  inside Plugin repository; Settings itself only holds the app's own configuration.
 - **Localization** — Simplified Chinese and English, switchable at runtime without restart, and
   the main process renders tool output and progress text in the current language too.
 - **Theme** — light / dark / auto, where auto follows the time of day (light from 6:00 to 18:00).
-- **Lock screen** — an optional 6-digit passcode (salted scrypt, verified in the main process,
-  never exposed to the renderer) that locks on app launch, on Esc, on minimize or hide-to-tray
-  and after the configured system idle period. The locked state lives in the main process, so a
-  page reload, a renderer crash or an app restart cannot unlock it; the digits are masked in
-  every passcode field, the app content is blurred at 64px behind a full-screen frosted overlay
-  and the window is excluded from screen capture until unlocked. Changing the passcode verifies
-  the old one in the main process, and repeated failures back off exponentially.
+- **Desktop pet** — an optional always-on-top transparent companion window with a procedurally drawn
+  3D robot (or a user-imported `.zip` Three.js model package up to 64 MB): facial expressions and
+  animations, drag to move, a measured hit region so the window is click-through outside the model,
+  size scaling and snap-to-corner, per-event reactions (assistant state, notifications, schedules,
+  plugin and power events, with per-source switches and quiet hours) and a farewell animation on
+  quit. Configured under Settings → General → Desktop pet; it has its own renderer entry
+  (`src/renderer/src/pet/`) and 25 `pet-*` IPC channels.
+- **Lock screen** — an optional lock screen whose unlock factors are the data vault's: a WebAuthn
+  PRF fingerprint, a passphrase or a recovery code, verified in the main process and never exposed
+  to the renderer. It is configured together with that vault under Settings → System data → Vault;
+  without a vault there is no factor to unlock with, so the screen cannot be enabled until one
+  exists. It locks on app launch, on Esc, on minimize or hide-to-tray, on system lock/suspend and
+  after the configured idle period, and the locked state lives in the main process — a page reload,
+  a renderer crash or an app restart cannot reveal content. Locking is two-phase: the overlay appears
+  immediately while in-flight AI turns, scheduled runs and background jobs drain, then the encrypted
+  profile is sealed and the vault key is dropped. Content is blurred at 64px behind a full-screen
+  frosted overlay, the window is excluded from screen capture (share/screenshot sees black) until
+  unlocked, and the same unlock panel is offered from System data → Vault.
 - **Settings safety net** — every settings change is copied to `settings.backup.json`. At startup
   a missing or corrupt `settings.json` is restored from that backup (invalid files are archived,
   not deleted), so deleting the settings file cannot silently disable the lock screen.
@@ -487,8 +516,10 @@ from the hub or from a local package, and both paths end in the same host instal
   reports a failed initialisation instead of leaving a blank window, and fades into the interface
   once the first frame is ready. Around that: a renderer error boundary that offers a reload,
   renderer-crash recovery that rebuilds the main window, crash dumps collected locally
-  (`userData/Crashpad/reports`, never uploaded), and a database recovery path that can back up and
-  restart from an empty database if PGlite fails to open.
+  (`userData/Crashpad/reports`, never uploaded), and a database recovery path that archives an
+  unreadable PGlite profile — both a corrupt plaintext database and a corrupt encrypted snapshot are
+  backed up aside, never deleted — and restarts from an empty database, so a damaged profile cannot
+  dead-end the splash screen.
 
 ### Editions and data platform
 
@@ -531,16 +562,20 @@ from the hub or from a local package, and both paths end in the same host instal
   renderer directly.
 - **Installers follow the same switch** — `pnpm package:pristine` and `pnpm package:connected`
   (`scripts/package-edition.mjs`, a wrapper around the tracked
-  `.github/scripts/package-edition.mjs`) build the chosen edition and pack it into
-  `dist/<edition>/RytenBench-<version>-<edition>-setup.exe` together with that edition's update
-  metadata: `latest.yml` for the connected build, `pristine.yml` for the local-only one (plus the
-  `-mac` / `-linux` variants). `--dir` stops after the unpacked app for a quick smoke check. The
-  packaging pass is an electron-builder config override (`directories.output`, `publish.channel`,
-  edition-suffixed artifact names, `electronDist`), so `electron-builder.yml` stays the single
-  source of truth and is never rewritten. After packing, the metadata is stamped with the edition
-  and the packaged `app.asar` SHA-256 — that is what keeps an install on its own edition (see
-  [App updates](#app-updates)). A release publishes **both** editions of the same version: two
-  installers per platform and both manifests under one tag. The Electron distribution is staged
+  `.github/scripts/package-edition.mjs`) build the sandbox assets, build the chosen edition and pack
+  it into `dist/<edition>/` as that platform's release artifacts — on Windows
+  `RytenBench-<version>-<edition>-setup.exe`, on macOS `.dmg`/`.zip`, on Linux `.AppImage`/`.deb` —
+  together with that edition's update metadata: `latest.yml` for the connected build, `pristine.yml`
+  for the local-only one (plus the `-mac` / `-linux` variants). The wrapper forwards
+  `--platform <windows|macos|linux>` (default: the host platform) and `--output <dir>`, and `--dir`
+  stops after the unpacked app for a quick smoke check (no installer and no update metadata are
+  produced in that mode). The packaging pass is an electron-builder config override
+  (`directories.output`, `publish.channel`, edition-suffixed artifact names, `electronDist`), so
+  `electron-builder.yml` stays the single source of truth and is never rewritten. After packing, the
+  metadata is stamped with the edition and the packaged `app.asar` SHA-256 — that is what keeps an
+  install on its own edition (see [App updates](#app-updates)). A release publishes **both**
+  editions of the same version: two installers per platform and both manifests under one tag. The
+  Electron distribution is staged
   once under `dist/.electron-dist` without `default_app.asar` to avoid a Windows unlink race, and
   the edition build writes `out/` with the Lattice seams swapped out (pristine) or kept in
   (connected). Packaged-edition proof recorded on `0.2.6` artifacts: the extracted pristine
@@ -959,8 +994,10 @@ knowledge base embeddings.
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) ≥ 20.19 (or ≥ 22.12; Node 22 LTS recommended)
-- [pnpm](https://pnpm.io/) ≥ 9 (CI builds with pnpm 10)
+- [Node.js](https://nodejs.org/) **≥ 22.12** (Node 22 LTS recommended) — this is the
+  `engines.node` requirement in `package.json`; Node 20 is not supported.
+- [pnpm](https://pnpm.io/) **≥ 9** (`engines.pnpm`); CI and the release pipeline install pnpm 10.
+  There is no `packageManager` pin in `package.json`, so pnpm 9 and 10 both work locally.
 
 `.npmrc` points the Electron and electron-builder binary downloads at the npmmirror mirrors, which
 helps on networks where the default hosts are slow. `postinstall` installs the Electron binary and
@@ -1004,21 +1041,29 @@ an `https://` node outside local development.
 | `pnpm test:ai`       | Run the local AI runtime self-test (`scripts/ai-selftest.mjs`)         |
 | `pnpm lint`          | ESLint over `src` (the same scope CI uses)                             |
 | `pnpm format`        | Prettier over the repository                                           |
-| `pnpm build:win`     | Sandbox assets + app bundles + Windows NSIS installer                  |
-| `pnpm build:mac`     | Sandbox assets + app bundles + macOS DMG and ZIP (not notarized)       |
-| `pnpm build:linux`   | Sandbox assets + app bundles + Linux AppImage and DEB                  |
-| `pnpm build:unpack`  | Unpacked directory build, useful for quick smoke tests                 |
-| `pnpm package:pristine` | Build the pristine edition and pack it into `dist/pristine/RytenBench-<version>-pristine-setup.exe` (+ `pristine.yml`) |
-| `pnpm package:connected` | Build the connected edition and pack it into `dist/connected/RytenBench-<version>-connected-setup.exe` (+ `latest.yml`) |
-| `pnpm verify:editions` | Build both editions and scan the bundles for Lattice markers        |
+| `pnpm build:win`     | Sandbox assets + app bundles + Windows NSIS installer (connected edition) |
+| `pnpm build:mac`     | Sandbox assets + app bundles + macOS DMG and ZIP, not notarized (connected edition) |
+| `pnpm build:linux`   | Sandbox assets + app bundles + Linux AppImage and DEB (connected edition) |
+| `pnpm build:unpack`  | Unpacked directory build, useful for quick smoke tests (connected edition) |
+| `pnpm package:pristine` | Build the pristine edition and pack it into `dist/pristine/` (host platform; `<version>-pristine` artifact names + `pristine.yml`) |
+| `pnpm package:connected` | Build the connected edition and pack it into `dist/connected/` (host platform; `<version>-connected` artifact names + `latest.yml`) |
+| `pnpm verify:editions` | Build both editions and scan the bundles for Lattice/backup markers      |
+
+The legacy `build:win` / `build:mac` / `build:linux` / `build:unpack` targets use the committed
+`rytenbench.config.json` — the **connected** edition — and their artifacts carry no edition stamp or
+update metadata; `package:*` and the release pipeline are the edition-aware paths. The
+`package:*` wrappers also accept `--platform <windows|macos|linux>`, `--output <dir>` and `--dir`
+(build only the unpacked app, no installer and no update metadata).
 
 Unit tests are zero-dependency Node scripts (`node:assert`, no test framework) and run
 offline. Each `tests/*.test.mts` is executed in its own process by
 `scripts/run-all-tests.mjs`; a failing file fails the command. These directories are local
-tooling and are not tracked by git (see `.gitignore`), so they do not exist in a fresh clone and
-**CI runs only typecheck + ESLint errors**; run `pnpm test:all` locally before releasing. The same
-applies to `scripts/`: a fresh public clone cannot run `pnpm dev`, `build:connected`/`build:pristine`
-or `package:*` until the local scripts are present.
+tooling and are not tracked by git (see `.gitignore`), so they do not exist in a fresh clone; run
+`pnpm test:all` locally before releasing. The same applies to `scripts/`: a fresh public clone
+cannot run `pnpm dev`, `build:connected`/`build:pristine` or `package:*` until the local scripts are
+present. CI therefore runs typecheck + ESLint errors, and — through the **tracked**
+`.github/scripts/edition-bundle-scan.mjs --build` — builds both editions and verifies that the
+connected bundle carries every Lattice/backup marker while the pristine bundle carries none.
 
 The change-review/diff feature has its own regression entry point:
 `pnpm test:diff` runs the diff suites (stats, EOL, change-store integration against an in-memory
@@ -1335,10 +1380,12 @@ flowchart LR
   and file history, not these two directories.
 - **Uninstall scope** — a plugin's tables live in the shared database, so removing plugin code and
   removing its data are always two separate decisions.
-- **Secrets** — API keys are stored encrypted with AES-256-GCM under a machine-specific key; the
-  keystore is never exposed to the renderer. The Lattice refresh token is encrypted through
-  `safeStorage` when the OS provides it (plaintext with a logged warning when it does not), the
-  access token is kept in memory only, and a session is discarded when the configured node changes.
+- **Secrets** — API keys are stored encrypted with AES-256-GCM under a key derived from the machine
+  profile (hostname + OS username + the app's `userData` path through PBKDF2-SHA512; only a SHA-256
+  fingerprint of the derived key is persisted); the keystore is never exposed to the renderer. The
+  Lattice refresh token is encrypted through `safeStorage` when the OS provides it; where it does
+  not, persisting it in plaintext is development-only (a production build refuses), the access token
+  is kept in memory only, and a session is discarded when the configured node changes.
 
 ---
 

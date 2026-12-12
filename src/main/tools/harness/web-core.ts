@@ -9,6 +9,10 @@
  */
 import * as cheerio from 'cheerio'
 import * as dns from 'node:dns/promises'
+import * as http from 'node:http'
+import * as https from 'node:https'
+import type { LookupFunction } from 'node:net'
+import { brotliDecompress, gunzip, inflate, inflateRaw } from 'node:zlib'
 
 // ============================================================================
 // Detection and parsing (pure functions)
@@ -93,6 +97,14 @@ export function isPrivateIp(ip: string): boolean {
   if ((groups[0] & 0xffc0) === 0xfe80) return true
   // fec0::/10 (deprecated site-local addresses)
   if ((groups[0] & 0xffc0) === 0xfec0) return true
+  // ff00::/8 (multicast, including link-scoped ff02::/16): no HTTP service lives on a multicast
+  // group, and IPv4 multicast is already classified private above — keep both families consistent.
+  if ((groups[0] & 0xff00) === 0xff00) return true
+  // 2001:db8::/32 (documentation), 2001:2::/48 (benchmarking) and 100::/64 (discard-only): never
+  // real public services.
+  if (groups[0] === 0x2001 && groups[1] === 0x0db8) return true
+  if (groups[0] === 0x2001 && groups[1] === 0x0002 && groups[2] === 0) return true
+  if (groups[0] === 0x0100 && groups[1] === 0 && groups[2] === 0 && groups[3] === 0) return true
   // IPv4-mapped `::ffff:a.b.c.d` / `::ffff:7f00:1` and IPv4-compatible `::a.b.c.d`
   const v4Mapped = groups.slice(0, 5).every((group) => group === 0) && groups[5] === 0xffff
   const v4Compat =
@@ -107,9 +119,20 @@ export function isPrivateIp(ip: string): boolean {
   return false
 }
 
+/** Whether the value is an IPv4/IPv6 literal (no DNS lookup needed) */
+function isIpLiteral(value: string): boolean {
+  return parseIpv4(value) !== null || parseIpv6(value) !== null
+}
+
 /** Private/reserved hostname (literal check: localhost, .local/.internal and private IP literals) */
 export function isPrivateHostname(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '')
+  // One trailing root dot is the same FQDN (`localhost.`, `router.local.`) but `endsWith` never
+  // matched it, so normalize it away before the suffix/literal checks. A hostname made of dots only
+  // is empty after normalization and counts as private.
+  const host = hostname
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.+$/, '')
   if (!host) return true
   if (host === 'localhost' || host.endsWith('.localhost')) return true
   if (host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.home.arpa')) {
@@ -234,13 +257,48 @@ export type WebFetchFailure =
   | { code: 'too-large'; url: string; limit: number }
   | { code: 'unsupported-type'; url: string; type: string }
 
+/**
+ * Minimal response shape the fetch loop needs. The global `Response` satisfies it structurally, and
+ * the pinned `node:http(s)` transport below implements it without pulling in a dispatcher package.
+ *
+ * `arrayBuffer()` resolves to the **decoded** body: a transport normalizes `content-encoding` the way
+ * the global `Response` does, so callers never see compressed bytes.
+ */
+export interface WebFetchResponse {
+  readonly status: number
+  readonly statusText: string
+  readonly ok: boolean
+  readonly headers: { get(name: string): string | null }
+  readonly body: { cancel(): Promise<void> } | null
+  arrayBuffer(): Promise<ArrayBuffer>
+}
+
+/** One request the fetch loop makes; tests replace it to stay offline */
+export type WebFetchImplementation = (
+  url: string,
+  init: { redirect: 'manual'; signal: AbortSignal; headers: Record<string, string> }
+) => Promise<WebFetchResponse>
+
 export interface WebFetchOptions {
-  /** Replace the global fetch (offline tests) */
-  fetchImpl?: typeof globalThis.fetch
+  /** Replace the HTTP transport (offline tests); production uses the pinned transport below */
+  fetchImpl?: WebFetchImplementation
   /** For tests: allow local/internal addresses (denied by default to prevent SSRF) */
   allowPrivateHosts?: boolean
   /** For tests: replace DNS resolution */
   lookup?: (host: string) => Promise<string[]>
+}
+
+/**
+ * Headers for every `web_fetch` request.
+ *
+ * `accept-encoding` advertises exactly the codings the pinned transport decodes (see
+ * {@link decodeContentEncoding}); the transport also decodes brotli defensively because some origins
+ * send it regardless of the request, and the old global-fetch transport decoded it as well.
+ */
+const FETCH_HEADERS: Record<string, string> = {
+  'user-agent': WEB_USER_AGENT,
+  accept: 'text/html,application/json,text/plain;q=0.9,*/*;q=0.5',
+  'accept-encoding': 'gzip, deflate'
 }
 
 export type WebFetchResult =
@@ -281,29 +339,334 @@ export function renderBody(contentType: string, body: string): string {
   return body
 }
 
-/** Private-address guard: checks both the literal and the DNS resolution results (denied by default, tests can relax it) */
-async function checkPublicAddress(
-  host: string,
+/**
+ * Build the DNS `lookup` hook used for the real connection.
+ *
+ * It returns the addresses the SSRF guard already validated, so undici/Node cannot resolve the
+ * hostname a second time (the DNS-rebinding TOCTOU: the guard used to resolve once and `fetch` then
+ * re-resolved on its own). Valid all-address requests get the list; single-address sockets get the
+ * first validated address. An empty list is a hard error (fail closed).
+ */
+export function createPinnedLookup(addresses: string[]): LookupFunction {
+  const resolved: Array<{ address: string; family: number }> = addresses.map((address) => ({
+    address,
+    family: address.includes(':') ? 6 : 4
+  }))
+  return (_hostname, options, callback) => {
+    if (resolved.length === 0) {
+      const error: NodeJS.ErrnoException = new Error('No validated address available for this host')
+      error.code = 'ENOTFOUND'
+      callback(error, '')
+      return
+    }
+    if (options.all) {
+      callback(null, resolved)
+      return
+    }
+    callback(null, resolved[0].address, resolved[0].family)
+  }
+}
+
+/** Exact `ArrayBuffer` for a Buffer's visible bytes (a Buffer may be a view into a pooled allocation) */
+function toArrayBuffer(buffer: Buffer): ArrayBuffer {
+  const copy = new Uint8Array(buffer.byteLength)
+  copy.set(buffer)
+  return copy.buffer
+}
+
+/** Read a Node response body, stopping at `MAX_RESPONSE_BYTES` (the caller reports `too-large`) */
+async function readCappedBody(response: http.IncomingMessage): Promise<ArrayBuffer> {
+  return await new Promise<ArrayBuffer>((resolve, reject) => {
+    const chunks: Buffer[] = []
+    let total = 0
+    const finish = (): void => {
+      resolve(toArrayBuffer(Buffer.concat(chunks)))
+    }
+    response.on('data', (chunk: Buffer | string) => {
+      const buffer = typeof chunk === 'string' ? Buffer.from(chunk) : chunk
+      total += buffer.byteLength
+      chunks.push(buffer)
+      if (total > MAX_RESPONSE_BYTES) {
+        response.removeAllListeners('data')
+        response.removeAllListeners('end')
+        response.destroy()
+        finish()
+      }
+    })
+    response.on('end', finish)
+    response.on('error', reject)
+  })
+}
+
+/**
+ * Body-read failure that a transport adapter can raise; the fetch loop converts it into the matching
+ * structured failure (`too-large` or `request-failed`) instead of leaking a raw throw.
+ */
+class WebResponseBodyError extends Error {
+  readonly reason: 'too-large' | 'decode-failed'
+
+  constructor(reason: 'too-large' | 'decode-failed', message: string) {
+    super(message)
+    this.name = 'WebResponseBodyError'
+    this.reason = reason
+  }
+}
+
+/** One capped zlib decode step */
+type CappedDecoder = (body: Buffer) => Promise<Buffer>
+
+/** Whether a zlib failure is the output cap rather than corrupted input */
+function isOutputTooLarge(error: unknown): boolean {
+  return error instanceof RangeError && (error as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE'
+}
+
+/** `zlib.gunzip` with the decoded size capped at {@link MAX_RESPONSE_BYTES} */
+function gunzipCapped(body: Buffer): Promise<Buffer> {
+  return new Promise<Buffer>((resolve, reject) => {
+    gunzip(body, { maxOutputLength: MAX_RESPONSE_BYTES }, (error, decoded) => {
+      if (error) reject(error)
+      else resolve(decoded)
+    })
+  })
+}
+
+/** `zlib.inflate` (zlib-wrapped deflate) with the decoded size capped */
+function inflateCapped(body: Buffer): Promise<Buffer> {
+  return new Promise<Buffer>((resolve, reject) => {
+    inflate(body, { maxOutputLength: MAX_RESPONSE_BYTES }, (error, decoded) => {
+      if (error) reject(error)
+      else resolve(decoded)
+    })
+  })
+}
+
+/** `zlib.inflateRaw` (raw deflate, no zlib wrapper) with the decoded size capped */
+function inflateRawCapped(body: Buffer): Promise<Buffer> {
+  return new Promise<Buffer>((resolve, reject) => {
+    inflateRaw(body, { maxOutputLength: MAX_RESPONSE_BYTES }, (error, decoded) => {
+      if (error) reject(error)
+      else resolve(decoded)
+    })
+  })
+}
+
+/** `zlib.brotliDecompress` with the decoded size capped */
+function brotliCapped(body: Buffer): Promise<Buffer> {
+  return new Promise<Buffer>((resolve, reject) => {
+    brotliDecompress(body, { maxOutputLength: MAX_RESPONSE_BYTES }, (error, decoded) => {
+      if (error) reject(error)
+      else resolve(decoded)
+    })
+  })
+}
+
+/** `deflate` coding: RFC 9110 says zlib-wrapped, but real servers also send raw deflate */
+async function inflateDeflate(body: Buffer): Promise<Buffer> {
+  try {
+    return await inflateCapped(body)
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code !== 'Z_DATA_ERROR' && code !== 'Z_BUF_ERROR') throw error
+    return await inflateRawCapped(body)
+  }
+}
+
+/**
+ * Undo the response's `content-encoding` (review-fix-1 NEW-2).
+ *
+ * Only a decoded body is useful to the model: the old global-fetch transport sent
+ * `accept-encoding: gzip, deflate` and decoded gzip/deflate/brotli transparently, while the pinned
+ * transport initially returned compressed bytes to the UTF-8 renderer (mojibake). Body bytes are
+ * already capped on the wire; the decoded size is capped as well because a small compressed payload
+ * can expand past the memory budget (a compression bomb). Unknown codings fail readably rather than
+ * returning binary garbage.
+ */
+async function decodeContentEncoding(
+  body: ArrayBuffer,
+  contentEncoding: string | null
+): Promise<ArrayBuffer> {
+  const codings = (contentEncoding ?? '')
+    .split(',')
+    .map((coding) => coding.trim().toLowerCase())
+    .filter((coding) => coding !== '' && coding !== 'identity')
+  // An empty body carries nothing to decode; zlib would reject an empty stream as truncated.
+  if (codings.length === 0 || body.byteLength === 0) return body
+
+  let decoded: Buffer = Buffer.from(body)
+  // Codings are listed in the order they were applied, so undo them from the last one.
+  for (const coding of [...codings].reverse()) {
+    let decode: CappedDecoder
+    if (coding === 'gzip' || coding === 'x-gzip') decode = gunzipCapped
+    else if (coding === 'deflate') decode = inflateDeflate
+    else if (coding === 'br') decode = brotliCapped
+    else {
+      throw new WebResponseBodyError(
+        'decode-failed',
+        `Unsupported content-encoding "${coding}"`
+      )
+    }
+    try {
+      decoded = await decode(decoded)
+    } catch (error) {
+      if (isOutputTooLarge(error)) {
+        throw new WebResponseBodyError(
+          'too-large',
+          `Decoded response body exceeds ${MAX_RESPONSE_BYTES} bytes`
+        )
+      }
+      const message = error instanceof Error ? error.message : String(error)
+      throw new WebResponseBodyError(
+        'decode-failed',
+        `Failed to decode content-encoding "${coding}": ${message}`
+      )
+    }
+  }
+  return toArrayBuffer(decoded)
+}
+
+/**
+ * `node:http(s)` response adapter that implements {@link WebFetchResponse}.
+ *
+ * Unlike the raw stream it wraps, the adapter returns the **decoded** body (gzip/deflate/brotli),
+ * matching the global `Response` contract the fetch loop was written against.
+ */
+class PinnedHttpResponse implements WebFetchResponse {
+  private readonly response: http.IncomingMessage
+
+  constructor(response: http.IncomingMessage) {
+    this.response = response
+  }
+
+  get status(): number {
+    return this.response.statusCode ?? 0
+  }
+
+  get statusText(): string {
+    return this.response.statusMessage ?? ''
+  }
+
+  get ok(): boolean {
+    return this.status >= 200 && this.status < 300
+  }
+
+  get headers(): { get(name: string): string | null } {
+    const response = this.response
+    return {
+      get: (name: string): string | null => {
+        const value = response.headers[name.toLowerCase()]
+        if (Array.isArray(value)) return value.join(', ')
+        return value ?? null
+      }
+    }
+  }
+
+  get body(): { cancel(): Promise<void> } {
+    const response = this.response
+    return {
+      cancel: async () => {
+        response.destroy()
+      }
+    }
+  }
+
+  async arrayBuffer(): Promise<ArrayBuffer> {
+    const raw = await readCappedBody(this.response)
+    // An over-cap raw body is rejected by the fetch loop (`too-large`); never spend memory decoding it.
+    if (raw.byteLength > MAX_RESPONSE_BYTES) return raw
+    return await decodeContentEncoding(raw, this.headers.get('content-encoding'))
+  }
+}
+
+/**
+ * Pinned HTTP(S) request: connect to one of the validated addresses while keeping the original
+ * hostname for the Host header and TLS SNI/certificate verification.
+ *
+ * `node:http`/`node:https` accept a custom `lookup`, which is the no-new-dependency way to pin the
+ * connection target. An empty address list throws (the guard must never hand over an unvalidated
+ * host). The returned response decodes `content-encoding` like the global `Response` did.
+ */
+export async function pinnedFetch(
+  rawUrl: string,
+  addresses: string[],
+  signal: AbortSignal,
+  headers: Record<string, string>
+): Promise<WebFetchResponse> {
+  if (addresses.length === 0) {
+    throw new Error('Refusing to connect: no validated address for the host')
+  }
+  const url = new URL(rawUrl)
+  const requestOptions: http.RequestOptions = {
+    method: 'GET',
+    headers,
+    signal,
+    lookup: createPinnedLookup(addresses)
+  }
+  return await new Promise<WebFetchResponse>((resolve, reject) => {
+    const onResponse = (response: http.IncomingMessage): void => {
+      resolve(new PinnedHttpResponse(response))
+    }
+    const request =
+      url.protocol === 'https:'
+        ? https.request(url, requestOptions, onResponse)
+        : http.request(url, requestOptions, onResponse)
+    request.on('error', reject)
+    request.end()
+  })
+}
+
+/**
+ * Resolve the host once and validate the *same* list that the connection will be pinned to.
+ *
+ * Failure is closed: a literal private host, a resolved private address, an empty resolver answer and
+ * a resolver error all stop the request (the old code let a DNS failure defer to `fetch`, which then
+ * resolved on its own — the DNS-rebinding window).
+ */
+async function resolvePublicAddresses(
+  url: URL,
   options: WebFetchOptions
-): Promise<WebFetchFailure | null> {
-  if (options.allowPrivateHosts) return null
-  if (isPrivateHostname(host)) return { code: 'blocked-private', host }
+): Promise<{ failure: WebFetchFailure } | { addresses: string[] }> {
+  const host = url.hostname
+  if (!options.allowPrivateHosts && isPrivateHostname(host)) {
+    return { failure: { code: 'blocked-private', host } }
+  }
+  // An IP literal needs no DNS: validating and pinning it directly keeps public IPv6 literal URLs
+  // working (a bracketed literal would make `dns.lookup` fail and previously deferred to fetch).
+  const literal = host.replace(/^\[|\]$/g, '')
+  if (isIpLiteral(literal)) {
+    return { addresses: [literal] }
+  }
   let addresses: string[]
   try {
     addresses = options.lookup
       ? await options.lookup(host)
       : (await dns.lookup(host, { all: true })).map((entry) => entry.address)
-  } catch {
-    // Leave resolution failures for fetch to report; a DNS failure is not mistaken for a private
-    // address
-    return null
-  }
-  for (const address of addresses) {
-    if (isPrivateIp(address)) {
-      return { code: 'blocked-private', host: `${host} → ${address}` }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    return {
+      failure: {
+        code: 'request-failed',
+        url: url.toString(),
+        message: `DNS resolution failed: ${message}`
+      }
     }
   }
-  return null
+  if (addresses.length === 0) {
+    return {
+      failure: {
+        code: 'request-failed',
+        url: url.toString(),
+        message: 'DNS resolution returned no address'
+      }
+    }
+  }
+  if (!options.allowPrivateHosts) {
+    for (const address of addresses) {
+      if (isPrivateIp(address)) {
+        return { failure: { code: 'blocked-private', host: `${host} → ${address}` } }
+      }
+    }
+  }
+  return { addresses }
 }
 
 /**
@@ -326,16 +689,15 @@ export async function fetchReadable(
     return { ok: false, failure: { code: 'invalid-url', url: rawUrl } }
   }
 
-  const doFetch = options.fetchImpl ?? globalThis.fetch
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
-  let response: Response
+  let response: WebFetchResponse
   let finalUrl = url
   try {
     // Follow redirects manually: fetch's redirect:'follow' validates the host only once before
     // starting, so a public page could 302 to http://127.0.0.1/ or cloud metadata and bypass the
-    // SSRF guard. Here every hop re-runs the "literal + DNS resolution" check, and the hop count
-    // and protocol are limited.
+    // SSRF guard. Here every hop re-resolves once, validates the answer and pins the connection to
+    // the validated addresses, and the hop count and protocol are limited.
     for (let hop = 0; ; hop += 1) {
       if (hop > MAX_REDIRECTS) {
         return {
@@ -347,17 +709,22 @@ export async function fetchReadable(
           }
         }
       }
-      const hopBlocked = await checkPublicAddress(finalUrl.hostname, options)
-      if (hopBlocked) return { ok: false, failure: hopBlocked }
+      const resolved = await resolvePublicAddresses(finalUrl, options)
+      if ('failure' in resolved) return { ok: false, failure: resolved.failure }
 
-      response = await doFetch(finalUrl.toString(), {
-        redirect: 'manual',
+      const requestInit = {
+        redirect: 'manual' as const,
         signal: controller.signal,
-        headers: {
-          'user-agent': WEB_USER_AGENT,
-          accept: 'text/html,application/json,text/plain;q=0.9,*/*;q=0.5'
-        }
-      })
+        headers: FETCH_HEADERS
+      }
+      response = options.fetchImpl
+        ? await options.fetchImpl(finalUrl.toString(), requestInit)
+        : await pinnedFetch(
+            finalUrl.toString(),
+            resolved.addresses,
+            controller.signal,
+            FETCH_HEADERS
+          )
       if (!REDIRECT_STATUS_CODES.has(response.status)) break
       const location = response.headers.get('location')
       if (!location) break
@@ -382,6 +749,7 @@ export async function fetchReadable(
   }
 
   if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined)
     return {
       ok: false,
       failure: {
@@ -395,10 +763,23 @@ export async function fetchReadable(
 
   const declaredLength = Number(response.headers.get('content-length') ?? 0)
   if (Number.isFinite(declaredLength) && declaredLength > MAX_RESPONSE_BYTES) {
+    await response.body?.cancel().catch(() => undefined)
     return { ok: false, failure: { code: 'too-large', url: rawUrl, limit: MAX_RESPONSE_BYTES } }
   }
 
-  const buffer = Buffer.from(await response.arrayBuffer())
+  let buffer: Buffer
+  try {
+    buffer = Buffer.from(await response.arrayBuffer())
+  } catch (error) {
+    if (error instanceof WebResponseBodyError) {
+      if (error.reason === 'too-large') {
+        return { ok: false, failure: { code: 'too-large', url: rawUrl, limit: MAX_RESPONSE_BYTES } }
+      }
+      return { ok: false, failure: { code: 'request-failed', url: rawUrl, message: error.message } }
+    }
+    const message = error instanceof Error ? error.message : String(error)
+    return { ok: false, failure: { code: 'request-failed', url: rawUrl, message } }
+  }
   if (buffer.byteLength > MAX_RESPONSE_BYTES) {
     return { ok: false, failure: { code: 'too-large', url: rawUrl, limit: MAX_RESPONSE_BYTES } }
   }

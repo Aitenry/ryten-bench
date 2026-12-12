@@ -21,6 +21,7 @@ import { isWorkshopConfigured, workshopHostOrNull, type WorkshopHost } from './h
 import { sanitizePluginCss } from '../../shared/plugin/css-safety'
 import { HOST_FORCED_PACKAGES, type DependencyReport } from './deps'
 import { PLUGIN_MAIN_FILE, PLUGIN_MANIFEST_FILE } from '../../shared/plugin/package'
+import { pluginVersionError } from '../../shared/plugin/manifest'
 
 /**
  * Acceptance battery: turns "does this plugin work once installed" into a set of
@@ -283,8 +284,16 @@ function resolveSmokeArgs(
 
 /**
  * Manifest check (the workshop's own: the hint must point straight at "which field to fix").
+ *
+ * The id/directory-name and version rules are the shared platform contract
+ * (`shared/plugin/manifest.ts`), so a draft that passes verification cannot produce a package the
+ * installer or publish path rejects with a stricter version rule (NEW-4). The draft directory
+ * format itself is validated by `assertDraftId` (`paths.ts`), which is a documented strict subset
+ * of the platform id grammar.
+ *
+ * Exported for the offline contract test; the check is a pure function.
  */
-function checkManifest(manifest: Record<string, unknown> | null, id: string): WorkshopCheck {
+export function checkManifest(manifest: Record<string, unknown> | null, id: string): WorkshopCheck {
   const base: WorkshopCheck = {
     id: 'pkg.manifest',
     title: 'Manifest plugin.json',
@@ -305,9 +314,10 @@ function checkManifest(manifest: Record<string, unknown> | null, id: string): Wo
   }
   if (typeof manifest.name !== 'string' || manifest.name.trim() === '')
     problems.push('missing name (display name)')
-  if (typeof manifest.version !== 'string' || !/^\d+\.\d+\.\d+/.test(manifest.version)) {
-    problems.push('version must be semver (e.g. "0.1.0")')
-  }
+  // One semver rule for install, publish and the workshop: accepts exactly what the platform
+  // contract accepts (e.g. 1.2.3 / 1.2.3-beta.1 / 1.2.3+build.5) and rejects 1.2.3garbage/1.2.3.4.
+  const versionError = pluginVersionError(manifest.version)
+  if (versionError) problems.push(versionError)
   if (problems.length > 0) {
     return {
       ...base,
@@ -873,7 +883,8 @@ export async function verifyDraft(id: string, opts: VerifyOptions = {}): Promise
 
   // ── Identity (reserved ids / namespace occupancy) ─────────────────────────
   const identityProblems: string[] = []
-  if (RESERVED_DRAFT_IDS.has(id)) identityProblems.push(`'${id}' is a host-reserved id`)
+  if (RESERVED_DRAFT_IDS.has(id))
+    identityProblems.push(`'${id}' is a host-reserved plugin id (host UI bridge / system-level feature)`)
   if (host.usedNamespaces(id).includes(id)) {
     identityProblems.push(`channel namespace plugin:${id}: is already used by another plugin`)
   }

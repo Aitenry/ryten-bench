@@ -278,6 +278,15 @@ function readPayload(
   // reports, so the tombstone flows through unchanged and the applier only needs the op.
   if (op === 'delete' && encoded === '') return ''
   if (encoded.length === 0) throw malformed(`${context} must be a non-empty string (payload)`)
+  // Client-side bound on every payload the account server hands back (DATA-03 hardening): the
+  // server validates the same cap on push, so a larger value means a hostile/buggy account and must
+  // fail closed as a `server` error instead of being decoded, applied and queued locally. The total
+  // response body is bounded by the HttpClient implementation (see the DATA-03 follow-up note).
+  if (encoded.length > MAX_WIRE_PAYLOAD_BYTES) {
+    throw malformed(
+      `${context}.payload exceeds the ${MAX_WIRE_PAYLOAD_BYTES}-byte wire payload cap`
+    )
+  }
   if (!isBase64(encoded)) throw malformed(`${context}.payload is not valid base64`)
   return decodePayload(encoded)
 }

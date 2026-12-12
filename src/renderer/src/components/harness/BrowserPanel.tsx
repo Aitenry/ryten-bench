@@ -622,6 +622,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({
             type="text"
             size="small"
             data-browser-back="1"
+            aria-label={t('harness.browserPanel.back')}
             disabled={!activeTab?.canBack}
             icon={<RiArrowLeftLine size={14} />}
             onClick={goBack}
@@ -632,6 +633,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({
             type="text"
             size="small"
             data-browser-forward="1"
+            aria-label={t('harness.browserPanel.forward')}
             disabled={!activeTab?.canForward}
             icon={<RiArrowRightLine size={14} />}
             onClick={goForward}
@@ -642,6 +644,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({
             type="text"
             size="small"
             data-browser-reload="1"
+            aria-label={t('harness.browserPanel.reload')}
             disabled={!activeTab?.url}
             icon={<RiRefreshLine size={14} />}
             onClick={reload}

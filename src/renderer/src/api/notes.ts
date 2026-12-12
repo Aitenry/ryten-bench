@@ -44,7 +44,9 @@ export const notesApi = {
       invoke('notes:todo-items-get-by-priority', priority) as Promise<TodoItemRow[]>,
     getByCompletedStatus: (status: number | boolean) =>
       invoke('notes:todo-items-get-by-completed-status', status) as Promise<TodoItemRow[]>,
-    getAll: () => invoke('notes:todo-items-get-schedule') as Promise<TodoItemRow[]>,
+    /** Bounded page of the todo list (limit/offset); callers that need every row must page. */
+    getAll: (limit?: number, offset?: number) =>
+      invoke('notes:todo-items-get-schedule', limit, offset) as Promise<TodoItemRow[]>,
     getAllPaginated: (page?: number, pageSize?: number) =>
       invoke('notes:todo-items-get-paginated', page, pageSize) as Promise<
         PaginatedResult<TodoItemRow>

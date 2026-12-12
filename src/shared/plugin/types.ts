@@ -1,3 +1,5 @@
+import { isValidPluginManifest } from './manifest'
+
 /**
  * Cross-process shared types for the plugin system (shared by main / preload / renderer).
  *
@@ -17,6 +19,10 @@ export interface PluginManifest {
   /**
    * Stable unique identifier (`plugin.<author>.<name>`, or a neutral short name without a prefix).
    *
+   * The platform id rule is single-sourced in `./manifest.ts` (2-64 lowercase letters/digits/`.`/
+   * `_`/`-`, starting with a letter or digit, not host-reserved and no Windows-unsafe directory
+   * name). It must also be a safe single path segment because it is the plugin directory name.
+   *
    * Namespace rule: the id with its leading `plugin.` segment removed is the IPC namespace
    * (`plugin:<namespace>:*`), so `plugin.demo` and `demo` collide on the same namespace and the
    * host rejects the second one (see `channelNamespace`).
@@ -24,7 +30,7 @@ export interface PluginManifest {
   id: string
   /** Display name */
   name: string
-  /** semver version */
+  /** Strict semver version (validated by `./manifest.ts`; severity ordering by `./version.ts`) */
   version: string
   description?: string
   /** Plugin icon: `plugin://<id>/icon.svg` or a data: URI */
@@ -138,17 +144,12 @@ export interface PluginListEntry {
   purgeLabel?: string
 }
 
-/** Validate that the minimal manifest fields are present (invalid plugins are silently skipped / rejected at install) */
+/**
+ * Validate that the manifest is a loadable/installable/publishable package.
+ *
+ * The rules live in `./manifest.ts` (one contract shared by the installer, the scanner and the hub
+ * publish path); this type-guard form is kept for the existing scanner call site.
+ */
 export function isValidManifest(m: unknown): m is PluginManifest {
-  if (typeof m !== 'object' || m === null) return false
-  const o = m as Record<string, unknown>
-  return (
-    typeof o.id === 'string' &&
-    o.id.length > 0 &&
-    /^[A-Za-z][A-Za-z0-9._-]*$/.test(o.id) &&
-    typeof o.name === 'string' &&
-    typeof o.version === 'string' &&
-    typeof o.entry === 'object' &&
-    o.entry !== null
-  )
+  return isValidPluginManifest(m)
 }

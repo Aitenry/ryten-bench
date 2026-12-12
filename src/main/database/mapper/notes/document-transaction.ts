@@ -29,6 +29,7 @@
  * same transaction (see that module for the content-addressed identity rules).
  */
 import { sql, type SQL } from 'drizzle-orm'
+import logger from 'electron-log'
 import type { Orm } from '../../orm'
 import type { ChangeRecorder } from '../../../data-platform/app/change-recorder.ts'
 import type { DocumentPayload } from '../../../data-platform/adapters/local/appliers/documents.ts'
@@ -299,16 +300,34 @@ export async function updateDocTx(
   return outcome
 }
 
+/** Cleanup hook run after a committed document delete (removes the document from the retrieval index). */
+export type DocumentIndexCleanup = (docId: number) => Promise<void>
+
+/**
+ * Default retrieval-index cleanup for a deleted document.
+ *
+ * Resolved lazily because the search indexer imports Electron-backed services (provider/embedding
+ * config, the app-global database singleton) which the plain-Node write-core tests do not load. It is
+ * best-effort: the row is already committed and an index failure must not fail the delete.
+ */
+async function removeDeletedDocumentFromIndex(docId: number): Promise<void> {
+  const { removeDocumentFromIndex } = await import('../../../search/indexer')
+  await removeDocumentFromIndex(docId)
+}
+
 /**
  * Deletes a document, its body and its graph references in one transaction, recording the outbox
  * tombstone in that same transaction. Returns the number of document rows removed.
  * `options.record` defaults to `true`; the mapper passes the edition-gated `recordingEnabled`.
+ *
+ * `options.removeFromIndex` overrides the best-effort retrieval-index cleanup (tests inject it to
+ * avoid loading the Electron-bound indexer); defaults to the real `removeDocumentFromIndex`.
  */
 export async function deleteDocTx(
   db: Orm,
   recorder: ChangeRecorder,
   id: number,
-  options: { record?: boolean } = {}
+  options: { record?: boolean; removeFromIndex?: DocumentIndexCleanup } = {}
 ): Promise<number> {
   let recorded = false
   const changes = await db.transaction(async (tx) => {
@@ -334,5 +353,19 @@ export async function deleteDocTx(
     return changes
   })
   if (recorded) notifyLocalChange()
+  // NOTES-S4: await the index/cache cleanup before returning. It used to be fire-and-forget in the
+  // mapper after the commit, so a quit (or a rejected promise) right after the delete could leave
+  // the semantic index returning the removed document id until the next reconcile.
+  if (changes > 0) {
+    const cleanup = options.removeFromIndex ?? removeDeletedDocumentFromIndex
+    try {
+      await cleanup(id)
+    } catch (error) {
+      logger.warn(
+        '[document-transaction] Failed to remove the deleted document from the index:',
+        error
+      )
+    }
+  }
   return changes
 }

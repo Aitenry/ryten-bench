@@ -211,6 +211,10 @@ const CopyButton = ({
 
 const MarkdownLoad = React.memo(
   ({ content, isDarkMode = false }: MarkdownViewProps): JSX.Element => {
+    // NOTE (N-01): this is the *shared* streaming/assistant renderer (assistant messages, plan
+    // content). Its input is arbitrary model output, so a leading `---` + YAML-looking block is
+    // assistant content and must be rendered verbatim. Front-matter stripping belongs to the
+    // stored-document preview surfaces only (`MarkdownView` with `hideFrontMatter`).
     // Memoize dynamic styles — only recompute when isDarkMode changes
     const dynamicStyles = useMemo(
       () => `

@@ -4,10 +4,13 @@ name: CI
 #
 # Division of labor with release.yml:
 # - release.yml runs the release pipeline only on pushes to main (version resolution → three-platform packaging → publish);
-# - this workflow blocks regressions before merge: typecheck + ESLint errors.
+# - this workflow blocks regressions before merge: typecheck + ESLint errors, and a build of both
+#   editions with the seam verification (the edition seam is otherwise only enforced locally).
 #
 # The offline suites under tests/ (and their runner in scripts/) are local tooling and are not
-# tracked, so this workflow does not run them; run `pnpm test:all` locally instead.
+# tracked, so this workflow does not run them; run `pnpm test:all` locally instead. The edition
+# bundle scanner (`node .github/scripts/edition-bundle-scan.mjs --build`) IS tracked, so the edge
+# "connected code leaks into the pristine bundle" is covered here (INFRA-B-10).
 on:
   pull_request:
   push:
@@ -50,3 +53,33 @@ jobs:
       # Only fail on errors (prettier formatting warnings are pre-existing; --quiet suppresses warnings)
       - name: Lint (errors only)
         run: pnpm lint:errors
+
+  editions:
+    name: Build & verify editions
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Builds connected then pristine through electron-vite and asserts that the connected build
+      # contains every Lattice/backup marker while the pristine build contains none of them.
+      # This is the tracked equivalent of the local `pnpm verify:editions` (whose build wrapper
+      # lives in the untracked scripts/ directory). A seam/bundling regression — the class of bug
+      # INFRA-B-01 exposed — now fails at PR time instead of at release time.
+      - name: Build and verify both editions
+        run: node .github/scripts/edition-bundle-scan.mjs --build

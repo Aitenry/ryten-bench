@@ -11,9 +11,11 @@ import { restoreSettingsFile, writeSettingsBackup, type SettingsRecovery } from 
  * - refreshes `settings.backup.json` after every store change;
  * - does one more pass before quitting, so the last change is not left unbacked.
  *
- * The recovery result is passed to the startup flow: if this was "settings file lost, restored from backup" and
- * the lock screen is still enabled, startup must lock immediately (see windows/startup.ts); otherwise deleting
- * the file would still be a way around the lock screen.
+ * The recovery result is passed to the startup flow (`getSettingsRecovery` is consumed by
+ * `windows/startup.ts` → `applySettingsRecoveryLockPolicy`): if the recovery could not restore a
+ * trustworthy settings state and a vault exists to unlock with, startup re-enables (persists) the
+ * lock switch and puts the lock screen up; otherwise deleting the file would still be a way around
+ * the lock screen.
  */
 
 let recovery: SettingsRecovery | null = null

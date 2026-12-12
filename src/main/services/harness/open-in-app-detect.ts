@@ -206,37 +206,62 @@ function expandCandidates(pattern: string, deps: DetectDeps): string[] {
   return results
 }
 
-/** Uninstall-registry DisplayIcon → executable path (strips quotes and the trailing `,0` icon index) */
+/**
+ * Uninstall-registry DisplayIcon → executable path.
+ *
+ * Real-world DisplayIcon values come in several shapes and installers whose path contains spaces
+ * use the quoted one:
+ *   `C:\Tools\idea64.exe`
+ *   `C:\Tools\idea64.exe,0`
+ *   `"C:\Tools\idea64.exe",0`
+ *   `"C:\Tools\idea64.exe"` (some installers quote without an index)
+ *   `"C:\Tools\idea64.exe" ,0` (a space between the closing quote and the index)
+ * The icon index and the surrounding quotes can appear in either order (and the index may be spaced),
+ * so strip them in alternating passes; only accept a result that still ends in `.exe`.
+ */
 function iconToExe(icon: string | undefined): string | null {
   if (!icon) return null
-  const cleaned = icon
-    .trim()
-    .replace(/^"|"$/g, '')
-    .replace(/,\s*-?\d+\s*$/, '')
-    .trim()
+  let cleaned = icon.trim()
+  for (let pass = 0; pass < 2; pass += 1) {
+    // Strip an icon index at the end (`…exe,0`, `…exe" ,0`, `…exe , -1`).
+    cleaned = cleaned.replace(/,\s*-?\d+\s*$/, '').trim()
+    // Strip one or more surrounding quotes, which the index may sit inside (`"…exe,0"`) or outside
+    // (`"…exe",0`), and which a space before the index may leave exposed (`"…exe" ,0`).
+    cleaned = cleaned.replace(/^"+|"+$/g, '').trim()
+  }
   return /\.exe$/i.test(cleaned) ? cleaned : null
 }
 
-/** Windows: uninstall registry → PATH → common install paths */
+/** Windows: one registry row → executable candidates (icon path first, then InstallLocation) */
+function entryExeCandidates(def: AppDefinition, entry: WindowsInstallEntry): string[] {
+  const candidates: string[] = []
+  const fromIcon = iconToExe(entry.displayIcon)
+  if (fromIcon) candidates.push(fromIcon)
+  const location = entry.installLocation.replace(/^"|"$/g, '').trim()
+  if (location && def.windowsExe) {
+    candidates.push(join(location, 'bin', def.windowsExe), join(location, def.windowsExe))
+  }
+  return candidates
+}
+
+/**
+ * Windows: uninstall registry → PATH → common install paths.
+ *
+ * All rows matching the app are tried, not just the first: an uninstall leaves stale registry rows
+ * behind (missing display icon and install location), and first-match semantics let such a row
+ * shadow the working installation. PATH and known locations remain the fallback.
+ */
 function resolveWindowsExe(
   def: AppDefinition,
   entries: WindowsInstallEntry[],
   deps: DetectDeps
 ): string | null {
-  const entry = def.windowsPattern
-    ? entries.find((item) => def.windowsPattern!.test(item.displayName))
-    : undefined
-  if (entry) {
-    const fromIcon = iconToExe(entry.displayIcon)
-    if (fromIcon && deps.exists(fromIcon)) return fromIcon
-    const location = entry.installLocation.replace(/^"|"$/g, '').trim()
-    if (location && def.windowsExe) {
-      for (const candidate of [
-        join(location, 'bin', def.windowsExe),
-        join(location, def.windowsExe)
-      ]) {
-        if (deps.exists(candidate)) return candidate
-      }
+  const matches = def.windowsPattern
+    ? entries.filter((item) => def.windowsPattern!.test(item.displayName))
+    : []
+  for (const entry of matches) {
+    for (const candidate of entryExeCandidates(def, entry)) {
+      if (deps.exists(candidate)) return candidate
     }
   }
   if (def.windowsExe) {

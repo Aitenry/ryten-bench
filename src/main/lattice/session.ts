@@ -6,6 +6,10 @@ import { getLatticeBaseUrl } from './settings'
 import { normalizeLatticeAvatar, type LatticeUser } from './types'
 import { renameSyncWithRetry } from '../shared/rename-with-retry.ts'
 import { LATTICE_SESSION_FILENAME } from '../storage/account-data.ts'
+import {
+  canReadPlaintextRefreshToken,
+  decideRefreshTokenStorage
+} from '../storage/refresh-token-storage-policy.ts'
 
 /**
  * Lattice session (`userData/lattice-session.json`).
@@ -14,8 +18,11 @@ import { LATTICE_SESSION_FILENAME } from '../storage/account-data.ts'
  * - **access token stays in memory only**: short-lived (900s platform TTL), persisting it serves no
  *   purpose and only widens the leak surface;
  * - **refresh token is persisted**: encrypted with the system keychain via `safeStorage` and stored
- *   as base64; when unavailable (Linux without keyring / early startup) it falls back to plaintext
- *   with a **warn**, an acceptable degradation in development;
+ *   as base64. When safeStorage is unavailable (Linux without keyring / early startup) or fails, the
+ *   token is a bearer secret and must not be written in plaintext by a shipped build: development
+ *   builds keep the plaintext fallback (logged as a warning, never with the value); packaged builds
+ *   fail closed — the session file is removed and the user signs in again after a restart. The
+ *   policy lives in `storage/refresh-token-storage-policy.ts` so it is unit-tested offline;
  * - `user` / `role` / `deviceId` / the `baseUrl` at login are cached too: a cold start with only a
  *   refresh token lights up the account area from the cache first, then corrects it via `/v1/me`
  *   (the platform already supplies `username`/`display_name`, so `/v1/users/{id}` is not needed).
@@ -32,8 +39,8 @@ const SESSION_VERSION = 1
 interface StoredLatticeSession {
   version: number
   /**
-   * true = `refreshToken` is base64 of the safeStorage ciphertext; false = plaintext (safeStorage
-   * unavailable)
+   * true = `refreshToken` is base64 of the safeStorage ciphertext; false = plaintext (development
+   * builds only; a packaged build never writes false and refuses to read it)
    */
   encrypted: boolean
   refreshToken: string
@@ -138,26 +145,54 @@ function encryptionAvailable(): boolean {
   }
 }
 
-function encryptRefreshToken(token: string): { value: string; encrypted: boolean } {
-  if (encryptionAvailable()) {
+/**
+ * Encrypts the refresh token for persistence.
+ *
+ * Returns `null` when the token must not be written at all: a shipped build fails closed instead of
+ * putting a plaintext bearer secret on disk (PRIV-06 / DATA-02). The decision itself is Electron-free
+ * (`storage/refresh-token-storage-policy.ts`); this function only supplies the safeStorage result and
+ * the build type. No log line ever carries the token value.
+ */
+function encryptRefreshToken(token: string): { value: string; encrypted: boolean } | null {
+  const available = encryptionAvailable()
+  let encryptionFailed = false
+  if (available) {
     try {
       return { value: safeStorage.encryptString(token).toString('base64'), encrypted: true }
     } catch (err) {
-      logger.warn(
-        '[Lattice] safeStorage failed to encrypt refresh token, falling back to plaintext:',
-        err
-      )
+      encryptionFailed = true
+      logger.warn('[Lattice] safeStorage failed to encrypt the refresh token:', err)
     }
-  } else {
-    logger.warn(
-      '[Lattice] safeStorage unavailable, refresh token will be saved as **plaintext** in userData/lattice-session.json (acceptable in development)'
-    )
   }
-  return { value: token, encrypted: false }
+  const decision = decideRefreshTokenStorage({
+    encryptionAvailable: available,
+    encryptionFailed,
+    packaged: app.isPackaged
+  })
+  if (decision === 'plaintext-development') {
+    logger.warn(
+      '[Lattice] safeStorage unavailable: the refresh token is saved as **plaintext** in userData/lattice-session.json (development build only)'
+    )
+    return { value: token, encrypted: false }
+  }
+  logger.warn(
+    '[Lattice] safeStorage unavailable: refusing to persist the refresh token in plaintext (packaged build); a restart will require signing in again'
+  )
+  return null
 }
 
 function decryptRefreshToken(stored: StoredLatticeSession): string | null {
-  if (!stored.encrypted) return stored.refreshToken
+  if (!stored.encrypted) {
+    if (!canReadPlaintextRefreshToken(app.isPackaged)) {
+      // A shipped build never writes a plaintext token, so such a file came from a dev build or was
+      // tampered with: do not use a bearer secret that is readable on disk.
+      logger.warn(
+        '[Lattice] lattice-session.json holds a plaintext refresh token; refusing it in a packaged build (login required again)'
+      )
+      return null
+    }
+    return stored.refreshToken
+  }
   if (!encryptionAvailable()) {
     logger.warn(
       '[Lattice] safeStorage unavailable, cannot decrypt the saved refresh token (login required again)'
@@ -357,11 +392,17 @@ export function persistLatticeSession(): void {
     removeSessionFile()
     return
   }
-  const { value, encrypted } = encryptRefreshToken(state.refreshToken)
+  const encryptedToken = encryptRefreshToken(state.refreshToken)
+  if (!encryptedToken) {
+    // Fail closed: keeping the old file would leave a stale token around after the in-memory
+    // session changed, and writing a plaintext bearer secret is not acceptable in a shipped build.
+    removeSessionFile()
+    return
+  }
   const stored: StoredLatticeSession = {
     version: SESSION_VERSION,
-    encrypted,
-    refreshToken: value,
+    encrypted: encryptedToken.encrypted,
+    refreshToken: encryptedToken.value,
     baseUrl: getLatticeBaseUrl(),
     user: state.user,
     role: state.role,

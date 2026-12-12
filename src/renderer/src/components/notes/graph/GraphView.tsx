@@ -207,8 +207,10 @@ const GraphView: React.FC<GraphViewProps> = ({
       okButtonProps: { danger: true },
       onOk: async () => {
         const messageKey = 'graph-build-trigger'
-        viewMessage(messageKey, 'loading', t('graph.build.starting'))
-
+        // The progress overlay opened by `startBuild` is the "build is running" indication. Do not
+        // show a success/"started" toast here: the invoke resolves even when the main process
+        // immediately rejects the build (e.g. no graph model configured) and follows up with the
+        // build-error event, which produced a contradictory success-then-error pair (GUI-N-05).
         startBuild(selectedWiki.id, selectedWiki.title)
 
         // Migration note: the main process's graph-build-start changed from ipcMain.on to ctx.registerIpc (invoke),
@@ -216,7 +218,6 @@ const GraphView: React.FC<GraphViewProps> = ({
         // disabled, so this must be caught.
         try {
           await notesApi.graph.buildGraph(selectedWiki.id, { force: true })
-          viewMessage(messageKey, 'success', t('graph.build.started'), 2)
         } catch (error) {
           viewMessage(messageKey, 'error', t('graph.build.startFailed', { reason: String(error) }))
         }

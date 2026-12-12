@@ -23,6 +23,7 @@ import {
   listScheduledTasks,
   markScheduledTaskRun,
   replaceScheduledTaskRun,
+  SCHEDULE_LIST_MAX,
   updateScheduledTask
 } from './mapper/schedule'
 import {
@@ -45,7 +46,9 @@ import type {
 /** Database-backed store implementation */
 export class DbScheduleStore implements ScheduleStore {
   async list(): Promise<ScheduledTask[]> {
-    return listScheduledTasks()
+    // Bounded by construction (MAX_SCHEDULED_TASKS is 50); the explicit cap only protects against
+    // corrupted/synced rows producing an unbounded DTO list (PERF-05).
+    return listScheduledTasks({ limit: SCHEDULE_LIST_MAX })
   }
 
   async get(id: string): Promise<ScheduledTask | undefined> {

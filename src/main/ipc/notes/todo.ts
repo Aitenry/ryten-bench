@@ -24,6 +24,18 @@ import {
 } from '../../database/mapper/notes/todo-dependencies'
 
 /**
+ * Cheap IPC-boundary validation for dependency ids: the renderer, tools and devtools can invoke the
+ * channel with anything, and a non-integer id would reach the mapper as a meaningless key. The write
+ * core re-validates self-edges/cycles inside the transaction (NOTES-04).
+ */
+function requireTaskId(value: unknown, channel: string): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0) {
+    throw new Error(`${channel}: task id must be a positive integer`)
+  }
+  return value
+}
+
+/**
  * Todo items + task dependency IPC handler map (the library's first domain).
  *
  * All channel names are `notes:<channel>`; they are mounted at startup by
@@ -76,9 +88,11 @@ export const todoIpcHandlers: IpcHandlerMap = {
     }
   },
 
-  'notes:todo-items-get-schedule': async () => {
+  'notes:todo-items-get-schedule': async (limit?: number, offset?: number) => {
     try {
-      return await getAllTodoItems()
+      // Bounded by default (PERF-05): the mapper caps the page at TODO_LIST_MAX_LIMIT; callers that
+      // need another window pass limit/offset, existing no-arg callers keep working unchanged.
+      return await getAllTodoItems(limit, offset)
     } catch (error) {
       logger.error('Error in notes:todo-items-get-schedule:', error)
       throw error
@@ -146,7 +160,10 @@ export const todoIpcHandlers: IpcHandlerMap = {
   // --- Task dependencies ---
   'notes:task-deps-add': async (taskId: number, dependsOnTaskId: number) => {
     try {
-      return await addDependency(taskId, dependsOnTaskId)
+      return await addDependency(
+        requireTaskId(taskId, 'notes:task-deps-add'),
+        requireTaskId(dependsOnTaskId, 'notes:task-deps-add')
+      )
     } catch (error) {
       logger.error('Error in notes:task-deps-add:', error)
       throw error
@@ -155,7 +172,10 @@ export const todoIpcHandlers: IpcHandlerMap = {
 
   'notes:task-deps-delete': async (taskId: number, dependsOnTaskId: number) => {
     try {
-      return await deleteDependency(taskId, dependsOnTaskId)
+      return await deleteDependency(
+        requireTaskId(taskId, 'notes:task-deps-delete'),
+        requireTaskId(dependsOnTaskId, 'notes:task-deps-delete')
+      )
     } catch (error) {
       logger.error('Error in notes:task-deps-delete:', error)
       throw error

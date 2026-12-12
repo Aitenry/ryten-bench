@@ -153,6 +153,12 @@ const DocTreePanel: React.FC<DocTreePanelProps> = ({
     Array<{ docId: number; title: string; snippet: string; score: number }>
   >([])
   const [hybridLoading, setHybridLoading] = useState(false)
+  /**
+   * True when the hybrid search's keyword (SQL) leg failed and only semantic results are available.
+   * The IPC promise still resolves, so without this flag a degraded search looks like "No matches"
+   * (SEARCH-02).
+   */
+  const [searchDegraded, setSearchDegraded] = useState(false)
   const [sectionOpen, setSectionOpen] = useState<Record<string, boolean>>({
     docs: true,
     todos: true,
@@ -467,11 +473,13 @@ const DocTreePanel: React.FC<DocTreePanelProps> = ({
     if (query.length < 2) {
       setHybridHits([])
       setHybridLoading(false)
+      setSearchDegraded(false)
       return
     }
     let cancelled = false
     setHybridHits([])
     setHybridLoading(true)
+    setSearchDegraded(false)
     const timer = setTimeout(() => {
       void notesApi.docs
         .searchHybrid(query, 1, 30)
@@ -484,6 +492,11 @@ const DocTreePanel: React.FC<DocTreePanelProps> = ({
                 snippet: hit.snippet,
                 score: hit.score
               }))
+            )
+            // `lexicalFailed` is the result contract's degradation flag; the renderer API wrapper
+            // type predates it, so widen locally instead of duplicating the IPC result type here.
+            setSearchDegraded(
+              (result as typeof result & { lexicalFailed?: boolean }).lexicalFailed === true
             )
           }
         })
@@ -987,6 +1000,23 @@ const DocTreePanel: React.FC<DocTreePanelProps> = ({
   }
 
   /* ── Search mode ── */
+  /** Inline warning when keyword search is degraded (semantic-only results may be incomplete). */
+  const renderSearchDegradedHint = (): React.ReactNode =>
+    searchDegraded ? (
+      <div
+        role="status"
+        style={{
+          marginTop: 10,
+          padding: '0 8px',
+          fontSize: 11,
+          lineHeight: 1.5,
+          color: token.colorWarning
+        }}
+      >
+        {t('notes.search.degraded')}
+      </div>
+    ) : null
+
   const renderSearchResults = (): React.ReactNode => {
     const titleMatches = [...allDocs]
       .sort((a, b) => String(b.updated_at ?? '').localeCompare(String(a.updated_at ?? '')))
@@ -1017,15 +1047,19 @@ const DocTreePanel: React.FC<DocTreePanelProps> = ({
         )
       }
       return (
-        <Empty
-          image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description={t('notes.search.noResults')}
-          style={{ marginTop: 32 }}
-        />
+        <>
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description={t('notes.search.noResults')}
+            style={{ marginTop: 32 }}
+          />
+          {renderSearchDegradedHint()}
+        </>
       )
     }
     return (
       <>
+        {renderSearchDegradedHint()}
         {matchedDocs.length > 0 && (
           <>
             {renderGroupHeader(

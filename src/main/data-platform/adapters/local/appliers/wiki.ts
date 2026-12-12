@@ -47,6 +47,7 @@ import { replayDeferredDocumentLinks } from './document-links.ts'
 import { WIKI_DIRECTORY_LOCAL_ID_PREFIX, wikiDirectoryLocalId } from './wiki-identity.ts'
 import { pruneSnapshotRows } from './snapshot.ts'
 import { data_entity_map } from '../../../../database/schema/data-platform.ts'
+import { cleanGraphRefs } from '../../../../database/mapper/notes/document-transaction.ts'
 
 const DATASET = 'notes.wikis' as const
 
@@ -367,7 +368,16 @@ export class WikisApplier implements DatasetApplier {
     }
   }
 
-  /** Removes the wiki and cascades its directories (and directory links); mappings go with them. */
+  /**
+   * Removes the wiki and cascades its directories (and directory links); mappings go with them.
+   *
+   * Documents whose last directory link disappears with this wiki are deleted too, mirroring the
+   * local `deleteWikiTx` semantics: a shared document survives while another wiki still references
+   * it. Deleting only the wiki row used to leave the documents orphaned on synced devices
+   * (NOTES-01). The local writer also strips graph source references and records document
+   * tombstones for the cascade; the applier must strip the graph references too, otherwise replayed
+   * peers keep stale `source_note_ids` until a rebuild (N5).
+   */
   private async deleteWiki(tx: PgliteTransaction, localId: number): Promise<void> {
     const directoryRows = await tx.execute(sql`
       select id from wiki_directories where wiki_id = ${localId}
@@ -375,6 +385,13 @@ export class WikisApplier implements DatasetApplier {
     const directoryLocalIds = (directoryRows.rows as Array<{ id: number }>).map((row) =>
       wikiDirectoryLocalId(row.id)
     )
+    const documentRows = await tx.execute(sql`
+      select distinct dd.doc_id
+      from directory_documents dd
+      inner join wiki_directories wd on wd.id = dd.directory_id
+      where wd.wiki_id = ${localId}
+    `)
+    const documentIds = (documentRows.rows as Array<{ doc_id: number }>).map((row) => row.doc_id)
     if (directoryLocalIds.length > 0) {
       const mappedDirectoryIds = sql.join(
         directoryLocalIds.map((localId) => sql`${localId}`),
@@ -388,6 +405,29 @@ export class WikisApplier implements DatasetApplier {
     await this.deleteWikiMapping(tx, localId)
     // The FKs cascade wiki_directories and directory_documents.
     await tx.execute(sql`delete from wiki where id = ${localId}`)
+    // After the cascade removed this wiki's links, drop the documents no directory references any
+    // more; documents shared with another wiki survive because its links still exist.
+    if (documentIds.length > 0) {
+      const docIds = sql.join(
+        documentIds.map((documentId) => sql`${documentId}`),
+        sql`, `
+      )
+      const removedDocuments = await tx.execute(sql`
+        delete from documents
+        where id in (${docIds})
+          and not exists (
+            select 1 from directory_documents dd where dd.doc_id = documents.id
+          )
+        returning id
+      `)
+      const removedDocumentIds = (removedDocuments.rows as Array<{ id: number }>).map(
+        (row) => row.id
+      )
+      // Mirror the local writer: a removed document must not leave graph references behind (N5).
+      // The writer records `notes.documents` tombstones for these documents once, when it performs
+      // the cascade; the applier only replays a remote tombstone (echoing one here would be wrong).
+      await cleanGraphRefs(tx, removedDocumentIds)
+    }
   }
 
   private async deleteWikiMapping(tx: PgliteTransaction, localId: number): Promise<void> {

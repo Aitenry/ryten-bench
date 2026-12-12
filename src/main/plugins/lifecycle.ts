@@ -1,14 +1,13 @@
 import * as fs from 'fs'
-import * as path from 'path'
 import logger from 'electron-log'
 import { findExternalPlugin, invalidateInstalledPluginIds } from './scanner'
 import { installPluginFromLocalPath, pickLocalPluginSource } from './local-install'
-import { isValidManifest, type PluginManifest } from '../../shared/plugin/types'
+import { readPluginManifestFromDir } from '../../shared/plugin/manifest-read'
+import type { PluginManifest } from '../../shared/plugin/types'
 import { isEnabledPlugin } from './host'
 import { setEnabledOverride } from './store'
 import { broadcastPluginStateChanged } from '../ipc/plugins'
 import { unloadExternalMain } from './host'
-import { PLUGIN_MANIFEST_FILE } from '../../shared/plugin/package'
 
 /**
  * Plugin directory install/uninstall flow:
@@ -25,13 +24,19 @@ import { PLUGIN_MANIFEST_FILE } from '../../shared/plugin/package'
  * latter is this "delete only the code directory" third-party semantic).
  */
 
-/** Read and validate plugin.json in a directory */
+/**
+ * Read and validate plugin.json in a directory.
+ *
+ * The field/path rules are the shared manifest contract (`shared/plugin/manifest.ts`), read through
+ * the shared BOM-tolerant reader (`shared/plugin/manifest-read.ts`), so an install is rejected with
+ * the same readable reason the scanner and the hub publish path use (PLUGIN-02/03) and an id the
+ * scanner would refuse to load never reaches `userData/plugins/<id>/`. Because the scanner reads
+ * through the same helper, a UTF-8 BOM (some build scripts emit one) now installs **and** loads
+ * (NEW-1), and this is the strict write profile — installed legacy manifests the scanner still
+ * tolerates are not installable/publishable.
+ */
 export function readExternalManifest(dir: string): PluginManifest {
-  const raw = JSON.parse(fs.readFileSync(path.join(dir, PLUGIN_MANIFEST_FILE), 'utf-8'))
-  if (!isValidManifest(raw)) {
-    throw new Error('plugin.json fields are incomplete or invalid')
-  }
-  return raw as unknown as PluginManifest
+  return readPluginManifestFromDir(dir).manifest
 }
 
 /** Install an external plugin: dialog path picker (zip / the plugin.json inside a plugin folder) -> validate -> copy */

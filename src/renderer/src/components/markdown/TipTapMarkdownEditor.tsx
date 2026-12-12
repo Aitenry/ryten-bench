@@ -818,7 +818,8 @@ const EditorToolbar: React.FC<EditorToolbarProps> = ({
             taskList: ed.isActive('taskList'),
             table: ed.isActive('table'),
             codeBlock: ed.isActive('codeBlock'),
-            heading: ([1, 2, 3, 4] as const).find((l) => ed.isActive('heading', { level: l })) ?? 0,
+            heading:
+              ([1, 2, 3, 4, 5, 6] as const).find((l) => ed.isActive('heading', { level: l })) ?? 0,
             chars: countCharacters(ed.state.doc.textContent)
           }
         : null

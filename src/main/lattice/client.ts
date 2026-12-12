@@ -2,6 +2,7 @@ import { createHash } from 'crypto'
 import * as http from 'http'
 import * as https from 'https'
 import logger from 'electron-log'
+import { buildLatticeRequestUrl, resolveLatticeTransferUrl, type LatticeRequestQuery } from './request-path'
 import { getLatticeBaseUrl, getLatticeDeviceFingerprint, getLatticeDeviceName } from './settings'
 import * as session from './session'
 import { normalizeLatticeAvatar, type LatticeMeResult, type LatticeUser } from './types'
@@ -18,6 +19,9 @@ import { normalizeLatticeAvatar, type LatticeMeResult, type LatticeUser } from '
  * - **Error normalization**: the platform error body `{code,message,details,trace_id}` becomes a
  *   `LatticeApiError`; the renderer gets a readable `message` (the platform's original text), with
  *   `details` / `traceId` kept for troubleshooting.
+ * - **Validated request paths**: `buildLatticeUrl` is the single choke point and delegates to
+ *   `request-path.ts`, which rejects percent-encoded dot segments and any other path whose meaning
+ *   would change after URL parsing (see `plugin-path.ts` for the plugin allowlist).
  * - Plain JSON requests use the global `fetch`; plugin package **uploads** use node `http(s)`: the
  *   platform requires `Content-Length`, and we need real byte progress reported per chunk
  *   (`fetch` + Buffer can only report it at the end).
@@ -97,20 +101,27 @@ function notifyAuthLost(message: string): LatticeApiError {
 
 // ---------- URL / error construction ----------
 
-function buildLatticeUrl(
-  pathname: string,
-  query?: Record<string, string | number | boolean | undefined>
-): string {
-  const base = getLatticeBaseUrl()
-  const path = pathname.startsWith('/') ? pathname : `/${pathname}`
-  const url = new URL(`${base}${path}`)
-  if (query) {
-    for (const [key, value] of Object.entries(query)) {
-      if (value === undefined || value === '') continue
-      url.searchParams.set(key, String(value))
-    }
+/**
+ * **The single request-URL choke point**: every JSON/download send path funnels through here.
+ *
+ * The actual construction/validation lives in `request-path.ts` (pure, offline-testable): it parses
+ * and canonicalizes the path, rejects percent-encoded dot segments / other normalization tricks and
+ * verifies the parsed URL (scheme, origin, pathname) before returning it. A relative path keeps
+ * being tolerated for compatibility (`v1/me` -> `/v1/me`); a path whose meaning would change after
+ * URL parsing is rejected instead of being sent. An **absolute URL** is rejected readably: request
+ * paths are hub paths, while server-provided absolute transfer targets go through
+ * `resolveLatticeTransferUrl` (NEW-6) — silently prefixing one with `/` would request a nonsense
+ * hub path.
+ */
+function buildLatticeUrl(pathname: string, query?: LatticeRequestQuery): string {
+  const raw = typeof pathname === 'string' ? pathname.trim() : ''
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(raw) || raw.startsWith('//')) {
+    throw new Error(
+      `Expected a Lattice request path, got an absolute URL: ${raw}. Use the plugin hub base URL from settings instead of an absolute request URL`
+    )
   }
-  return url.toString()
+  const path = raw.startsWith('/') ? raw : `/${raw}`
+  return buildLatticeRequestUrl(getLatticeBaseUrl(), path, query)
 }
 
 function apiErrorFromParts(status: number, text: string, context?: string): LatticeApiError {
@@ -443,7 +454,7 @@ export interface LatticeRequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
   /** JSON request body (adds Content-Type: application/json automatically) */
   body?: unknown
-  query?: Record<string, string | number | boolean | undefined>
+  query?: LatticeRequestQuery
   headers?: Record<string, string>
   /** Defaults to true (sends Authorization and, on 401, refreshes single-flight then retries once) */
   auth?: boolean
@@ -659,24 +670,31 @@ function nodeUpload(
 }
 
 /**
- * PUT raw bytes (plugin package upload): `http(s).request` with an explicit `Content-Length` (a
- * required header for the platform), reporting progress per chunk; refresh and retry once on 401.
+ * PUT raw bytes to a **server-provided transfer target**: root-relative hub path (the normal
+ * response shape) or an absolute `http(s)` URL (a presigned object-store upload target).
+ *
+ * Uses `http(s).request` with an explicit `Content-Length` (a required header for the platform),
+ * reports progress per chunk, and refreshes + retries once on 401 **only for same-origin hub
+ * targets**. The access token is never attached to a different origin (NEW-6): a presigned URL
+ * carries its own signature, and leaking the JWT to an object-store host is unnecessary.
+ *
+ * The target is resolved by `resolveLatticeTransferUrl`, so an absolute URL is requested as-is
+ * instead of being silently rewritten into a hub-origin path.
  */
 export async function uploadLatticeBytes(
-  pathname: string,
+  pathOrUrl: string,
   bytes: Buffer,
   headers: Record<string, string>,
   onProgress?: (sent: number, total: number) => void
 ): Promise<NodeUploadResult> {
+  const target = resolveLatticeTransferUrl(getLatticeBaseUrl(), pathOrUrl)
   const run = async (attempt: number): Promise<NodeUploadResult> => {
-    const token = await ensureLatticeAccessToken()
-    const result = await nodeUpload(
-      buildLatticeUrl(pathname),
-      bytes,
-      { ...headers, Authorization: `Bearer ${token}` },
-      onProgress
-    )
-    if (result.status === 401 && attempt === 0) {
+    const requestHeaders = { ...headers }
+    if (target.sendsAuthorization) {
+      requestHeaders.Authorization = `Bearer ${await ensureLatticeAccessToken()}`
+    }
+    const result = await nodeUpload(target.url, bytes, requestHeaders, onProgress)
+    if (target.sendsAuthorization && result.status === 401 && attempt === 0) {
       await refreshLatticeAccessToken()
       return await run(1)
     }

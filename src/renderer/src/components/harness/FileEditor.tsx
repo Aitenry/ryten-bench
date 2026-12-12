@@ -28,6 +28,7 @@ import QuoteTextButton, {
 import type { EditorPaletteInput } from '../../utils/harness/cmTheme'
 import type { FileChangeView } from '../../types/harness/file-change'
 import { useTranslation } from '@renderer/i18n'
+import { PanelErrorBoundary } from '@renderer/components/system/AppErrorBoundary'
 
 export interface OpenFile {
   path: string
@@ -618,7 +619,23 @@ const FileEditor: React.FC<FileEditorProps> = ({
       ) : null}
 
       {/* Tool result details tab (ls / glob / grep / execute): doesn't use the editor, renders in place by tool semantics */}
-      {!explorerTab?.active &&
+      {/* Pane-local boundary (HARNESS-U-02): a crash in the diff view / markdown editor /
+          CodeMirror tab must stay inside the workspace panel instead of blanking the shell.
+          Switching tab or view mode clears the failure (`resetKey`). */}
+      <PanelErrorBoundary
+        label={
+          viewMode === 'diff' ? t('harness.fileEditor.modeDiff') : t('harness.fileEditor.modeEdit')
+        }
+        resetKey={`${activeFilePath ?? 'explorer'}:${viewMode}`}
+        onClose={
+          activeFilePath
+            ? () => {
+                if (activeFilePath) onCloseFile(activeFilePath)
+              }
+            : undefined
+        }
+      >
+        {!explorerTab?.active &&
         (activeFile?.tool ? (
           <div className="flex-1 min-h-0">
             <ToolDetailView
@@ -696,6 +713,7 @@ const FileEditor: React.FC<FileEditorProps> = ({
             )}
           </div>
         ))}
+      </PanelErrorBoundary>
 
       {/* Status bar: line/column / line count / language / save state (matching the information density an editor should have) */}
       {activeFile && !activeFile.tool && (

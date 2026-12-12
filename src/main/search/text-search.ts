@@ -181,7 +181,30 @@ export function analyzeQuery(query: string): QueryAnalysis {
   }
 }
 
-function isWordLike(term: string): boolean {
+/** Single character of a word: Unicode letter/number or underscore (CJK ideographs are letters). */
+const WORD_CHAR_RE = /[\p{L}\p{N}_]/u
+
+/**
+ * A CJK/spaceless-script letter (Han, Hiragana, Katakana, Hangul).
+ *
+ * These scripts do not separate words with spaces, so a word-like Latin/alphanumeric term directly
+ * adjacent to one of them is still a whole term: `React` in `使用React框架` and `第5章` in
+ * `第5章说明` are matches, not fragments of a longer word. Before this rule only pure-Han names were
+ * matched as substrings, so Japanese kana, Hangul and mixed-script names (`トヨタ` / `3D打印` /
+ * `A股`) silently stopped matching in no-space text (N1 regression of NOTES-06).
+ */
+const CJK_LETTER_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
+
+/** Same CJK letter set as a regex source fragment for the boundary-aware occurrence counter. */
+const CJK_LETTER_REGEX_SOURCE = '\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}'
+
+/**
+ * True when a term should be matched on word boundaries.
+ *
+ * Latin/alphanumeric terms are word-like; CJK-only terms and terms containing punctuation or spaces
+ * are matched as plain substrings (Chinese has no spaces, so boundary rules do not apply).
+ */
+export function isWordLike(term: string): boolean {
   return /^[\p{L}\p{N}_]+$/u.test(term) && !/^[\p{Script=Han}]+$/u.test(term)
 }
 
@@ -189,7 +212,45 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
-/** Count non-overlapping occurrences; Latin terms use word boundaries to avoid "cat" in "concatenate". */
+/**
+ * True when the character next to a word-like term ends the term instead of extending it.
+ * Start/end of the text is a boundary, any non-word character is a boundary, and so is a CJK letter
+ * (those scripts have no spaces, so they cannot extend a Latin/alphanumeric term).
+ */
+function isTermBoundary(char: string): boolean {
+  if (char === '') return true
+  return CJK_LETTER_RE.test(char) || !WORD_CHAR_RE.test(char)
+}
+
+/**
+ * True when `needle` occurs in `haystack` (already lowercased by the caller) on term boundaries.
+ *
+ * Word-like terms require a term boundary on both sides (start/end of the text counts), so "cat"
+ * does not match inside "concatenate" and "React" does not match inside "Reaction". CJK letters
+ * count as boundaries, so a Latin or mixed-script name still matches inside no-space CJK text
+ * ("React" in "使用React框架", "第5章" in "第5章说明"). Other terms use a plain substring test.
+ * Shared by the document search and the knowledge-graph entity filter (NOTES-06/N1).
+ */
+export function containsTerm(
+  haystack: string,
+  needle: string,
+  wordLike = isWordLike(needle)
+): boolean {
+  if (!needle) return false
+  if (!wordLike) return haystack.includes(needle)
+  for (
+    let index = haystack.indexOf(needle);
+    index !== -1;
+    index = haystack.indexOf(needle, index + 1)
+  ) {
+    const before = index > 0 ? haystack[index - 1] : ''
+    const after = index + needle.length < haystack.length ? haystack[index + needle.length] : ''
+    if (isTermBoundary(before) && isTermBoundary(after)) return true
+  }
+  return false
+}
+
+/** Count non-overlapping occurrences; Latin terms use term boundaries to avoid "cat" in "concatenate". */
 export function countOccurrences(
   haystack: string,
   needle: string,
@@ -205,8 +266,10 @@ export function countOccurrences(
     }
     return count
   }
+  // Boundaries match the containsTerm rule: non-word characters and CJK letters end a term.
   const regex = new RegExp(
-    `(^|[^\\p{L}\\p{N}_])${escapeRegExp(needle)}(?=$|[^\\p{L}\\p{N}_])`,
+    `(^|[^\\p{L}\\p{N}_]|[${CJK_LETTER_REGEX_SOURCE}])${escapeRegExp(needle)}` +
+      `(?=$|[^\\p{L}\\p{N}_]|[${CJK_LETTER_REGEX_SOURCE}])`,
     'gu'
   )
   return [...haystack.matchAll(regex)].length
@@ -423,11 +486,14 @@ export interface MarkdownChunk {
 }
 
 export interface ChunkOptions {
-  /** Soft maximum characters per chunk. */
+  /** Soft maximum characters per chunk (an overlap prefix may exceed it by `overlapChars`). */
   maxChars?: number
-  /** Characters of the previous chunk repeated at the start of the next one. */
+  /**
+   * Characters of the previous chunk repeated at the start of the next one. Applies both when one
+   * long buffer is hard-split and across paragraph chunk boundaries inside a section.
+   */
   overlapChars?: number
-  /** Sections shorter than this are merged with the next section when possible. */
+  /** A trailing fragment shorter than this is merged into the previous chunk when it fits. */
   minChars?: number
 }
 
@@ -475,11 +541,19 @@ function splitLongText(text: string, maxChars: number, overlapChars: number): st
  *
  * The function keeps every input character (minus the separators it introduces) so snippets remain
  * meaningful. Headings are recorded on the chunk rather than repeated in `content`.
+ *
+ * Overlap lifecycle (NOTES-03/NOTES-05): when a paragraph buffer is flushed, its tail becomes the
+ * `overlapChars` prefix of the next chunk inside the same section, so `overlapChars` behaves as
+ * documented across paragraph boundaries. A short trailing fragment is merged into the previous
+ * chunk when it fits or emitted as its own chunk — it is never folded into the carry and discarded.
+ * Overlap never crosses a heading boundary (the next heading would be attached to the wrong text).
  */
 export function chunkMarkdown(content: string, options: ChunkOptions = {}): MarkdownChunk[] {
   const maxChars = Math.max(200, options.maxChars ?? 1200)
   const overlapChars = Math.max(0, Math.min(options.overlapChars ?? 120, Math.floor(maxChars / 4)))
   const minChars = Math.max(0, options.minChars ?? 40)
+  // A chunk may exceed maxChars by at most the overlap prefix plus the paragraph separator.
+  const softCap = maxChars + overlapChars + 2
 
   const normalized = content.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim()
   if (!normalized) return []
@@ -529,35 +603,32 @@ export function chunkMarkdown(content: string, options: ChunkOptions = {}): Mark
   flushSection()
 
   const chunks: MarkdownChunk[] = []
-  let carry = ''
   for (const section of sections) {
     const paragraphs = section.lines.join('\n').split(/\n{2,}/)
-    let buffer = carry
-    carry = ''
+    const firstChunkOfSection = chunks.length
+    let buffer = ''
+    let carry = ''
+
+    const pushChunk = (text: string): void => {
+      const chunkText = text.trim()
+      if (!chunkText) return
+      chunks.push({
+        index: chunks.length,
+        heading: section.heading,
+        headingPath: section.headingPath,
+        content: chunkText,
+        tokenCount: estimateTokens(chunkText)
+      })
+    }
 
     const pushBuffer = (allowCarry: boolean): void => {
       const text = buffer.trim()
-      if (!text) {
-        buffer = ''
-        return
-      }
-      const pieces = text.length > maxChars ? splitLongText(text, maxChars, overlapChars) : [text]
-      for (const piece of pieces) {
-        const chunkText = piece.trim()
-        if (!chunkText) continue
-        chunks.push({
-          index: chunks.length,
-          heading: section.heading,
-          headingPath: section.headingPath,
-          content: chunkText,
-          tokenCount: estimateTokens(chunkText)
-        })
-      }
-      if (allowCarry) {
-        const tail = text.slice(Math.max(0, text.length - overlapChars)).trim()
-        carry = tail.length >= 20 ? tail : ''
-      }
       buffer = ''
+      if (!text) return
+      const pieces = text.length > maxChars ? splitLongText(text, maxChars, overlapChars) : [text]
+      for (const piece of pieces) pushChunk(piece)
+      // The tail is the overlap prefix of the next chunk; only produce it when overlap is enabled.
+      carry = allowCarry && overlapChars > 0 ? text.slice(-overlapChars).trim() : ''
     }
 
     for (const paragraph of paragraphs) {
@@ -565,30 +636,34 @@ export function chunkMarkdown(content: string, options: ChunkOptions = {}): Mark
       if (!text) continue
       if (buffer && buffer.length + text.length + 2 > maxChars) {
         pushBuffer(true)
+        // Start the next chunk with the flushed chunk's tail (NOTES-05), so a sentence that spans
+        // the paragraph boundary is not duplicated without context.
+        buffer = carry
       }
       buffer = buffer ? `${buffer}\n\n${text}` : text
     }
 
-    if (buffer.trim().length < minChars && carry) {
-      // A tiny trailing section is folded into the carry instead of becoming a chunk of its own.
-      carry = `${carry}\n\n${buffer.trim()}`.trim()
-    } else {
-      pushBuffer(true)
+    const tail = buffer.trim()
+    if (tail) {
+      // NOTES-03: a tiny trailing fragment used to be folded into the carry and thrown away with
+      // it. Strip the overlap prefix (already present in the previous chunk) and merge the fragment
+      // into that chunk when it is short and still fits; otherwise emit it as its own chunk.
+      let mergeText = tail
+      if (carry && mergeText.startsWith(carry)) mergeText = mergeText.slice(carry.length).trim()
+      const previous = chunks.length > firstChunkOfSection ? chunks[chunks.length - 1] : undefined
+      if (
+        previous &&
+        mergeText.length > 0 &&
+        mergeText.length < minChars &&
+        previous.content.length + mergeText.length + 2 <= softCap
+      ) {
+        previous.content = `${previous.content}\n\n${mergeText}`.trim()
+        previous.tokenCount = estimateTokens(previous.content)
+      } else {
+        buffer = tail
+        pushBuffer(false)
+      }
     }
-
-    // Chunk overlap stays inside one section: carrying a previous section's tail into the next
-    // heading would attach the wrong heading to the overlap text.
-    carry = ''
-  }
-
-  if (carry.trim() && chunks.length === 0) {
-    chunks.push({
-      index: 0,
-      heading: null,
-      headingPath: [],
-      content: carry.trim(),
-      tokenCount: estimateTokens(carry)
-    })
   }
 
   return chunks.map((chunk, index) => ({ ...chunk, index }))
