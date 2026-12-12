@@ -40,7 +40,7 @@ export function applyEnvironment(): AppEnvironment {
     } catch (error) {
       // Never silently fall back to the default directory: it belongs to the other environment's data, which is exactly what this module guards against.
       throw new Error(
-        `无法准备 ${environment.name} 环境的用户数据目录 ${environment.userDataDir}：` +
+        `Unable to prepare the user data directory ${environment.userDataDir} for the ${environment.name} environment: ` +
           (error instanceof Error ? error.message : String(error))
       )
     }

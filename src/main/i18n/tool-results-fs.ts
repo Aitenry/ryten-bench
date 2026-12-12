@@ -81,7 +81,8 @@ export const zhCNFsToolTexts = {
 
   applyPatch: {
     /** Patch applied: {{summary}} is the per-file summary lines */
-    applied: '补丁已应用（{{files}} 个文件）：\n{{summary}}',    parseFailed:
+    applied: '补丁已应用（{{files}} 个文件）：\n{{summary}}',
+    parseFailed:
       '补丁格式错误（{{code}}）。请用 "*** Begin Patch" / "*** End Patch" 包裹，更新块的行以空格（上下文）、"-"（删除）或 "+"（新增）开头。',
     addExists: '文件已存在，无法新增（如要修改请用 Update File）: {{path}}',
     deleteMissing: '文件不存在，无法删除: {{path}}',
@@ -114,6 +115,12 @@ export const zhCNFsToolTexts = {
 
   glob: {
     failed: '搜索失败: {{message}}'
+  },
+
+  grep: {
+    failed: '搜索失败: {{message}}',
+    /** Result note when a cap (matches/time/files) stopped the scan early */
+    truncated: '（已达到搜索上限，结果可能不完整；请缩小 path 或 glob 范围后重试。）'
   },
 
   exec: {
@@ -202,8 +209,7 @@ export const zhCNFsToolTexts = {
       /** The command contains a risky operation */
       riskyCommand: '命令里出现危险操作：{{evidence}}',
       /** Plugin workshop tools build or run model-written code in the main process */
-      codeExec:
-        '这个插件工坊工具会构建或在主进程执行模型写的代码，需要你确认后才能继续。'
+      codeExec: '这个插件工坊工具会构建或在主进程执行模型写的代码，需要你确认后才能继续。'
     },
     escalation: {
       invalidMode:
@@ -236,13 +242,15 @@ export const enUSFsToolTexts: typeof zhCNFsToolTexts = {
 
   readImage: {
     notFile: 'Not a file: {{path}}',
-    tooLarge: 'The image is too large ({{bytes}} bytes, limit {{limit}} bytes). Compress or crop it before reading.',
+    tooLarge:
+      'The image is too large ({{bytes}} bytes, limit {{limit}} bytes). Compress or crop it before reading.',
     unsupported: 'Unsupported image format (only PNG / JPEG / WebP / GIF are supported): {{path}}',
     failed: 'Failed to read the image: {{message}}',
     ok: 'Read image {{path}} ({{mime}}, {{width}}×{{height}}, {{bytes}} bytes). The image is attached right after this tool result and can be viewed directly.',
     okNoDimensions:
       'Read image {{path}} ({{mime}}, {{bytes}} bytes). The image is attached right after this tool result and can be viewed directly.',
-    normalizedNote: ' (downscaled/re-encoded for the context budget; the original file is untouched.)',
+    normalizedNote:
+      ' (downscaled/re-encoded for the context budget; the original file is untouched.)',
     modelUnsupported:
       'The current model does not accept image input (its model profile does not declare supports_image_input), so read_image refused to run. Switch to a vision-capable model, or add image input to this model in the model settings first.',
     attached: 'Image read by tool {{tool}}: {{path}}'
@@ -271,7 +279,8 @@ export const enUSFsToolTexts: typeof zhCNFsToolTexts = {
     applied: 'Patch applied ({{files}} files):\n{{summary}}',
     parseFailed:
       'Malformed patch ({{code}}). Wrap it in "*** Begin Patch" / "*** End Patch"; hunk lines start with a space (context), "-" (removed) or "+" (added).',
-    addExists: 'The file already exists, so it cannot be added (use Update File to modify it): {{path}}',
+    addExists:
+      'The file already exists, so it cannot be added (use Update File to modify it): {{path}}',
     deleteMissing: 'The file does not exist, so it cannot be deleted: {{path}}',
     updateMissing: 'The file does not exist, so it cannot be updated: {{path}}',
     hunkNotFound:
@@ -303,6 +312,12 @@ export const enUSFsToolTexts: typeof zhCNFsToolTexts = {
 
   glob: {
     failed: 'Search failed: {{message}}'
+  },
+
+  grep: {
+    failed: 'Search failed: {{message}}',
+    truncated:
+      '(search limit reached; results may be incomplete. Narrow the path or glob and try again.)'
   },
 
   exec: {

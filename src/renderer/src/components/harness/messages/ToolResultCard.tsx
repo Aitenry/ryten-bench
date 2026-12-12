@@ -10,7 +10,10 @@ import {
 import { ShinyIcon } from '@renderer/components/effects/ShinyText'
 import { Image } from 'antd'
 
-import { useWorkspaceBridge, type WorkspaceBridge } from '../../../contexts/harness/workspace-bridge'
+import {
+  useWorkspaceBridge,
+  type WorkspaceBridge
+} from '../../../contexts/harness/workspace-bridge'
 import { formatBytes, TOOL_CARD_ICONS, toolIconFor } from '../../../utils/harness/toolIcons'
 import { MONO_FONT, TruncatedTooltipText } from './TruncatedTooltipText'
 import { ImageCoverLabel } from '../ImageCoverLabel'
@@ -488,8 +491,8 @@ const ToolCardMeta: React.FC<{
  * the component tree**: it is mounted under this card's `<Image>`, so a click on the preview's
  * close button / mask / toolbar also reaches the card row's onClick and the thumbnail frame's
  * onClick. Without this guard those handlers set `open` back to true in the very same click, so
- * the preview closes and immediately reopens — reported as "这个关闭按钮失效，点击没有反应"
- * (2026-12-01).
+ * the preview closes and immediately reopens — reported on 2026-12-01 as a close button that does
+ * not respond to clicks.
  */
 function fromImagePreview(event: React.MouseEvent): boolean {
   const target = event.target
@@ -510,8 +513,8 @@ export const ToolResultCard: React.FC<{
    * Image results (read_image / other media tools) are rendered **inside this card**, not as a
    * separate block below it.
    *
-   * 2026-12-01 (user: "要不就做成卡片形式，点击打开预览，卡片前面就是图片缩小的样式"): the
-   * full-width image that replaced the old thumbnail left a 22px gutter on the left and could grow
+   * 2026-12-01 (user: "turn it into a card: clicking opens the preview, with a small image in front of the
+   * card"): the full-width image that replaced the old thumbnail left a 22px gutter on the left and could grow
    * into a wall of pixels, so the picture moved into the card's leading slot as a thumbnail. The
    * row stays the click target for the preview; each thumbnail is an antd `<Image>` whose preview
    * is driven by the state below (the row opens image 0, a thumbnail opens its own index).
@@ -629,9 +632,9 @@ export const ToolResultCard: React.FC<{
    * Leading slot: image cards show their picture(s) as thumbnails, every other card keeps the tool
    * icon.
    *
-   * 2026-12-01 (user: "里面的图片不要贴着边缘留一下空隙，并且图片的预览使用组件来，并且可以随意拖动
-   * 和放大图片"): the picture now sits in a framed slot with inner padding, so it no longer touches
-   * the frame, and it is rendered by antd's `<Image>` itself — the preview is the component's own
+   * 2026-12-01 (user: "leave a gap so the image does not touch the edge, render the preview with the
+   * component, and allow dragging and zooming"): the picture now sits in a framed slot with inner
+   * padding, so it no longer touches the frame, and it is rendered by antd's `<Image>` itself — the preview is the component's own
    * (wheel zoom, drag to pan, toolbar), not a hand-rolled wrapper.
    */
   const icon = hasImages ? (

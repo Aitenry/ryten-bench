@@ -1,5 +1,6 @@
 import * as fs from 'fs'
 import * as path from 'path'
+import { SKILL_FILE } from '../../../../shared/plugin/package'
 
 /**
  * Agent-managed skills (procedural memory).
@@ -179,7 +180,7 @@ export class SkillStore {
   private readDir(dirName: string): SkillRecord | null {
     if (!this.root || !isSafeDirName(dirName)) return null
     const id = dirName
-    const file = path.join(this.root, id, 'SKILL.md')
+    const file = path.join(this.root, id, SKILL_FILE)
     try {
       if (!fs.existsSync(file)) return null
       const raw = fs.readFileSync(file, 'utf-8')
@@ -237,7 +238,7 @@ export class SkillStore {
     if (!target) return { ok: false, error: 'invalid skill path' }
     try {
       fs.mkdirSync(target, { recursive: true })
-      this.atomicWrite(path.join(target, 'SKILL.md'), content)
+      this.atomicWrite(path.join(target, SKILL_FILE), content)
     } catch (err) {
       return { ok: false, error: `failed to write skill: ${(err as Error).message}` }
     }
@@ -300,7 +301,7 @@ export class SkillStore {
     const target = this.targetOf(id)
     if (!target) return { ok: false, error: 'invalid skill path' }
     try {
-      this.atomicWrite(path.join(target, 'SKILL.md'), content)
+      this.atomicWrite(path.join(target, SKILL_FILE), content)
     } catch (err) {
       return { ok: false, error: `failed to write skill: ${(err as Error).message}` }
     }

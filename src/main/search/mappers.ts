@@ -28,7 +28,10 @@ export function mapDeepSeekResponse(
   const results = (json as { results?: unknown }).results
   if (!Array.isArray(results)) return { ok: false, message: 'missing results array' }
   const items: SearchResultItem[] = []
-  for (const raw of results.slice(0, Math.max(1, Math.min(MAX_SEARCH_RESULTS, request.maxResults)))) {
+  for (const raw of results.slice(
+    0,
+    Math.max(1, Math.min(MAX_SEARCH_RESULTS, request.maxResults))
+  )) {
     if (!raw || typeof raw !== 'object') continue
     const row = raw as DeepSeekSearchResult
     const url = typeof row.url === 'string' ? row.url : ''
@@ -53,7 +56,10 @@ export function mapDeepSeekResponse(
 export function mapTavilyResults(rawResults: unknown, request: SearchRequest): SearchResultItem[] {
   if (!Array.isArray(rawResults)) return []
   const items: SearchResultItem[] = []
-  for (const raw of rawResults.slice(0, Math.max(1, Math.min(MAX_SEARCH_RESULTS, request.maxResults)))) {
+  for (const raw of rawResults.slice(
+    0,
+    Math.max(1, Math.min(MAX_SEARCH_RESULTS, request.maxResults))
+  )) {
     if (!raw || typeof raw !== 'object') continue
     const row = raw as {
       title?: unknown

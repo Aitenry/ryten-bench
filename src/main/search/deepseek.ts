@@ -16,12 +16,8 @@ const DEEPSEEK_SEARCH_ENDPOINT = 'https://api.deepseek.com/v1/tools/search'
 
 export const deepseekSearchProvider: SearchProvider = {
   id: 'deepseek',
-  requiresKey: true,
-  async search(request: SearchRequest, apiKey?: string): Promise<SearchOutcome> {
+  async search(request: SearchRequest, apiKey: string): Promise<SearchOutcome> {
     const startedAt = Date.now()
-    if (!apiKey) {
-      return { ok: false, provider: 'deepseek', code: 'not-configured', message: 'missing API key' }
-    }
     const result = await postJson(DEEPSEEK_SEARCH_ENDPOINT, {
       apiKey,
       body: {

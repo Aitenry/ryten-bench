@@ -1,12 +1,13 @@
 /**
- * **Pure logic** of the sandbox permission policy (zero imports; loadable directly by node for
- * offline regression).
+ * **Pure logic** of the sandbox permission policy (the only import is the pure tool-name table;
+ * loadable directly by node for offline regression).
  *
  * Why a separate file: the policy is the source of truth for "under which mode, which call
  * should be allowed / asked / denied", and it is the most likely to drift silently with later
  * changes (one more tool or verb changes what gets intercepted). Decisions must be assertable
  * offline, while permission-gate.ts (approval queue + tool wrapping) needs electron/electron-store,
- * so the rules live here: nothing is imported, and tests can simply `import` this file.
+ * the rules live here: only the pure tool-name table is imported, and tests can simply `import`
+ * this file.
  *
  * Mode semantics:
  * - `read-only`          denies all writes and destructive commands; the model may request a
@@ -27,6 +28,13 @@
  * they do not enforce — constructs they miss are caught by the sandbox, and false positives
  * merely ask once more.
  */
+
+import {
+  CODE_EXEC_TOOL_NAMES,
+  EXEC_TOOL_NAMES,
+  READ_TOOL_NAMES,
+  WRITE_TOOL_NAMES
+} from '../../../shared/harness/tool-access.ts'
 
 /* ────────────────────────── Modes ────────────────────────── */
 
@@ -91,18 +99,7 @@ export function isStrictlyWider(next: PermissionMode, current: PermissionMode): 
 export type ToolAccess = 'read' | 'write' | 'exec' | 'code' | 'external'
 
 /** Write tools (in-workspace writes are covered by the mount table; the permission plane only decides whether writing is allowed under this mode) */
-const WRITE_TOOLS = new Set([
-  'write_file',
-  'edit_file',
-  'apply_patch',
-  // Persistent terminal: open/send execute arbitrary commands as the user (the tool layer already restricts them to the danger mode)
-  'terminal_open',
-  'terminal_send',
-  // PTC: model-written JS runs in-process (the tool layer already restricts it to the danger mode)
-  'run_code',
-  // Plugin workshop: draft reads/writes happen in the workshop's own directory, but still count as "write"; the read-only mode should deny them
-  'plugin_draft'
-])
+const WRITE_TOOLS = new Set<string>(WRITE_TOOL_NAMES)
 
 /**
  * Tools that build/execute "model-written code" (plugin workshop).
@@ -115,10 +112,10 @@ const WRITE_TOOLS = new Set([
  * bypassing the isolation that mode should provide. They are explicitly required to get
  * per-call user approval here.
  */
-const CODE_EXEC_TOOLS = new Set(['plugin_build', 'plugin_verify', 'plugin_publish'])
+const CODE_EXEC_TOOLS = new Set<string>(CODE_EXEC_TOOL_NAMES)
 
 /** Exec tools */
-const EXEC_TOOLS = new Set(['execute'])
+const EXEC_TOOLS = new Set<string>(EXEC_TOOL_NAMES)
 
 /**
  * Read-only / side-effect-free tool allowlist.
@@ -128,85 +125,7 @@ const EXEC_TOOLS = new Set(['execute'])
  * (memory / todo lists), not "the user's files", so they belong to the read-only plane;
  * conversely, any name not enumerated here falls into `external` (unknown = conservative).
  */
-const READ_TOOLS = new Set([
-  // File reading and search
-  'read_file',
-  'read_image',
-  'read_document',
-  'ls',
-  'glob',
-  'grep',
-  // Historical session search (read-only)
-  'session_search',
-  'conversation_read',
-  'conversation_list',
-  // Persistent terminal reads/cleanup (open/send are writes; reading and closing are always allowed)
-  'terminal_read',
-  'terminal_close',
-  'terminal_list',
-  // Capability catalog (read-only): lists tools / skills / MCP servers / models for built-in forms
-  'list_capabilities',
-  // Suggestion chips (read-only: show optional next steps to the user)
-  'suggest_actions',
-  // Local tools
-  'get_time',
-  'get_weather',
-  // Network (read-only network calls, no local state changes)
-  'web_fetch',
-  'web_search',
-  // MCP resource reads (read-only)
-  'list_mcp_resources',
-  'list_mcp_resource_templates',
-  'read_mcp_resource',
-  // Skill loading / search (reads the skill directory, does not write user data)
-  'skill',
-  'skill_search',
-  // Deliverable declaration: only checks that files exist, does not modify files
-  'present',
-  // Scheduled tasks: write the app's own scheduling data, not user files
-  'schedule_create',
-  'schedule_list',
-  'schedule_view',
-  'schedule_edit',
-  // Interaction and orchestration
-  'ask_user_question',
-  // Plan review: only submits a plan to the user, does not modify files (same interaction plane as questions)
-  'exit_plan_mode',
-  'write_todos',
-  'read_todos',
-  'create_goal',
-  'get_goal',
-  'update_goal',
-  'job_list',
-  'job_output',
-  'job_kill',
-  'send_message',
-  'interrupt_agent',
-  'list_agents',
-  'task',
-  'workflow',
-  // Team task board: writes the app's own board data, not user files
-  'team_task_create',
-  'team_task_claim',
-  'team_task_get',
-  'team_task_list',
-  'team_task_update',
-  // Memory (writes the app's own memory directory, not the user workspace)
-  'memory_spaces',
-  'memory_recall',
-  'memory_related',
-  'memory_document_search',
-  'memory_hot',
-  'memory_document_manage',
-  'memory_remember',
-  'memory_link',
-  'memory_forget',
-  'memory_space_create',
-  'memory_space_update',
-  'memory_space_merge',
-  // Learning-loop inspection (read-only): counters, review history, hygiene report
-  'memory_evolution_status'
-])
+const READ_TOOLS = new Set<string>(READ_TOOL_NAMES)
 
 /** Classifies a tool by name; unknown names fall into `external` (MCP/plugin tools take this path) */
 export function classifyTool(name: string): ToolAccess {

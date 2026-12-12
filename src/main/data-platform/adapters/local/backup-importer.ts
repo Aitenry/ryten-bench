@@ -58,21 +58,10 @@ import { parseDocumentPayload } from './appliers/documents.ts'
 import { documentLinkSyncId, parseDocumentLinkPayload } from './appliers/document-links.ts'
 import { parseImagePayload } from './appliers/images.ts'
 import { messageSyncId, parseMessagePayload } from './appliers/messages.ts'
-import {
-  parseSchedulePayload
-} from './appliers/schedules.ts'
-import {
-  parseScheduleRunPayload,
-  scheduleRunSyncId
-} from './appliers/schedule-runs.ts'
-import {
-  parseSettingsAppPayload,
-  SETTINGS_APP_ENTITY_ID
-} from './appliers/settings.ts'
-import {
-  parseTodoDependencyPayload,
-  todoDependencySyncId
-} from './appliers/todo-dependencies.ts'
+import { parseSchedulePayload } from './appliers/schedules.ts'
+import { parseScheduleRunPayload, scheduleRunSyncId } from './appliers/schedule-runs.ts'
+import { parseSettingsAppPayload, SETTINGS_APP_ENTITY_ID } from './appliers/settings.ts'
+import { parseTodoDependencyPayload, todoDependencySyncId } from './appliers/todo-dependencies.ts'
 import { parseTodoPayload } from './appliers/todos.ts'
 import { parseTopicPayload, workspaceKeyForPath } from './appliers/topics.ts'
 import { parseUsagePayload, usageSyncId } from './appliers/usage.ts'
@@ -888,7 +877,10 @@ export class PgliteBackupImporter {
     `)
     const current = new Map<string, string>()
     for (const row of result.rows as unknown as TodoDependencyCurrentRow[]) {
-      current.set(row.sync_id, canonicalJson(todoDependencyPayload(row.task_id, row.depends_on_task_id)))
+      current.set(
+        row.sync_id,
+        canonicalJson(todoDependencyPayload(row.task_id, row.depends_on_task_id))
+      )
     }
     return current
   }
@@ -960,10 +952,7 @@ export class PgliteBackupImporter {
     `)
     const current = new Map<string, string>()
     for (const row of result.rows as unknown as ScheduleRunCurrentRow[]) {
-      current.set(
-        row.sync_id,
-        canonicalJson(scheduleRunPayloadFromRow(row, row.schedule_sync_id))
-      )
+      current.set(row.sync_id, canonicalJson(scheduleRunPayloadFromRow(row, row.schedule_sync_id)))
     }
     return current
   }

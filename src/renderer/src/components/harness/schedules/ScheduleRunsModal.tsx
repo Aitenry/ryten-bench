@@ -71,7 +71,7 @@ const ScheduleRunsModal: React.FC<Props> = ({ open, task, onClose, onOpenRun }) 
         : token.colorError
 
   /**
-   * One-line summary under the status row ("3 步 · 2 个产物 · 19 秒") so the history itself shows
+   * One-line summary under the status row ("3 steps · 2 artifacts · 19 s") so the history shows
    * what a run did; older runs have no detail and render nothing.
    */
   const runMeta = (run: ScheduleRunView): string => {
@@ -90,7 +90,13 @@ const ScheduleRunsModal: React.FC<Props> = ({ open, task, onClose, onOpenRun }) 
   }
 
   return (
-    <Modal open={open} onCancel={onClose} footer={null} width={520} title={t('schedulesPage.runsTitle')}>
+    <Modal
+      open={open}
+      onCancel={onClose}
+      footer={null}
+      width={520}
+      title={t('schedulesPage.runsTitle')}
+    >
       <div style={{ fontSize: 12.3, color: token.colorTextSecondary, marginBottom: 12 }}>
         {task ? `${task.title} · ` : ''}
         {t('schedulesPage.runsCount', { count: total })}

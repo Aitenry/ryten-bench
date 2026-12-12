@@ -1,9 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from '@renderer/i18n'
-import {
-  computeQuoteButtonPosition,
-  normalizeQuoteText
-} from '../../utils/harness/quote'
+import { computeQuoteButtonPosition, normalizeQuoteText } from '../../utils/harness/quote'
 import QuoteTextButton, {
   QUOTE_TEXT_BUTTON_HEIGHT,
   QUOTE_TEXT_BUTTON_WIDTH

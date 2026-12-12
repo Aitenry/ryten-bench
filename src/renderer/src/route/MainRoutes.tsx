@@ -6,11 +6,8 @@ import { cachedRouteComponent, preloadRouteComponent } from './route-view-cache'
 import { usePluginRoutes } from '@renderer/plugin-host/PluginHostContext'
 import { PluginBoundary } from '@renderer/plugin-host/PluginBoundary'
 import { useTranslation } from '@renderer/i18n'
-import {
-  CloudPluginDetail,
-  CloudPluginRepository,
-  cloudRoutes
-} from '@cloud-ui'
+import { ROUTES } from './paths'
+import { CloudPluginDetail, CloudPluginRepository, cloudRoutes } from '@cloud-ui'
 import type { RegisteredRoute } from '@renderer/plugin-host/types'
 
 // Route-level code splitting: the AI assistant (which pulls in heavy deps such as the code
@@ -104,9 +101,9 @@ const MainRoutes: React.FC = () => {
   return (
     <Routes>
       {/* System pages: chat (default) / notes. Compiled with the app, unaffected by plugin enable/disable */}
-      <Route path="/" element={<Navigate to="/harness" replace />} />
+      <Route path={ROUTES.root} element={<Navigate to={ROUTES.harness} replace />} />
       <Route
-        path="/harness"
+        path={ROUTES.harness}
         element={
           <Suspense fallback={<RouteSkeleton variant="generic" />}>
             <HarnessView />
@@ -114,7 +111,7 @@ const MainRoutes: React.FC = () => {
         }
       />
       <Route
-        path="/notes"
+        path={ROUTES.notes}
         element={
           <Suspense fallback={<RouteSkeleton variant="generic" />}>
             <NotesView />
@@ -123,7 +120,7 @@ const MainRoutes: React.FC = () => {
       />
       {/* Schedules standalone page (below "Plugin Repository" in the sidebar) */}
       <Route
-        path="/schedules"
+        path={ROUTES.schedules}
         element={
           <Suspense fallback={<RouteSkeleton variant="generic" />}>
             <SchedulesView />
@@ -139,11 +136,11 @@ const MainRoutes: React.FC = () => {
       ))}
       {/* System-level plugin repository: platform-backed in the connected build, local-only in a
           pristine build. Both are selected by the `@cloud-ui` seam. */}
-      <Route path="/plugins" element={<CloudPluginRepository />} />
-      <Route path="/plugins/:pluginId" element={<CloudPluginDetail />} />
+      <Route path={ROUTES.plugins} element={<CloudPluginRepository />} />
+      <Route path={`${ROUTES.plugins}/:pluginId`} element={<CloudPluginDetail />} />
       {/* More (settings page): the sidebar entry is below the plugin repository; /more/:tab lands directly on one page */}
       <Route
-        path="/more"
+        path={ROUTES.more}
         element={
           <Suspense fallback={<RouteSkeleton variant="generic" />}>
             <MoreView />
@@ -151,7 +148,7 @@ const MainRoutes: React.FC = () => {
         }
       />
       <Route
-        path="/more/:tab"
+        path={`${ROUTES.more}/:tab`}
         element={
           <Suspense fallback={<RouteSkeleton variant="generic" />}>
             <MoreView />
@@ -162,7 +159,7 @@ const MainRoutes: React.FC = () => {
       {routes.map((r) => (
         <Route key={r.path} path={r.path} element={<PluginRouteView route={r} />} />
       ))}
-      <Route path="*" element={<Navigate to="/harness" replace />} />
+      <Route path="*" element={<Navigate to={ROUTES.harness} replace />} />
     </Routes>
   )
 }

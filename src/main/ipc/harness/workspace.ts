@@ -169,9 +169,7 @@ export function workspaceIpcHandlers(): IpcHandlerMap {
    */
   handle('workspace-read-image', async (inputPath: string) => {
     try {
-      const harnessSettings = settingsStore.get('harness') as
-        | { workspacePath?: string }
-        | undefined
+      const harnessSettings = settingsStore.get('harness') as { workspacePath?: string } | undefined
       const root = harnessSettings?.workspacePath ?? ''
       const candidate = resolveWorkspaceImagePath(inputPath, root)
       if (!candidate) return null
@@ -323,7 +321,10 @@ export function workspaceIpcHandlers(): IpcHandlerMap {
         entries.push({
           name,
           path: fullPath,
-          relPath: fullPath.slice(normalizedRoot.length + 1).split(sep).join('/'),
+          relPath: fullPath
+            .slice(normalizedRoot.length + 1)
+            .split(sep)
+            .join('/'),
           isDirectory
         })
         remaining -= 1

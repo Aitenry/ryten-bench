@@ -1,8 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import CodeMirror, {
-  type BasicSetupOptions,
-  type ReactCodeMirrorRef
-} from '@uiw/react-codemirror'
+import CodeMirror, { type BasicSetupOptions, type ReactCodeMirrorRef } from '@uiw/react-codemirror'
 import { Compartment, type Extension } from '@codemirror/state'
 import { EditorView, keymap, type ViewUpdate } from '@codemirror/view'
 import { search } from '@codemirror/search'

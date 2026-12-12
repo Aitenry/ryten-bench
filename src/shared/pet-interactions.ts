@@ -10,12 +10,7 @@
 import type { PetAction, PetExpression } from './pet'
 
 /** Which host subsystem produced a signal (also selects the user's per-source switch). */
-export type PetSignalSource =
-  | 'assistant'
-  | 'notification'
-  | 'schedule'
-  | 'plugin'
-  | 'system'
+export type PetSignalSource = 'assistant' | 'notification' | 'schedule' | 'plugin' | 'system'
 
 /** A smaller number always wins. */
 export type PetSignalPriority = 'ambient' | 'normal' | 'high' | 'critical'
@@ -96,9 +91,7 @@ function asTime(value: unknown, fallback: string): string {
 }
 
 /** Validate persisted settings (settings files are user-editable, so never trust shape). */
-export function resolvePetInteractionPreferences(
-  raw: unknown
-): PetInteractionPreferences {
+export function resolvePetInteractionPreferences(raw: unknown): PetInteractionPreferences {
   const base = DEFAULT_PET_INTERACTIONS
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return { ...base, quietHours: { ...base.quietHours } }
@@ -126,10 +119,7 @@ export function resolvePetInteractionPreferences(
 }
 
 /** True when the local clock is inside the configured quiet-hours window. */
-export function isInsideQuietHours(
-  quietHours: PetQuietHours,
-  now: Date = new Date()
-): boolean {
+export function isInsideQuietHours(quietHours: PetQuietHours, now: Date = new Date()): boolean {
   if (!quietHours.enabled) return false
   const [startHour, startMinute] = quietHours.start.split(':').map(Number)
   const [endHour, endMinute] = quietHours.end.split(':').map(Number)

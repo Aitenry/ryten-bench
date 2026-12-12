@@ -18,7 +18,8 @@ export const zhCNTerminalTexts = {
   tooMany: '每个话题最多 {{limit}} 个终端会话。请先关闭不用的会话（terminal_list 可查看）。',
   invalidCwd: '工作目录不存在或不是目录：{{cwd}}',
   noShell: '没有可用的 shell（Windows 需要 pwsh 或 cmd）。',
-  opened: '已打开终端 {{id}}（{{shell}}，工作目录 {{cwd}}）。会话在关闭前一直保持；用 terminal_send 执行命令。',
+  opened:
+    '已打开终端 {{id}}（{{shell}}，工作目录 {{cwd}}）。会话在关闭前一直保持；用 terminal_send 执行命令。',
   notFound: '找不到终端会话 {{id}}（可能已关闭或空闲超时）。',
   busy: '该终端上一条命令还没结束。用 terminal_read 可以继续读取它的输出，稍后再试。',
   exited: '终端进程已结束（退出码 {{code}}）。请重新 terminal_open。',

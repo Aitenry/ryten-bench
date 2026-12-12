@@ -176,12 +176,7 @@ export interface WorkshopPublishGate {
   ready: boolean
   /** Reason why not (stable enum so callers can give different prompts) */
   reason?:
-    | 'no-report'
-    | 'report-failed'
-    | 'no-build'
-    | 'stale-report'
-    | 'sources-changed'
-    | 'stale-build'
+    'no-report' | 'report-failed' | 'no-build' | 'stale-report' | 'sources-changed' | 'stale-build'
   /** Actionable explanation for the model/user (empty when ready) */
   detail: string
 }

@@ -8,36 +8,41 @@ import { EditorState } from '@codemirror/state'
  * overriding it the UI mixes languages (English Find/Replace in the panel while the surrounding
  * app UI is Chinese). Keys are taken from the `phrase()` calls in @codemirror/search and
  * @codemirror/merge, maintained in one place.
+ *
+ * The Chinese values are written as `\uXXXX` escapes so this source stays ASCII; they decode to the
+ * same CJK phrases the panel has always shown (same convention as `tool-router.ts` in the main
+ * process).
  */
 type Phrases = Record<string, string>
 
+// Chinese CodeMirror phrases as \uXXXX escapes (ASCII source, runtime values unchanged):
 const ZH: Phrases = {
   // Find / replace panel
-  Find: '查找',
-  Replace: '替换',
-  next: '下一个',
-  previous: '上一个',
-  all: '全选匹配',
-  'match case': '区分大小写',
-  regexp: '正则表达式',
-  'by word': '全词匹配',
-  replace: '替换',
-  'replace all': '全部替换',
-  close: '关闭',
-  'current match': '当前匹配',
-  'on line': '位于第',
-  'Go to line': '跳转到行',
-  go: '跳转',
-  'replaced $ matches': '已替换 $ 处',
-  'replaced match on line $': '已替换第 $ 行的匹配',
+  Find: '\u67E5\u627E',
+  Replace: '\u66FF\u6362',
+  next: '\u4E0B\u4E00\u4E2A',
+  previous: '\u4E0A\u4E00\u4E2A',
+  all: '\u5168\u9009\u5339\u914D',
+  'match case': '\u533A\u5206\u5927\u5C0F\u5199',
+  regexp: '\u6B63\u5219\u8868\u8FBE\u5F0F',
+  'by word': '\u5168\u8BCD\u5339\u914D',
+  replace: '\u66FF\u6362',
+  'replace all': '\u5168\u90E8\u66FF\u6362',
+  close: '\u5173\u95ED',
+  'current match': '\u5F53\u524D\u5339\u914D',
+  'on line': '\u4F4D\u4E8E\u7B2C',
+  'Go to line': '\u8DF3\u8F6C\u5230\u884C',
+  go: '\u8DF3\u8F6C',
+  'replaced $ matches': '\u5DF2\u66FF\u6362 $ \u5904',
+  'replaced match on line $': '\u5DF2\u66FF\u6362\u7B2C $ \u884C\u7684\u5339\u914D',
   // Merge view (diff)
-  Accept: '保留',
-  Reject: '撤销',
-  'Revert this chunk': '撤销这一处',
-  '$ unchanged lines': '$ 行未改动',
+  Accept: '\u4FDD\u7559',
+  Reject: '\u64A4\u9500',
+  'Revert this chunk': '\u64A4\u9500\u8FD9\u4E00\u5904',
+  '$ unchanged lines': '$ \u884C\u672A\u6539\u52A8',
   // Autocomplete
-  Completions: '补全',
-  Diagnostics: '诊断'
+  Completions: '\u8865\u5168',
+  Diagnostics: '\u8BCA\u65AD'
 }
 
 const EN: Phrases = {

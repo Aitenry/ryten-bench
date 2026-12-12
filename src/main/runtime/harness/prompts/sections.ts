@@ -27,7 +27,9 @@ const MAX_OBJECTIVE_CHARS = 600
 
 function clip(text: string, maxChars = MAX_OBJECTIVE_CHARS): string {
   if (text.length <= maxChars) return text
-  return `${Array.from(text).slice(0, maxChars - 1).join('')}…`
+  return `${Array.from(text)
+    .slice(0, maxChars - 1)
+    .join('')}…`
 }
 
 const PLAN_PROMPT = `## Plan mode — approval required
@@ -58,7 +60,9 @@ function goalPrompt(state: InteractionState): string {
       ? `${goal.roundsStarted}/${goal.maxGoalRounds}`
       : 'unknown'
   const continuation =
-    goal.activation === 'armed' ? 'automatic continuation is armed' : 'automatic continuation is stopped'
+    goal.activation === 'armed'
+      ? 'automatic continuation is armed'
+      : 'automatic continuation is stopped'
   const blocked =
     goal.phase === 'blocked' && goal.blockedReason
       ? `\n- Blocking reason: ${clip(goal.blockedReason.message, 300)}`

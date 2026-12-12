@@ -3,18 +3,17 @@ import { settingsStore } from '../context'
 import { getProviderService } from '../provider/service'
 import { supportsEmbeddingProvider } from './http.ts'
 import type { EmbeddingConfig } from './types.ts'
+import { PROVIDER_ENDPOINTS } from '../../shared/provider/catalog'
+
+/** Gemini embeddings live under `/v1beta`, while the chat preset points at the bare host. */
+const GOOGLE_EMBEDDING_BASE = `${PROVIDER_ENDPOINTS['google-genai']}/v1beta`
 
 /** Known OpenAI-compatible base URLs for providers that expose an embeddings endpoint. */
 const DEFAULT_BASE_URLS: Record<string, string> = {
-  openai: 'https://api.openai.com/v1',
-  mistral: 'https://api.mistral.ai/v1',
-  mistralai: 'https://api.mistral.ai/v1',
-  deepseek: 'https://api.deepseek.com/v1',
-  openrouter: 'https://openrouter.ai/api/v1',
-  xai: 'https://api.x.ai/v1',
-  ollama: 'http://localhost:11434',
-  google: 'https://generativelanguage.googleapis.com/v1beta',
-  'google-genai': 'https://generativelanguage.googleapis.com/v1beta'
+  ...PROVIDER_ENDPOINTS,
+  mistralai: PROVIDER_ENDPOINTS.mistral,
+  google: GOOGLE_EMBEDDING_BASE,
+  'google-genai': GOOGLE_EMBEDDING_BASE
 }
 
 const DEFAULT_BATCH_SIZE = 32

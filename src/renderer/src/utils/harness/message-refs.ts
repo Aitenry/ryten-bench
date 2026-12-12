@@ -130,8 +130,11 @@ const TOKEN_PATTERN =
 /** Characters that continue a path token; used to reject matches inside a longer word / URL. */
 const ASCII_PATH_CHAR = /[A-Za-z0-9_.~@\\/-]/
 
-/** Trailing punctuation that may have been swallowed by the broad `@…` alternative. */
-const TRAILING_PUNCTUATION = /[.,;:!?，。；：！？、)\]}>»”’"'`]$/u
+/**
+ * Trailing punctuation that may have been swallowed by the broad `@…` alternative. The fullwidth
+ * CJK sentence marks are written as `\uXXXX` escapes so this source stays ASCII.
+ */
+const TRAILING_PUNCTUATION = /[.,;:!?\uFF0C\u3002\uFF1B\uFF1A\uFF01\uFF1F\u3001)\]}>»”’"'`]$/u
 
 interface ClassifiedToken {
   path: string

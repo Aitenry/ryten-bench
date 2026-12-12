@@ -5,7 +5,7 @@ import type { MessageBlock, ToolCall } from './types'
  * `completed`) to a renderer block list.
  *
  * Why it is a separate pure module (2026-11-30 production incident): the chat kept showing
- * `plugin_publish · 执行中…` after the tool had returned and the turn continued. Completion used
+ * `plugin_publish · running…` after the tool had returned and the turn continued. Completion used
  * to be a patch that silently did nothing when no open block matched; the event was then lost for
  * good, and a late duplicate `executing`/`preparing` keep-alive could even revive the card. The
  * phase machine also has to survive the workshop's normal flow of **repeated same-name calls**

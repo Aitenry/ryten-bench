@@ -93,7 +93,8 @@ export function buildPluginsStatePayload(
   data: unknown,
   updatedAt: string
 ): PluginsStatePayload {
-  if (!isPluginId(pluginId)) throw new Error(`plugins.state: invalid plugin id: ${String(pluginId)}`)
+  if (!isPluginId(pluginId))
+    throw new Error(`plugins.state: invalid plugin id: ${String(pluginId)}`)
   if (!Number.isSafeInteger(rev) || rev < 0) {
     throw new Error(`plugins.state: rev must be a non-negative integer (${pluginId})`)
   }

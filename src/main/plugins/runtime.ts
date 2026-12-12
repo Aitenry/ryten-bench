@@ -199,7 +199,7 @@ function resolveBare(spec: string): unknown {
  */
 export function resolveHostModule(spec: string): unknown {
   if (typeof spec !== 'string' || spec === '') {
-    throw new Error('宿主运行时解析失败：模块说明符为空')
+    throw new Error('Host runtime resolution failed: module specifier is empty')
   }
   if (spec.startsWith('node:')) return resolveBare(spec)
 
@@ -217,9 +217,9 @@ export function resolveHostModule(spec: string): unknown {
       Object.keys(HOST_LEGACY).length
     // Readable error: state who, why, and where to look next (the table is filled in on demand)
     throw new Error(
-      `宿主运行时没有提供模块 '${spec}'：它既不在宿主运行时表（${count} 个 @host/** 契约模块）里，` +
-        `也无法从应用根 '${app.isReady() ? app.getAppPath() : process.cwd()}' 解析到。` +
-        `若这是插件新引入的 core 依赖，请在 src/main/plugins/runtime.ts 的表里补上；原始错误：${detail}`
+      `Host runtime does not provide module '${spec}': it is not in the host runtime table (${count} @host/** contract modules) ` +
+        `and cannot be resolved from the app root '${app.isReady() ? app.getAppPath() : process.cwd()}'. ` +
+        `If this is a core dependency newly introduced by a plugin, add it to the table in src/main/plugins/runtime.ts; original error: ${detail}`
     )
   }
 }

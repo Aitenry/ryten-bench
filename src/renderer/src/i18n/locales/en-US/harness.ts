@@ -476,7 +476,8 @@ export const harnessEnUS: typeof harnessZhCN = {
         noRefs: 'No matching branches or tags',
         noCommits: 'No matching commits',
         notRepo: 'This workspace is not a Git repository',
-        notRepoHint: 'Choose a Git repository as the workspace, or run git init in the terminal first.',
+        notRepoHint:
+          'Choose a Git repository as the workspace, or run git init in the terminal first.',
         gitMissing: 'git was not found',
         gitMissingHint: 'Install Git and make sure it is on PATH.',
         noWorkspace: 'No workspace selected',
@@ -571,8 +572,7 @@ export const harnessEnUS: typeof harnessZhCN = {
       memoryInjectedSkills: '(skill experience <mono>{{count}}</mono>)',
       userProfileBytes: 'User profile USER (<mono>{{bytes}}</mono> bytes)',
       projectMemoryBytes: 'Project memory MEMORY (<mono>{{bytes}}</mono> bytes)',
-      skillExperienceBytes:
-        'Learned skill experience (<mono>{{bytes}}</mono> bytes)',
+      skillExperienceBytes: 'Learned skill experience (<mono>{{bytes}}</mono> bytes)',
       /** Tool card header: tooltip of the icon switching between the output and the input */
       toolViewInput: 'View input',
       toolViewOutput: 'View output',
@@ -1616,15 +1616,15 @@ export const harnessEnUS: typeof harnessZhCN = {
   searchSettings: {
     pageTitle: 'Web search',
     pageDescription:
-      'Choose the search service used by the assistant. Configuration stays on this machine and every search goes through the same interface.',
-    sectionServices: 'Search services',
-    sectionServicesDesc: 'Pick one default · built-in search is used when nothing is configured',
+      'Choose the search engine used by the assistant. Configuration stays on this machine; with no engine configured the assistant gets no web search tool.',
+    sectionServices: 'Search engines',
+    sectionServicesDesc:
+      'Pick one default · web search is unavailable until an engine is configured',
     sectionBehavior: 'Behavior',
     sectionBehaviorDesc: 'Only affects search requests',
-    on: 'On',
-    off: 'Off',
-    builtinName: 'Built-in search',
-    builtinDesc: 'No configuration needed, works out of the box',
+    noEngineTitle: 'Web search is off',
+    noEngineDesc:
+      'With no engine configured or selected, the assistant cannot search the web and can only fetch pages. Configure an engine and pass the test to enable it.',
     deepseekName: 'DeepSeek search',
     deepseekDesc: 'Web search provided by DeepSeek',
     tavilyName: 'Tavily',
@@ -1641,9 +1641,6 @@ export const harnessEnUS: typeof harnessZhCN = {
     testingShort: 'Testing',
     testSuccess: 'Connected ({{ms}}ms)',
     testFailed: 'Connection failed: {{reason}}',
-    autoFallback: 'Fall back to built-in search on failure',
-    autoFallbackHint:
-      'If the selected service fails or times out (10 seconds), use the built-in search and show a small hint once.',
     includeContent: 'Request page content',
     includeContentHint: 'More complete results, but uses more context and takes longer.',
     saveFailed: 'Failed to save',
@@ -1651,7 +1648,7 @@ export const harnessEnUS: typeof harnessZhCN = {
     clearSuccess: 'Key cleared',
     clearConfirmTitle: 'Clear the key for {{name}}?',
     clearConfirmBody:
-      'The service will stop working. If it was the default, built-in search is used instead.',
+      'The engine will stop working. If it was the default, web search is unavailable until another engine is configured.',
     loadFailed: 'Failed to load search settings: {{reason}}',
     configTitle: 'Configure {{name}}',
     configDesc: 'Paste the key to enable it; it is tested before saving.',
@@ -1664,7 +1661,7 @@ export const harnessEnUS: typeof harnessZhCN = {
     saveAndTest: 'Save and test',
     cancel: 'Cancel',
     notConfiguredHint: 'Configure a key before making this the default.',
-    defaultChanged: 'Default search service updated',
+    defaultChanged: 'Default search engine updated',
     errorLabels: {
       'not-configured': 'key not configured',
       unauthorized: 'the key is invalid or expired',

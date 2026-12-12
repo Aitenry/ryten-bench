@@ -30,12 +30,10 @@ import { mergeToolSources, type ToolSource } from './registry'
 import { buildGetWeatherTool } from './weather'
 import { buildGetTimeTool } from './time'
 import { buildWebFetchTool, buildWebSearchTool } from './web'
+import { isWebSearchAvailable } from '../../search/availability'
 import { buildPresentTool } from './present'
 import { buildScheduleTools } from './schedule'
-import {
-  buildMcpResourceTools,
-  type McpResourceOps
-} from './mcp-resources'
+import { buildMcpResourceTools, type McpResourceOps } from './mcp-resources'
 import { getMcpToolTexts } from '../../i18n/tool-results-mcp'
 import { workshopToolBuilders, workshopToolInfos } from './workshop'
 import { cloudToolBuilders, cloudToolInfos } from '@cloud-tools'
@@ -407,7 +405,10 @@ function resolveToolBuilders(): Record<string, ToolFactory> {
  * **legacy config compatibility**.
  */
 export function listAvailableTools(): ToolInfo[] {
-  const infos = mergeToolSources({ ...toolSources(), onWarn: (message) => logger.warn(message) }).infos
+  const infos = mergeToolSources({
+    ...toolSources(),
+    onWarn: (message) => logger.warn(message)
+  }).infos
   const hidden = new Set<string>([
     ...SCHEDULE_TOOL_NAMES,
     ...MCP_RESOURCE_TOOL_INFOS.map((i) => i.name),
@@ -534,7 +535,8 @@ function buildScopedResourceTools(toolNames: string[]): StructuredToolInterface[
 /**
  * Expand group entries in the selection list → real tool names (deduplicated):
  * - `schedule-tasks` → the 5 `schedule_*` tools;
- * - `web-tools` → `web_fetch` + `web_search`;
+ * - `web-tools` → `web_fetch`, plus `web_search` **only when a search engine is configured**
+ *   (see `search/availability.ts`); without one the group yields the fetch tool alone;
  * - `materials-tools` → the 4 `materials_*` tools (documents / to-dos / knowledge bases / graph);
  * - `mcp@<server>` → that server's tools; plus 3 resource tools when the server declares
  *   resources;
@@ -545,11 +547,9 @@ function buildScopedResourceTools(toolNames: string[]): StructuredToolInterface[
  * The user checks one entry in the list; at runtime all tools it represents are attached (the
  * same idea as the material organization and scheduled-task groups).
  */
-export function expandSelectionToolNames(
-  toolNames: string[],
-  mcpToolNames?: string[]
-): string[] {
+export function expandSelectionToolNames(toolNames: string[], mcpToolNames?: string[]): string[] {
   const allMcp = mcpToolNames ?? currentMcpTools().infos.map((info) => info.name)
+  const searchReady = isWebSearchAvailable()
   // Whether the three resource tools are included depends on "selected this round ∩ declares
   // resources" (see resourceScopedServers)
   const resourceNames =
@@ -564,7 +564,8 @@ export function expandSelectionToolNames(
       continue
     }
     if (isWebToolGroup(name)) {
-      out.push(...WEB_TOOL_NAMES)
+      out.push('web_fetch')
+      if (searchReady) out.push('web_search')
       continue
     }
     if (isMaterialsToolGroup(name)) {
@@ -579,6 +580,8 @@ export function expandSelectionToolNames(
       out.push(...expandMcpServerGroups([name], allMcp), ...resourceNames)
       continue
     }
+    // Legacy configs may still store `web_search` on its own (before the group entry existed)
+    if (name === 'web_search' && !searchReady) continue
     out.push(name)
   }
   // The capability catalog (`list_capabilities`) used to be appended here when the schedule tools

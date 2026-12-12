@@ -222,8 +222,9 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
     /**
      * Hand a file to the OS instead of the editor.
      *
-     * Why (user 2026-12-01: "图片、视频、音频、文档这些内容都没有适配，点开后都是乱码。... 默认使用
-     * 系统默认的软件打开，如果没有就让用户选择"): the editor is a text/code editor, so binary
+     * Why (user 2026-12-01: "images, videos, audio and documents are not supported; opening them
+     * shows mojibake. ... open them with the system default app, and if there is none, let the user
+     * choose"): the editor is a text/code editor, so binary
      * files decoded as UTF-8 were a page of mojibake. Those files now open with the system default
      * app; when the extension has no association, the in-app chooser (`OpenWithModal`) opens so the
      * user can pick one.
@@ -622,12 +623,9 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
       })
     }, [confirmCloseTargets])
 
-    const handleReorderFiles = useCallback(
-      (fromPath: string, beforePath: string | null): void => {
-        setOpenFiles((prev) => moveTabBefore(prev, fromPath, beforePath))
-      },
-      []
-    )
+    const handleReorderFiles = useCallback((fromPath: string, beforePath: string | null): void => {
+      setOpenFiles((prev) => moveTabBefore(prev, fromPath, beforePath))
+    }, [])
 
     const handleContentChange = useCallback((filePath: string, content: string) => {
       setOpenFiles((prev) =>

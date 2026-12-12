@@ -181,4 +181,3 @@ export const zhCNShell = {
     completedSummary_other: '{{entityCount}} 实体, {{relationCount}} 关系'
   }
 }
-

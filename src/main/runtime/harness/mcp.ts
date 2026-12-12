@@ -201,7 +201,10 @@ export function listMcpServers(): McpServerConfig[] {
     try {
       out.push(normalizeMcpServer(item))
     } catch (err) {
-      logger.warn(`[MCP] Ignoring unparsable server configuration "${item?.name ?? item?.id ?? '?'}":`, err)
+      logger.warn(
+        `[MCP] Ignoring unparsable server configuration "${item?.name ?? item?.id ?? '?'}":`,
+        err
+      )
     }
   }
   return out
@@ -270,7 +273,11 @@ async function connectServer(config: McpServerConfig): Promise<McpClient> {
     })
   }
 
-  await withTimeout(client.connect(transport), CONNECT_TIMEOUT_MS, `连接超时（${config.name}）`)
+  await withTimeout(
+    client.connect(transport),
+    CONNECT_TIMEOUT_MS,
+    `Connection timed out (${config.name})`
+  )
   return client
 }
 
@@ -314,7 +321,7 @@ async function listServerTools(
     const result = await withTimeout(
       client.listTools(cursor ? { cursor } : {}),
       CONNECT_TIMEOUT_MS,
-      `读取工具清单超时（${config.name}）`
+      `Timed out reading the tool list (${config.name})`
     )
     for (const item of result.tools ?? []) {
       if (!item?.name) continue
@@ -390,7 +397,9 @@ export async function refreshCatalog(): Promise<McpServerView[]> {
         for (const item of listed) {
           const fullName = mcpToolName(namespace, item.rawName)
           if (byFullName.has(fullName)) {
-            logger.warn(`[MCP] Tool name conflict: ${fullName} (duplicate name on the same server, ignoring the latter)`)
+            logger.warn(
+              `[MCP] Tool name conflict: ${fullName} (duplicate name on the same server, ignoring the latter)`
+            )
             continue
           }
           const info: ToolInfo = {
@@ -432,7 +441,13 @@ export async function refreshCatalog(): Promise<McpServerView[]> {
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
         if (client) await client.close().catch(() => undefined)
-        entries.push({ config, status: 'error', error: message, tools: [], supportsResources: false })
+        entries.push({
+          config,
+          status: 'error',
+          error: message,
+          tools: [],
+          supportsResources: false
+        })
         if (!loggedErrors.has(config.id)) {
           loggedErrors.add(config.id)
           logger.warn(`[MCP] Failed to connect to ${config.name} (${config.transport}): ${message}`)
@@ -515,7 +530,9 @@ export function currentMcpTools(): { tools: StructuredToolInterface[]; infos: To
 /** Names of currently connected servers (listed when a resource tool errors) */
 export function connectedMcpServerNames(): string[] {
   return snapshot.entries
-    .filter((entry) => entry.status === 'ok' && snapshot.clients.has(mcpNamespace(entry.config.name)))
+    .filter(
+      (entry) => entry.status === 'ok' && snapshot.clients.has(mcpNamespace(entry.config.name))
+    )
     .map((entry) => entry.config.name)
 }
 
@@ -540,9 +557,7 @@ export function resourceCapableMcpServers(): string[] {
 
 /** Get a connected client by configuration name; returns null when not connected/disabled */
 function connectedClient(server: string): McpClient | null {
-  const entry = snapshot.entries.find(
-    (item) => item.status === 'ok' && item.config.name === server
-  )
+  const entry = snapshot.entries.find((item) => item.status === 'ok' && item.config.name === server)
   if (!entry) return null
   return snapshot.clients.get(mcpNamespace(entry.config.name)) ?? null
 }
@@ -560,7 +575,7 @@ export async function listMcpResources(
   const result = await withTimeout(
     client.listResources(cursor ? { cursor } : {}),
     CONNECT_TIMEOUT_MS,
-    `读取资源清单超时（${server}）`
+    `Timed out reading the resource list (${server})`
   )
   return {
     resources: (result.resources ?? []).map((resource) => ({
@@ -591,7 +606,7 @@ export async function listMcpResourceTemplates(
   const result = await withTimeout(
     client.listResourceTemplates(cursor ? { cursor } : {}),
     CONNECT_TIMEOUT_MS,
-    `读取资源模板超时（${server}）`
+    `Timed out reading the resource templates (${server})`
   )
   return {
     templates: (result.resourceTemplates ?? []).map((template) => ({
@@ -616,7 +631,7 @@ export async function readMcpResource(
   const result = await withTimeout(
     client.readResource({ uri }),
     CONNECT_TIMEOUT_MS,
-    `读取资源超时（${server}）`
+    `Timed out reading the resource (${server})`
   )
   return {
     contents: (result.contents ?? []).map((content) => ({
@@ -704,13 +719,13 @@ export async function callMcpTool(
   timeoutMs = DEFAULT_MCP_TOOL_TIMEOUT_MS
 ): Promise<string> {
   const parsed = parseMcpToolName(fullName)
-  if (!parsed) throw new Error(`不是 MCP 工具名：${fullName}`)
+  if (!parsed) throw new Error(`Not an MCP tool name: ${fullName}`)
   const client = snapshot.clients.get(parsed.server)
-  if (!client) throw new Error(`MCP 服务器未连接：${parsed.server}`)
+  if (!client) throw new Error(`MCP server not connected: ${parsed.server}`)
   const result = await withTimeout(
     client.callTool({ name: parsed.tool, arguments: args ?? {} }),
     timeoutMs,
-    `工具调用超时：${parsed.tool}（${parsed.server}）`
+    `Tool call timed out: ${parsed.tool} (${parsed.server})`
   )
   return formatMcpToolResult(parsed.tool, parsed.server, result as McpCallToolResult)
 }

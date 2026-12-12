@@ -90,15 +90,15 @@ export function buildMaterialsDocsSearchTool(): StructuredToolInterface {
 
 const COMMANDS = ['doc.toc', 'doc.get', 'doc.find'] as const
 
-const READ_DESCRIPTION = `「资料整理 · 文档读取」打开一篇文档，或在文档内定位。
+const READ_DESCRIPTION = `Materials · document read — open a document or locate content inside it.
 
-  doc.toc   标题树，带行号与 revision：docId
-  doc.get   读取正文（默认带行号并返回 revision）：docId, headingId? 或 startLine?/endLine?, maxChars?
-  doc.find  文档内查找，返回行/列（码点）与上下文：docId, query, regex?, caseSensitive?, contextLines?, maxMatches?
+  doc.toc   heading tree with line numbers and revision: docId
+  doc.get   read the body (line numbers by default, returns revision): docId, headingId? or startLine?/endLine?, maxChars?
+  doc.find  search inside the document, returning line/column (code point) and context: docId, query, regex?, caseSensitive?, contextLines?, maxMatches?
 
-大文档用 startLine/endLine 或 headingId 分段读取；doc.get / doc.find 返回的 revision 可以传给
-materials_docs_write / materials_docs_edit 的 expectedRevision，避免覆盖并发修改。行号、列号都从 1 开始，
-列按 Unicode 字符计。`
+For large documents read by startLine/endLine or headingId; the revision returned by doc.get / doc.find can be passed to
+materials_docs_write / materials_docs_edit as expectedRevision to avoid overwriting concurrent edits. Line and column numbers are 1-based;
+columns count Unicode characters.`
 
 const readSchema = z.object({
   command: z.enum(COMMANDS).describe('Operation to run; see the tool description'),
@@ -185,14 +185,14 @@ export function buildMaterialsDocsReadTool(): StructuredToolInterface {
 
 const WRITE_COMMANDS = ['doc.create', 'doc.update', 'doc.delete'] as const
 
-const WRITE_DESCRIPTION = `「资料整理 · 文档写入」新建整篇文档、整篇/元数据更新、删除文档。
+const WRITE_DESCRIPTION = `Materials · document write — create a whole document, update it or its metadata, or delete it.
 
-  doc.create  新建：title, summary?, tags?(JSON 数组字符串), content?
-  doc.update  整篇或元数据更新：docId, title?, summary?, tags?, content?, expectedRevision?
-  doc.delete  删除（不可恢复）：docId
+  doc.create  create: title, summary?, tags? (JSON array string), content?
+  doc.update  whole document or metadata update: docId, title?, summary?, tags?, content?, expectedRevision?
+  doc.delete  delete (irreversible): docId
 
-只想改一行或一个片段时不要重写全文，用 materials_docs_edit。doc.update 可带 expectedRevision
-（materials_docs_read 返回），不一致会拒绝写入，避免覆盖编辑器或其它工具的并发修改。`
+To change one line or fragment do not rewrite the whole document; use materials_docs_edit. doc.update accepts expectedRevision
+(returned by materials_docs_read) and rejects a mismatch, avoiding overwrites of concurrent edits from the editor or other tools.`
 
 const writeSchema = z.object({
   command: z.enum(WRITE_COMMANDS).describe('Operation to run; see the tool description'),
@@ -265,20 +265,20 @@ const EDIT_COMMANDS = [
   'doc.patch'
 ] as const
 
-const EDIT_DESCRIPTION = `「资料整理 · 文档精修」按行 / 行内列区间 / 文本片段精修文档，不必重写全文。
+const EDIT_DESCRIPTION = `Materials · document edit — edit by line / in-line column range / text fragment without rewriting the whole document.
 
-  doc.replace_lines 替换整行区间：docId, startLine, endLine, newText（空串=删除这些行）, expectedOld?
-  doc.replace_text  替换文本片段：docId, oldText, newText, all?/occurrence?, startLine?/endLine?, regex?, caseSensitive?
-  doc.replace_range 替换一行内的列区间：docId, line, startColumn?, endColumn?, newText, expectedOld?
-  doc.insert        插入文本：docId, position(at|before|after|start|end), line?, column?, newText
-  doc.delete_lines  删除整行区间：docId, startLine, endLine, expectedOld?
-  doc.delete_range  删除行内列区间：docId, line, startColumn?, endColumn?, expectedOld?
-  doc.patch         批量编辑（原子）：docId, edits:[{type,...}], expectedRevision?, dryRun?
+  doc.replace_lines replace a line range: docId, startLine, endLine, newText (empty string = delete those lines), expectedOld?
+  doc.replace_text  replace a text fragment: docId, oldText, newText, all?/occurrence?, startLine?/endLine?, regex?, caseSensitive?
+  doc.replace_range replace a column range within one line: docId, line, startColumn?, endColumn?, newText, expectedOld?
+  doc.insert        insert text: docId, position(at|before|after|start|end), line?, column?, newText
+  doc.delete_lines  delete a line range: docId, startLine, endLine, expectedOld?
+  doc.delete_range  delete a column range within one line: docId, line, startColumn?, endColumn?, expectedOld?
+  doc.patch         batch edit (atomic): docId, edits:[{type,...}], expectedRevision?, dryRun?
 
-推荐流程：materials_docs_read 的 doc.get（记下 revision 与行号）→ doc.find 定位 → replace_lines /
-replace_text / replace_range（带 expectedOld 更稳）；多处修改用 doc.patch 一次提交（按顺序应用，
-行号指上一处编辑后的状态）。所有编辑支持 dryRun=true 只预览；可带 expectedRevision（doc.get/doc.find
-返回），不一致会拒绝写入。行号、列号都从 1 开始；列按 Unicode 字符计。`
+Recommended flow: materials_docs_read doc.get (note the revision and line numbers) → doc.find to locate → replace_lines /
+replace_text / replace_range (safer with expectedOld); submit several edits with one doc.patch (applied in order, line numbers
+refer to the state after the previous edit). Every edit supports dryRun=true (preview only) and accepts expectedRevision (returned
+by doc.get/doc.find); a mismatch rejects the write. Line and column numbers are 1-based; columns count Unicode characters.`
 
 const docEditSchema = z.object({
   type: z

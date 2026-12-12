@@ -1248,7 +1248,7 @@ body.home-resizing * {
 }
 
 /**
- * Top-bar entries that sit side by side ("1 子代理" / background jobs).
+ * Top-bar entries that sit side by side ("1 subagent" count / background jobs).
  *
  * They must read as one pair (user request 2026-11-29: the subagent entry should look exactly
  * like the background-jobs entry), so geometry, hover and the open/active chrome live here
@@ -1288,7 +1288,7 @@ body.home-resizing * {
 }
 
 /**
- * Collaboration menu rows (top bar "子代理" menu): one-line cards with the content on the left
+ * Collaboration menu rows (top bar "subagents" menu): one-line cards with the content on the left
  * and status / usage / enter button on the right (design confirmed 2026-11-29).
  */
 .collab-menu-row {
@@ -1400,13 +1400,13 @@ body.home-resizing * {
 /* ======== harness welcome mascot ========
  *
  * The fox above the input is welcome-page decoration. It **stays while the user types** (user
- * request 2026-11-30: "输入内容的时候，不要移出这个吉祥物") and only ducks away when the composer gets
+ * request 2026-11-30: "while typing, don't move this mascot out") and only ducks away when the composer gets
  * a panel above the input (goal card / plan tray / task card / `/` or `@` palette), because that
  * content would cover it.
  *
  * It peeks out from **behind** the input card and ducks back behind it:
  * - this element is `z-index: 0`, the input card is `z-index: 1`, so the card really occludes it —
- *   without that the mascot painted over the card (reported: "怎么看起来还是在前面");
+ *   without that the mascot painted over the card (reported: "why does it still look like it's in front");
  * - the paws are the lowest part of the artwork, so when it sinks they disappear behind the card
  *   edge first and the head follows, all in one smooth motion;
  * - entrance is the reverse: it rises from behind the card (peek), with a gentle ease-out.

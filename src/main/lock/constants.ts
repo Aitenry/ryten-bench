@@ -1,22 +1,12 @@
 /**
- * Lock-screen constants (shared by the main process and settings validation).
+ * Lock-screen constants (main-process import path).
  *
- * The auto-lock durations are a **finite enum**, not arbitrary numbers: the settings page offers
- * only these values and the main process accepts only these, so a hand-edited settings file with
- * something like `autoLockMinutes: 0.0001` cannot lock the UI out.
+ * The values live in `src/shared/lock.ts` because the settings UI consumes the same enum; this
+ * module keeps the historical `main/lock/constants` import path and re-exports them unchanged.
  */
-
-/** Auto-lock duration (minutes) on first write / when unset */
-export const DEFAULT_AUTO_LOCK_MINUTES = 5
-
-/** Auto-lock durations (minutes) offered on the settings page; 0 = disable auto-lock */
-export const AUTO_LOCK_MINUTES_OPTIONS = [0, 1, 5, 15, 30] as const
-
-export type AutoLockMinutes = (typeof AUTO_LOCK_MINUTES_OPTIONS)[number]
-
-/** Whether this is a valid auto-lock duration */
-export function isAutoLockMinutes(value: unknown): value is AutoLockMinutes {
-  return (
-    typeof value === 'number' && (AUTO_LOCK_MINUTES_OPTIONS as readonly number[]).includes(value)
-  )
-}
+export {
+  AUTO_LOCK_MINUTES_OPTIONS,
+  DEFAULT_AUTO_LOCK_MINUTES,
+  isAutoLockMinutes,
+  type AutoLockMinutes
+} from '../../shared/lock'

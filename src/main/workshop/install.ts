@@ -4,6 +4,7 @@ import type { WorkshopPublishResult, WorkshopRendererProbe } from '../../shared/
 import { distDir, draftDir, ensureDir, exportsRoot, readJson } from './paths'
 import { hasBuild, isBuildStale, workshopHost } from './host'
 import { updateReportRenderer } from './verify'
+import { PLUGIN_MANIFEST_FILE } from '../../shared/plugin/package'
 
 /**
  * Publish / uninstall / export.
@@ -19,20 +20,22 @@ import { updateReportRenderer } from './verify'
 /** Pre-publish guard: the draft exists, the output exists, the id is valid */
 function assertPublishable(id: string): { outDir: string } {
   if (!fs.existsSync(draftDir(id))) {
-    throw new Error(`草稿 '${id}' 不存在`)
+    throw new Error(`Draft '${id}' does not exist`)
   }
   if (!hasBuild(id)) {
-    throw new Error(`草稿 '${id}' 还没有构建产物：先跑 plugin_build（或 plugin_verify）`)
+    throw new Error(
+      `Draft '${id}' has no build output yet: run plugin_build first (or plugin_verify)`
+    )
   }
-  const manifestFile = path.join(distDir(id), 'plugin.json')
+  const manifestFile = path.join(distDir(id), PLUGIN_MANIFEST_FILE)
   if (!fs.existsSync(manifestFile)) {
-    throw new Error(`产物缺少 plugin.json（${manifestFile}）`)
+    throw new Error(`The build output is missing plugin.json (${manifestFile})`)
   }
   // The output may have been edited by hand: when the id differs, what gets installed is **another plugin**, so block it before touching disk
   const manifest = readJson<{ id?: unknown }>(manifestFile)
   if (typeof manifest?.id !== 'string' || manifest.id !== id) {
     throw new Error(
-      `产物清单的 id（${String(manifest?.id)}）与草稿 '${id}' 不一致：重新 plugin_build，不要手改 dist 里的文件`
+      `The build output manifest id (${String(manifest?.id)}) does not match draft '${id}': run plugin_build again; do not hand-edit files in dist`
     )
   }
   return { outDir: distDir(id) }
@@ -73,7 +76,7 @@ export async function publishDraft(id: string): Promise<WorkshopPublishResult> {
         // If cleanup fails, just report the install error honestly below
       }
     }
-    throw new Error(`安装失败：${(err as Error).message}`)
+    throw new Error(`Install failed: ${(err as Error).message}`)
   }
 
   /**
@@ -95,8 +98,8 @@ export async function publishDraft(id: string): Promise<WorkshopPublishResult> {
     if (wasInstalled) {
       host.notify()
       throw new Error(
-        `已升级安装，但启用失败：${(err as Error).message}。` +
-          `插件现在是停用状态，请到 设置 → 插件 里重试启用（源码与产物都在，不需要重装）。`
+        `Upgraded successfully, but enabling failed: ${(err as Error).message}. ` +
+          `The plugin is now disabled; retry enabling it in Settings → Plugins (the source and build output are both there, no reinstall needed).`
       )
     }
     try {
@@ -104,11 +107,13 @@ export async function publishDraft(id: string): Promise<WorkshopPublishResult> {
       host.notify()
     } catch (rollbackErr) {
       throw new Error(
-        `启用失败，且自动回滚卸载也失败（请到 设置 → 插件 里手工卸载 '${info.id}'）：` +
-          `${(err as Error).message}；回滚错误：${(rollbackErr as Error).message}`
+        `Enabling failed and the automatic rollback uninstall also failed (uninstall '${info.id}' manually in Settings → Plugins): ` +
+          `${(err as Error).message}; rollback error: ${(rollbackErr as Error).message}`
       )
     }
-    throw new Error(`启用失败，已自动回滚卸载：${(err as Error).message}`)
+    throw new Error(
+      `Enabling failed; the install was rolled back and uninstalled: ${(err as Error).message}`
+    )
   }
   host.notify()
 
@@ -117,7 +122,7 @@ export async function publishDraft(id: string): Promise<WorkshopPublishResult> {
     try {
       rendererProbe = await host.probeRenderer(info.id)
     } catch (err) {
-      rendererProbe = { status: 'fail', detail: `探针异常：${(err as Error).message}` }
+      rendererProbe = { status: 'fail', detail: `Probe error: ${(err as Error).message}` }
     }
     if (rendererProbe.status === 'fail') {
       // Roll back: delete the code just installed (there was no data anyway), and rethrow the reason as-is to the caller
@@ -127,13 +132,13 @@ export async function publishDraft(id: string): Promise<WorkshopPublishResult> {
       } catch (err) {
         // Rollback failures must be reported honestly: otherwise a broken plugin is left on the user's machine
         throw new Error(
-          `安装后渲染层复验失败，且自动回滚也失败（请到 设置 → 插件 里手工卸载 '${info.id}'）：` +
-            `${rendererProbe.detail ?? '未知原因'}；回滚错误：${(err as Error).message}`
+          `The post-install renderer re-check failed and the automatic rollback also failed (uninstall '${info.id}' manually in Settings → Plugins): ` +
+            `${rendererProbe.detail ?? 'unknown reason'}; rollback error: ${(err as Error).message}`
         )
       }
       throw new Error(
-        `已安装但渲染层复验失败，已自动回滚卸载：${rendererProbe.detail ?? '未知原因'}。` +
-          `常见原因是渲染入口顶层抛错、引了宿主 UI 表里没有的模块，或注册的组件一渲染就崩。`
+        `Installed, but the renderer re-check failed; the install was rolled back and uninstalled: ${rendererProbe.detail ?? 'unknown reason'}. ` +
+          `Common causes: the renderer entry throws at the top level, imports a module that is not in the host UI table, or a registered component crashes on first render.`
       )
     }
     // Write the re-verification result back to the most recent verification report: before
@@ -181,7 +186,9 @@ export interface WorkshopEnableResult {
 export async function enableDraft(id: string): Promise<WorkshopEnableResult> {
   const host = workshopHost()
   if (!host.isInstalled(id)) {
-    throw new Error(`插件 '${id}' 还没安装：先 plugin_publish install（或让用户在插件面板里安装）`)
+    throw new Error(
+      `Plugin '${id}' is not installed yet: run plugin_publish install first (or have the user install it from the plugin panel)`
+    )
   }
   host.enable(id)
   host.notify()
@@ -191,7 +198,7 @@ export async function enableDraft(id: string): Promise<WorkshopEnableResult> {
     try {
       rendererProbe = await host.probeRenderer(id)
     } catch (err) {
-      rendererProbe = { status: 'fail', detail: `探针异常：${(err as Error).message}` }
+      rendererProbe = { status: 'fail', detail: `Probe error: ${(err as Error).message}` }
     }
     if (rendererProbe.status === 'fail') {
       try {
@@ -201,8 +208,8 @@ export async function enableDraft(id: string): Promise<WorkshopEnableResult> {
         // Even when disabling fails, report the probe reason honestly (it is included in the error thrown below)
       }
       throw new Error(
-        `启用后渲染层复验失败，已自动停用：${rendererProbe.detail ?? '未知原因'}。` +
-          `常见原因是渲染入口顶层抛错或引了宿主 UI 表里没有的模块——改完重新 plugin_verify 再发布。`
+        `The post-enable renderer re-check failed; the plugin was disabled automatically: ${rendererProbe.detail ?? 'unknown reason'}. ` +
+          `Common causes: the renderer entry throws at the top level or imports a module that is not in the host UI table — fix it, run plugin_verify again, then publish.`
       )
     }
   }
@@ -234,7 +241,9 @@ export async function exportDraft(
 ): Promise<{ file: string; bytes: number; files: string[] }> {
   const host = workshopHost()
   const { outDir } = assertPublishable(id)
-  const manifest = JSON.parse(fs.readFileSync(path.join(outDir, 'plugin.json'), 'utf-8')) as {
+  const manifest = JSON.parse(
+    fs.readFileSync(path.join(outDir, PLUGIN_MANIFEST_FILE), 'utf-8')
+  ) as {
     version?: string
   }
   const version = typeof manifest.version === 'string' ? manifest.version : '0.0.0'

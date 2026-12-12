@@ -48,7 +48,8 @@ import { isVersionNewer } from '@shared/plugin/version'
 import type {
   HubEntryV2,
   HubListResultV2,
-  LatticeSyncDetails
+  LatticeSyncDetails,
+  LatticeUploadResult
 } from '@renderer/lattice/types'
 import type { PluginListEntry } from '@shared/plugin/types'
 
@@ -356,77 +357,68 @@ const PluginRepository: React.FC = () => {
    */
   const visibleLocal = hubCategory === 'all' ? localOnly : []
 
+  /**
+   * Shared flow of the three top-bar publish entries (plugin package directory / .zip / installer + source).
+   *
+   * They differ only in the picker they call, the flag the publish button shows as loading and the log
+   * label: the login guard, the upload-modal lifecycle, the result handling (failed / canceled /
+   * submitted for review / published) and the refresh afterwards are identical, so they live here once.
+   */
+  const runPublish = useCallback(
+    async (
+      pick: () => Promise<LatticeUploadResult>,
+      setEntryUploading: React.Dispatch<React.SetStateAction<boolean>>,
+      logLabel: string
+    ): Promise<void> => {
+      if (!loggedIn) {
+        navigate('/login')
+        return
+      }
+      clearUploadProgress()
+      setEntryUploading(true)
+      setUploadOpen(true)
+      try {
+        const result = await pick()
+        if (!result.ok) {
+          setUploadOpen(false)
+          message.error(result.error || t('lattice.upload.fail'))
+          return
+        }
+        if ('canceled' in result) {
+          setUploadOpen(false)
+          return
+        }
+        message.success(
+          result.status === 'review'
+            ? t('lattice.upload.submitted', { name: result.plugin_id, version: result.version })
+            : t('lattice.upload.success', { name: result.plugin_id, version: result.version })
+        )
+        setUploadOpen(false)
+        await Promise.all([refresh(), loadHub()])
+      } catch (err) {
+        setUploadOpen(false)
+        message.error(t('lattice.upload.fail'))
+        console.error(logLabel, err)
+      } finally {
+        setEntryUploading(false)
+      }
+    },
+    [clearUploadProgress, loadHub, loggedIn, message, navigate, refresh, t]
+  )
+
   /** Top bar "Upload plugin": choose a plugin package directory → the main process packages and uploads it (installer + source) */
-  const handleUpload = useCallback(async (): Promise<void> => {
-    if (!loggedIn) {
-      navigate('/login')
-      return
-    }
-    clearUploadProgress()
-    setUploading(true)
-    setUploadOpen(true)
-    try {
-      const result = await pickAndUpload()
-      if (!result.ok) {
-        setUploadOpen(false)
-        message.error(result.error || t('lattice.upload.fail'))
-        return
-      }
-      if ('canceled' in result) {
-        setUploadOpen(false)
-        return
-      }
-      message.success(
-        result.status === 'review'
-          ? t('lattice.upload.submitted', { name: result.plugin_id, version: result.version })
-          : t('lattice.upload.success', { name: result.plugin_id, version: result.version })
-      )
-      setUploadOpen(false)
-      await Promise.all([refresh(), loadHub()])
-    } catch (err) {
-      setUploadOpen(false)
-      message.error(t('lattice.upload.fail'))
-      console.error('[lattice] Failed to upload plugin:', err)
-    } finally {
-      setUploading(false)
-    }
-  }, [clearUploadProgress, loadHub, loggedIn, message, navigate, pickAndUpload, refresh, t])
+  const handleUpload = useCallback(
+    (): Promise<void> =>
+      runPublish(pickAndUpload, setUploading, '[lattice] Failed to upload plugin:'),
+    [pickAndUpload, runPublish]
+  )
 
   /** Top bar zip entry: choose a .zip installer to publish (also supports the existing pipeline of readme/manifest parsing and source package upload) */
-  const handleUploadZip = useCallback(async (): Promise<void> => {
-    if (!loggedIn) {
-      navigate('/login')
-      return
-    }
-    clearUploadProgress()
-    setUploadingZip(true)
-    setUploadOpen(true)
-    try {
-      const result = await pickAndUploadZip()
-      if (!result.ok) {
-        setUploadOpen(false)
-        message.error(result.error || t('lattice.upload.fail'))
-        return
-      }
-      if ('canceled' in result) {
-        setUploadOpen(false)
-        return
-      }
-      message.success(
-        result.status === 'review'
-          ? t('lattice.upload.submitted', { name: result.plugin_id, version: result.version })
-          : t('lattice.upload.success', { name: result.plugin_id, version: result.version })
-      )
-      setUploadOpen(false)
-      await Promise.all([refresh(), loadHub()])
-    } catch (err) {
-      setUploadOpen(false)
-      message.error(t('lattice.upload.fail'))
-      console.error('[lattice] Failed to upload zip:', err)
-    } finally {
-      setUploadingZip(false)
-    }
-  }, [clearUploadProgress, loadHub, loggedIn, message, navigate, pickAndUploadZip, refresh, t])
+  const handleUploadZip = useCallback(
+    (): Promise<void> =>
+      runPublish(pickAndUploadZip, setUploadingZip, '[lattice] Failed to upload zip:'),
+    [pickAndUploadZip, runPublish]
+  )
 
   /**
    * Top bar "Publish with source directory": first choose the build output directory (installer), then the source directory.
@@ -434,49 +426,15 @@ const PluginRepository: React.FC = () => {
    * The installer and the source are two different zips: for repository plugins dist/<id>/ is the artifact and plugins/<id>/ is the source;
    * only what the platform "Source code" download gives you is the real source, not the installer itself.
    */
-  const handleUploadWithSource = useCallback(async (): Promise<void> => {
-    if (!loggedIn) {
-      navigate('/login')
-      return
-    }
-    clearUploadProgress()
-    setUploadingWithSource(true)
-    setUploadOpen(true)
-    try {
-      const result = await pickAndUploadWithSource()
-      if (!result.ok) {
-        setUploadOpen(false)
-        message.error(result.error || t('lattice.upload.fail'))
-        return
-      }
-      if ('canceled' in result) {
-        setUploadOpen(false)
-        return
-      }
-      message.success(
-        result.status === 'review'
-          ? t('lattice.upload.submitted', { name: result.plugin_id, version: result.version })
-          : t('lattice.upload.success', { name: result.plugin_id, version: result.version })
-      )
-      setUploadOpen(false)
-      await Promise.all([refresh(), loadHub()])
-    } catch (err) {
-      setUploadOpen(false)
-      message.error(t('lattice.upload.fail'))
-      console.error('[lattice] Failed to upload plugin with source:', err)
-    } finally {
-      setUploadingWithSource(false)
-    }
-  }, [
-    clearUploadProgress,
-    loadHub,
-    loggedIn,
-    message,
-    navigate,
-    pickAndUploadWithSource,
-    refresh,
-    t
-  ])
+  const handleUploadWithSource = useCallback(
+    (): Promise<void> =>
+      runPublish(
+        pickAndUploadWithSource,
+        setUploadingWithSource,
+        '[lattice] Failed to upload plugin with source:'
+      ),
+    [pickAndUploadWithSource, runPublish]
+  )
 
   /** Top bar "Install from local": choose a zip / directory to install into the app (no publishing) */
   const handleInstallLocal = useCallback(async (): Promise<void> => {
@@ -991,195 +949,121 @@ const PluginRepository: React.FC = () => {
               : ''
             : t('plugins.hub.install')
           return (
-            <div
+            <PluginCard
               key={item.plugin_id}
-              className="lattice-hub-card is-clickable"
               onClick={handleCardNavigate(item.plugin_id)}
-            >
-              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
-                <PluginIcon id={item.plugin_id} icon={item.icon} size={44} />
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-                    <span
-                      style={{
-                        fontSize: 14.5,
-                        fontWeight: 600,
-                        letterSpacing: '-0.005em',
-                        color: token.colorText,
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap'
-                      }}
-                    >
-                      {item.name}
-                    </span>
-                    {updateAvailable && (
-                      <span
-                        className="lattice-hub-tag"
-                        style={{
-                          flexShrink: 0,
-                          background: token.colorWarningBg,
-                          color: token.colorWarning
-                        }}
-                      >
-                        {t('plugins.hub.updateAvailable')}
-                      </span>
-                    )}
-                  </div>
-                  <div
+              icon={<PluginIcon id={item.plugin_id} icon={item.icon} size={44} />}
+              name={item.name}
+              badge={
+                updateAvailable ? (
+                  <span
+                    className="lattice-hub-tag"
                     style={{
-                      marginTop: 6,
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 6,
-                      minWidth: 0,
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                      fontSize: 10.5,
-                      color: token.colorTextTertiary
+                      flexShrink: 0,
+                      background: token.colorWarningBg,
+                      color: token.colorWarning
                     }}
                   >
-                    {chip(`v${version}`)}
-                    <span
-                      title={`${t('plugins.hub.owner')} ${ownerName}`}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 3,
-                        minWidth: 0,
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis'
-                      }}
-                    >
-                      <span style={{ flexShrink: 0 }}>{t('plugins.hub.owner')}</span>
-                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                        {ownerName}
-                      </span>
+                    {t('plugins.hub.updateAvailable')}
+                  </span>
+                ) : null
+              }
+              meta={
+                <>
+                  {chip(`v${version}`)}
+                  <span
+                    title={`${t('plugins.hub.owner')} ${ownerName}`}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 3,
+                      minWidth: 0,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis'
+                    }}
+                  >
+                    <span style={{ flexShrink: 0 }}>{t('plugins.hub.owner')}</span>
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {ownerName}
                     </span>
-                  </div>
-                </div>
-                <div
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'flex-end',
-                    gap: 6,
-                    flexShrink: 0
-                  }}
-                >
-                  {primaryLabel && (
-                    <Button
-                      size="small"
-                      icon={
-                        updateAvailable ? <RiArrowUpLine size={13} /> : <RiDownloadLine size={13} />
-                      }
-                      loading={busyThis}
-                      disabled={
-                        (busy !== null && busy !== item.plugin_id) || bulkUpdating
-                      }
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        void handleHubInstall(item)
-                      }}
-                    >
-                      {primaryLabel}
-                    </Button>
-                  )}
-                </div>
-              </div>
-
-              <div
-                className="lattice-hub-description"
-                style={{
-                  marginTop: 12,
-                  minHeight: 41,
-                  fontSize: 12.5,
-                  lineHeight: 1.65,
-                  color: token.colorTextSecondary
-                }}
-              >
-                {cardDescription}
-              </div>
-
-              {(item.tags ?? []).length > 0 && (
-                <div style={{ marginTop: 10, display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-                  {(item.tags ?? []).slice(0, 4).map((tag) => (
-                    <span
-                      key={tag}
-                      className="lattice-hub-tag"
-                      style={{
-                        background: token.colorFillQuaternary,
-                        color: token.colorTextTertiary
-                      }}
-                    >
-                      #{tag}
-                    </span>
-                  ))}
-                </div>
-              )}
-
-              <div
-                style={{
-                  marginTop: 'auto',
-                  paddingTop: 12,
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  flexWrap: 'wrap',
-                  fontSize: 10
-                }}
-              >
-                <span
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 5,
-                    color: updateAvailable
-                      ? token.colorWarning
-                      : installed
-                        ? hubEnabled
-                          ? token.colorSuccess
+                  </span>
+                </>
+              }
+              headerAction={
+                primaryLabel ? (
+                  <Button
+                    size="small"
+                    icon={
+                      updateAvailable ? <RiArrowUpLine size={13} /> : <RiDownloadLine size={13} />
+                    }
+                    loading={busyThis}
+                    disabled={(busy !== null && busy !== item.plugin_id) || bulkUpdating}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      void handleHubInstall(item)
+                    }}
+                  >
+                    {primaryLabel}
+                  </Button>
+                ) : null
+              }
+              description={cardDescription}
+              tags={item.tags}
+              wrapFooter
+              footer={
+                <>
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      color: updateAvailable
+                        ? token.colorWarning
+                        : installed
+                          ? hubEnabled
+                            ? token.colorSuccess
+                            : token.colorTextTertiary
                           : token.colorTextTertiary
-                        : token.colorTextTertiary
-                  }}
-                >
-                  {updateAvailable ? (
-                    <>
-                      <RiTimeLine size={12} />
-                      {t('plugins.hub.updateTo', { version: item.latest_version ?? '' })}
-                    </>
-                  ) : installed ? (
-                    <>
-                      <RiCheckboxCircleLine size={12} />
-                      {hubEnabled ? t('plugins.hub.enabled') : t('plugins.hub.disabled')}
-                      {localVersion && (
-                        <span style={{ color: token.colorTextTertiary }}>
-                          · {t('plugins.hub.installedVersion', { version: localVersion })}
-                        </span>
-                      )}
-                    </>
-                  ) : (
-                    <>
-                      <RiInboxLine size={12} />
-                      {t('settings.plugins.notInstalledState')}
-                    </>
-                  )}
-                </span>
-                <span
-                  style={{
-                    marginLeft: 'auto',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 4,
-                    color: token.colorTextTertiary
-                  }}
-                  title={t('plugins.hub.downloads', { n: item.downloads })}
-                >
-                  <RiDownloadLine size={12} />
-                  {formatCount(item.downloads)}
-                </span>
-              </div>
-            </div>
+                    }}
+                  >
+                    {updateAvailable ? (
+                      <>
+                        <RiTimeLine size={12} />
+                        {t('plugins.hub.updateTo', { version: item.latest_version ?? '' })}
+                      </>
+                    ) : installed ? (
+                      <>
+                        <RiCheckboxCircleLine size={12} />
+                        {hubEnabled ? t('plugins.hub.enabled') : t('plugins.hub.disabled')}
+                        {localVersion && (
+                          <span style={{ color: token.colorTextTertiary }}>
+                            · {t('plugins.hub.installedVersion', { version: localVersion })}
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <RiInboxLine size={12} />
+                        {t('settings.plugins.notInstalledState')}
+                      </>
+                    )}
+                  </span>
+                  <span
+                    style={{
+                      marginLeft: 'auto',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      color: token.colorTextTertiary
+                    }}
+                    title={t('plugins.hub.downloads', { n: item.downloads })}
+                  >
+                    <RiDownloadLine size={12} />
+                    {formatCount(item.downloads)}
+                  </span>
+                </>
+              }
+            />
           )
         })}
         {/* Plugins installed locally but not yet on the platform: continue in the same grid (not a separate group) */}
@@ -1204,124 +1088,83 @@ const PluginRepository: React.FC = () => {
           const state = runtimeState(entry.id)
           const failed = state === 'error'
           return (
-            <div
+            <PluginCard
               key={entry.id}
-              className="lattice-hub-card is-clickable"
               onClick={handleCardNavigate(entry.id)}
-            >
-              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
+              icon={
                 <PluginIcon id={entry.id} icon={entry.icon} iconName={entry.iconName} size={44} />
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-                    <span
-                      style={{
-                        fontSize: 14.5,
-                        fontWeight: 600,
-                        letterSpacing: '-0.005em',
-                        color: token.colorText,
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap'
-                      }}
-                    >
-                      {entry.name}
-                    </span>
-                    <span
-                      className="lattice-hub-tag"
-                      style={{
-                        flexShrink: 0,
-                        background: token.colorFillSecondary,
-                        color: token.colorTextTertiary
-                      }}
-                    >
-                      {t('plugins.hub.local.badge')}
-                    </span>
-                  </div>
-                  <div
+              }
+              name={entry.name}
+              badge={
+                <span
+                  className="lattice-hub-tag"
+                  style={{
+                    flexShrink: 0,
+                    background: token.colorFillSecondary,
+                    color: token.colorTextTertiary
+                  }}
+                >
+                  {t('plugins.hub.local.badge')}
+                </span>
+              }
+              meta={
+                <>
+                  {chip(`v${entry.version}`)}
+                  <span>{t('plugins.hub.local.desc')}</span>
+                </>
+              }
+              wrapMeta
+              description={entry.description || t('settings.plugins.noDescription')}
+              footer={
+                <>
+                  <span
                     style={{
-                      marginTop: 6,
-                      display: 'flex',
+                      display: 'inline-flex',
                       alignItems: 'center',
-                      gap: 6,
-                      flexWrap: 'wrap',
-                      fontSize: 10.5,
-                      color: token.colorTextTertiary
+                      gap: 5,
+                      color: failed
+                        ? token.colorError
+                        : entry.enabled
+                          ? token.colorSuccess
+                          : token.colorTextTertiary
                     }}
                   >
-                    {chip(`v${entry.version}`)}
-                    <span>{t('plugins.hub.local.desc')}</span>
-                  </div>
-                </div>
-              </div>
-              <div
-                className="lattice-hub-description"
-                style={{
-                  marginTop: 12,
-                  minHeight: 41,
-                  fontSize: 12.5,
-                  lineHeight: 1.65,
-                  color: token.colorTextSecondary
-                }}
-              >
-                {entry.description || t('settings.plugins.noDescription')}
-              </div>
-              <div
-                style={{
-                  marginTop: 'auto',
-                  paddingTop: 12,
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  fontSize: 10
-                }}
-              >
-                <span
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 5,
-                    color: failed
-                      ? token.colorError
-                      : entry.enabled
-                        ? token.colorSuccess
-                        : token.colorTextTertiary
-                  }}
-                >
-                  {failed ? (
-                    t('settings.plugins.loadFailed')
-                  ) : entry.enabled ? (
-                    <>
-                      <RiCheckboxCircleLine size={12} />
-                      {t('plugins.hub.enabled')}
-                    </>
-                  ) : (
-                    t('plugins.hub.disabled')
-                  )}
-                </span>
-                <Button
-                  size="small"
-                  type="text"
-                  style={{ marginLeft: 'auto', fontSize: 10.5 }}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    navigate(`/plugins/${entry.id}`)
-                  }}
-                >
-                  {t('plugins.hub.local.detail')}
-                </Button>
-                {sectionsOf(entry.id).length > 0 && (
+                    {failed ? (
+                      t('settings.plugins.loadFailed')
+                    ) : entry.enabled ? (
+                      <>
+                        <RiCheckboxCircleLine size={12} />
+                        {t('plugins.hub.enabled')}
+                      </>
+                    ) : (
+                      t('plugins.hub.disabled')
+                    )}
+                  </span>
                   <Button
                     size="small"
                     type="text"
-                    icon={<RiSettings3Line size={13} />}
+                    style={{ marginLeft: 'auto', fontSize: 10.5 }}
                     onClick={(e) => {
                       e.stopPropagation()
-                      setSettingsPlugin({ id: entry.id, name: entry.name })
+                      navigate(`/plugins/${entry.id}`)
                     }}
-                  />
-                )}
-              </div>
-            </div>
+                  >
+                    {t('plugins.hub.local.detail')}
+                  </Button>
+                  {sectionsOf(entry.id).length > 0 && (
+                    <Button
+                      size="small"
+                      type="text"
+                      icon={<RiSettings3Line size={13} />}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setSettingsPlugin({ id: entry.id, name: entry.name })
+                      }}
+                    />
+                  )}
+                </>
+              }
+            />
           )
         })}
       </div>
@@ -1421,7 +1264,8 @@ const PluginRepository: React.FC = () => {
           style={{ fontSize: 11 }}
         >
           {t('sync.now')}
-        </Button>      </div>
+        </Button>{' '}
+      </div>
     )
   }
 
@@ -1713,6 +1557,134 @@ const PluginRepository: React.FC = () => {
             ))}
         </div>
       </Modal>
+    </div>
+  )
+}
+
+/**
+ * Shared frame of the plugin cards (platform catalog + plugins installed locally but not published).
+ *
+ * Both grids render the same card skeleton — icon, title with a status badge, version/platform line,
+ * description, optional tags and a footer — while only the slot contents differ. The frame lives here
+ * once so the two paths cannot drift apart visually: since local and online plugins share one grid
+ * (user 2026-11-23), their cards have to look identical.
+ */
+const PluginCard: React.FC<{
+  onClick: (event: React.MouseEvent<HTMLDivElement>) => void
+  icon: React.ReactNode
+  name: string
+  badge: React.ReactNode
+  meta: React.ReactNode
+  /** Local cards wrap the version/platform line; catalog cards truncate it to one line. */
+  wrapMeta?: boolean
+  /**
+   * Catalog cards always reserve the header's right column for install/update (pass `null` when the
+   * action label is empty); local cards omit the column entirely.
+   */
+  headerAction?: React.ReactNode
+  description: React.ReactNode
+  /** Catalog tags (at most 4 are shown); local cards are not on the platform and omit them. */
+  tags?: string[]
+  /** Catalog cards wrap footer items; local cards keep the detail/settings actions on one line. */
+  wrapFooter?: boolean
+  footer: React.ReactNode
+}> = ({
+  onClick,
+  icon,
+  name,
+  badge,
+  meta,
+  wrapMeta = false,
+  headerAction,
+  description,
+  tags,
+  wrapFooter = false,
+  footer
+}) => {
+  const { token } = theme.useToken()
+  const titleStyle: React.CSSProperties = {
+    fontSize: 14.5,
+    fontWeight: 600,
+    letterSpacing: '-0.005em',
+    color: token.colorText,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap'
+  }
+  const descriptionStyle: React.CSSProperties = {
+    marginTop: 12,
+    minHeight: 41,
+    fontSize: 12.5,
+    lineHeight: 1.65,
+    color: token.colorTextSecondary
+  }
+  const metaLayout: React.CSSProperties = wrapMeta
+    ? { flexWrap: 'wrap' }
+    : { minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden' }
+  const metaStyle: React.CSSProperties = {
+    marginTop: 6,
+    display: 'flex',
+    alignItems: 'center',
+    gap: 6,
+    ...metaLayout,
+    fontSize: 10.5,
+    color: token.colorTextTertiary
+  }
+  const footerLayout: React.CSSProperties = wrapFooter ? { flexWrap: 'wrap' } : {}
+  const footerStyle: React.CSSProperties = {
+    marginTop: 'auto',
+    paddingTop: 12,
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
+    ...footerLayout,
+    fontSize: 10
+  }
+  return (
+    <div className="lattice-hub-card is-clickable" onClick={onClick}>
+      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
+        {icon}
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+            <span style={titleStyle}>{name}</span>
+            {badge}
+          </div>
+          <div style={metaStyle}>{meta}</div>
+        </div>
+        {headerAction !== undefined && (
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'flex-end',
+              gap: 6,
+              flexShrink: 0
+            }}
+          >
+            {headerAction}
+          </div>
+        )}
+      </div>
+      <div className="lattice-hub-description" style={descriptionStyle}>
+        {description}
+      </div>
+      {(tags ?? []).length > 0 && (
+        <div style={{ marginTop: 10, display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+          {(tags ?? []).slice(0, 4).map((tag) => (
+            <span
+              key={tag}
+              className="lattice-hub-tag"
+              style={{
+                background: token.colorFillQuaternary,
+                color: token.colorTextTertiary
+              }}
+            >
+              #{tag}
+            </span>
+          ))}
+        </div>
+      )}
+      <div style={footerStyle}>{footer}</div>
     </div>
   )
 }

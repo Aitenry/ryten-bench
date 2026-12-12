@@ -140,7 +140,9 @@ const PermissionApprovalPanel: React.FC<PermissionApprovalPanelProps> = ({
               data-approval-decision="allow-once"
               disabled={submitting}
               title={t('harness.approval.allowOnce')}
-              aria-label={submitting ? t('harness.approval.deciding') : t('harness.approval.allowOnce')}
+              aria-label={
+                submitting ? t('harness.approval.deciding') : t('harness.approval.allowOnce')
+              }
               onClick={() => onDecide('allow-once')}
             >
               {submitting ? (

@@ -253,7 +253,9 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({
   const [tabSearchOpen, setTabSearchOpen] = useState(false)
   const [tabSearchQuery, setTabSearchQuery] = useState('')
   const [recentOpen, setRecentOpen] = useState(true)
-  const [recentlyClosed, setRecentlyClosed] = useState<RecentlyClosedTab[]>(() => loadRecentlyClosed())
+  const [recentlyClosed, setRecentlyClosed] = useState<RecentlyClosedTab[]>(() =>
+    loadRecentlyClosed()
+  )
   const webviewsRef = useRef(new Map<string, ElectronWebviewElement>())
   const addressRef = useRef<HTMLInputElement>(null)
   const tabSearchInputRef = useRef<HTMLInputElement>(null)
@@ -455,7 +457,11 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({
   return (
     <div
       className="flex flex-col h-full overflow-hidden"
-      style={{ background: colorBgContainer, borderRadius: token.borderRadiusLG, position: 'relative' }}
+      style={{
+        background: colorBgContainer,
+        borderRadius: token.borderRadiusLG,
+        position: 'relative'
+      }}
       data-browser-panel="1"
     >
       {/* Tab bar: tab search + tabs + new tab + collapse panel. Height is the shared
@@ -501,7 +507,14 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({
         </Tooltip>
         <div
           className="browser-tabstrip flex items-center"
-          style={{ flex: 1, minWidth: 0, height: '100%', gap: 2, overflowX: 'auto', overflowY: 'hidden' }}
+          style={{
+            flex: 1,
+            minWidth: 0,
+            height: '100%',
+            gap: 2,
+            overflowX: 'auto',
+            overflowY: 'hidden'
+          }}
         >
           {tabs.map((tab) => {
             const active = tab.id === activeTab?.id
@@ -882,7 +895,10 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({
                       >
                         {item.title || item.url}
                       </div>
-                      <div className="truncate" style={{ fontSize: 10.5, color: colorTextTertiary }}>
+                      <div
+                        className="truncate"
+                        style={{ fontSize: 10.5, color: colorTextTertiary }}
+                      >
                         {item.url} · {relativeTime(item.closedAt)}
                       </div>
                     </span>

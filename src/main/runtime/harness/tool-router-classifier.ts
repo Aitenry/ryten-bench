@@ -24,6 +24,10 @@ interface RouterModel {
 
 const MODEL = ROUTER_MODEL as unknown as RouterModel
 
+/*
+ * The Chinese-language trigger phrases and patterns below are written as `\uXXXX` escapes so this
+ * source stays ASCII; they decode to the same CJK matcher data the classifier has always used.
+ */
 const TRIGGERS: Record<string, string[]> = {
   'runtime:delegate': [
     'delegate',
@@ -34,10 +38,10 @@ const TRIGGERS: Record<string, string[]> = {
     'agent',
     'doc-writer',
     'code-reviewer',
-    '子代理',
-    '交给',
-    '派给',
-    '转交'
+    '\u5B50\u4EE3\u7406',
+    '\u4EA4\u7ED9',
+    '\u6D3E\u7ED9',
+    '\u8F6C\u4EA4'
   ],
   'runtime:goals': [
     'goal',
@@ -46,50 +50,66 @@ const TRIGGERS: Record<string, string[]> = {
     'continue automatically',
     'make it a goal',
     'take many rounds',
-    '目标',
-    '长期目标',
-    '自动继续',
-    '续轮',
-    '直到完成'
+    '\u76EE\u6807',
+    '\u957F\u671F\u76EE\u6807',
+    '\u81EA\u52A8\u7EE7\u7EED',
+    '\u7EED\u8F6E',
+    '\u76F4\u5230\u5B8C\u6210'
   ],
-  'runtime:memory-admin': ['memory space', 'memory spaces', 'memory-space', '记忆空间', '空间目录'],
-  'runtime:workflow': ['workflow', 'parallel', 'orchestration', 'fan out', '并行', '批量', '编排'],
+  'runtime:memory-admin': [
+    'memory space',
+    'memory spaces',
+    'memory-space',
+    '\u8BB0\u5FC6\u7A7A\u95F4',
+    '\u7A7A\u95F4\u76EE\u5F55'
+  ],
+  'runtime:workflow': [
+    'workflow',
+    'parallel',
+    'orchestration',
+    'fan out',
+    '\u5E76\u884C',
+    '\u6279\u91CF',
+    '\u7F16\u6392'
+  ],
   'runtime:code': [
     'run_code',
     'programmatic',
     'in one pass',
     'code execution',
-    '一次性统计',
-    '用代码',
-    '批量计算'
+    '\u4E00\u6B21\u6027\u7EDF\u8BA1',
+    '\u7528\u4EE3\u7801',
+    '\u6279\u91CF\u8BA1\u7B97'
   ]
 }
 
 const NEGATIVE: Record<string, RegExp> = {
-  'runtime:delegate': /subagent (code|implementation)|子代理.{0,8}(代码|实现)/i,
-  'runtime:goals': /\b(todo|checklist)\b|待办|清单/i,
-  'runtime:memory-admin': /\b(remember|memorize)\b|记住|记一下/i,
-  'runtime:workflow': /workflow (engine|code|implementation)|工作流.{0,8}(代码|实现)/i,
-  'runtime:code': /\bcode review\b|\bcodebase\b|代码审查/i
+  'runtime:delegate':
+    /subagent (code|implementation)|\u5B50\u4EE3\u7406.{0,8}(\u4EE3\u7801|\u5B9E\u73B0)/i,
+  'runtime:goals': /\b(todo|checklist)\b|\u5F85\u529E|\u6E05\u5355/i,
+  'runtime:memory-admin': /\b(remember|memorize)\b|\u8BB0\u4F4F|\u8BB0\u4E00\u4E0B/i,
+  'runtime:workflow':
+    /workflow (engine|code|implementation)|\u5DE5\u4F5C\u6D41.{0,8}(\u4EE3\u7801|\u5B9E\u73B0)/i,
+  'runtime:code': /\bcode review\b|\bcodebase\b|\u4EE3\u7801\u5BA1\u67E5/i
 }
 
 const ENTITY: Record<string, RegExp> = {
   'runtime:delegate':
-    /\b(delegate|delegation|subagent|sub-agent|agent|doc-writer|code-reviewer|hand .* off|get .* to review)\b|子代理|代码审查代理|文档代理|设计代理|交给|派给|转交|接手/i,
+    /\b(delegate|delegation|subagent|sub-agent|agent|doc-writer|code-reviewer|hand .* off|get .* to review)\b|\u5B50\u4EE3\u7406|\u4EE3\u7801\u5BA1\u67E5\u4EE3\u7406|\u6587\u6863\u4EE3\u7406|\u8BBE\u8BA1\u4EE3\u7406|\u4EA4\u7ED9|\u6D3E\u7ED9|\u8F6C\u4EA4|\u63A5\u624B/i,
   'runtime:goals':
-    /\b(long-running goal|create a goal|set a goal|make it a goal|as a goal|continue automatically|keep working .* automatically|automatically until)\b|自动继续|目标|持续.{0,6}轮|直到完成/i,
-  'runtime:memory-admin': /\bmemory spaces?\b|记忆空间/i,
-  'runtime:workflow': /\b(workflow|parallel|orchestration|fan out)\b|并行|编排/i,
+    /\b(long-running goal|create a goal|set a goal|make it a goal|as a goal|continue automatically|keep working .* automatically|automatically until)\b|\u81EA\u52A8\u7EE7\u7EED|\u76EE\u6807|\u6301\u7EED.{0,6}\u8F6E|\u76F4\u5230\u5B8C\u6210/i,
+  'runtime:memory-admin': /\bmemory spaces?\b|\u8BB0\u5FC6\u7A7A\u95F4/i,
+  'runtime:workflow': /\b(workflow|parallel|orchestration|fan out)\b|\u5E76\u884C|\u7F16\u6392/i,
   'runtime:code':
-    /\b(run_code|programmatic(ally)?|in one pass|use code|in code|loop over .* in code)\b|一次性统计|用代码|批量计算|写.{0,4}代码|代码.{0,4}统计/i
+    /\b(run_code|programmatic(ally)?|in one pass|use code|in code|loop over .* in code)\b|\u4E00\u6B21\u6027\u7EDF\u8BA1|\u7528\u4EE3\u7801|\u6279\u91CF\u8BA1\u7B97|\u5199.{0,4}\u4EE3\u7801|\u4EE3\u7801.{0,4}\u7EDF\u8BA1/i
 }
 
 const CJK_RE = /[\u3400-\u9fff]/
 const URL_RE = /https?:\/\/|www\./i
 const TIME_RE =
-  /\b(at \d{1,2}(:\d{2})?|daily|every (day|morning|week)|tomorrow|remind|cron|schedul\w*)\b|每天|每周|明早|提醒|定时|\d{1,2}\s*点/i
+  /\b(at \d{1,2}(:\d{2})?|daily|every (day|morning|week)|tomorrow|remind|cron|schedul\w*)\b|\u6BCF\u5929|\u6BCF\u5468|\u660E\u65E9|\u63D0\u9192|\u5B9A\u65F6|\d{1,2}\s*\u70B9/i
 const MONEY_RE =
-  /\b(spend|spending|budget|ledger|accounts?|transactions?|expenses?|assets?)\b|花销|预算|账本|支出|消费|资产|余额|记账|流水/i
+  /\b(spend|spending|budget|ledger|accounts?|transactions?|expenses?|assets?)\b|\u82B1\u9500|\u9884\u7B97|\u8D26\u672C|\u652F\u51FA|\u6D88\u8D39|\u8D44\u4EA7|\u4F59\u989D|\u8BB0\u8D26|\u6D41\u6C34/i
 const MCP_RE = /\bmcp\b|mcp server/i
 
 export function tokenize(text: string): string[] {

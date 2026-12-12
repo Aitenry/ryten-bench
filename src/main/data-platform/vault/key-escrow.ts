@@ -259,10 +259,7 @@ export function parseEscrowRecord(input: string | unknown): VaultEscrowRecord {
   if (typeof version !== 'number' || !Number.isInteger(version)) {
     fail('version', 'must be an integer')
   }
-  if (
-    version !== ESCROW_MIN_SUPPORTED_VERSION &&
-    version !== ESCROW_FORMAT_VERSION
-  ) {
+  if (version !== ESCROW_MIN_SUPPORTED_VERSION && version !== ESCROW_FORMAT_VERSION) {
     throw new VaultError(
       'unsupported-version',
       `Unsupported vault escrow format version ${version}; this build supports versions ${ESCROW_MIN_SUPPORTED_VERSION} and ${ESCROW_FORMAT_VERSION}`

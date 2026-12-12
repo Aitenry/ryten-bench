@@ -29,9 +29,7 @@ import {
 
 /** Tool runtime context: topic and the permission mode actually in effect for this call */
 function contextOf(config: unknown): { topicId: number; mode: PermissionMode } {
-  const cfg = config as
-    | { configurable?: { topicId?: unknown; sandboxMode?: unknown } }
-    | undefined
+  const cfg = config as { configurable?: { topicId?: unknown; sandboxMode?: unknown } } | undefined
   const topicId = typeof cfg?.configurable?.topicId === 'number' ? cfg.configurable.topicId : 0
   const injected = cfg?.configurable?.sandboxMode
   const mode = isPermissionMode(injected) ? injected : permissionGate.modeFor(topicId)

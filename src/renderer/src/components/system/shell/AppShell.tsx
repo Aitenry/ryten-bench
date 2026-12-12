@@ -17,6 +17,7 @@ import {
   RiSunLine
 } from '@remixicon/react'
 import MainRoutes from '@renderer/route/MainRoutes'
+import { ROUTES, moreTabPath } from '@renderer/route/paths'
 import logo from '@renderer/assets/logo.png'
 import { useNotification } from '@renderer/hooks/useNotification'
 import { useTheme } from '@renderer/hooks/useTheme'
@@ -167,7 +168,7 @@ const NativeThemeSync: React.FC = () => {
   const { effectiveTheme } = useTheme()
   useLayoutEffect(() => {
     try {
-      ;window.api.window.setNativeTheme(effectiveTheme)
+      window.api.window.setNativeTheme(effectiveTheme)
     } catch {
       // Ignore when the platform does not support it (Linux etc.)
     }
@@ -203,7 +204,7 @@ const AppShell: React.FC = () => {
    * workspace/session to wait for: satisfy the content marker as soon as that route is visible.
    */
   useEffect(() => {
-    if (location.pathname === '/login') markStartupContentReady()
+    if (location.pathname === ROUTES.login) markStartupContentReady()
   }, [location.pathname])
 
   /**
@@ -240,23 +241,23 @@ const AppShell: React.FC = () => {
   useEffect(() => {
     const path = location.pathname
     // Login page: `Login - RytenBench` (window title mechanism same as other system pages)
-    if (path === '/login') {
+    if (path === ROUTES.login) {
       setWindowTitleSource('route', t('login.windowTitle'))
       return
     }
-    if (path === '/harness' || path.startsWith('/harness/')) {
+    if (path === ROUTES.harness || path.startsWith(`${ROUTES.harness}/`)) {
       setWindowTitleSource('route', '')
       return
     }
-    if (path === '/notes' || path.startsWith('/notes/')) {
+    if (path === ROUTES.notes || path.startsWith(`${ROUTES.notes}/`)) {
       setWindowTitleSource('route', t('shell.windowTitle.library'))
       return
     }
-    if (path === '/plugins' || path.startsWith('/plugins/')) {
+    if (path === ROUTES.plugins || path.startsWith(`${ROUTES.plugins}/`)) {
       setWindowTitleSource('route', t('shell.windowTitle.pluginRepo'))
       return
     }
-    if (path === '/more' || path.startsWith('/more/')) {
+    if (path === ROUTES.more || path.startsWith(`${ROUTES.more}/`)) {
       // "More" is the container for assistant settings: the window title uses the specific page
       // name (agents / skills / …), falling back to the container name when there is no tab or it
       // is unknown.
@@ -289,7 +290,7 @@ const AppShell: React.FC = () => {
    * workspace" would stop at the login page again.
    */
   useEffect(() => {
-    if (location.pathname === '/login') return
+    if (location.pathname === ROUTES.login) return
     rememberLoginReturn(`${location.pathname}${location.search}${location.hash}`)
   }, [location.pathname, location.search, location.hash])
 
@@ -312,7 +313,7 @@ const AppShell: React.FC = () => {
         // tab of the settings modal directly, rather than sending the user to /more/<unknown>
         // (which would fall back to the agents page and get the address bar stuck).
         if (!detail.tab || MORE_TABS.includes(detail.tab)) {
-          navigate(detail.tab ? `/more/${detail.tab}` : '/more')
+          navigate(detail.tab ? moreTabPath(detail.tab) : ROUTES.more)
         } else {
           openSettingsModal(detail.tab)
         }
@@ -342,7 +343,8 @@ const AppShell: React.FC = () => {
     { key: 'memory', icon: <RiBrain4Line size={15} />, label: t('settings.nav.memory') },
     { key: 'mcp', icon: <RiPlug2Line size={15} />, label: t('settings.nav.mcp') }
   ]
-  const isMoreActive = location.pathname === '/more' || location.pathname.startsWith('/more/')
+  const isMoreActive =
+    location.pathname === ROUTES.more || location.pathname.startsWith(`${ROUTES.more}/`)
 
   const shellVars = {
     '--shell-bg': token.colorBgLayout,
@@ -370,7 +372,7 @@ const AppShell: React.FC = () => {
    * route in MainRoutes, but visually not wrapped by the shell (a two-column split filling the
    * window).
    */
-  if (location.pathname === '/login') {
+  if (location.pathname === ROUTES.login) {
     return (
       <div className="shell-standalone">
         <NativeThemeSync />
@@ -429,7 +431,7 @@ const AppShell: React.FC = () => {
                     openPluginQuickSwitcher()
                     return
                   }
-                  navigate(`/more/${key}`)
+                  navigate(moreTabPath(key))
                 }
               }}
               trigger={['click']}

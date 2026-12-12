@@ -12,7 +12,7 @@ export interface PanelPack {
   when: string
   plane: 'panel'
   source: 'system' | 'plugin' | 'mcp' | 'skill'
-  /** Bilingual search aliases (e.g. 资料库 / library) for tool_search. */
+  /** Bilingual search aliases (e.g. the Chinese term for "library") for tool_search. */
   keywords?: string[]
   members: PanelPackMember[]
 }

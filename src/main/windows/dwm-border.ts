@@ -48,7 +48,10 @@ function loadDwmSetter(): DwmSetWindowAttribute | null {
     return setWindowAttribute
   } catch (err) {
     koffiLoadFailed = true
-    logger.warn('[Window] Failed to load dwmapi.dll, keeping system default window border color:', err)
+    logger.warn(
+      '[Window] Failed to load dwmapi.dll, keeping system default window border color:',
+      err
+    )
     return null
   }
 }

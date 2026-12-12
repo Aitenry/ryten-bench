@@ -229,11 +229,7 @@ export function useWorkspaceChanges(workspacePath: string): WorkspaceChangesApi 
       if (data.path && !isPathInsideWorkspaceKey(workspacePath, data.path)) return
       // Storage cleanup removed snapshots: say so once instead of letting a diff silently vanish
       if (data.reason === 'snapshot-pruned') {
-        viewMessage(
-          'workspace-changes-pruned',
-          'warning',
-          t('harness.fileDiff.snapshotMissing')
-        )
+        viewMessage('workspace-changes-pruned', 'warning', t('harness.fileDiff.snapshotMissing'))
       }
       nonceRef.current += 1
       setLastUpdate({
@@ -325,11 +321,7 @@ export function useWorkspaceChanges(workspacePath: string): WorkspaceChangesApi 
   )
 
   const applyReview = useCallback(
-    async (
-      filePath: string,
-      content: string,
-      changeIds: number[]
-    ): Promise<ApplyReviewResult> => {
+    async (filePath: string, content: string, changeIds: number[]): Promise<ApplyReviewResult> => {
       // How many pending records this file had before the review: used for the "partial review"
       // warning (the diff view only keeps the change ids it actually displayed).
       const before = pendingForPath(filePath).length

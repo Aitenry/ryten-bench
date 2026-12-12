@@ -207,7 +207,9 @@ export class SandboxService {
     this.verdict = this.probeChain()
     const verdict = this.verdict
     if ('unavailable' in verdict) {
-      sandboxLog.warn(`[Sandbox] No sandbox backend available (${this.platform()}): ${verdict.unavailable}`)
+      sandboxLog.warn(
+        `[Sandbox] No sandbox backend available (${this.platform()}): ${verdict.unavailable}`
+      )
     } else {
       sandboxLog.info(
         `[Sandbox] backend=${verdict.backend} enforcement=${verdict.enforcement} (platform=${this.platform()})`

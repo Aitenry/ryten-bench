@@ -234,9 +234,7 @@ function scheduleKeyProvisionRetry(userId: string): void {
           scheduleKeyProvisionRetry(userId)
           return
         }
-        logger.info(
-          '[DataPlatformSync] Data key became available; waking the sync loop'
-        )
+        logger.info('[DataPlatformSync] Data key became available; waking the sync loop')
         loopRuntime.scheduler?.requestPush()
       })
       .catch(() => scheduleKeyProvisionRetry(userId))
@@ -475,7 +473,11 @@ async function startLoop(userId: string): Promise<SyncLoopHandle | null> {
   // so any pull would fail authentication and any push would become unreadable elsewhere. The Vault
   // page reports the conflict; syncing resumes only after it is resolved.
   if (hasAccountKeyConflict()) {
-    setAvailability(false, 0, getAccountKeyConflict() ?? 'The local data key conflicts with the account')
+    setAvailability(
+      false,
+      0,
+      getAccountKeyConflict() ?? 'The local data key conflicts with the account'
+    )
     return null
   }
   // The account data space is being swapped: the database this loop would bind to is about to be

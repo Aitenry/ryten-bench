@@ -93,10 +93,7 @@ const GitChangesPane: React.FC<GitChangesPaneProps> = ({ workingTree, isDarkMode
             if (group.files.length === 0) return null
             return (
               <React.Fragment key={group.key}>
-                <div
-                  className={`gd-change-group is-${group.key}`}
-                  data-gd-change-group={group.key}
-                >
+                <div className={`gd-change-group is-${group.key}`} data-gd-change-group={group.key}>
                   <span className="gd-change-label">{group.label}</span>
                   <span className="gd-change-dash" aria-hidden="true" />
                   <span className="gd-change-count">{group.files.length}</span>
@@ -115,11 +112,13 @@ const GitChangesPane: React.FC<GitChangesPaneProps> = ({ workingTree, isDarkMode
                       <span className={`gd-file-status ${statusClass(file)}`}>
                         {statusLetter(file)}
                       </span>
-                      <Icon className="gd-change-file-icon" size={12} style={{ color: spec.color }} />
+                      <Icon
+                        className="gd-change-file-icon"
+                        size={12}
+                        style={{ color: spec.color }}
+                      />
                       <span className="gd-change-file-name">{name}</span>
-                      {directory ? (
-                        <span className="gd-change-file-path">{directory}</span>
-                      ) : null}
+                      {directory ? <span className="gd-change-file-path">{directory}</span> : null}
                       <span className="gd-change-file-stats">
                         {file.additions > 0 ? (
                           <span className="gd-add">+{file.additions}</span>

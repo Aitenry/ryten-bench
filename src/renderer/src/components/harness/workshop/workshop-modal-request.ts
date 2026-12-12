@@ -21,7 +21,7 @@ export interface WorkshopModalRequest {
 let pending: WorkshopModalRequest | null = null
 const listeners = new Set<() => void>()
 
-/** Request opening the plugin workshop (usually immediately followed by navigate('/plugins')) */
+/** Request opening the plugin workshop (usually immediately followed by navigation to the repository) */
 export function requestWorkshopModal(draftId?: string): void {
   pending = { draftId }
   for (const listener of [...listeners]) {

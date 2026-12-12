@@ -102,10 +102,7 @@ export function planReplayImages(selected: ReplayDialogue[]): Set<number> {
     if (urls.length === 0) continue
     let fits = true
     for (const url of urls) {
-      if (
-        images + 1 > MAX_REPLAYED_IMAGES ||
-        chars + url.length > MAX_REPLAYED_IMAGE_CHARS
-      ) {
+      if (images + 1 > MAX_REPLAYED_IMAGES || chars + url.length > MAX_REPLAYED_IMAGE_CHARS) {
         fits = false
         break
       }
@@ -178,9 +175,7 @@ export function planReplayToolImages(
     const toolBlocks = blocks.filter((block) => block?.type === 'tool')
     for (let ti = toolBlocks.length - 1; ti >= 0; ti--) {
       if (maskedToolKeys.has(`${d.id}:${ti}`)) continue
-      const tool = toolBlocks[ti].tool as
-        | { name?: unknown; images?: unknown }
-        | undefined
+      const tool = toolBlocks[ti].tool as { name?: unknown; images?: unknown } | undefined
       if (!tool || !Array.isArray(tool.images) || tool.images.length === 0) continue
       const toolName = typeof tool.name === 'string' ? tool.name : 'tool'
       for (let ii = tool.images.length - 1; ii >= 0; ii--) {

@@ -211,7 +211,9 @@ const DocEditorPane: React.FC<DocEditorPaneProps> = ({
       if (dirty) {
         // Local edits are unsaved: do not overwrite local content, just warn (saving later overwrites
         // the tool's write — a known tradeoff)
-        console.warn(`Document [${data.docId}] was modified by a chat tool, keeping local content with unsaved edits`)
+        console.warn(
+          `Document [${data.docId}] was modified by a chat tool, keeping local content with unsaved edits`
+        )
         return
       }
       // No local edits: reload the latest content written by the tool

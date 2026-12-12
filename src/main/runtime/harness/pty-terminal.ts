@@ -132,7 +132,8 @@ export class PtyTerminalManager {
     cols?: number
     rows?: number
   }): PtyOpenResult {
-    const topicId = Number.isFinite(input.topicId) && input.topicId > 0 ? Math.floor(input.topicId) : 0
+    const topicId =
+      Number.isFinite(input.topicId) && input.topicId > 0 ? Math.floor(input.topicId) : 0
     const forTopic = [...this.sessions.values()].filter((record) => record.topicId === topicId)
     if (forTopic.length >= MAX_PTY_SESSIONS_PER_TOPIC) {
       return { ok: false, error: 'too-many-sessions' }

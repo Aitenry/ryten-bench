@@ -35,9 +35,7 @@ function parseScope(value: unknown): GitScopeRequest | null {
   const candidate = value as { kind?: unknown; name?: unknown }
   if (candidate.kind === 'head') return { kind: 'head' }
   if (
-    (candidate.kind === 'branch' ||
-      candidate.kind === 'remote' ||
-      candidate.kind === 'tag') &&
+    (candidate.kind === 'branch' || candidate.kind === 'remote' || candidate.kind === 'tag') &&
     typeof candidate.name === 'string' &&
     candidate.name.length > 0 &&
     candidate.name.length <= 512
@@ -66,11 +64,7 @@ export function gitIpcHandlers(): IpcHandlerMap {
       const safePath = insideConfiguredWorkspace(workspacePath)
       if (!safePath) return { ok: false, code: 'no-workspace' }
       try {
-        const result = await readGitSnapshot(
-          safePath,
-          parseScope(scope),
-          parseRepoPath(repoPath)
-        )
+        const result = await readGitSnapshot(safePath, parseScope(scope), parseRepoPath(repoPath))
         if (!result.ok) {
           logger.warn(`[git] Read failed (${result.code}): ${result.detail ?? 'no detail'}`)
         }
@@ -94,7 +88,9 @@ export function gitIpcHandlers(): IpcHandlerMap {
           typeof hash === 'string' ? hash : ''
         )
         if (!result.ok) {
-          logger.warn(`[git] Commit detail failed (${result.code}): ${result.detail ?? 'no detail'}`)
+          logger.warn(
+            `[git] Commit detail failed (${result.code}): ${result.detail ?? 'no detail'}`
+          )
         }
         return result
       } catch (error) {

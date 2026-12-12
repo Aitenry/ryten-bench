@@ -15,7 +15,10 @@ for (const warning of edition.warnings) {
 }
 console.log(`[edition] building "${edition.edition}" from ${edition.sourcePath ?? 'defaults'}`)
 const editionDefine = {
-  __RBT_EDITION__: JSON.stringify(edition.edition)
+  __RBT_EDITION__: JSON.stringify(edition.edition),
+  // The connected build's default account endpoint (null when `cloud.baseUrl` is unset). Injected
+  // as a literal so the runtime does not have to read the build config file.
+  __RBT_CLOUD_BASE_URL__: JSON.stringify(edition.cloud.baseUrl)
 }
 
 /**

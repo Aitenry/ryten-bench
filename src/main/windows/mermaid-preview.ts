@@ -20,8 +20,7 @@ function buildPreviewPage(svg: string): string {
 
 export function registerMermaidPreviewIpc(): void {
   ipcMain.handle(MERMAID_CHANNELS.preview, (_event, svg: string) => {
-    const dataUrl =
-      'data:text/html;charset=utf-8,' + encodeURIComponent(buildPreviewPage(svg))
+    const dataUrl = 'data:text/html;charset=utf-8,' + encodeURIComponent(buildPreviewPage(svg))
     if (mermaidPreviewWin && !mermaidPreviewWin.isDestroyed()) {
       // On rapid consecutive previews the previous navigation is superseded by the next one and
       // rejects with ERR_ABORTED — swallow it to avoid an unhandled rejection in the main process

@@ -14,7 +14,7 @@ import TopBarEntryContent from './TopBarEntryContent'
  * this component only renders the entry.
  *
  * 2026-11-29: moved out of the left cluster to sit right after the subagent/collab entry, and
- * restyled as the same compact text button as that entry (icon + count, no "后台任务 ·" prefix)
+ * restyled as the same compact text button as that entry (icon + count, no "Background jobs ·" prefix)
  * so the two top-bar entries line up and the button no longer takes a wide box of its own.
  */
 interface BackgroundJobsButtonProps {

@@ -2,10 +2,10 @@
   "name": "${vars.id}",
   "version": "0.1.0",
   "private": true,
-  "description": "${vars.descriptionJson}",
+  "description": "${vars.descriptionEscaped}",
   "comments": {
-    "why": "草稿是一个普通 npm 项目：需要第三方包时在这个目录里 npm install <包名>，包会写进 dependencies；plugin_build 会把它打进插件自己的产物（宿主已有的包优先复用、不重复打包）。",
-    "host": "宿主单例（react/antd/electron 等）不要自己装：渲染层直接用宿主 vendor 与 @host/renderer/**，主进程用 electron / @host/main/**。"
+    "why": "The draft is an ordinary npm project: when you need a third-party package, run npm install <package-name> in this directory and it is added to dependencies; plugin_build bundles it into the plugin's own artifact (packages the host already has are reused first and never bundled twice).",
+    "host": "Do not install host singletons (react/antd/electron, etc.) yourself: the renderer uses the host vendor and @host/renderer/** directly, and the main process uses electron / @host/main/**."
   },
   "dependencies": {}
 }

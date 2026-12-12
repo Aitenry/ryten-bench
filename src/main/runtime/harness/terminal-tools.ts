@@ -29,9 +29,7 @@ import {
 
 /** Tool runtime context: the topic and the permission mode actually in effect for this call */
 function contextOf(config: unknown): { topicId: number; mode: PermissionMode } {
-  const cfg = config as
-    | { configurable?: { topicId?: unknown; sandboxMode?: unknown } }
-    | undefined
+  const cfg = config as { configurable?: { topicId?: unknown; sandboxMode?: unknown } } | undefined
   const topicId = typeof cfg?.configurable?.topicId === 'number' ? cfg.configurable.topicId : 0
   const injected = cfg?.configurable?.sandboxMode
   const mode = isPermissionMode(injected) ? injected : permissionGate.modeFor(topicId)
@@ -46,11 +44,7 @@ function modeLabel(texts: TerminalToolTexts, mode: PermissionMode): string {
 }
 
 /** Error code → localized text */
-function errorText(
-  texts: TerminalToolTexts,
-  error: TerminalErrorCode,
-  detail?: string
-): string {
+function errorText(texts: TerminalToolTexts, error: TerminalErrorCode, detail?: string): string {
   switch (error) {
     case 'too-many-sessions':
       return mainFormat(texts.tooMany, { limit: MAX_SESSIONS_PER_TOPIC })
@@ -108,7 +102,9 @@ export function buildTerminalTools(options: { workspacePath?: string }): Structu
         cwd: z
           .string()
           .optional()
-          .describe('Working directory, absolute or relative to the workspace root (default: workspace root)'),
+          .describe(
+            'Working directory, absolute or relative to the workspace root (default: workspace root)'
+          ),
         shell: z
           .enum(['pwsh', 'cmd', 'sh'])
           .optional()
@@ -125,16 +121,13 @@ export function buildTerminalTools(options: { workspacePath?: string }): Structu
       if (mode !== 'danger-full-access') {
         return mainFormat(texts.denied, { mode: modeLabel(texts, mode) })
       }
-      const sent = await terminalSessions.send(
-        session_id,
-        command,
-        wait_ms ?? DEFAULT_WAIT_MS
-      )
+      const sent = await terminalSessions.send(session_id, command, wait_ms ?? DEFAULT_WAIT_MS)
       if (!sent.ok) return errorText(texts, sent.error)
       const { result } = sent
       const header = mainFormat(texts.sendHeader, { id: session_id })
       const notes: string[] = []
-      if (result.timedOut) notes.push(mainFormat(texts.timedOut, { wait: wait_ms ?? DEFAULT_WAIT_MS }))
+      if (result.timedOut)
+        notes.push(mainFormat(texts.timedOut, { wait: wait_ms ?? DEFAULT_WAIT_MS }))
       let body: string
       if (result.binary) {
         body = mainFormat(texts.binaryNote, { chars: result.output.length })
@@ -162,7 +155,9 @@ export function buildTerminalTools(options: { workspacePath?: string }): Structu
           .min(200)
           .max(MAX_WAIT_MS)
           .optional()
-          .describe(`How long to wait for completion (default ${DEFAULT_WAIT_MS}ms, max ${MAX_WAIT_MS}ms)`)
+          .describe(
+            `How long to wait for completion (default ${DEFAULT_WAIT_MS}ms, max ${MAX_WAIT_MS}ms)`
+          )
       })
     }
   )
@@ -175,7 +170,8 @@ export function buildTerminalTools(options: { workspacePath?: string }): Structu
       const header = mainFormat(texts.readHeader, { id: session_id })
       const notes: string[] = []
       if (read.truncated) notes.push(texts.readTruncated)
-      if (read.droppedChars > 0) notes.push(mainFormat(texts.readDropped, { chars: read.droppedChars }))
+      if (read.droppedChars > 0)
+        notes.push(mainFormat(texts.readDropped, { chars: read.droppedChars }))
       const body = read.binary
         ? mainFormat(texts.binaryNote, { chars: read.text.length })
         : read.text.trim() === ''
@@ -236,8 +232,7 @@ export function buildTerminalTools(options: { workspacePath?: string }): Structu
     },
     {
       name: 'terminal_list',
-      description:
-        "List this conversation's terminal sessions: shell, cwd, liveness, unread size.",
+      description: "List this conversation's terminal sessions: shell, cwd, liveness, unread size.",
       schema: z.object({})
     }
   )

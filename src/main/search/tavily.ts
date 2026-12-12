@@ -23,7 +23,8 @@ function classifyTavilyError(error: unknown): {
   if (httpStatus === 401 || httpStatus === 403) return { code: 'unauthorized', message }
   if (httpStatus === 429) return { code: 'rate-limited', message }
   if (httpStatus !== undefined) return { code: 'provider-error', message }
-  if (/unauthorized|invalid api key|api key/i.test(message)) return { code: 'unauthorized', message }
+  if (/unauthorized|invalid api key|api key/i.test(message))
+    return { code: 'unauthorized', message }
   if (/rate.?limit|too many requests|quota/i.test(message)) return { code: 'rate-limited', message }
   if (/timeout|abort|ETIMEDOUT/i.test(message)) return { code: 'timeout', message }
   if (/ENOTFOUND|ECONNREFUSED|network|fetch failed/i.test(message)) {
@@ -34,12 +35,8 @@ function classifyTavilyError(error: unknown): {
 
 export const tavilySearchProvider: SearchProvider = {
   id: 'tavily',
-  requiresKey: true,
-  async search(request: SearchRequest, apiKey?: string): Promise<SearchOutcome> {
+  async search(request: SearchRequest, apiKey: string): Promise<SearchOutcome> {
     const startedAt = Date.now()
-    if (!apiKey) {
-      return { ok: false, provider: 'tavily', code: 'not-configured', message: 'missing API key' }
-    }
     try {
       const client = tavily({ apiKey })
       const response = await client.search(request.query.trim(), {

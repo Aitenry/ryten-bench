@@ -1,7 +1,7 @@
 import type { NotificationTarget } from '../notifications'
 
 /**
- * **Plugin inbox** — the in-app message center ("消息" panel in the shell sidebar).
+ * **Plugin inbox** — the in-app message center ("Messages" panel in the shell sidebar).
  *
  * Deliberately separate from OS notifications:
  * - OS notification (`ctx.notifications.show`): a transient toast raised by Electron; the OS shows

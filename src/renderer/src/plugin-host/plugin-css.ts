@@ -84,9 +84,7 @@ export async function fetchPluginCss(id: string): Promise<PluginCssBundle | null
       const dropped = audit.dropped.slice(0, 6).join(' | ')
       console.warn(
         `[plugin:${id}] Dropped ${audit.dropped.length} global rules in plugin.css that would affect the host` +
-          (audit.imports.length > 0
-            ? `, plus ${audit.imports.length} @import rules removed`
-            : '') +
+          (audit.imports.length > 0 ? `, plus ${audit.imports.length} @import rules removed` : '') +
           (dropped ? `: ${dropped}${audit.dropped.length > 6 ? ' ...' : ''}` : '')
       )
     }

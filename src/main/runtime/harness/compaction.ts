@@ -251,5 +251,8 @@ export function pruneToolOutput(text: string, budget = TOOL_RESULT_PRUNE_CHARS):
 
 /** Safe error formatting for logs */
 export function compactionError(err: unknown): void {
-  logger.warn('[Compaction] Summary compaction failed, falling back to character-budget truncation:', err)
+  logger.warn(
+    '[Compaction] Summary compaction failed, falling back to character-budget truncation:',
+    err
+  )
 }

@@ -27,7 +27,12 @@ export interface NormalizedImage {
 }
 
 /** Return as-is (keep the original mime and byte count) */
-function keepOriginal(dataUrl: string, mimeType: string, bytes: number, dims?: { width: number; height: number }): NormalizedImage {
+function keepOriginal(
+  dataUrl: string,
+  mimeType: string,
+  bytes: number,
+  dims?: { width: number; height: number }
+): NormalizedImage {
   return {
     dataUrl,
     mimeType,

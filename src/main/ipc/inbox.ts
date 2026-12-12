@@ -19,7 +19,9 @@ function normalizeIds(value: unknown): string[] | undefined {
 export function registerPluginInboxIpc(): void {
   ipcMain.handle(PLUGIN_INBOX_IPC.list, () => listInbox())
 
-  ipcMain.handle(PLUGIN_INBOX_IPC.markRead, (_event, ids: unknown) => markInboxRead(normalizeIds(ids)))
+  ipcMain.handle(PLUGIN_INBOX_IPC.markRead, (_event, ids: unknown) =>
+    markInboxRead(normalizeIds(ids))
+  )
 
   ipcMain.handle(PLUGIN_INBOX_IPC.clear, (_event, pluginId: unknown) =>
     clearInbox(typeof pluginId === 'string' && pluginId.length > 0 ? pluginId : undefined)

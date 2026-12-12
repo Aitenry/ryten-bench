@@ -21,12 +21,13 @@ import { runConfinedShell, sandboxDenialText, sandboxUnavailableText } from '../
 import type { SandboxMode } from '../../sandbox/types'
 import { jobsRegistry } from './jobs'
 import { AnsiStripper, stripAnsi } from './terminal-core'
+import { walkSearchEntries } from './fs-search'
+import { searchFiles } from './grep-search'
 import {
   MAX_EXEC_CHARS,
   MAX_FILE_CHARS,
   MAX_FILE_READ_CHARS,
-  MAX_OUTPUT_CHARS,
-  MAX_SCAN_ENTRIES
+  MAX_OUTPUT_CHARS
 } from './tool-limits'
 
 /**
@@ -446,27 +447,6 @@ function globToRegExp(pattern: string): RegExp {
   return new RegExp(re)
 }
 
-/** Recursively collect relative paths under a directory (bounded) */
-function walkDir(root: string, relDir: string, out: string[], cap = MAX_SCAN_ENTRIES): void {
-  if (out.length >= cap) return
-  let entries: fs.Dirent[]
-  try {
-    entries = fs.readdirSync(path.join(root, relDir), { withFileTypes: true })
-  } catch {
-    return
-  }
-  for (const entry of entries) {
-    if (out.length >= cap) return
-    const rel = relDir ? `${relDir}/${entry.name}` : entry.name
-    if (entry.isDirectory()) {
-      out.push(rel + '/')
-      walkDir(root, rel, out, cap)
-    } else if (entry.isFile()) {
-      out.push(rel)
-    }
-  }
-}
-
 /**
  * Scale or re-encode an image within pixel/byte budgets (Electron nativeImage).
  *
@@ -589,9 +569,7 @@ function buildReadDocumentTool(
       description:
         'Extract document text from the virtual filesystem: .docx (plain text), .xlsx (all sheets as TSV), .pptx (text per slide), or plain text (.csv/.tsv/.md/.txt/.json/.yaml/.log). PDF unsupported. Large documents truncate at 20000 characters; pass max_chars to widen.',
       schema: z.object({
-        file_path: z
-          .string()
-          .describe('Virtual path of the document, e.g. /uploads/report.docx'),
+        file_path: z.string().describe('Virtual path of the document, e.g. /uploads/report.docx'),
         max_chars: z
           .number()
           .int()
@@ -743,8 +721,8 @@ export function buildFsTools(options: FsBackendOptions): StructuredToolInterface
         // Normalize: scale or re-encode large images/byte sizes before context (falls back to the original on failure)
         const normalized = normalizeImageForContext(result)
         const note = normalized.normalized ? tr.readImage.normalizedNote : ''
-        const text = (
-          normalized.dimensions
+        const text =
+          (normalized.dimensions
             ? mainFormat(tr.readImage.ok, {
                 path: file_path,
                 mime: normalized.mimeType,
@@ -756,8 +734,7 @@ export function buildFsTools(options: FsBackendOptions): StructuredToolInterface
                 path: file_path,
                 mime: normalized.mimeType,
                 bytes: normalized.bytes.toLocaleString()
-              })
-        ) + note
+              })) + note
         recordToolFacts(callId, {
           image: true,
           bytes: normalized.bytes,
@@ -1139,7 +1116,8 @@ export function buildFsTools(options: FsBackendOptions): StructuredToolInterface
         return mainFormat(tr.applyPatch.applied, {
           files: planned.length,
           summary: summaries.join('\n')
-        })      },
+        })
+      },
       {
         name: 'apply_patch',
         description:
@@ -1199,10 +1177,15 @@ export function buildFsTools(options: FsBackendOptions): StructuredToolInterface
         }
         try {
           const regex = globToRegExp(pattern)
-          const relPaths: string[] = []
-          walkDir(resolved.realPath, '', relPaths)
-          const matches = relPaths.filter((rel) => regex.test(rel)).slice(0, 200)
-          return JSON.stringify({ pattern, files: matches })
+          // Async traversal: a large tree must not block the main process (the old sync walk froze
+          // the window on workspaces with node_modules). Ignored dependency/build trees are skipped.
+          const walk = await walkSearchEntries(resolved.realPath, { signal: config?.signal })
+          const matches = walk.entries.filter((rel) => regex.test(rel)).slice(0, 200)
+          return JSON.stringify({
+            pattern,
+            files: matches,
+            ...(walk.truncated ? { truncated: true } : {})
+          })
         } catch (err) {
           const code = (err as NodeJS.ErrnoException)?.code
           if (typeof code === 'string' && ACCESS_DENIED_CODES.has(code)) {
@@ -1218,7 +1201,7 @@ export function buildFsTools(options: FsBackendOptions): StructuredToolInterface
         name: 'glob',
         isConcurrencySafe: () => true,
         description:
-          'Find files and directories by path pattern in the virtual filesystem. Patterns support *, ** and ? (e.g. **/*.md) and are matched against paths, not file contents; use grep to search inside files.',
+          'Find files and directories by path pattern in the virtual filesystem. Patterns support *, ** and ? (e.g. **/*.md) and are matched against paths, not file contents; use grep to search inside files. Dependency, VCS and build output directories (node_modules, .git, dist, …) are skipped automatically; pass one as `path` to search inside it.',
         schema: z.object({
           pattern: z.string().describe('Glob pattern, e.g. **/*.md'),
           path: z
@@ -1240,36 +1223,28 @@ export function buildFsTools(options: FsBackendOptions): StructuredToolInterface
         try {
           const regex = new RegExp(pattern)
           const fileRegex = fileGlob ? globToRegExp(fileGlob) : null
-          const relPaths: string[] = []
-          walkDir(resolved.realPath, '', relPaths)
-          const matches: { path: string; line: number; content: string }[] = []
-          for (const rel of relPaths) {
-            if (rel.endsWith('/')) continue
-            if (fileRegex && !fileRegex.test(rel)) continue
-            if (matches.length >= 100) break
-            try {
-              const abs = path.join(resolved.realPath, rel)
-              const stat = fs.statSync(abs)
-              if (stat.size > 1024 * 1024) continue // skip files over 1MB
-              const lines = fs.readFileSync(abs, 'utf-8').split('\n')
-              for (let i = 0; i < lines.length; i++) {
-                if (regex.test(lines[i])) {
-                  matches.push({ path: '/' + rel, line: i + 1, content: lines[i].slice(0, 200) })
-                  if (matches.length >= 100) break
-                }
-              }
-            } catch {
-              // Skip files that fail individually (EPERM etc.)
-            }
+          // The scan is async, ignores dependency/build trees and is bounded by file size, match
+          // count and wall time. It used to be a fully synchronous walk in the main process: one
+          // grep over node_modules froze the window for seconds.
+          const result = await searchFiles({
+            root: resolved.realPath,
+            regex,
+            fileFilter: fileRegex ? (relativePath) => fileRegex.test(relativePath) : undefined,
+            signal: config?.signal
+          })
+          const payload: Record<string, unknown> = { matches: result.matches }
+          if (result.truncated && !result.aborted) {
+            payload.truncated = true
+            payload.note = tr.grep.truncated
           }
-          return JSON.stringify({ matches })
+          return JSON.stringify(payload)
         } catch (err) {
           const code = (err as NodeJS.ErrnoException)?.code
           if (typeof code === 'string' && ACCESS_DENIED_CODES.has(code)) {
             logger.warn(`[FsBackend] grep "${pattern}" blocked by ${code}`)
             return JSON.stringify({ matches: [] })
           }
-          const failed = mainFormat(tr.glob.failed, { message: (err as Error).message })
+          const failed = mainFormat(tr.grep.failed, { message: (err as Error).message })
           recordToolFacts(callId, { error: failed })
           return failed
         }
@@ -1278,7 +1253,7 @@ export function buildFsTools(options: FsBackendOptions): StructuredToolInterface
         name: 'grep',
         isConcurrencySafe: () => true,
         description:
-          'Search file contents in the virtual filesystem and return matching lines with their paths and line numbers. The pattern is a regular expression matched against each line; use glob to narrow which files are searched.',
+          'Search file contents in the virtual filesystem and return matching lines with their paths and line numbers. The pattern is a regular expression matched against each line; use glob to narrow which files are searched. Dependency, VCS and build output directories (node_modules, .git, dist, …) are skipped automatically (pass one as `path` to search inside it); returns at most 100 matches and a `truncated` flag when the search budget is hit.',
         schema: z.object({
           pattern: z
             .string()

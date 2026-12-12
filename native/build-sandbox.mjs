@@ -66,7 +66,7 @@ function targetDirName() {
 /** Windows runner: produced on every platform (also present in Linux/macOS packaging for cross-platform assembly). */
 function buildWindowsRunner() {
   if (!existsSync(runnerSource)) {
-    throw new Error(`缺少 Windows runner 源码：${runnerSource}`)
+    throw new Error(`Missing Windows runner source: ${runnerSource}`)
   }
   mkdirSync(outRoot, { recursive: true })
   const target = join(outRoot, 'win32-sandbox-runner.cjs')
@@ -90,21 +90,21 @@ function buildLandlockLauncher() {
   const compiler = process.env.CC || 'cc'
   if (forceDynamic) {
     compile(compiler, outFile, [])
-    console.log('[sandbox] 按要求使用动态链接（--dynamic）')
+    console.log('[sandbox] Dynamic linking requested (--dynamic)')
   } else {
     try {
       compile(compiler, outFile, ['-static'])
-      console.log('[sandbox] 静态链接成功（不依赖发行版 libc 版本）')
+      console.log('[sandbox] Static link succeeded (no distro libc version dependency)')
     } catch (error) {
       console.warn(
-        '[sandbox] 静态链接失败，回退动态链接：产物需要与目标发行版的 glibc 兼容',
+        '[sandbox] Static link failed, falling back to dynamic linking: the artifact must stay compatible with the target distro glibc',
         error instanceof Error ? error.message : error
       )
       compile(compiler, outFile, [])
     }
   }
   chmodSync(outFile, 0o755)
-  console.log(`[sandbox] Linux 启动器 → ${outFile}`)
+  console.log(`[sandbox] Linux launcher → ${outFile}`)
 }
 
 /* ────────────────────────── Packaged-artifact self-check (--selfcheck) ────────────────────────── */
@@ -131,14 +131,14 @@ function expect(label, condition, detail = '') {
  * meaningless number (on the 2026-09-27 CI run it was `exit=3221225794`, revealing nothing).
  */
 function describeExit(status) {
-  if (status === null || status === undefined) return 'exit=null（进程没起来）'
+  if (status === null || status === undefined) return 'exit=null (process did not start)'
   const unsigned = status >>> 0
   const notable = {
-    0xc0000142: 'STATUS_DLL_INIT_FAILED：进程在 DLL/控制台初始化阶段就死了',
+    0xc0000142: 'STATUS_DLL_INIT_FAILED: process died during DLL/console initialization',
     0xc0000135: 'STATUS_DLL_NOT_FOUND',
     0xc0000005: 'STATUS_ACCESS_VIOLATION',
-    125: '启动器失败签名退出码（沙箱坏了，命令没执行）',
-    127: 'runner 失败签名退出码（沙箱坏了，命令没执行）'
+    125: 'launcher failure-signature exit code (sandbox broken, command never ran)',
+    127: 'runner failure-signature exit code (sandbox broken, command never ran)'
   }[unsigned]
   const code = unsigned >= 0x100 ? `0x${unsigned.toString(16)}` : String(status)
   return `exit=${code}${notable ? ` (${notable})` : ''}`
@@ -147,7 +147,7 @@ function describeExit(status) {
 /** Diagnostic summary of one restricted run: exit code + tail of child output (CI logs are undiagnosable without it) */
 function describeRun(result) {
   const output = `${result.stdout ?? ''}${result.stderr ?? ''}`.trim()
-  return `${describeExit(result.status)}${output ? ` out=${JSON.stringify(output.slice(-300))}` : ' out=(空)'}`
+  return `${describeExit(result.status)}${output ? ` out=${JSON.stringify(output.slice(-300))}` : ' out=(empty)'}`
 }
 
 /** Packaged app roots inside one distribution directory (`…-unpacked`, or a macOS `.app` bundle). */
@@ -234,7 +234,7 @@ function selfcheckWindows(root, sandboxDir) {
   const probe = (mode, target, label) =>
     run(mode, [runtime ?? process.execPath, probeScript, target, label])
 
-  console.log(`  运行时：${runtime ?? process.execPath}`)
+  console.log(`  runtime: ${runtime ?? process.execPath}`)
   for (const path of [outside, escape]) rmSync(path, { force: true })
 
   // Control group 1: the out-of-artifact target path is writable outside the sandbox — otherwise
@@ -245,11 +245,14 @@ function selfcheckWindows(root, sandboxDir) {
       ['-e', `require('fs').writeFileSync(${JSON.stringify(outside)}, 'x')`],
       { windowsHide: true }
     )
-    expect('对照组：工作区外的目标路径在沙箱外可写（拒绝断言才有意义）', existsSync(outside))
+    expect(
+      'control: out-of-workspace target is writable outside the sandbox (otherwise the denial assertion proves nothing)',
+      existsSync(outside)
+    )
     rmSync(outside, { force: true }) // a later "out-of-bounds denied" check requires this path to be absent
   } catch (error) {
     expect(
-      '对照组：工作区外目标可写',
+      'control: out-of-workspace target is writable',
       false,
       error instanceof Error ? error.message : String(error)
     )
@@ -268,7 +271,7 @@ function selfcheckWindows(root, sandboxDir) {
     }
   )
   expect(
-    '对照组：同一条 cmd 命令在沙箱外可跑并写出文件',
+    'control: the same cmd command runs outside the sandbox and writes the file',
     controlShell.status === 0 &&
       (controlShell.stdout ?? '').includes('ran-control') &&
       existsSync(join(ws, 'control.txt')),
@@ -285,14 +288,18 @@ function selfcheckWindows(root, sandboxDir) {
       windowsHide: true
     }
   )
-  expect('对照组：越界相对路径（..\\）在沙箱外可写', existsSync(escape), describeRun(controlEscape))
+  expect(
+    'control: out-of-bounds relative path (..\\) is writable outside the sandbox',
+    existsSync(escape),
+    describeRun(controlEscape)
+  )
   rmSync(escape, { force: true })
 
   // Write inside the workspace: besides the file existing, the child must have printed the run
   // probe (proving the child actually performed the write)
   const inside = shell('workspace-write', 'echo ran-inside& echo x > inside.txt')
   expect(
-    'workspace-write：工作区内写入成功（子进程确有运行）',
+    'workspace-write: write inside the workspace succeeds (the child actually ran)',
     inside.status === 0 &&
       (inside.stdout ?? '').includes('ran-inside') &&
       existsSync(join(ws, 'inside.txt')),
@@ -301,7 +308,7 @@ function selfcheckWindows(root, sandboxDir) {
 
   const again = shell('workspace-write', 'echo ran-again& echo again > again.txt')
   expect(
-    'workspace-write：同一工作区再次授权（幂等检查路径）可用',
+    'workspace-write: re-authorizing the same workspace works (idempotent path)',
     again.status === 0 &&
       (again.stdout ?? '').includes('ran-again') &&
       existsSync(join(ws, 'again.txt')),
@@ -315,7 +322,7 @@ function selfcheckWindows(root, sandboxDir) {
     'echo ran-escape& echo x > ..\\ryten-selfcheck-escape.txt'
   )
   expect(
-    'workspace-write：工作区外写入被内核拒绝且文件不存在',
+    'workspace-write: out-of-workspace write is denied by the kernel and no file exists',
     (escapeShell.stdout ?? '').includes('ran-escape') &&
       escapeShell.status !== 0 &&
       !existsSync(escape),
@@ -325,7 +332,7 @@ function selfcheckWindows(root, sandboxDir) {
   rmSync(join(ws, 'readonly.txt'), { force: true })
   const readOnly = shell('read-only', 'echo ran-readonly& echo x > readonly.txt')
   expect(
-    'read-only：连工作区内都写不了',
+    'read-only: not even the workspace is writable',
     (readOnly.stdout ?? '').includes('ran-readonly') &&
       readOnly.status !== 0 &&
       !existsSync(join(ws, 'readonly.txt')),
@@ -338,7 +345,7 @@ function selfcheckWindows(root, sandboxDir) {
   rmSync(join(ws, 'probe-inside.txt'), { force: true })
   const probeInside = probe('workspace-write', 'probe-inside.txt', 'inside')
   expect(
-    'workspace-write：非控制台子进程（打包 Electron 的 node 模式）工作区内写入成功',
+    'workspace-write: non-console child (packaged Electron in node mode) writes inside the workspace',
     (probeInside.stdout ?? '').includes('probe:inside:wrote') &&
       existsSync(join(ws, 'probe-inside.txt')),
     describeRun(probeInside)
@@ -346,13 +353,13 @@ function selfcheckWindows(root, sandboxDir) {
 
   const probeEscape = probe('workspace-write', outside, 'escape')
   expect(
-    'workspace-write：非控制台子进程越界写入被拒绝',
+    'workspace-write: non-console child out-of-bounds write is denied',
     (probeEscape.stdout ?? '').includes('probe:escape:denied') && !existsSync(outside),
     describeRun(probeEscape)
   )
 
   const cleanup = shell('cleanup', 'echo unused')
-  expect('cleanup：撤销工作区 ACE 成功', cleanup.status === 0, describeRun(cleanup))
+  expect('cleanup: revoking the workspace ACE succeeds', cleanup.status === 0, describeRun(cleanup))
 
   rmSync(ws, { recursive: true, force: true })
   rmSync(escape, { force: true })
@@ -364,10 +371,14 @@ function selfcheckLinux(sandboxDir) {
   const dir = readdirSync(sandboxDir).find((name) => name.startsWith('linux-'))
   const launcher = dir ? join(sandboxDir, dir, 'ryten-landlock-launcher') : null
   if (!launcher || !existsSync(launcher)) {
-    expect('打包产物内含 Linux 启动器', false, launcher ?? '(无 linux-* 目录)')
+    expect(
+      'packaged artifact contains the Linux launcher',
+      false,
+      launcher ?? '(no linux-* directory)'
+    )
     return
   }
-  expect('打包产物内含 Linux 启动器', true)
+  expect('packaged artifact contains the Linux launcher', true)
   const ws = mkdtempSync(join(tmpdir(), 'ryten-selfcheck-'))
   const outside = join(homedir(), 'ryten-sandbox-selfcheck.txt')
   /**
@@ -399,12 +410,16 @@ function selfcheckLinux(sandboxDir) {
   const workspaceWrite = ['/tmp', ws]
 
   const probe = run([], 'true')
-  expect('启动器可用（自我限制后 exec 成功）', probe.status === 0, describeRun(probe))
+  expect(
+    'launcher works (exec succeeds after self-restriction)',
+    probe.status === 0,
+    describeRun(probe)
+  )
 
   rmSync(join(ws, 'inside.txt'), { force: true })
   const inside = run(workspaceWrite, 'echo ran-inside; echo x > inside.txt')
   expect(
-    'workspace-write：工作区内写入成功（子进程确有运行）',
+    'workspace-write: write inside the workspace succeeds (the child actually ran)',
     inside.status === 0 &&
       (inside.stdout ?? '').includes('ran-inside') &&
       existsSync(join(ws, 'inside.txt')),
@@ -414,7 +429,7 @@ function selfcheckLinux(sandboxDir) {
   rmSync(outside, { force: true })
   const escape = run(workspaceWrite, `echo ran-outside; echo x > '${outside}'`)
   expect(
-    'workspace-write：工作区外写入被拒绝且文件不存在',
+    'workspace-write: out-of-workspace write is denied and no file exists',
     (escape.stdout ?? '').includes('ran-outside') && escape.status !== 0 && !existsSync(outside),
     describeRun(escape)
   )
@@ -422,7 +437,7 @@ function selfcheckLinux(sandboxDir) {
   rmSync(join(ws, 'readonly.txt'), { force: true })
   const readOnly = run([], 'echo ran-readonly; echo x > readonly.txt')
   expect(
-    'read-only：连工作区内都写不了',
+    'read-only: not even the workspace is writable',
     (readOnly.stdout ?? '').includes('ran-readonly') &&
       readOnly.status !== 0 &&
       !existsSync(join(ws, 'readonly.txt')),
@@ -436,14 +451,16 @@ function selfcheckLinux(sandboxDir) {
 function selfcheck(explicitRoot) {
   const roots = packagedRoots(explicitRoot)
   if (roots.length === 0) {
-    console.log('[sandbox] 找不到打包产物（先跑一次 electron-builder --dir，或显式给目录）')
+    console.log(
+      '[sandbox] No packaged artifact found (run electron-builder --dir first, or pass the directory explicitly)'
+    )
     return false
   }
   for (const root of roots) {
     const sandboxDir = join(root, 'resources', 'sandbox')
-    console.log(`\n── 自检打包产物：${root}`)
+    console.log(`\n── Self-checking packaged artifact: ${root}`)
     expect(
-      '产物内含 resources/sandbox/win32-sandbox-runner.cjs',
+      'artifact contains resources/sandbox/win32-sandbox-runner.cjs',
       existsSync(join(sandboxDir, 'win32-sandbox-runner.cjs')),
       sandboxDir
     )
@@ -455,16 +472,16 @@ function selfcheck(explicitRoot) {
       join(root, 'Resources', 'app.asar.unpacked', 'resources', 'sandbox')
     ].filter((path) => existsSync(path))
     expect(
-      'asar 里没有第二份 sandbox（只走 extraResources）',
+      'no second copy of the sandbox inside asar (extraResources only)',
       duplicates.length === 0,
       duplicates.join(', ')
     )
     if (!existsSync(sandboxDir)) continue
     if (process.platform === 'win32') selfcheckWindows(root, sandboxDir)
     else if (process.platform === 'linux') selfcheckLinux(sandboxDir)
-    else expect('macOS 用系统自带 sandbox-exec，只断言资产存在', true)
+    else expect('macOS uses the built-in sandbox-exec; only assert the asset exists', true)
   }
-  console.log(`\n[sandbox] 自检完成：通过 ${checked} 项，失败 ${failed} 项`)
+  console.log(`\n[sandbox] Self-check done: ${checked} passed, ${failed} failed`)
   return failed === 0
 }
 
@@ -480,9 +497,9 @@ buildWindowsRunner()
 if (process.platform === 'linux') {
   buildLandlockLauncher()
 } else if (process.platform === 'darwin') {
-  console.log('[sandbox] macOS 用系统自带的 sandbox-exec，无需编译启动器')
+  console.log('[sandbox] macOS uses the built-in sandbox-exec; no launcher to compile')
 } else {
   console.log(
-    '[sandbox] 非 Linux 平台跳过启动器编译（交叉构建请用 `node docker/verify-sandbox.mjs`，它在容器内按架构编译）'
+    '[sandbox] Skipping launcher compilation on non-Linux platforms (for cross-builds use `node docker/verify-sandbox.mjs`, which compiles per architecture in a container)'
   )
 }

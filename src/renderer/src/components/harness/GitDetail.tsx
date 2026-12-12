@@ -73,7 +73,8 @@ const DEFAULT_CHANGES_HEIGHT = 196
 const DEFAULT_REFS_HEIGHT = 170
 const SPLIT_STEP = 16
 
-const ERROR_COPY = {  'no-workspace': {
+const ERROR_COPY = {
+  'no-workspace': {
     title: 'harness.startPage.git.noWorkspace',
     hint: 'harness.startPage.git.noWorkspaceHint'
   },
@@ -159,11 +160,7 @@ const GitDetail: React.FC<GitDetailProps> = ({ workspacePath, isDarkMode, onBack
       if (initial) setLoading(true)
       else setBusy(true)
       try {
-        const response = await harnessApi.git.read(
-          workspacePath,
-          nextScope,
-          nextRepoPath
-        )
+        const response = await harnessApi.git.read(workspacePath, nextScope, nextRepoPath)
         if (seq !== loadSeq.current) return
         setResult(response)
         if (response.ok) {
@@ -277,10 +274,7 @@ const GitDetail: React.FC<GitDetailProps> = ({ workspacePath, isDarkMode, onBack
   }, [commitQuery, commits, sortDesc])
 
   const tipHash = commits[0]?.hash ?? null
-  const unpushedSet = useMemo(
-    () => new Set(snapshot?.unpushed ?? []),
-    [snapshot?.unpushed]
-  )
+  const unpushedSet = useMemo(() => new Set(snapshot?.unpushed ?? []), [snapshot?.unpushed])
   const refKinds = useMemo(() => {
     const kinds = new Map<string, GitRefKind>()
     for (const ref of snapshot?.refs ?? []) kinds.set(ref.name, ref.kind)
@@ -301,21 +295,19 @@ const GitDetail: React.FC<GitDetailProps> = ({ workspacePath, isDarkMode, onBack
   }, [sortDesc, visibleCommits])
   const showUnpushedGroup = Boolean(
     snapshot &&
-      snapshot.scope.kind === 'head' &&
-      snapshot.upstream &&
-      snapshot.ahead > 0 &&
-      snapshot.unpushed.length > 0 &&
-      sortDesc &&
-      !commitQuery.trim()
+    snapshot.scope.kind === 'head' &&
+    snapshot.upstream &&
+    snapshot.ahead > 0 &&
+    snapshot.unpushed.length > 0 &&
+    sortDesc &&
+    !commitQuery.trim()
   )
   const firstPushedIndex = useMemo(
     () => visibleCommits.findIndex((commit) => !unpushedSet.has(commit.hash)),
     [unpushedSet, visibleCommits]
   )
   const showPushBoundary =
-    showUnpushedGroup &&
-    firstPushedIndex > 0 &&
-    firstPushedIndex < visibleCommits.length
+    showUnpushedGroup && firstPushedIndex > 0 && firstPushedIndex < visibleCommits.length
   const refresh = useCallback((): void => {
     void load(scope, snapshotRef.current === null, repoPathRef.current)
   }, [load, scope])
@@ -754,11 +746,7 @@ const GitDetail: React.FC<GitDetailProps> = ({ workspacePath, isDarkMode, onBack
         aria-expanded={isFolder ? row.expanded : undefined}
         aria-selected={isSelected}
         title={ref?.fullName ?? label}
-        className={[
-          'gd-row',
-          isSelected ? 'is-selected' : '',
-          isCurrent ? 'is-current' : ''
-        ]
+        className={['gd-row', isSelected ? 'is-selected' : '', isCurrent ? 'is-current' : '']
           .filter(Boolean)
           .join(' ')}
         style={{ paddingLeft: 8 + row.depth * 15 }}
@@ -817,11 +805,7 @@ const GitDetail: React.FC<GitDetailProps> = ({ workspacePath, isDarkMode, onBack
     }
     return (
       <div className="gd-body">
-        <div
-          ref={changesRef}
-          className="gd-changes-slot"
-          style={{ height: changesHeight }}
-        >
+        <div ref={changesRef} className="gd-changes-slot" style={{ height: changesHeight }}>
           <GitChangesPane workingTree={snapshot.workingTree} isDarkMode={isDarkMode} />
         </div>
         {splitter('changes', changesHeight, MIN_CHANGES_HEIGHT, () =>
@@ -862,9 +846,7 @@ const GitDetail: React.FC<GitDetailProps> = ({ workspacePath, isDarkMode, onBack
             )}
           </div>
         </section>
-        {splitter('refs', refsHeight, MIN_REFS_HEIGHT, () =>
-          setRefsHeight(DEFAULT_REFS_HEIGHT)
-        )}
+        {splitter('refs', refsHeight, MIN_REFS_HEIGHT, () => setRefsHeight(DEFAULT_REFS_HEIGHT))}
         <section className="gd-history-pane" ref={historyRef}>
           <div className="gd-hist-head">
             {searchOpen ? (
@@ -959,14 +941,10 @@ const GitDetail: React.FC<GitDetailProps> = ({ workspacePath, isDarkMode, onBack
                 const time = relativeCommitTime(commit.date)
                 const timeLabel =
                   time.kind === 'today'
-                    ? String(
-                        t('harness.startPage.git.relativeToday', { time: time.clock })
-                      )
+                    ? String(t('harness.startPage.git.relativeToday', { time: time.clock }))
                     : time.kind === 'yesterday'
-                      ? String(
-                          t('harness.startPage.git.relativeYesterday', { time: time.clock })
-                        )
-                      : time.text ?? ''
+                      ? String(t('harness.startPage.git.relativeYesterday', { time: time.clock }))
+                      : (time.text ?? '')
                 const graph = graphRows[index] ?? {
                   lane: 0,
                   throughLanes: [],
@@ -1017,13 +995,8 @@ const GitDetail: React.FC<GitDetailProps> = ({ workspacePath, isDarkMode, onBack
     )
   })()
 
-
   return (
-    <div
-      className="gd-root"
-      data-gd-theme={isDarkMode ? 'dark' : 'light'}
-      style={vars}
-    >
+    <div className="gd-root" data-gd-theme={isDarkMode ? 'dark' : 'light'} style={vars}>
       {header}
       {error && snapshot ? (
         <div className="gd-banner">

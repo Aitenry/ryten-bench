@@ -6,6 +6,7 @@ import type { ModuleLoader } from './css'
 import { configureWorkshopRoot, distDir, draftDir, isWorkshopReady } from './paths'
 import { draftSourceHash } from './fingerprint'
 import { readDraftMeta } from './store'
+import { PLUGIN_MANIFEST_FILE, WORKSHOP_MANIFEST_FILE } from '../../shared/plugin/package'
 
 /**
  * **Host wiring** for the workshop: the service itself does not import electron (so offline
@@ -91,7 +92,9 @@ export function isWorkshopConfigured(): boolean {
 /** Get the host wiring (throws a readable error when not wired) */
 export function workshopHost(): WorkshopHost {
   if (!host) {
-    throw new Error('插件工坊尚未接线（宿主未注入工坊能力）')
+    throw new Error(
+      'Plugin workshop is not wired (the host did not inject the workshop capability)'
+    )
   }
   return host
 }
@@ -128,9 +131,9 @@ export function createNodeLoader(bases: string[]): ModuleLoader {
   }
   const fail = (id: string): never => {
     throw new Error(
-      `解析不到模块 '${id}'（尝试的基准：${clean.join(' / ') || '（空）'}）。` +
-        `插件构建需要 esbuild（样式生成还需要 tailwindcss）：` +
-        `开发环境由仓库 node_modules 提供；打包后的应用需要把它们放进 dependencies 并加入 asarUnpack。`
+      `Cannot resolve module '${id}' (bases tried: ${clean.join(' / ') || '(empty)'}). ` +
+        `Building plugins needs esbuild (style generation also needs tailwindcss): ` +
+        `in development the repo node_modules provides them; a packaged app must put them in dependencies and include them in asarUnpack.`
     )
   }
   return {
@@ -150,7 +153,7 @@ export function createNodeLoader(bases: string[]): ModuleLoader {
 /** Whether the output directory has build results (a plugin.json counts) */
 export function hasBuild(id: string): boolean {
   try {
-    return fs.existsSync(path.join(distDir(id), 'plugin.json'))
+    return fs.existsSync(path.join(distDir(id), PLUGIN_MANIFEST_FILE))
   } catch {
     return false
   }
@@ -197,7 +200,7 @@ export function isBuildStale(id: string): boolean {
 
 /** Fallback for old outputs (no sourceHash): compare mtime, but exclude the workshop.json the workshop writes back */
 function legacyMtimeStale(id: string): boolean {
-  const out = path.join(distDir(id), 'plugin.json')
+  const out = path.join(distDir(id), PLUGIN_MANIFEST_FILE)
   if (!fs.existsSync(out)) return false
   const builtAt = fs.statSync(out).mtimeMs
   let newest = 0
@@ -211,7 +214,7 @@ function legacyMtimeStale(id: string): boolean {
         continue
       }
       // This file is written back by the workshop after the build (builtAt/updatedAt); it does not count as a source change
-      if (entry.name === 'workshop.json') continue
+      if (entry.name === WORKSHOP_MANIFEST_FILE) continue
       newest = Math.max(newest, fs.statSync(full).mtimeMs)
     }
   }

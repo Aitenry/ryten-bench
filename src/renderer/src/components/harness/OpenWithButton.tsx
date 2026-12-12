@@ -4,8 +4,8 @@
  * The primary button keeps the in-app action (open in the workspace editor); the caret opens a menu
  * with the **system apps** that can open this file, each with the OS-provided icon:
  *
- * - `在应用内打开` — only when an in-app handler was passed;
- * - `系统默认应用` — `shell.openPath` (Windows default program / macOS `open` / Linux `xdg-open`);
+ * - the in-app action — only when an in-app handler was passed;
+ * - "System default app" — `shell.openPath` (Windows default program / macOS `open` / Linux `xdg-open`);
  * - one row per registered app (Windows) — launches that executable with the file.
  *
  * The app list is fetched lazily on first open (a registry scan is not free) and cached per path by
@@ -21,7 +21,7 @@ import { getMemoryScope } from '../../utils/harness/memory-scope'
 interface Props {
   /** Workspace virtual path (e.g. `/docs/report.md`) */
   virtualPath: string
-  /** Primary button label (the in-app action), e.g. "打开" */
+  /** Primary button label (the in-app action), e.g. "Open" */
   label: string
   /** In-app action; omitted → the primary button opens with the system default app */
   onOpenInApp?: () => void
@@ -114,13 +114,7 @@ const OpenWithButton: React.FC<Props> = ({ virtualPath, label, onOpenInApp, smal
               }}
             >
               {item.icon ? (
-                <img
-                  src={item.icon}
-                  alt=""
-                  width={16}
-                  height={16}
-                  style={{ borderRadius: 3 }}
-                />
+                <img src={item.icon} alt="" width={16} height={16} style={{ borderRadius: 3 }} />
               ) : (
                 <RiArrowRightSLine size={12} style={{ color: token.colorTextTertiary }} />
               )}

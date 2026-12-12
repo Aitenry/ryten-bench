@@ -50,15 +50,12 @@ const FileNode: React.FC<{
           <RiArrowDownSLine className="gd-cfile-chev" size={11} />
           <RiFolderLine className="gd-cfile-icon is-folder" size={12} />
           <span className="gd-cfile-name">{node.name}</span>
-          <span className="gd-cfile-count">{t('harness.startPage.git.files', { count: node.fileCount })}</span>
+          <span className="gd-cfile-count">
+            {t('harness.startPage.git.files', { count: node.fileCount })}
+          </span>
         </div>
         {node.children.map((child) => (
-          <FileNode
-            key={child.path}
-            node={child}
-            depth={depth + 1}
-            isDarkMode={isDarkMode}
-          />
+          <FileNode key={child.path} node={child} depth={depth + 1} isDarkMode={isDarkMode} />
         ))}
       </>
     )
@@ -106,11 +103,7 @@ const CommitRow: React.FC<CommitRowProps> = ({
     setLoading(true)
     setFailed(false)
     try {
-      const response = await harnessApi.git.commitDetail(
-        workspacePath,
-        repoPath,
-        commit.hash
-      )
+      const response = await harnessApi.git.commitDetail(workspacePath, repoPath, commit.hash)
       if (seq !== requestSeq.current) return
       if (response.ok) setDetail(response.detail)
       else setFailed(true)
@@ -136,10 +129,7 @@ const CommitRow: React.FC<CommitRowProps> = ({
     [detail, load, loading]
   )
 
-  const tree = useMemo(
-    () => (detail ? buildCommitFileTree(detail.files) : []),
-    [detail]
-  )
+  const tree = useMemo(() => (detail ? buildCommitFileTree(detail.files) : []), [detail])
 
   const cardVars = {
     '--gdc-bg': isDarkMode ? '#1c1c1c' : '#ffffff',
@@ -191,12 +181,7 @@ const CommitRow: React.FC<CommitRowProps> = ({
               {detail.files.length > 0 ? (
                 <div className="gd-commit-files">
                   {tree.map((node) => (
-                    <FileNode
-                      key={node.path}
-                      node={node}
-                      depth={0}
-                      isDarkMode={isDarkMode}
-                    />
+                    <FileNode key={node.path} node={node} depth={0} isDarkMode={isDarkMode} />
                   ))}
                 </div>
               ) : (
@@ -236,9 +221,7 @@ const CommitRow: React.FC<CommitRowProps> = ({
         <span className="gd-graph">
           <CommitGraph row={graph} unpushed={unpushed} first={first} />
         </span>
-        <span className="gd-author">
-          {commit.author || t('harness.startPage.git.noAuthor')}
-        </span>
+        <span className="gd-author">{commit.author || t('harness.startPage.git.noAuthor')}</span>
         <span className="gd-msg-line">
           <span className="gd-msg">{commit.subject}</span>
           {commit.refs.slice(0, 2).map((ref) => (

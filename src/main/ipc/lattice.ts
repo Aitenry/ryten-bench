@@ -174,7 +174,7 @@ function applyLoginBaseUrl(baseUrl: string): string | null {
   if (settings.isLatticeBaseUrlLockedByEnv()) {
     const effective = settings.getLatticeBaseUrl()
     if (normalized !== effective) {
-      return `当前基址由环境变量 RB_LATTICE_URL 固定为 ${effective}，无法登录到 ${normalized}`
+      return `The base URL is pinned to ${effective} by the environment variable RB_LATTICE_URL; cannot log in to ${normalized}`
     }
   }
   return null
@@ -233,7 +233,8 @@ export function registerLatticeIpc(): void {
 
   ipcMain.handle(LATTICE_IPC.login, async (_event, raw: unknown): Promise<LatticeLoginResult> => {
     const input = normalizeLoginInput(raw)
-    if (!input) return { ok: false, error: '登录参数非法：需要账号与密码' }
+    if (!input)
+      return { ok: false, error: 'Invalid login parameters: account and password are required' }
     try {
       if (input.baseUrl) {
         const blocked = applyLoginBaseUrl(input.baseUrl)
@@ -378,7 +379,7 @@ export function registerLatticeIpc(): void {
    */
   const handleSetBaseUrl = async (raw: unknown): Promise<LatticeSetBaseUrlResult> => {
     if (typeof raw !== 'string' || raw.trim() === '') {
-      return { ok: false, error: '基址不能为空', status: getLatticeStatus() }
+      return { ok: false, error: 'The base URL cannot be empty', status: getLatticeStatus() }
     }
     try {
       const previous = settings.getLatticeBaseUrl()
@@ -411,7 +412,7 @@ export function registerLatticeIpc(): void {
           return {
             ok: false,
             status: getLatticeStatus(),
-            error: `当前基址由环境变量 RB_LATTICE_URL 固定为 ${effective}，设置已保存但不生效`
+            error: `The base URL is pinned to ${effective} by the environment variable RB_LATTICE_URL; the setting was saved but does not take effect`
           }
         }
       }
@@ -433,7 +434,7 @@ export function registerLatticeIpc(): void {
     LATTICE_IPC.hubDetail,
     async (_event, pluginId: unknown): Promise<HubDetail | null> => {
       if (typeof pluginId !== 'string' || pluginId.trim() === '') {
-        throw new Error('缺少插件 id')
+        throw new Error('Missing plugin id')
       }
       try {
         return await hub.getLatticeHubDetail(pluginId.trim())
@@ -460,7 +461,7 @@ export function registerLatticeIpc(): void {
     LATTICE_IPC.hubPublishInstalled,
     async (_event, pluginIdRaw: unknown): Promise<LatticeUploadResult> => {
       const pluginId = typeof pluginIdRaw === 'string' ? pluginIdRaw.trim() : ''
-      if (!pluginId) return { ok: false, error: '缺少插件 id' }
+      if (!pluginId) return { ok: false, error: 'Missing plugin id' }
       try {
         return await hub.publishInstalledLatticePlugin(pluginId)
       } catch (err) {
@@ -509,7 +510,7 @@ export function registerLatticeIpc(): void {
     LATTICE_IPC.hubUpload,
     async (_event, raw: unknown): Promise<LatticeUploadResult> => {
       const input = normalizeUploadSource(raw)
-      if (!input) return { ok: false, error: '缺少插件包路径（source）' }
+      if (!input) return { ok: false, error: 'Missing plugin package path (source)' }
       return await hub.uploadLatticePackage(input.source, input.sourcePath)
     }
   )
@@ -518,7 +519,7 @@ export function registerLatticeIpc(): void {
     LATTICE_IPC.hubInstall,
     async (_event, pluginIdRaw: unknown, versionRaw?: unknown) => {
       const args = normalizeInstallArgs(pluginIdRaw, versionRaw)
-      if (!args) return { ok: false, error: '缺少插件 id' }
+      if (!args) return { ok: false, error: 'Missing plugin id' }
       return await hub.installLatticePlugin(args.pluginId, args.version)
     }
   )
@@ -532,7 +533,8 @@ export function registerLatticeIpc(): void {
     LATTICE_IPC.republish,
     async (_event, raw: unknown): Promise<LatticeRepublishResult> => {
       const input = normalizeRepublishInput(raw)
-      if (!input) return { ok: false, error: '参数非法：需要 {pluginId, version}' }
+      if (!input)
+        return { ok: false, error: 'Invalid parameters: {pluginId, version} are required' }
       return await hub.republishLatticePlugin(input)
     }
   )
@@ -570,7 +572,7 @@ export function registerLatticeIpc(): void {
     async (_event, dirRaw: unknown): Promise<LatticeSetPluginRootResult> => {
       try {
         const dir = typeof dirRaw === 'string' ? dirRaw.trim() : ''
-        if (!dir) return { ok: false, error: '插件存放路径不能为空' }
+        if (!dir) return { ok: false, error: 'The plugin storage path cannot be empty' }
         const applied = applyPluginsRoot(dir)
         if (applied.previousDir) {
           await remapWorkspacePathsUnderRoot(applied.previousDir, applied.dir)
@@ -609,7 +611,7 @@ export function registerLatticeIpc(): void {
         return {
           ok: false,
           enabled: settings.getLatticeAutoInstallMissing(),
-          error: '参数不合法：需要布尔值'
+          error: 'Invalid parameter: a boolean is required'
         }
       }
       try {

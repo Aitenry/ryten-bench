@@ -104,7 +104,10 @@ export function satisfiesRange(version: string, range: string | undefined | null
   if (!parsed) return null
   const trimmed = (range ?? '').trim()
   if (trimmed === '' || trimmed === '*' || trimmed === 'x' || trimmed === 'latest') return true
-  const alternatives = trimmed.split('||').map((part) => part.trim()).filter(Boolean)
+  const alternatives = trimmed
+    .split('||')
+    .map((part) => part.trim())
+    .filter(Boolean)
   if (alternatives.length === 0) return true
   let unknown = false
   for (const set of alternatives) {
@@ -242,39 +245,38 @@ export function decideMainDependency(input: MainDependencyInput): MainDependency
         ? {
             action: 'runtime',
             version: draftVersion,
-            warning:
-              `'${name}' 是原生模块且没写进草稿 package.json 的 dependencies：已按运行期依赖复制到产物 node_modules，建议补上声明`
+            warning: `'${name}' is a native module but is missing from the draft package.json dependencies: it was copied into the output node_modules as a runtime dependency; declare it explicitly`
           }
         : {
             action: 'bundle',
             version: draftVersion,
-            warning: `'${name}' 没有写进草稿 package.json 的 dependencies，但本地装了 ${draftVersion}：已打进产物，建议补上声明`
+            warning: `'${name}' is installed locally (${draftVersion}) but is missing from the draft package.json dependencies: it was bundled into the output; declare it explicitly`
           }
     }
     return {
       action: 'error',
       error:
-        `主进程依赖 '${name}' 既不在宿主应用里，也没有装进草稿：` +
-        `在插件目录执行 npm install ${name}（并在 package.json 的 dependencies 里声明）后重新构建。`
+        `Main-process dependency '${name}' is neither provided by the host app nor installed in the draft: ` +
+        `run npm install ${name} in the plugin directory (and declare it in package.json dependencies), then rebuild.`
     }
   }
   if (hostVersion) {
     const compatible = satisfiesRange(hostVersion, declaredRange)
     if (compatible === false) {
-      const local = draftVersion ? `本地装的是 ${draftVersion}` : '本地没有装'
+      const local = draftVersion ? `installed locally: ${draftVersion}` : 'not installed locally'
       return {
         action: 'error',
         error:
-          `依赖冲突：宿主已提供 '${name}@${hostVersion}'，插件声明 '${declaredRange}'（${local}）。` +
-          `为满足“同一个包不出现两份”的约束，构建不会自带另一份：` +
-          `请把依赖范围改成兼容宿主版本（例如 "${name}": "^${hostVersion}"），或改用宿主已提供的 API。`
+          `Dependency conflict: the host provides '${name}@${hostVersion}', but the plugin declares '${declaredRange}' (${local}). ` +
+          `To keep a single copy of each package, the build will not bundle another one: ` +
+          `change the range to a host-compatible version (for example "${name}": "^${hostVersion}") or use the host-provided API.`
       }
     }
     const warning =
       compatible === null
-        ? `'${name}' 的版本范围 '${declaredRange}' 超出简化解析能力：已按“兼容”复用宿主 ${hostVersion}，请人工确认`
+        ? `'${name}' range '${declaredRange}' is outside the simplified resolver: treated as compatible and the host ${hostVersion} is reused; confirm manually`
         : draftVersion && draftVersion !== hostVersion
-          ? `'${name}' 本地 ${draftVersion} 与宿主 ${hostVersion} 不同：范围允许，已复用宿主实例（不打包本地副本）`
+          ? `'${name}' is ${draftVersion} locally and ${hostVersion} in the host: the range allows it; the host copy is reused (no local copy is bundled)`
           : undefined
     return { action: 'host', version: hostVersion, warning }
   }
@@ -285,8 +287,8 @@ export function decideMainDependency(input: MainDependencyInput): MainDependency
   return {
     action: 'error',
     error:
-      `主进程依赖 '${name}' 声明为 '${declaredRange}'，但草稿里没有安装：` +
-      `在插件目录执行 npm install 后重新构建。`
+      `Main-process dependency '${name}' is declared as '${declaredRange}' but is not installed in the draft: ` +
+      `run npm install in the plugin directory, then rebuild.`
   }
 }
 
@@ -320,8 +322,8 @@ export function decideRendererDependency(
     return {
       action: 'error',
       error:
-        `渲染层依赖 '${name}' 是原生模块（含 .node / binding.gyp）：浏览器里无法加载原生二进制。` +
-        `原生依赖只能放在插件的主进程代码里（${name} 会被复制进产物 node_modules，由 Node 在运行期加载）。`
+        `Renderer dependency '${name}' is a native module (contains .node / binding.gyp): a browser cannot load native binaries. ` +
+        `Native dependencies must live in the plugin's main-process code (${name} is copied into the output node_modules and loaded by Node at runtime).`
     }
   }
   if (input.draftVersion) {
@@ -330,8 +332,8 @@ export function decideRendererDependency(
   return {
     action: 'error',
     error:
-      `渲染层依赖 '${name}' 没有装进草稿。渲染层只能使用宿主已提供的：` +
-      `react / react-dom / antd / @remixicon/react / @ant-design/icons / dayjs 与 @host/renderer/**；` +
-      `其它第三方包请在插件目录执行 npm install ${name} 后重新构建（构建时会打进插件自己的 chunk）。`
+      `Renderer dependency '${name}' is not installed in the draft. The renderer can only use host-provided packages: ` +
+      `react / react-dom / antd / @remixicon/react / @ant-design/icons / dayjs and @host/renderer/**; ` +
+      `for other packages run npm install ${name} in the plugin directory and rebuild (the package is bundled into the plugin's own chunk).`
   }
 }

@@ -19,6 +19,7 @@ import {
 import { TEMPLATE_INFOS, renderTemplate } from './templates'
 import { listDraftFiles, readDraftMeta } from './store'
 import { releaseWorkshopDir, resumeWorkshopDirs } from './dir-release'
+import { WORKSHOP_MANIFEST_FILE } from '../../shared/plugin/package'
 
 /**
  * Generate a draft from a template (the workshop's entry action).
@@ -70,7 +71,7 @@ export function normalizeTemplate(value: unknown): WorkshopTemplate {
   const known = TEMPLATE_INFOS.map((t) => t.template)
   if (typeof value !== 'string' || value === '') return 'full'
   if (!known.includes(value as WorkshopTemplate)) {
-    throw new Error(`模板 '${value}' 不存在：可用 ${known.join(' / ')}`)
+    throw new Error(`Template '${value}' does not exist; available: ${known.join(' / ')}`)
   }
   return value as WorkshopTemplate
 }
@@ -109,7 +110,7 @@ export function createDraft(opts: CreateDraftOptions): CreateDraftResult {
   const overwritten = draftExists(id)
   if (overwritten && !opts.overwrite) {
     throw new Error(
-      `草稿 '${id}' 已存在（要继续改它请用 read/write 动作；确实要按模板重来请传 overwrite=true）`
+      `Draft '${id}' already exists (to keep editing it use the read/write actions; to rebuild from the template pass overwrite=true)`
     )
   }
 
@@ -170,7 +171,7 @@ export function createDraft(opts: CreateDraftOptions): CreateDraftResult {
       fs.mkdirSync(path.dirname(abs), { recursive: true })
       fs.writeFileSync(abs, content, 'utf-8')
     }
-    writeJson(path.join(staging, 'workshop.json'), meta)
+    writeJson(path.join(staging, WORKSHOP_MANIFEST_FILE), meta)
     fs.renameSync(staging, dir)
     // On overwrite the watch on the old directory was dropped during the delete phase (the
     // directory did not exist then): the new directory is in place, so re-align
@@ -188,8 +189,8 @@ export function createDraft(opts: CreateDraftOptions): CreateDraftResult {
       } catch {
         // Restore failed: include the backup path in the error so the user can still recover manually
         throw new Error(
-          `重建草稿 '${id}' 失败，且旧目录恢复到原位也失败；` +
-            `旧源码在备份目录里：${backupDir}。原始错误：${err instanceof Error ? err.message : String(err)}`
+          `Failed to rebuild draft '${id}', and restoring the old directory also failed; ` +
+            `the old source is in the backup directory: ${backupDir}. Original error: ${err instanceof Error ? err.message : String(err)}`
         )
       }
     }

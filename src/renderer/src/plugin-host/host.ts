@@ -4,12 +4,7 @@ import { PluginError, PLUGIN_ERROR } from '@shared/plugin/errors'
 import type { PluginDescriptor, PluginManifest, PluginState } from '@shared/plugin/types'
 import { HOST_KEYS } from './keys'
 import { PluginContext } from './context'
-import {
-  applyPluginCss,
-  installPluginCss,
-  pluginCssText,
-  removePluginCss
-} from './plugin-css'
+import { applyPluginCss, installPluginCss, pluginCssText, removePluginCss } from './plugin-css'
 import type {
   AppProviderRegistration,
   HostServiceKey,
@@ -287,7 +282,7 @@ export class PluginHost {
     if (owner && owner !== pluginId) {
       throw new PluginError(
         PLUGIN_ERROR.SERVICE_MISSING,
-        `插件 '${pluginId}' 的${kind} '${key}' 已被插件 '${owner}' 占用（宿主不允许两个插件占同一个位置）`
+        `Plugin '${pluginId}' ${kind} '${key}' is already occupied by plugin '${owner}' (the host does not allow two plugins to occupy the same slot)`
       )
     }
   }
@@ -313,7 +308,7 @@ export class PluginHost {
         register: (): (() => void) => () => undefined
       }
     }
-    throw new PluginError(PLUGIN_ERROR.SERVICE_MISSING, `未知宿主服务键 '${key}'`)
+    throw new PluginError(PLUGIN_ERROR.SERVICE_MISSING, `Unknown host service key '${key}'`)
   }
 
   /** Warn once per plugin about a removed context key */
@@ -351,13 +346,13 @@ export class PluginHost {
             ) {
               throw new PluginError(
                 PLUGIN_ERROR.SERVICE_MISSING,
-                `插件 '${pluginId}' 的路由 '${String(item.path)}' 不合法：必须以 / 开头，且不能含 * 或 :（占位与参数会抢别的插件的路由）`
+                `Plugin '${pluginId}' route '${String(item.path)}' is invalid: it must start with / and must not contain * or : (wildcards and params would take over other plugins' routes)`
               )
             }
             this.claimSlot(
               this.routeRegistry,
               pluginId,
-              '路由',
+              'route',
               item.path,
               (x) => x.path === item.path
             )
@@ -375,13 +370,13 @@ export class PluginHost {
             if (CORE_SETTINGS_TABS.has(item.tabKey)) {
               throw new PluginError(
                 PLUGIN_ERROR.SERVICE_MISSING,
-                `设置页键 '${item.tabKey}' 是宿主内核页签，插件不能占用（换一个 tabKey）`
+                `Settings tab key '${item.tabKey}' is a host core tab; plugins cannot occupy it (choose another tabKey)`
               )
             }
             this.claimSlot(
               this.settingsRegistry,
               pluginId,
-              '设置页键',
+              'settings tab key',
               item.tabKey,
               (x) => x.tabKey === item.tabKey
             )
@@ -454,7 +449,10 @@ export class PluginHost {
         } as HostServices[K]
       }
       default:
-        throw new PluginError(PLUGIN_ERROR.SERVICE_MISSING, `未知宿主服务键 '${String(key)}'`)
+        throw new PluginError(
+          PLUGIN_ERROR.SERVICE_MISSING,
+          `Unknown host service key '${String(key)}'`
+        )
     }
   }
 
@@ -523,7 +521,7 @@ export class PluginHost {
 
   private findPlugin(id: string): Plugin {
     const plugin = this.plugins.find((p) => p.manifest.id === id)
-    if (!plugin) throw new PluginError(PLUGIN_ERROR.NOT_FOUND, `插件 '${id}' 不存在`)
+    if (!plugin) throw new PluginError(PLUGIN_ERROR.NOT_FOUND, `Plugin '${id}' not found`)
     return plugin
   }
 
@@ -548,14 +546,11 @@ export class PluginHost {
    * fetch it here (normal first enable). Without this split, a reinstall removed the old stylesheet
    * before fetching the new one and the plugin UI rendered unstyled (page flash).
    */
-  private async installContext(
-    id: string,
-    preparedCss?: { css: string | null }
-  ): Promise<void> {
+  private async installContext(id: string, preparedCss?: { css: string | null }): Promise<void> {
     const plugin = this.findPlugin(id)
     const missing = this.checkDeps(plugin)
     if (missing.length > 0) {
-      const msg = `[plugin:${id}] 依赖未满足: ${missing.join(', ')}`
+      const msg = `[plugin:${id}] unmet dependencies: ${missing.join(', ')}`
       this.errors.set(id, msg)
       this.states.set(id, 'error')
       this.bump()
@@ -673,7 +668,10 @@ export class PluginHost {
         this.states.set(pid, 'unloading')
         this.removeAllRegistrations(pid)
         this.declarations.delete(pid)
-        await this.ctxs.get(pid)?.dispose().catch(() => undefined)
+        await this.ctxs
+          .get(pid)
+          ?.dispose()
+          .catch(() => undefined)
         this.removeAllProvides(pid)
         this.ctxs.delete(pid)
         this.enabled.delete(pid)
@@ -684,14 +682,20 @@ export class PluginHost {
       // 3) Install the new module and re-install the dependents that were active before.
       if (wasEnabled) {
         try {
-          await this.installContext(id, options.css !== undefined ? { css: options.css } : undefined)
+          await this.installContext(
+            id,
+            options.css !== undefined ? { css: options.css } : undefined
+          )
         } catch (err) {
           this.plugins = this.plugins.map((p) => (p.manifest.id === id ? previous : p))
           applyPluginCss(id, previousCss)
           try {
             await this.installContext(id, { css: previousCss })
           } catch (restoreErr) {
-            console.error(`[plugin-host] Failed to restore the previous build of ${id}:`, restoreErr)
+            console.error(
+              `[plugin-host] Failed to restore the previous build of ${id}:`,
+              restoreErr
+            )
           }
           throw err
         }
@@ -876,11 +880,15 @@ export class PluginHost {
     // Disable first (dependents unload first), then enable
     for (const [id, on] of want) {
       if (!on)
-        await this.disable(id).catch((err) => console.error(`[plugin-host] Failed to disable ${id}:`, err))
+        await this.disable(id).catch((err) =>
+          console.error(`[plugin-host] Failed to disable ${id}:`, err)
+        )
     }
     for (const [id, on] of want) {
       if (on)
-        await this.enable(id).catch((err) => console.error(`[plugin-host] Failed to enable ${id}:`, err))
+        await this.enable(id).catch((err) =>
+          console.error(`[plugin-host] Failed to enable ${id}:`, err)
+        )
     }
   }
 }

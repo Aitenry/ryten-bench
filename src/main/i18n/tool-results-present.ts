@@ -37,8 +37,7 @@ export const enUSPresentToolTexts: typeof zhCNPresentToolTexts = {
   notFile: 'The path is not a file: {{path}}',
   missingDoc: 'The knowledge-base document does not exist: {{id}}',
   docLookupFailed: 'Could not read knowledge-base document [{{id}}]: {{message}}',
-  presented:
-    'Declared {{count}} deliverable(s); the user sees them after the turn ends:\n{{list}}',
+  presented: 'Declared {{count}} deliverable(s); the user sees them after the turn ends:\n{{list}}',
   item: '- {{path}}{{description}}',
   docItem: '- Knowledge-base document [{{id}}] "{{title}}"{{description}}',
   hint: 'Use a workspace virtual path such as /docs/report.pdf. If the deliverable is a knowledge-base document, pass its documentId (the ID printed by materials_docs_write / materials_docs_read) instead of inventing a workspace path for it.'

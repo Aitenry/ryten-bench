@@ -169,7 +169,7 @@ const InlineGoalCard: React.FC<InlineGoalCardProps> = ({
   /**
    * Status tones stay monochrome: the app's chrome is neutral (its primary button is white/black on
    * purpose, see ThemeContext), so the goal bar uses text/fill emphasis instead of the antd blue,
-   * which read as a foreign accent (user feedback 2026-11-30: "这些蓝色样式和整体主题不符合").
+   * which read as a foreign accent (user feedback 2026-11-30: "these blue styles do not match the overall theme").
    * Only a warning stays colored — blocked is a real semantic state.
    */
   const phaseColor = goal.phase === 'blocked' ? token.colorWarning : token.colorTextSecondary

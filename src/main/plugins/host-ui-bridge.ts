@@ -104,7 +104,7 @@ export function parseHostUiKey(search: string): string | null {
  * Generate the ESM bridge source for a host UI key.
  *
  * Every failure returns a **readable throwing module** (rather than a 500): the plugin's blob
- * import receives a Chinese error message and the panel shows it as "plugin failed to load", so
+ * import receives a readable error message and the panel shows it as "plugin failed to load", so
  * nothing goes blank.
  */
 export function hostUiBridgeSource(key: string): string {
@@ -113,23 +113,23 @@ export function hostUiBridgeSource(key: string): string {
 
   if (reported === null) {
     return fail(
-      `宿主 UI 桥尚未就绪：渲染层还没有上报宿主 UI 表（请求的键 '${key}'）。` +
-        `通常意味着渲染层启动失败或 preload 未注入 window.api.plugin.reportHostUi。`
+      `The host UI bridge is not ready: the renderer has not reported the host UI table yet (requested key '${key}'). ` +
+        `This usually means the renderer failed to start or preload did not inject window.api.plugin.reportHostUi.`
     )
   }
 
   const names = reported[key]
   if (!names) {
     return fail(
-      `宿主 UI 表里没有 '${key}'。请检查打包产物里的说明符是否与 ` +
-        `src/renderer/src/plugin-host/host-ui.ts 的键一致。`
+      `The host UI table has no '${key}'. Check that the specifier in the packaged output matches ` +
+        `the keys in src/renderer/src/plugin-host/host-ui.ts.`
     )
   }
 
   const lines = [
     `const m = globalThis.__RB_HOST_UI__?.[${JSON.stringify(key)}];`,
     `if (!m) throw new Error(${JSON.stringify(
-      `[plugin-host] 宿主 UI 表未安装（缺 '${key}'）：请确认渲染层启动时调用了 installHostUi()。`
+      `[plugin-host] Host UI table is not installed (missing '${key}'): make sure the renderer calls installHostUi() at startup.`
     )});`,
     `export default m.default ?? m;`
   ]

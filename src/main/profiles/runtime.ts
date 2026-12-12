@@ -104,9 +104,9 @@ export function initAccountProfile(): boolean {
     // profiles waiting for the next recovery). Better to exit and let the user retry.
     try {
       dialog.showErrorBox(
-        '账号数据空间初始化失败',
-        '无法准备当前账号的本地数据目录（可能是文件被占用或磁盘空间不足）。\n' +
-          '应用将退出，请关闭占用该目录的程序后重试；数据没有被删除。'
+        'Account data space initialization failed',
+        'Cannot prepare the local data directory for the current account (it may be locked by another program or the disk may be full).\n' +
+          'The app will exit; close the program using that directory and try again. No data has been deleted.'
       )
     } catch {
       // The dialog failing must not keep it running either
@@ -167,14 +167,16 @@ export function profileMatchesSession(): boolean {
  *   completes / restart).
  */
 export function profileSyncGuard(): string | null {
-  if (!ready) return '本地账号数据空间初始化失败，已暂停同步（详见日志）'
+  if (!ready)
+    return 'Local account data space failed to initialize; sync is paused (see the log for details)'
   const identity = readSessionIdentity(app.getPath('userData'))
   // Logged in but no user id: cannot tell which account the data belongs to, better not to send
   // than to cross accounts
   if (identity.loggedIn && (identity.userId ?? '') === '') {
-    return '登录账号缺少用户 id，已暂停同步（请重新登录）'
+    return 'The signed-in account has no user id; sync is paused (please sign in again)'
   }
-  if (!profileMatchesSession()) return '账号数据空间正在切换，请稍候再同步'
+  if (!profileMatchesSession())
+    return 'The account data space is switching; retry the sync in a moment'
   return null
 }
 
@@ -208,7 +210,10 @@ export function requestProfileRestart(reason: string): void {
     try {
       app.relaunch()
     } catch (err) {
-      logger.warn('[Profiles] app.relaunch() failed, quitting directly (reopen the app manually):', err)
+      logger.warn(
+        '[Profiles] app.relaunch() failed, quitting directly (reopen the app manually):',
+        err
+      )
     }
     app.exit(0)
   }, 600)
@@ -222,7 +227,9 @@ export function isProfileRestartScheduled(): boolean {
 /** Verify identity after a session refresh (e.g. the user id only arrives from /v1/me after an old session started) */
 export function ensureProfileMatchesSession(reason: string): boolean {
   if (profileMatchesSession()) return true
-  logger.info(`[Profiles] Current data space ${activeKey ?? 'null'} does not match the signed-in identity (${reason})`)
+  logger.info(
+    `[Profiles] Current data space ${activeKey ?? 'null'} does not match the signed-in identity (${reason})`
+  )
   requestProfileRestart(reason)
   return false
 }

@@ -35,8 +35,8 @@ export function install(ctx: MainPluginContext): void {
           name: '${vars.toolName}',
           description: ${vars.descriptionJson},
           schema: z.object({
-            text: z.string().describe('要处理的文本'),
-            upper: z.boolean().optional().describe('是否转成大写')
+            text: z.string().describe('Text to process'),
+            upper: z.boolean().optional().describe('Whether to convert it to upper case')
           })
         }
       )

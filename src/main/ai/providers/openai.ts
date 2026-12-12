@@ -13,6 +13,7 @@
  * - non-2xx responses throw `ModelHttpError(status)`; the upper layer handles them by status code.
  */
 import { AIMessage } from '../messages'
+import { PROVIDER_ENDPOINTS } from '../../../shared/provider/catalog'
 import {
   BaseChatModel,
   hasMeaningfulOutput,
@@ -128,7 +129,7 @@ export class OpenAICompatibleChatModel extends BaseChatModel {
 
   /** Provider default baseURL (overridden by subclasses) */
   protected get defaultBaseURL(): string {
-    return 'https://api.openai.com/v1'
+    return PROVIDER_ENDPOINTS.openai
   }
 
   /** API key env var names (the first non-empty one wins) */
@@ -713,7 +714,7 @@ function combineEndpointErrors(
 /** OpenAI (official API) */
 export class ChatOpenAI extends OpenAICompatibleChatModel {
   protected get defaultBaseURL(): string {
-    return 'https://api.openai.com/v1'
+    return PROVIDER_ENDPOINTS.openai
   }
 
   protected get apiKeyEnvNames(): string[] {

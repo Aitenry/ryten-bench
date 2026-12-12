@@ -61,13 +61,7 @@ export type ToolCapability =
 export type PromptSectionId = 'plan' | 'goal' | 'interaction' | 'turn-intent'
 
 /** What the composer's single primary button means. */
-export type ComposerAction =
-  | 'send'
-  | 'stop'
-  | 'pause-goal'
-  | 'start-goal'
-  | 'start-plan'
-  | 'locked'
+export type ComposerAction = 'send' | 'stop' | 'pause-goal' | 'start-goal' | 'start-plan' | 'locked'
 
 /** One row of the declarative policy matrix. */
 export interface PolicyRule {

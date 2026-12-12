@@ -88,15 +88,18 @@ export function planImageNormalization(
     return { action: 'resize', ...scaled, reason: 'dimension' }
   }
   if (bytes > maxBytes) {
-    return { action: 'reencode', width: Math.round(width), height: Math.round(height), reason: 'bytes' }
+    return {
+      action: 'reencode',
+      width: Math.round(width),
+      height: Math.round(height),
+      reason: 'bytes'
+    }
   }
   return { action: 'keep' }
 }
 
 /** Parse the MIME and raw bytes out of a data URL (returns null on failure) */
-export function parseImageDataUrl(
-  dataUrl: string
-): { mimeType: string; bytes: Buffer } | null {
+export function parseImageDataUrl(dataUrl: string): { mimeType: string; bytes: Buffer } | null {
   const match = /^data:([^;,]+)?(;base64)?,(.*)$/s.exec(dataUrl ?? '')
   if (!match || !match[2]) return null
   try {

@@ -18,40 +18,46 @@ export interface RouterContext {
   loadedPacks?: string[]
 }
 
-const CONTINUATION_RE = /^(继续|接着|往下|continue|go on|keep going)(处理|做|弄|吧)?[。.!！?？]?$/i
+/*
+ * Chinese-language input patterns below are written as `\uXXXX` escapes so this source stays ASCII;
+ * they decode to the same CJK phrases the router has always matched.
+ */
+const CONTINUATION_RE =
+  /^(\u7EE7\u7EED|\u63A5\u7740|\u5F80\u4E0B|continue|go on|keep going)(\u5904\u7406|\u505A|\u5F04|\u5427)?[\u3002.!\uFF01?\uFF1F]?$/i
 const PANEL_RE =
-  /\b(web|online|internet|url|materials?|schedule|reminder|daily|cron|ledger|spending|budget|plugin|mcp|server)\b|上网|网页|资料库|材料库|提醒|定时|账本|花销|预算|插件|服务器/i
+  /\b(web|online|internet|url|materials?|schedule|reminder|daily|cron|ledger|spending|budget|plugin|mcp|server)\b|\u4E0A\u7F51|\u7F51\u9875|\u8D44\u6599\u5E93|\u6750\u6599\u5E93|\u63D0\u9192|\u5B9A\u65F6|\u8D26\u672C|\u82B1\u9500|\u9884\u7B97|\u63D2\u4EF6|\u670D\u52A1\u5668/i
 const CODE_TASK_RE =
-  /\b(fix|refactor|rename|remove|delete|implement|build|install|page|form|style|layout|ui|icon|code|index)\b|修复|修改|重构|移除|删除|样式|布局|页面|表单|代码|组件|图标|索引|渲染|安装|重录|滚动|概览|切换|字段/i
+  /\b(fix|refactor|rename|remove|delete|implement|build|install|page|form|style|layout|ui|icon|code|index)\b|\u4FEE\u590D|\u4FEE\u6539|\u91CD\u6784|\u79FB\u9664|\u5220\u9664|\u6837\u5F0F|\u5E03\u5C40|\u9875\u9762|\u8868\u5355|\u4EE3\u7801|\u7EC4\u4EF6|\u56FE\u6807|\u7D22\u5F15|\u6E32\u67D3|\u5B89\u88C5|\u91CD\u5F55|\u6EDA\u52A8|\u6982\u89C8|\u5207\u6362|\u5B57\u6BB5/i
 const CODE_QUERY_RE =
-  /\b(run_code|programmatic(ally)?|in one pass|use code|in code|loop over .* in code)\b|一次性统计|用代码|批量计算|写.{0,4}代码|代码.{0,4}统计/i
+  /\b(run_code|programmatic(ally)?|in one pass|use code|in code|loop over .* in code)\b|\u4E00\u6B21\u6027\u7EDF\u8BA1|\u7528\u4EE3\u7801|\u6279\u91CF\u8BA1\u7B97|\u5199.{0,4}\u4EE3\u7801|\u4EE3\u7801.{0,4}\u7EDF\u8BA1/i
 /** Broad lexical gate for the learned fallback; the classifier still sets its own threshold. */
 const RUNTIME_SIGNAL_RE =
-  /\b(delegate|delegation|subagent|agent|goal|goals|memory space|workflow|parallel|run_code|programmatic|in one pass|keep working|keep going|automatically)\b|子代理|代理|目标|记忆空间|并行|编排|代码|统计|一次性|持续|一直|自动继续|交给|派给|接手|转给/i
-const AGENT_NOUN_RE = /\b(real estate|travel|insurance|sales|booking)\s+agent\b|房产中介|旅行社/i
+  /\b(delegate|delegation|subagent|agent|goal|goals|memory space|workflow|parallel|run_code|programmatic|in one pass|keep working|keep going|automatically)\b|\u5B50\u4EE3\u7406|\u4EE3\u7406|\u76EE\u6807|\u8BB0\u5FC6\u7A7A\u95F4|\u5E76\u884C|\u7F16\u6392|\u4EE3\u7801|\u7EDF\u8BA1|\u4E00\u6B21\u6027|\u6301\u7EED|\u4E00\u76F4|\u81EA\u52A8\u7EE7\u7EED|\u4EA4\u7ED9|\u6D3E\u7ED9|\u63A5\u624B|\u8F6C\u7ED9/i
+const AGENT_NOUN_RE =
+  /\b(real estate|travel|insurance|sales|booking)\s+agent\b|\u623F\u4EA7\u4E2D\u4ECB|\u65C5\u884C\u793E/i
 const GOAL_NOUN_RE =
-  /\b(goals? of|my goals?|your goals?|his goals?|her goals?|their goals?|weight loss goals?|list of goals?)\b|目标有哪些|我的目标/i
+  /\b(goals? of|my goals?|your goals?|his goals?|her goals?|their goals?|weight loss goals?|list of goals?)\b|\u76EE\u6807\u6709\u54EA\u4E9B|\u6211\u7684\u76EE\u6807/i
 
 const RULES: Array<{ id: string; re: RegExp }> = [
   {
     id: 'runtime:delegate',
-    re: /\b(delegate|delegation|subagent|sub-agent|doc-writer|code-reviewer|design agent|another agent|an agent|to an agent|separate agent|agent to|hand .* off|hand off|get .* to review)\b|子代理|代码审查代理|文档代理|设计代理|派个\s*agent|让.{0,12}agent.{0,4}(去|处理)|交给.{0,6}(代理|别人)|派给|转给/i
+    re: /\b(delegate|delegation|subagent|sub-agent|doc-writer|code-reviewer|design agent|another agent|an agent|to an agent|separate agent|agent to|hand .* off|hand off|get .* to review)\b|\u5B50\u4EE3\u7406|\u4EE3\u7801\u5BA1\u67E5\u4EE3\u7406|\u6587\u6863\u4EE3\u7406|\u8BBE\u8BA1\u4EE3\u7406|\u6D3E\u4E2A\s*agent|\u8BA9.{0,12}agent.{0,4}(\u53BB|\u5904\u7406)|\u4EA4\u7ED9.{0,6}(\u4EE3\u7406|\u522B\u4EBA)|\u6D3E\u7ED9|\u8F6C\u7ED9/i
   },
   {
     id: 'runtime:goals',
-    re: /\b(long-running goal|create a goal|set a goal|make it a goal|as a goal|continue automatically|keep working .* automatically|automatically until)\b|自动继续|目标|持续.{0,6}轮|直到完成|一直做|做下去|别停/i
+    re: /\b(long-running goal|create a goal|set a goal|make it a goal|as a goal|continue automatically|keep working .* automatically|automatically until)\b|\u81EA\u52A8\u7EE7\u7EED|\u76EE\u6807|\u6301\u7EED.{0,6}\u8F6E|\u76F4\u5230\u5B8C\u6210|\u4E00\u76F4\u505A|\u505A\u4E0B\u53BB|\u522B\u505C/i
   },
   {
     id: 'runtime:memory-admin',
-    re: /\bmemory spaces?\b|记忆空间/i
+    re: /\bmemory spaces?\b|\u8BB0\u5FC6\u7A7A\u95F4/i
   },
   {
     id: 'runtime:workflow',
-    re: /\b(workflow|parallel|orchestration|fan out)\b|并行|编排/i
+    re: /\b(workflow|parallel|orchestration|fan out)\b|\u5E76\u884C|\u7F16\u6392/i
   },
   {
     id: 'runtime:code',
-    re: /\b(run_code|programmatic(ally)?|in one pass|use code|in code|loop over .* in code)\b|一次性统计|用代码|批量计算|写.{0,4}代码|代码.{0,4}统计/i
+    re: /\b(run_code|programmatic(ally)?|in one pass|use code|in code|loop over .* in code)\b|\u4E00\u6B21\u6027\u7EDF\u8BA1|\u7528\u4EE3\u7801|\u6279\u91CF\u8BA1\u7B97|\u5199.{0,4}\u4EE3\u7801|\u4EE3\u7801.{0,4}\u7EDF\u8BA1/i
   }
 ]
 

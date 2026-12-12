@@ -182,7 +182,7 @@ function mainEntryStamp(abs: string): string {
  */
 export function loadExternalMain(id: string): void {
   const scanned = findExternalPlugin(id)
-  if (!scanned) throw new Error(`外部插件 '${id}' 未找到`)
+  if (!scanned) throw new Error(`External plugin '${id}' not found`)
   const entryRel = scanned.manifest.entry?.main ?? 'main.js'
   const abs = path.join(scanned.dir, entryRel)
   if (!fs.existsSync(abs)) {
@@ -210,7 +210,7 @@ export function loadExternalMain(id: string): void {
   const install: unknown =
     typeof mod === 'function' ? mod : (mod as { install?: unknown } | null)?.install
   if (typeof install !== 'function') {
-    throw new Error(`外部插件 '${id}' 主进程入口需导出 install(ctx)`)
+    throw new Error(`External plugin '${id}' main-process entry must export install(ctx)`)
   }
 
   const ctx = new MainPluginContextImpl(id, scanned.manifest)
@@ -232,7 +232,9 @@ export function loadExternalMain(id: string): void {
     dir: scanned.dir,
     stamp
   })
-  logger.info(`[Plugins] Loaded external plugin main module: ${id} (${ctx.channels.length} channels)`)
+  logger.info(
+    `[Plugins] Loaded external plugin main module: ${id} (${ctx.channels.length} channels)`
+  )
   pushPluginChannels()
 }
 
@@ -281,7 +283,10 @@ function initExternalMains(): void {
       try {
         loadExternalMain(scanned.id)
       } catch (err) {
-        logger.warn(`[Plugins] External plugin '${scanned.id}' failed to load main module at startup:`, err)
+        logger.warn(
+          `[Plugins] External plugin '${scanned.id}' failed to load main module at startup:`,
+          err
+        )
       }
     }
   }

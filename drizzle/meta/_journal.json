@@ -267,6 +267,13 @@
       "when": 1796796367139,
       "tag": "0037_topic_todos",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1797039059260,
+      "tag": "0038_remove_builtin_search",
+      "breakpoints": true
     }
   ]
 }

@@ -58,7 +58,9 @@ const HarnessFileMentionMenu: React.FC<HarnessFileMentionMenuProps> = ({
 
   const header = useMemo(
     () =>
-      query ? `${t('harness.input.fileMention.title')} · ${query}` : t('harness.input.fileMention.title'),
+      query
+        ? `${t('harness.input.fileMention.title')} · ${query}`
+        : t('harness.input.fileMention.title'),
     [query, t]
   )
   /** Footer hint follows the highlighted row: Tab only enters folders, Enter references anything */
@@ -146,9 +148,15 @@ const HarnessFileMentionMenu: React.FC<HarnessFileMentionMenuProps> = ({
                 }}
               >
                 {entry.isDirectory ? (
-                  <RiFolderLine size={15} style={{ color: token.colorTextTertiary, flexShrink: 0 }} />
+                  <RiFolderLine
+                    size={15}
+                    style={{ color: token.colorTextTertiary, flexShrink: 0 }}
+                  />
                 ) : (
-                  <RiFileTextLine size={15} style={{ color: token.colorTextTertiary, flexShrink: 0 }} />
+                  <RiFileTextLine
+                    size={15}
+                    style={{ color: token.colorTextTertiary, flexShrink: 0 }}
+                  />
                 )}
                 <span
                   style={{

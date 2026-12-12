@@ -33,9 +33,9 @@ import { cleanupSchedulesForDeletedTopic } from '../../../data-platform/adapters
 import { cleanupUsageTracesForTopic } from '../../../data-platform/adapters/local/appliers/usage.ts'
 import {
   findTopicSyncIdForLocalId,
-  readMessageRecordRow,
   recordMessageUpsertInTransaction,
-  recordTopicUpsertInTransaction
+  recordTopicUpsertInTransaction,
+  recordUsageUpsertInTransaction
 } from './assistant-record.ts'
 
 const DATASET = 'assistant.topics' as const
@@ -64,10 +64,7 @@ export interface TopicRecord {
 /** Outcome of a topic/dialogue update: `no-fields` and `missing` both mean "nothing was written". */
 export type TopicUpdateOutcome = 'updated' | 'no-fields' | 'missing'
 
-async function readTopicRecord(
-  tx: RecorderTransaction,
-  id: number
-): Promise<TopicRecord | null> {
+async function readTopicRecord(tx: RecorderTransaction, id: number): Promise<TopicRecord | null> {
   const result = await tx.execute(sql`
     select id, workspace_id, title, model, selected_tools, memory_scope, created_at, updated_at,
            pinned_at, archived_at, plan_mode, team_mode
@@ -310,9 +307,7 @@ export async function deleteTopicTx(
     await tx.execute(sql`delete from harness_goals where topic_id = ${id}`)
     await tx.execute(sql`delete from topic_compactions where topic_id = ${id}`)
     // Message identity mappings of the rows the cascade is about to remove.
-    const dialogues = await tx.execute(
-      sql`select id from harness_dialogue where topic_id = ${id}`
-    )
+    const dialogues = await tx.execute(sql`select id from harness_dialogue where topic_id = ${id}`)
     const dialogueIds = (dialogues.rows as Array<{ id: number }>).map((row) => row.id)
     if (dialogueIds.length > 0) {
       const localIds = sql.join(
@@ -374,23 +369,72 @@ export async function reparentPluginTopicsTx(
   return moved
 }
 
+/** Options for {@link forkTopicTx}. */
+export interface ForkTopicOptions extends TopicWriteOptions {
+  /**
+   * Copy only the dialogues up to and including this source dialogue id (the branch point).
+   *
+   * Omitted / null copies the whole conversation. A branch taken from a message must pass this:
+   * the renderer's message list may be paginated or contain optimistic rows, while the main
+   * process copies the persisted prefix exactly.
+   */
+  throughDialogueId?: number | null
+}
+
+/** Source dialogue row copied by a fork (local serial id included for the id remapping). */
+interface ForkDialogueRow {
+  id: number
+  role: string
+  content: string
+  blocks: string | null
+  created_at: string | null
+}
+
+/** Source usage row copied by a fork (remapped onto the copied dialogue). */
+interface ForkUsageRow {
+  id: number
+  workspace_id: number
+  dialogue_id: number
+  provider_id: number | null
+  provider: string | null
+  model: string | null
+  input_tokens: number | null
+  output_tokens: number | null
+  total_tokens: number | null
+  calls: number | null
+  usage_metadata: string | null
+  created_at: string | null
+}
+
 /**
- * Forks a conversation: copies the topic row and all its dialogues into an independent new topic.
+ * Forks a conversation: copies the topic row, the selected dialogue prefix, their usage rows and
+ * the compaction checkpoint into an independent new topic.
  *
- * The copied messages keep their original `created_at` (the fork's history timeline matches the
- * source), the new topic's `updated_at` is now (so it appears at the top of the list), and pin /
- * archive / plan / team state is not copied (the fork is a normal new conversation). The summary
- * compaction checkpoint is not copied either: it points at a row of the source conversation.
+ * The copied messages keep their original `created_at` (the fork's history timeline and per-turn
+ * elapsed time match the source), and their `harness_dialogue_usage` rows are copied too (token /
+ * cache accounting stays visible and the first branch turn measures context pressure from the same
+ * real tokens instead of falling back to the character heuristic). The new topic's `updated_at` is
+ * now (so it appears at the top of the list); pin / archive / plan state is not copied (the fork is
+ * a normal new conversation). `team_mode` is copied because a branch continues the same
+ * collaborative work and the message-action branch always carried it over.
  *
- * With recording enabled, the new topic and every copied message are recorded in the transaction:
- * the message ids are content-addressed, so the fork is a completely independent append-only stream.
+ * The summary compaction checkpoint **is** copied when its boundary lies inside the copied prefix:
+ * the boundary id is remapped to the copied row. This keeps the branch's model context (summary +
+ * uncompacted messages) identical to the source, so continuing the branch does not immediately
+ * re-compact the full history and the prompt prefix can still hit the provider's cache. A branch
+ * point before the checkpoint boundary drops the checkpoint (its summary describes messages that
+ * were not copied).
+ *
+ * With recording enabled, the new topic, every copied message and every copied usage row are
+ * recorded in the transaction: the message ids are content-addressed, so the fork is a completely
+ * independent append-only stream.
  */
 export async function forkTopicTx(
   db: Orm,
   recorder: ChangeRecorder,
   sourceId: number,
   title: string,
-  options: TopicWriteOptions = {}
+  options: ForkTopicOptions = {}
 ): Promise<TopicRecord | null> {
   let recorded = false
   const forked = await db.transaction(async (tx): Promise<TopicRecord | null> => {
@@ -398,26 +442,41 @@ export async function forkTopicTx(
     if (!source) return null
 
     const inserted = await tx.execute(sql`
-      insert into harness_topic (workspace_id, title, model, selected_tools, memory_scope)
+      insert into harness_topic
+        (workspace_id, title, model, selected_tools, memory_scope, team_mode)
       values (${source.workspace_id}, ${title}, ${source.model}, ${source.selected_tools},
-              ${source.memory_scope})
+              ${source.memory_scope}, ${source.team_mode})
       returning id
     `)
     const forkedId = (inserted.rows as Array<{ id: number }>)[0]?.id
     if (forkedId === undefined) throw new Error('forkTopic: insert did not return an id')
+    // Record the topic before its messages: the message payload references the topic's portable id,
+    // and recording it first avoids a deferred message on devices applying the outbox in order.
+    if (options.record !== false) {
+      await recordTopicUpsertInTransaction(tx, recorder, forkedId)
+      recorded = true
+    }
 
     const dialogues = await tx.execute(sql`
       select id, role, content, blocks, created_at
       from harness_dialogue where topic_id = ${sourceId}
       order by created_at, id
     `)
-    const copiedIds: number[] = []
-    for (const dialogue of dialogues.rows as Array<{
-      role: string
-      content: string
-      blocks: string | null
-      created_at: string | null
-    }>) {
+    let rows = dialogues.rows as unknown as ForkDialogueRow[]
+    const throughDialogueId = options.throughDialogueId ?? null
+    if (throughDialogueId !== null) {
+      const cutoff = rows.findIndex((row) => row.id === throughDialogueId)
+      if (cutoff < 0) {
+        throw new Error(
+          `forkTopic: dialogue ${throughDialogueId} does not belong to topic ${sourceId}`
+        )
+      }
+      rows = rows.slice(0, cutoff + 1)
+    }
+
+    /** Source dialogue id → copied dialogue id, used by the usage rows and the checkpoint. */
+    const copiedIdBySourceId = new Map<number, number>()
+    for (const dialogue of rows) {
       const copied = await tx.execute(sql`
         insert into harness_dialogue (topic_id, role, content, blocks, created_at)
         values (${forkedId}, ${dialogue.role}, ${dialogue.content}, ${dialogue.blocks},
@@ -426,20 +485,78 @@ export async function forkTopicTx(
       `)
       const copiedId = (copied.rows as Array<{ id: number }>)[0]?.id
       if (copiedId === undefined) throw new Error('forkTopic: dialogue insert did not return an id')
-      copiedIds.push(copiedId)
-    }
-
-    if (options.record !== false) {
-      await recordTopicUpsertInTransaction(tx, recorder, forkedId)
-      for (const copiedId of copiedIds) {
+      copiedIdBySourceId.set(dialogue.id, copiedId)
+      if (options.record !== false) {
         // Every copied row was just inserted; reading it back keeps the recorded payload exact.
-        if ((await readMessageRecordRow(tx, copiedId)) === null) {
+        if (!(await recordMessageUpsertInTransaction(tx, recorder, copiedId))) {
           throw new Error(`forkTopic: copied dialogue ${copiedId} disappeared`)
         }
-        await recordMessageUpsertInTransaction(tx, recorder, copiedId)
       }
-      recorded = true
     }
+
+    // Copy the per-reply usage rows of the copied messages. Beyond the visible token/cache badge,
+    // this is what keeps the first branch turn's compaction pressure on the real-token path (the
+    // service reads the topic's last usage row; without one it falls back to chars and may compact
+    // a conversation the source had already compacted).
+    const usages = await tx.execute(sql`
+      select u.id, u.workspace_id, u.dialogue_id, u.provider_id, u.provider, u.model,
+             u.input_tokens, u.output_tokens, u.total_tokens, u.calls, u.usage_metadata,
+             u.created_at
+      from harness_dialogue_usage u
+      join harness_dialogue d on d.id = u.dialogue_id
+      where d.topic_id = ${sourceId}
+      order by u.id
+    `)
+    // Insert in copied-dialogue order, not source usage-id order: `getLastUsageByTopic` reads the
+    // highest id, and a synced source may have usage rows whose serial ids do not follow the
+    // conversation. The copied usage ids then progress with the transcript, so compaction pressure
+    // reads the real last turn.
+    const copiedUsages = (usages.rows as unknown as ForkUsageRow[])
+      .filter((usage) => copiedIdBySourceId.has(usage.dialogue_id))
+      .sort(
+        (left, right) =>
+          (copiedIdBySourceId.get(left.dialogue_id) ?? 0) -
+          (copiedIdBySourceId.get(right.dialogue_id) ?? 0)
+      )
+    for (const usage of copiedUsages) {
+      const copiedDialogueId = copiedIdBySourceId.get(usage.dialogue_id)
+      if (copiedDialogueId === undefined) continue
+      const copied = await tx.execute(sql`
+        insert into harness_dialogue_usage
+          (workspace_id, topic_id, dialogue_id, provider_id, provider, model,
+           input_tokens, output_tokens, total_tokens, calls, usage_metadata, created_at)
+        values
+          (${usage.workspace_id}, ${forkedId}, ${copiedDialogueId}, ${usage.provider_id},
+           ${usage.provider}, ${usage.model}, ${usage.input_tokens}, ${usage.output_tokens},
+           ${usage.total_tokens}, ${usage.calls}, ${usage.usage_metadata}, ${usage.created_at})
+        returning id
+      `)
+      const copiedUsageId = (copied.rows as Array<{ id: number }>)[0]?.id
+      if (copiedUsageId === undefined) {
+        throw new Error('forkTopic: usage insert did not return an id')
+      }
+      if (options.record !== false) {
+        await recordUsageUpsertInTransaction(tx, recorder, copiedUsageId)
+      }
+    }
+
+    // Reuse the source summary only when the whole summarized stretch was copied; otherwise the
+    // summary describes messages the branch does not have and would corrupt its context.
+    const checkpoint = await tx.execute(sql`
+      select boundary_id, summary from topic_compactions where topic_id = ${sourceId} limit 1
+    `)
+    const checkpointRow = (
+      checkpoint.rows as unknown as Array<{ boundary_id: number; summary: string }>
+    )[0]
+    const copiedBoundary =
+      checkpointRow === undefined ? undefined : copiedIdBySourceId.get(checkpointRow.boundary_id)
+    if (checkpointRow && copiedBoundary !== undefined) {
+      await tx.execute(sql`
+        insert into topic_compactions (topic_id, boundary_id, summary)
+        values (${forkedId}, ${copiedBoundary}, ${checkpointRow.summary})
+      `)
+    }
+
     return readTopicRecord(tx, forkedId)
   })
   if (recorded) notifyLocalChange()

@@ -245,7 +245,10 @@ export async function invokeGraph(
   } catch (err) {
     const error = err instanceof Error ? err : new Error(String(err))
     if (isRecursionError(error)) {
-      logger.warn('[Graph] Tool call limit reached (non-streaming), returning close-out hint:', error.message)
+      logger.warn(
+        '[Graph] Tool call limit reached (non-streaming), returning close-out hint:',
+        error.message
+      )
       return [new AIMessage({ content: RECURSION_STOP_NOTE.trim() })]
     }
     throw err

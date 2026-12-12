@@ -59,7 +59,8 @@ const CORRECTION_PATTERNS: RegExp[] = [
   /\b(that'?s (not|wrong)|not what i (meant|asked|said)|i (meant|said)|instead of|rather than)\b/i,
   /\b(don'?t|do not|stop|quit|avoid) (do|doing|use|using|add|adding|change|changing|edit|editing)\b/i,
   /\b(undo|revert|roll ?back|try again|redo|start over)\b/i,
-  /(不对|不是这样|错了|错了|不要|别这样|别用|改成|应该是|我说的是|重新做|撤回|回滚|换一种)/
+  // Chinese correction phrases as \uXXXX escapes: ASCII source, same patterns (see tool-router.ts).
+  /(\u4E0D\u5BF9|\u4E0D\u662F\u8FD9\u6837|\u9519\u4E86|\u9519\u4E86|\u4E0D\u8981|\u522B\u8FD9\u6837|\u522B\u7528|\u6539\u6210|\u5E94\u8BE5\u662F|\u6211\u8BF4\u7684\u662F|\u91CD\u65B0\u505A|\u64A4\u56DE|\u56DE\u6EDA|\u6362\u4E00\u79CD)/
 ]
 
 /** Returns true when the text reads like a correction or a redirection. */

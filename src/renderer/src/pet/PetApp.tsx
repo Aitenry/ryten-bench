@@ -45,7 +45,6 @@ const DOUBLE_CLICK_MS = 320
  * user-imported round robot was only clickable inside the old robot's body ellipse.
  */
 
-
 /** Debug/preview mode: stable faces for the visual smoke test, no idle random actions. */
 const PREVIEW_MODE =
   typeof window !== 'undefined' &&

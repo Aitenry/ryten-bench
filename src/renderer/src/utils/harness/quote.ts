@@ -48,7 +48,6 @@ export interface QuoteItem extends QuoteDraft {
  */
 export const QUOTE_MAX_CHARS = 12000
 
-
 /**
  * Normalize a raw DOM selection into the stored quote text:
  * - CRLF/CR line endings become `\n`;
@@ -95,10 +94,7 @@ export function formatQuoteSource(source?: QuoteSource | null): string | null {
 }
 
 /** Compact 1-based line-range label shared by the composer chip and the sent bubble (`L12-20`). */
-export function formatQuoteLineRange(
-  startLine?: number | null,
-  endLine?: number | null
-): string {
+export function formatQuoteLineRange(startLine?: number | null, endLine?: number | null): string {
   if (startLine == null) return ''
   const start = Math.max(1, Math.trunc(startLine))
   const end = endLine == null ? start : Math.max(start, Math.trunc(endLine))
@@ -195,9 +191,7 @@ export function formatQuoteBlock(quote: string | QuoteDraft): string {
   const normalized = normalizeQuoteText(text)
   if (!normalized) return ''
   const header = typeof quote === 'string' ? null : formatQuoteSource(quote.source)
-  const lines = normalized
-    .split('\n')
-    .map((line) => (line.trim().length === 0 ? '>' : `> ${line}`))
+  const lines = normalized.split('\n').map((line) => (line.trim().length === 0 ? '>' : `> ${line}`))
   if (header) lines.unshift(`> ${header}`)
   return lines.join('\n')
 }
@@ -206,10 +200,7 @@ export function formatQuoteBlock(quote: string | QuoteDraft): string {
  * Compose the content that is persisted and sent: the quote block first, then the user's own
  * question, separated by one blank line. An empty quote returns the trimmed body unchanged.
  */
-export function composeQuotedMessage(
-  body: string,
-  quote?: string | QuoteDraft | null
-): string {
+export function composeQuotedMessage(body: string, quote?: string | QuoteDraft | null): string {
   const trimmedBody = body.trim()
   if (!quote) return trimmedBody
   const block = formatQuoteBlock(quote)

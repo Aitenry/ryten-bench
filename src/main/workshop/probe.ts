@@ -46,7 +46,7 @@ export function probeRendererPlugin(
   if (windows.length === 0) {
     return Promise.resolve({
       status: 'skip',
-      detail: '当前没有可用窗口（界面未打开），跳过渲染层探针'
+      detail: 'No usable window right now (the UI is not open); skipping the renderer probe'
     })
   }
 
@@ -56,7 +56,7 @@ export function probeRendererPlugin(
       pending.delete(probeId)
       resolve({
         status: 'skip',
-        detail: `界面在 ${Math.round(timeoutMs / 1000)}s 内没有响应探针（助手界面可能未挂载）`
+        detail: `The UI did not answer the probe within ${Math.round(timeoutMs / 1000)}s (the assistant UI may not be mounted)`
       })
     }, timeoutMs)
 
@@ -77,7 +77,10 @@ export function probeRendererPlugin(
     if (delivered === 0) {
       clearTimeout(timer)
       pending.delete(probeId)
-      resolve({ status: 'skip', detail: '所有窗口的渲染帧都已失效，跳过渲染层探针' })
+      resolve({
+        status: 'skip',
+        detail: 'All window render frames are gone; skipping the renderer probe'
+      })
     }
   })
 }
@@ -100,7 +103,9 @@ export function resolveProbeResult(payload: unknown): boolean {
   const probeId = typeof data?.probeId === 'string' ? data.probeId : ''
   const resolve = probeId ? pending.get(probeId) : undefined
   if (!resolve) {
-    logger.warn(`[Workshop] Received orphaned probe result (timed out or duplicated): ${probeId || '(missing probeId)'}`)
+    logger.warn(
+      `[Workshop] Received orphaned probe result (timed out or duplicated): ${probeId || '(missing probeId)'}`
+    )
     return false
   }
   pending.delete(probeId)

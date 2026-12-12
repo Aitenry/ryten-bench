@@ -37,6 +37,7 @@ import { collectChangedFiles, pathKey } from '../../../utils/harness/workSummary
 import { requestOpenDocument } from '../../../utils/notes/open-doc-request'
 import OpenWithButton from '../OpenWithButton'
 import type { MessageBlock } from '../../../../../shared/harness/types'
+import { ROUTES } from '@renderer/route/paths'
 
 /** Rows shown before the list folds ("show all") */
 const COLLAPSED_ROWS = 4
@@ -59,7 +60,27 @@ function openChangeOrFile(bridge: WorkspaceBridge | null, virtualPath: string): 
 /** Code-ish extension? Drives the row icon (code vs document vs image) */
 function kindOf(path: string): 'code' | 'image' | 'doc' {
   const ext = pathKey(path).split('.').pop()?.toLowerCase() ?? ''
-  if (['ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'json', 'css', 'scss', 'html', 'vue', 'py', 'go', 'rs', 'java', 'sql', 'sh'].includes(ext)) {
+  if (
+    [
+      'ts',
+      'tsx',
+      'js',
+      'jsx',
+      'mjs',
+      'cjs',
+      'json',
+      'css',
+      'scss',
+      'html',
+      'vue',
+      'py',
+      'go',
+      'rs',
+      'java',
+      'sql',
+      'sh'
+    ].includes(ext)
+  ) {
     return 'code'
   }
   if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp'].includes(ext)) return 'image'
@@ -198,7 +219,7 @@ const MessageWorkSummary: React.FC<{ blocks: MessageBlock[]; isDarkMode: boolean
   const openDeliverable = (file: DeliverableRow): void => {
     if (file.documentId !== undefined) {
       requestOpenDocument(file.documentId)
-      navigate('/notes')
+      navigate(ROUTES.notes)
       return
     }
     if (file.path) openFile(file.path)
@@ -330,7 +351,9 @@ const MessageWorkSummary: React.FC<{ blocks: MessageBlock[]; isDarkMode: boolean
               onClick={() => setExpanded((prev) => !prev)}
               style={{ color: token.colorTextTertiary, fontSize: 11.5 }}
             >
-              <span style={{ display: 'inline-flex', transform: expanded ? 'rotate(180deg)' : 'none' }}>
+              <span
+                style={{ display: 'inline-flex', transform: expanded ? 'rotate(180deg)' : 'none' }}
+              >
                 <RiArrowDownSLine size={13} />
               </span>
               {expanded
@@ -361,7 +384,9 @@ const MessageWorkSummary: React.FC<{ blocks: MessageBlock[]; isDarkMode: boolean
               : (pathKey(file.path ?? '')
                   .split('/')
                   .filter(Boolean)
-                  .pop() ?? (file.path ?? ''))
+                  .pop() ??
+                file.path ??
+                '')
             const subtitle =
               file.description ??
               (isDocument

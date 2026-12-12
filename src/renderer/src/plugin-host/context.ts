@@ -39,7 +39,7 @@ export class PluginContext {
     if (!this.declared.has(key)) {
       throw new PluginError(
         PLUGIN_ERROR.UNDECLARED_ACCESS,
-        `[plugin:${this.id}] 未声明依赖却访问上下文键 '${key}'`
+        `[plugin:${this.id}] accessed context key '${key}' without declaring the dependency`
       )
     }
     return this.host.serviceFor<K>(key, this.id)
@@ -48,7 +48,9 @@ export class PluginContext {
   /** Provide a custom key (host root keys cannot be provided) */
   set(key: string, value: unknown): void {
     if ((HOST_KEYS as readonly string[]).includes(key)) {
-      console.warn(`[plugin:${this.id}] Host root key '${key}' is not allowed to be provided by a plugin, ignored`)
+      console.warn(
+        `[plugin:${this.id}] Host root key '${key}' is not allowed to be provided by a plugin, ignored`
+      )
       return
     }
     this.providedKeys.add(key)

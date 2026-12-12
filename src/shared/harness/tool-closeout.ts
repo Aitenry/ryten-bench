@@ -2,7 +2,7 @@
  * Closing out tool cards that were still "in progress" when a turn ended.
  *
  * Why this exists (production report, screenshot from the plugin workshop): a `plugin_publish`
- * card kept saying "执行中…" after the tool had already returned and the assistant had moved on.
+ * card kept saying "running…" after the tool had already returned and the assistant had moved on.
  * Tool completion is applied as a *patch* to live state (preparing → executing → completed), and
  * a patch that finds no matching open block is silently dropped; the done event only cleared the
  * loading flag, never the tool phase. So any completion event that is lost — renderer remount,

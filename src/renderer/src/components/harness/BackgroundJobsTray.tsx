@@ -23,7 +23,7 @@ import Spinner from './Spinner'
  * 2026-11-29 (user request):
  * - The tray **floats above the conversation** instead of pushing the message area down; it is
  *   positioned by HarnessHeader and owns only its elevated surface (border + shadow);
- * - The "输出" heading and the framed console box are gone: the terminal now bleeds to the card
+ * - The "Output" heading and the framed console box are gone: the terminal now bleeds to the card
  *   edges, and the auto-follow hint is a floating "back to bottom" pill that only appears after
  *   the user scrolls up.
  */
@@ -432,7 +432,7 @@ const BackgroundJobsTray: React.FC<BackgroundJobsTrayProps> = ({ jobs, onStop, p
             </div>
 
             {expanded ? (
-              /* No "输出" heading and no framed console: the terminal bleeds to the card edges
+              /* No "Output" heading and no framed console: the terminal bleeds to the card edges
                  so the output uses the whole surface (user request 2026-11-29). */
               <div style={{ position: 'relative' }}>
                 <pre

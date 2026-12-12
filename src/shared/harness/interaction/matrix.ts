@@ -37,9 +37,7 @@ export const POLICY_MATRIX: readonly PolicyRule[] = [
     when: (state) => state.planActive,
     capabilities: PLAN_CAPABILITIES,
     prompt: (state) =>
-      state.goal && state.goal.phase !== 'complete'
-        ? ['plan', 'goal', 'interaction']
-        : ['plan'],
+      state.goal && state.goal.phase !== 'complete' ? ['plan', 'goal', 'interaction'] : ['plan'],
     canRequestPlan: true
   },
   {

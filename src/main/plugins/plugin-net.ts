@@ -47,15 +47,17 @@ export async function pluginNetFetch(
   try {
     target = new URL(raw)
   } catch {
-    throw new Error(`ctx.net.fetch 的 URL 不合法: '${raw}'`)
+    throw new Error(`ctx.net.fetch got an invalid URL: '${raw}'`)
   }
   if (target.protocol !== 'http:' && target.protocol !== 'https:') {
-    throw new Error(`ctx.net.fetch 只支持 http/https（收到 ${target.protocol}）`)
+    throw new Error(`ctx.net.fetch only supports http/https (got ${target.protocol})`)
   }
 
   const method = (init.method ?? 'GET').toUpperCase()
   if (!ALLOWED_METHODS.has(method)) {
-    throw new Error(`ctx.net.fetch 不支持的方法 '${method}'（可用：${[...ALLOWED_METHODS].join('/')}）`)
+    throw new Error(
+      `ctx.net.fetch does not support method '${method}' (allowed: ${[...ALLOWED_METHODS].join('/')})`
+    )
   }
   const timeoutMs = Math.min(
     MAX_TIMEOUT_MS,
@@ -75,9 +77,7 @@ export async function pluginNetFetch(
     })
     const bytes = new Uint8Array(await response.arrayBuffer())
     const truncated = bytes.byteLength > MAX_RESPONSE_BYTES
-    const body = new TextDecoder().decode(
-      truncated ? bytes.slice(0, MAX_RESPONSE_BYTES) : bytes
-    )
+    const body = new TextDecoder().decode(truncated ? bytes.slice(0, MAX_RESPONSE_BYTES) : bytes)
     const headers: Record<string, string> = {}
     response.headers.forEach((value, key) => {
       headers[key] = value
@@ -85,7 +85,7 @@ export async function pluginNetFetch(
     return { ok: response.ok, status: response.status, headers, body, truncated }
   } catch (err) {
     if (controller.signal.aborted) {
-      throw new Error(`ctx.net.fetch 超时（${timeoutMs}ms）：${target.toString()}`)
+      throw new Error(`ctx.net.fetch timed out (${timeoutMs}ms): ${target.toString()}`)
     }
     logger.warn('[Plugins] ctx.net.fetch failed:', err)
     throw err instanceof Error ? err : new Error(String(err))

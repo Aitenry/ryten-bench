@@ -60,7 +60,9 @@ export async function migrateChangedStoragePaths(
 
     if (kind === 'memory') {
       if (activeHarnessStreams.size > 0) {
-        throw new Error('有正在进行的对话，暂时不能迁移记忆存储目录：请等本轮结束再试')
+        throw new Error(
+          'A conversation is still running, so the memory storage directory cannot be migrated yet; retry after this turn ends'
+        )
       }
       // The memory directory contains the memory runtime's PGlite database (file handles held by the
       // process): close it first, otherwise the directory cannot be moved on Windows (EBUSY/EPERM);

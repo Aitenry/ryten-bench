@@ -1,6 +1,5 @@
 /**
- * Web tool core: URL/SSRF guard, fetching, content rendering, HTML text extraction and search
- * result parsing.
+ * Web tool core: URL/SSRF guard, fetching, content rendering and HTML text extraction.
  *
  * This file is deliberately a **single module with no electron / no i18n dependencies**: Node's
  * TS type stripping requires file extensions on relative imports, while project sources uniformly
@@ -79,7 +78,10 @@ function ipv4FromGroups(high: number, low: number): string {
 
 /** Whether an IP literal (v4/v6) is private/reserved */
 export function isPrivateIp(ip: string): boolean {
-  const value = ip.trim().toLowerCase().replace(/^\[|\]$/g, '')
+  const value = ip
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
   if (!value.includes(':')) return isPrivateIpv4(value)
   const groups = parseIpv6(value)
   if (!groups) return false
@@ -154,7 +156,9 @@ export function extractReadableHtml(html: string): { title: string; text: string
     .replace(/\s+/g, ' ')
     .trim()
 
-  $('script, style, noscript, svg, iframe, canvas, form, button, nav, header, footer, aside').remove()
+  $(
+    'script, style, noscript, svg, iframe, canvas, form, button, nav, header, footer, aside'
+  ).remove()
 
   const article = $('article').first()
   const main = $('main').first()
@@ -203,45 +207,6 @@ export function extractReadableHtml(html: string): { title: string; text: string
   return { title, text }
 }
 
-/** One search result */
-export interface SearchHit {
-  title: string
-  url: string
-  snippet: string
-}
-
-/** Restore a DuckDuckGo redirect link to its real URL */
-export function normalizeSearchHref(href: string): string {
-  let value = href.trim()
-  if (value.startsWith('//')) value = `https:${value}`
-  try {
-    const url = new URL(value, 'https://duckduckgo.com')
-    const target = url.searchParams.get('uddg')
-    if (target) return decodeURIComponent(target)
-    return url.toString()
-  } catch {
-    return value
-  }
-}
-
-/** Parse a DuckDuckGo HTML results page */
-export function parseDuckDuckGoResults(html: string, limit = 8): SearchHit[] {
-  const $ = cheerio.load(html)
-  const hits: SearchHit[] = []
-  $('.result').each((_, element) => {
-    const node = $(element)
-    const anchor = node.find('a.result__a').first()
-    const title = anchor.text().replace(/\s+/g, ' ').trim()
-    const rawHref = anchor.attr('href') ?? ''
-    const snippet = node.find('.result__snippet').first().text().replace(/\s+/g, ' ').trim()
-    if (!title || !rawHref) return
-    const url = normalizeSearchHref(rawHref)
-    if (hits.some((hit) => hit.url === url)) return
-    hits.push({ title, url, snippet })
-  })
-  return hits.slice(0, limit)
-}
-
 // ============================================================================
 // Fetching (structured failures, no localized text)
 // ============================================================================
@@ -288,8 +253,6 @@ export type WebFetchResult =
       contentType: string
       /** Rendered model-readable body (already truncated) */
       content: string
-      /** Raw response body before rendering (used for search-result parsing) */
-      raw: string
       truncated: boolean
       total: number
     }
@@ -459,7 +422,6 @@ export async function fetchReadable(
     title,
     contentType,
     content: clipped.text,
-    raw,
     truncated: clipped.truncated,
     total: clipped.total
   }

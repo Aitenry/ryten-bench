@@ -60,7 +60,7 @@ function fillTokens(body: string, vars: Record<string, string>, file: string): s
   return body.replace(TOKEN_RE, (whole, name: string) => {
     const value = vars[name]
     if (value === undefined) {
-      throw new Error(`草稿模板占位符缺值：${whole}（文件 ${file}）`)
+      throw new Error(`Draft template placeholder has no value: ${whole} (file ${file})`)
     }
     return value
   })
@@ -80,7 +80,9 @@ export function renderTemplateFiles(
   const shared = filesUnder('_shared')
   const own = filesUnder(template)
   if (own.size === 0) {
-    throw new Error(`草稿模板 '${template}' 不存在：template-files/${template}/ 下没有任何文件`)
+    throw new Error(
+      `Draft template '${template}' does not exist: no files under template-files/${template}/`
+    )
   }
   const merged = new Map<string, string>([...shared, ...own])
   return [...merged.entries()]

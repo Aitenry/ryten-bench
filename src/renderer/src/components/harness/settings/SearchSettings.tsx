@@ -1,17 +1,17 @@
 /**
  * Settings -> "Web Search" page.
  *
- * - Three search-service radio options (built-in search / DeepSeek / Tavily), each with a brand
- *   icon, a status pill, a masked key (first 6 + last 6) and "Test / Configure";
- * - Behavior toggles: failure fallback, request-body summary;
+ * - Two search engines (DeepSeek / Tavily), each with a brand icon, a status pill, a masked key
+ *   (first 6 + last 6) and "Test / Configure"; there is no keyless default engine, so with nothing
+ *   configured no engine is selected and the `web_search` tool is not offered to the model;
+ * - Behavior toggle: request-body summary;
  * - The configure dialog only asks for the key (no request URL, no footer hint), and saves only
  *   after a successful test;
  * - Keys are stored only on this machine and encrypted; when "Models" already has a key for the
  *   same provider, show a reuse hint.
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import { App, Button, Input, Modal, Radio, Spin, Tag, theme } from 'antd'
-import { RiGlobalLine } from '@remixicon/react'
+import { Alert, App, Button, Input, Modal, Radio, Spin, Switch, Tag, theme } from 'antd'
 import deepseekIcon from '@renderer/assets/brands/deepseek.png'
 import tavilyIcon from '@renderer/assets/brands/tavily.png'
 import { useTranslation } from '@renderer/i18n'
@@ -22,17 +22,13 @@ import {
 } from '@renderer/components/system/settings/SettingsUI'
 import { harnessApi, type SearchProviderId, type SearchSettingsView } from '../../../api/harness'
 
-/** Services whose key can be configured (built-in search needs none) */
-type KeyedProvider = Exclude<SearchProviderId, 'builtin'>
-
 const PROVIDER_ICONS: Record<SearchProviderId, React.ReactNode> = {
-  builtin: <RiGlobalLine size={18} />,
   deepseek: <img src={deepseekIcon} alt="DeepSeek" style={{ width: 18, height: 18 }} />,
   tavily: <img src={tavilyIcon} alt="Tavily" style={{ width: 18, height: 18 }} />
 }
 
-/** Help link for each service ("Get key") */
-const PROVIDER_KEY_URLS: Record<KeyedProvider, string> = {
+/** Help link for each engine ("Get key") */
+const PROVIDER_KEY_URLS: Record<SearchProviderId, string> = {
   deepseek: 'https://platform.deepseek.com',
   tavily: 'https://app.tavily.com'
 }
@@ -43,7 +39,7 @@ const SearchSettings: React.FC = () => {
   const [view, setView] = useState<SearchSettingsView | null>(null)
   const [loading, setLoading] = useState(true)
   const [testing, setTesting] = useState<SearchProviderId | null>(null)
-  const [configProvider, setConfigProvider] = useState<KeyedProvider | null>(null)
+  const [configProvider, setConfigProvider] = useState<SearchProviderId | null>(null)
   const [configKey, setConfigKey] = useState('')
   const [saving, setSaving] = useState(false)
   const { message: messageApi, modal: modalApi } = App.useApp()
@@ -66,7 +62,6 @@ const SearchSettings: React.FC = () => {
 
   const providerName = useCallback(
     (provider: SearchProviderId): string => {
-      if (provider === 'builtin') return t('searchSettings.builtinName')
       if (provider === 'deepseek') return t('searchSettings.deepseekName')
       return t('searchSettings.tavilyName')
     },
@@ -75,7 +70,6 @@ const SearchSettings: React.FC = () => {
 
   const providerDesc = useCallback(
     (provider: SearchProviderId): string => {
-      if (provider === 'builtin') return t('searchSettings.builtinDesc')
       if (provider === 'deepseek') return t('searchSettings.deepseekDesc')
       return t('searchSettings.tavilyDesc')
     },
@@ -103,9 +97,7 @@ const SearchSettings: React.FC = () => {
           messageApi.success(t('searchSettings.testSuccess', { ms: String(result.elapsedMs) }))
           return true
         }
-        messageApi.error(
-          t('searchSettings.testFailed', { reason: errorLabel(result.code) })
-        )
+        messageApi.error(t('searchSettings.testFailed', { reason: errorLabel(result.code) }))
         return false
       } catch (error) {
         messageApi.error(t('searchSettings.testFailed', { reason: String(error) }))
@@ -120,12 +112,10 @@ const SearchSettings: React.FC = () => {
   const selectDefault = useCallback(
     async (provider: SearchProviderId): Promise<void> => {
       const state = view?.providers.find((item) => item.provider === provider)
-      if (state?.requiresKey && !state.configured) {
+      if (!state?.configured) {
         messageApi.info(t('searchSettings.notConfiguredHint'))
-        if (provider !== 'builtin') {
-          setConfigProvider(provider)
-          setConfigKey('')
-        }
+        setConfigProvider(provider)
+        setConfigKey('')
         return
       }
       const result = await harnessApi.harness.setSearchDefault(provider).catch(() => null)
@@ -139,11 +129,13 @@ const SearchSettings: React.FC = () => {
     [load, messageApi, t, view]
   )
 
-  const toggleBehavior = useCallback(
-    async (patch: { autoFallback?: boolean; includeContent?: boolean }): Promise<void> => {
+  const toggleContent = useCallback(
+    async (includeContent: boolean): Promise<void> => {
       const previous = view
-      if (view) setView({ ...view, ...patch })
-      const result = await harnessApi.harness.setSearchBehaviors(patch).catch(() => null)
+      if (view) setView({ ...view, includeContent })
+      const result = await harnessApi.harness
+        .setSearchBehaviors({ includeContent })
+        .catch(() => null)
       if (!result?.ok) {
         setView(previous)
         messageApi.error(t('searchSettings.saveFailed'))
@@ -175,9 +167,11 @@ const SearchSettings: React.FC = () => {
       const passed = await runTest(configProvider)
       if (!passed) {
         await harnessApi.harness.clearSearchProviderKey(configProvider).catch(() => null)
+        await load()
         return
       }
       messageApi.success(t('searchSettings.saveSuccess'))
+      // Saving the first key already selects it; this keeps an explicit switch in the flow
       await harnessApi.harness.setSearchDefault(configProvider).catch(() => null)
       setConfigProvider(null)
       setConfigKey('')
@@ -190,7 +184,7 @@ const SearchSettings: React.FC = () => {
   }, [configKey, configProvider, errorLabel, load, messageApi, runTest, t])
 
   const handleClear = useCallback(
-    (provider: KeyedProvider): void => {
+    (provider: SearchProviderId): void => {
       modalApi.confirm({
         title: t('searchSettings.clearConfirmTitle', { name: providerName(provider) }),
         content: t('searchSettings.clearConfirmBody'),
@@ -221,6 +215,15 @@ const SearchSettings: React.FC = () => {
     if (!view) return null
     return (
       <>
+        {view.defaultProvider === null && (
+          <Alert
+            type="info"
+            showIcon
+            style={{ marginBottom: 14 }}
+            message={t('searchSettings.noEngineTitle')}
+            description={t('searchSettings.noEngineDesc')}
+          />
+        )}
         <SettingsSection
           title={t('searchSettings.sectionServices')}
           description={t('searchSettings.sectionServicesDesc')}
@@ -262,9 +265,9 @@ const SearchSettings: React.FC = () => {
                     {isDefault && <Tag color="default">{t('searchSettings.currentDefault')}</Tag>}
                     {state.configured ? (
                       <Tag color="success">{t('searchSettings.connected')}</Tag>
-                    ) : state.requiresKey ? (
+                    ) : (
                       <Tag color="warning">{t('searchSettings.notConfigured')}</Tag>
-                    ) : null}
+                    )}
                   </div>
                   <div
                     style={{
@@ -275,7 +278,7 @@ const SearchSettings: React.FC = () => {
                   >
                     {providerDesc(state.provider)}
                   </div>
-                  {state.requiresKey && !state.configured && state.canReuseModelKey && (
+                  {!state.configured && state.canReuseModelKey && (
                     <div
                       style={{
                         marginTop: 4,
@@ -312,37 +315,30 @@ const SearchSettings: React.FC = () => {
                       {state.maskedKey}
                     </span>
                   )}
-                  {(state.requiresKey || !state.configured) && (
-                    <Button
-                      size="small"
-                      loading={testing === state.provider}
-                      disabled={!state.configured}
-                      onClick={() => void runTest(state.provider)}
-                    >
-                      {t('searchSettings.test')}
-                    </Button>
-                  )}
-                  {state.requiresKey && state.configured && (
-                    <Button size="small" onClick={() => handleClear(state.provider as KeyedProvider)}>
+                  <Button
+                    size="small"
+                    loading={testing === state.provider}
+                    disabled={!state.configured}
+                    onClick={() => void runTest(state.provider)}
+                  >
+                    {t('searchSettings.test')}
+                  </Button>
+                  {state.configured && (
+                    <Button size="small" onClick={() => handleClear(state.provider)}>
                       {t('searchSettings.clearKey')}
                     </Button>
                   )}
-                  {state.requiresKey && (
-                    <Button
-                      size="small"
-                      type={state.configured ? 'default' : 'primary'}
-                      onClick={() => {
-                        setConfigProvider(state.provider as KeyedProvider)
-                        setConfigKey('')
-                      }}
-                    >
-                      {t('searchSettings.configure')}
-                    </Button>
-                  )}
-                  <Radio
-                    checked={isDefault}
-                    onChange={() => void selectDefault(state.provider)}
-                  />
+                  <Button
+                    size="small"
+                    type={state.configured ? 'default' : 'primary'}
+                    onClick={() => {
+                      setConfigProvider(state.provider)
+                      setConfigKey('')
+                    }}
+                  >
+                    {t('searchSettings.configure')}
+                  </Button>
+                  <Radio checked={isDefault} onChange={() => void selectDefault(state.provider)} />
                 </div>
               </div>
             )
@@ -354,38 +350,12 @@ const SearchSettings: React.FC = () => {
           description={t('searchSettings.sectionBehaviorDesc')}
         >
           <SettingRow
-            title={t('searchSettings.autoFallback')}
-            description={t('searchSettings.autoFallbackHint')}
-            control={
-              <Radio.Group
-                value={view.autoFallback ? 'on' : 'off'}
-                onChange={(event) => void toggleBehavior({ autoFallback: event.target.value === 'on' })}
-                optionType="button"
-                buttonStyle="solid"
-                size="small"
-                options={[
-                  { label: t('searchSettings.on'), value: 'on' },
-                  { label: t('searchSettings.off'), value: 'off' }
-                ]}
-              />
-            }
-          />
-          <SettingRow
             title={t('searchSettings.includeContent')}
             description={t('searchSettings.includeContentHint')}
             control={
-              <Radio.Group
-                value={view.includeContent ? 'on' : 'off'}
-                onChange={(event) =>
-                  void toggleBehavior({ includeContent: event.target.value === 'on' })
-                }
-                optionType="button"
-                buttonStyle="solid"
-                size="small"
-                options={[
-                  { label: t('searchSettings.on'), value: 'on' },
-                  { label: t('searchSettings.off'), value: 'off' }
-                ]}
+              <Switch
+                checked={view.includeContent}
+                onChange={(checked) => void toggleContent(checked)}
               />
             }
           />
@@ -394,7 +364,6 @@ const SearchSettings: React.FC = () => {
     )
   }, [
     handleClear,
-    load,
     loading,
     messageApi,
     providerDesc,
@@ -404,7 +373,7 @@ const SearchSettings: React.FC = () => {
     selectDefault,
     t,
     testing,
-    toggleBehavior,
+    toggleContent,
     token,
     view
   ])
@@ -414,7 +383,6 @@ const SearchSettings: React.FC = () => {
       <SettingsPageHeader
         title={t('searchSettings.pageTitle')}
         description={t('searchSettings.pageDescription')}
-
       />
       {content}
 

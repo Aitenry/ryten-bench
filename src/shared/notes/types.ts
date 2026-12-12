@@ -14,7 +14,10 @@
 /* ── Todos and task dependencies ── */
 
 export type { TodoItemRow } from '../../main/database/mapper/notes/todo'
-export type { TaskDependencyRow, TaskWithDependencies } from '../../main/database/mapper/notes/todo-dependencies'
+export type {
+  TaskDependencyRow,
+  TaskWithDependencies
+} from '../../main/database/mapper/notes/todo-dependencies'
 
 /* ── Document library ── */
 
@@ -31,7 +34,12 @@ export type { WikiBaseRow, WikiDirectoryRow, WikiRow } from '../../main/database
 
 /* ── Knowledge graph ── */
 
-export type { GraphBuildJob, GraphData, GraphEntity, GraphRelation } from '../../main/database/mapper/notes/graph'
+export type {
+  GraphBuildJob,
+  GraphData,
+  GraphEntity,
+  GraphRelation
+} from '../../main/database/mapper/notes/graph'
 
 /**
  * Graph build progress event (main process → renderer payload of `notes:graph-build-progress`).

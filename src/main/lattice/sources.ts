@@ -9,6 +9,7 @@ import { extractZipToTemp } from '../plugins/package-install'
 import { assertDraftId, draftDir, hasPluginsRoot } from '../workshop/paths'
 import { renameSyncWithRetry } from '../shared/rename-with-retry.ts'
 import type { LatticeSourceManaged } from './types'
+import { PLUGIN_MANIFEST_FILE, WORKSHOP_MANIFEST_FILE } from '../../shared/plugin/package'
 
 /**
  * Plugin **source** lifecycle on this machine (contract v2 §2):
@@ -143,17 +144,20 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 /** Validate a plugin id (throws a readable error when invalid) */
 export function assertSourcePluginId(value: unknown): string {
   const id = typeof value === 'string' ? value.trim() : ''
-  if (!id) throw new Error('缺少插件 id')
+  if (!id) throw new Error('Missing plugin id')
   if (!PLUGIN_ID_RE.test(id))
-    throw new Error(`插件 id 不合法（平台要求小写字母/数字/./_/-）：${id}`)
+    throw new Error(
+      `Invalid plugin id (the platform requires lowercase letters/digits/./_/-): ${id}`
+    )
   return id
 }
 
 /** Validate a version number (used as a directory name; legally formatted but non-semver versions are re-validated by the platform at publish time) */
 function assertSafeVersion(value: unknown): string {
   const version = typeof value === 'string' ? value.trim() : ''
-  if (!version) throw new Error('缺少版本号')
-  if (!VERSION_SAFE_RE.test(version)) throw new Error(`版本号不合法（不能作为目录名）：${version}`)
+  if (!version) throw new Error('Missing version number')
+  if (!VERSION_SAFE_RE.test(version))
+    throw new Error(`Invalid version number (cannot be used as a directory name): ${version}`)
   return version
 }
 
@@ -228,11 +232,11 @@ async function withFsRetry<T>(step: string, action: () => T): Promise<T> {
     } catch (err) {
       lastError = err
       if (!isRetryableFsError(err)) break
-      logger.warn(`[Lattice] ${step} is temporarily unavailable (retrying): ${String(err)}`)
+      logger.warn(`[Lattice] Retrying after a temporary failure while ${step}: ${String(err)}`)
     }
   }
   const reason = lastError instanceof Error ? lastError.message : String(lastError)
-  throw new Error(`${step}失败：${reason}`)
+  throw new Error(`${step} failed: ${reason}`)
 }
 
 /**
@@ -288,7 +292,9 @@ async function replaceSourceDirectory(
   const parent = path.dirname(target)
   if (!fs.existsSync(target)) {
     try {
-      await withFsRetry(`把解压好的源码移动到 ${target}`, () => fs.renameSync(staging, target))
+      await withFsRetry(`moving the extracted source to ${target}`, () =>
+        fs.renameSync(staging, target)
+      )
       return 'renamed'
     } catch (err) {
       // The target did not exist yet still could not be moved (parent directory/antivirus holding it, or another process
@@ -298,30 +304,40 @@ async function replaceSourceDirectory(
         `[Lattice] Could not move the staged source into place, copying its contents instead: ${target}`,
         err
       )
-      await withFsRetry(`写入源码目录 ${target}`, () => mergeDirContents(staging, target))
+      await withFsRetry(`writing to the source directory ${target}`, () =>
+        mergeDirContents(staging, target)
+      )
       return 'merged'
     }
   }
 
   const trash = path.join(parent, `.lattice-source-old-${pluginId}-${process.pid}-${Date.now()}`)
   try {
-    await withFsRetry(`把旧源码目录移开 ${target}`, () => fs.renameSync(target, trash))
+    await withFsRetry(`moving the old source directory aside (${target})`, () =>
+      fs.renameSync(target, trash)
+    )
   } catch (err) {
     logger.warn(
       `[Lattice] Existing source directory cannot be moved aside (in use by another process), replacing its contents in place: ${target}`,
       err
     )
-    await withFsRetry(`原地覆盖源码目录 ${target}`, () => mergeDirContents(staging, target))
+    await withFsRetry(`overwriting the source directory in place (${target})`, () =>
+      mergeDirContents(staging, target)
+    )
     return 'merged'
   }
 
   try {
-    await withFsRetry(`把新源码目录移动到 ${target}`, () => fs.renameSync(staging, target))
+    await withFsRetry(`moving the new source directory to ${target}`, () =>
+      fs.renameSync(staging, target)
+    )
   } catch (err) {
     // The new directory could not be placed: move the old directory back, then try an in-place overwrite
     // (some locks only cover the final name, not the old directory)
     try {
-      await withFsRetry(`恢复旧源码目录 ${target}`, () => fs.renameSync(trash, target))
+      await withFsRetry(`restoring the old source directory (${target})`, () =>
+        fs.renameSync(trash, target)
+      )
     } catch (restoreErr) {
       logger.error(
         `[Lattice] Failed to place the new source at ${target} and failed to restore the old directory; it stays at ${trash}:`,
@@ -329,7 +345,9 @@ async function replaceSourceDirectory(
       )
     }
     try {
-      await withFsRetry(`原地覆盖源码目录 ${target}`, () => mergeDirContents(staging, target))
+      await withFsRetry(`overwriting the source directory in place (${target})`, () =>
+        mergeDirContents(staging, target)
+      )
       return 'merged'
     } catch (mergeErr) {
       logger.error(
@@ -382,7 +400,7 @@ function computeDirHash(dir: string): string {
 
 /** Read plugin.json from the directory (for version/name; returns null when missing or when the JSON is invalid) */
 function readManifestInfo(dir: string): { version?: string; name?: string } | null {
-  const file = path.join(dir, 'plugin.json')
+  const file = path.join(dir, PLUGIN_MANIFEST_FILE)
   try {
     const parsed = JSON.parse(fs.readFileSync(file, 'utf-8').replace(/^\uFEFF/u, '')) as unknown
     const record = asRecord(parsed)
@@ -402,8 +420,8 @@ function readManifestInfo(dir: string): { version?: string; name?: string } | nu
 function dirHasSourceContent(dir: string): boolean {
   return (
     fs.existsSync(path.join(dir, SOURCE_META_FILE)) ||
-    fs.existsSync(path.join(dir, 'plugin.json')) ||
-    fs.existsSync(path.join(dir, 'workshop.json'))
+    fs.existsSync(path.join(dir, PLUGIN_MANIFEST_FILE)) ||
+    fs.existsSync(path.join(dir, WORKSHOP_MANIFEST_FILE))
   )
 }
 
@@ -490,7 +508,7 @@ function isUsableDraftDir(dir: string): boolean {
   return (
     readSourceMeta(dir) !== null ||
     readManifestInfo(dir) !== null ||
-    fs.existsSync(path.join(dir, 'workshop.json'))
+    fs.existsSync(path.join(dir, WORKSHOP_MANIFEST_FILE))
   )
 }
 
@@ -680,14 +698,18 @@ function cleanupStaleArtifacts(parent: string, pluginId: string): void {
  * not mandatory), so without this the source would not be visible in plugin mode at all and the user could not "edit in conversation".
  */
 function ensureRootManifest(dir: string, pluginId: string): void {
-  if (fs.existsSync(path.join(dir, 'plugin.json'))) return
-  const installed = path.join(app.getPath('userData'), 'plugins', pluginId, 'plugin.json')
+  if (fs.existsSync(path.join(dir, PLUGIN_MANIFEST_FILE))) return
+  const installed = path.join(app.getPath('userData'), 'plugins', pluginId, PLUGIN_MANIFEST_FILE)
   try {
     const parsed = JSON.parse(
       fs.readFileSync(installed, 'utf-8').replace(/^\uFEFF/u, '')
     ) as unknown
     if (asRecord(parsed) === null) return
-    fs.writeFileSync(path.join(dir, 'plugin.json'), `${JSON.stringify(parsed, null, 2)}\n`, 'utf-8')
+    fs.writeFileSync(
+      path.join(dir, PLUGIN_MANIFEST_FILE),
+      `${JSON.stringify(parsed, null, 2)}\n`,
+      'utf-8'
+    )
     logger.info(
       `[Lattice] No plugin.json in the source package root, added one from the installed package: ${dir}`
     )
@@ -870,7 +892,11 @@ export function resolvePluginSource(rawPluginId: unknown): ResolvedPluginSource 
   if (draft && dirExists(draft)) {
     const meta = readSourceMeta(draft)
     const manifest = readManifestInfo(draft)
-    if (meta !== null || manifest !== null || fs.existsSync(path.join(draft, 'workshop.json'))) {
+    if (
+      meta !== null ||
+      manifest !== null ||
+      fs.existsSync(path.join(draft, WORKSHOP_MANIFEST_FILE))
+    ) {
       const version = meta && meta.plugin_id === pluginId ? meta.version : manifest?.version
       return {
         path: draft,

@@ -2,11 +2,7 @@ import { app } from 'electron'
 import * as fs from 'fs'
 import * as path from 'path'
 import logger from 'electron-log'
-import {
-  isEnabledPlugin,
-  reloadExternalMain,
-  unloadExternalMain
-} from '../plugins/host'
+import { isEnabledPlugin, reloadExternalMain, unloadExternalMain } from '../plugins/host'
 import { scanExternalPlugins } from '../plugins/scanner'
 import { installPackageDir } from '../plugins/package-install'
 import { uninstallExternalPlugin } from '../plugins/lifecycle'
@@ -211,13 +207,15 @@ export function installWorkshopHost(): void {
       if (!scanExternalPlugins().some((plugin) => plugin.id === id)) {
         return Promise.resolve({
           status: 'skip',
-          detail: '插件尚未安装：渲染层探针在发布后自动复验（或安装后重跑验收）'
+          detail:
+            'Plugin is not installed yet; the renderer probe re-runs automatically after publishing (or re-run acceptance after installing)'
         })
       }
       if (!isEnabledPlugin(id)) {
         return Promise.resolve({
           status: 'skip',
-          detail: '插件已安装但处于停用状态：启用后再跑验收即可覆盖渲染层探针'
+          detail:
+            'Plugin is installed but disabled; enable it and re-run acceptance to cover the renderer probe'
         })
       }
       return probeRendererPlugin(id)

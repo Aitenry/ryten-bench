@@ -78,29 +78,31 @@ import type {
 export const workshopToolInfos: ToolInfo[] = [
   {
     name: 'plugin_draft',
-    label: '插件草稿',
-    description: '新建插件草稿、读写草稿里的文件',
+    label: 'Plugin draft',
+    description: 'Create a plugin draft and read or write its files',
     icon: 'RiFileEditLine',
     color: '#722ed1'
   },
   {
     name: 'plugin_build',
-    label: '构建插件',
-    description: '把草稿构建成可安装的插件包并做静态体检',
+    label: 'Build plugin',
+    description: 'Build the draft into an installable package and run static checks',
     icon: 'RiHammerLine',
     color: '#fa8c16'
   },
   {
     name: 'plugin_verify',
-    label: '验收插件',
-    description: '跑自动化验收电池（含真实装载冒烟），确认插件可用',
+    label: 'Verify plugin',
+    description:
+      'Run the acceptance battery (including a real load smoke test) to confirm the plugin works',
     icon: 'RiShieldCheckLine',
     color: '#13c2c2'
   },
   {
     name: 'plugin_publish',
-    label: '发布插件',
-    description: '把插件装进应用并启用 / 重新启用 / 停用 / 卸载 / 导出',
+    label: 'Publish plugin',
+    description:
+      'Install the plugin into the app and enable / re-enable / disable / uninstall / export it',
     icon: 'RiUploadCloud2Line',
     color: '#52c41a'
   }
@@ -111,49 +113,51 @@ function notReady(): string | null {
   const state = workshopState()
   if (state.ready) return null
   return (
-    '插件工坊当前不可用：宿主没有注入工坊根目录（AI 助手插件可能刚被停用/重载）。' +
-    '请让用户在 设置 → 插件 里确认「AI 助手」处于启用状态后重试。'
+    'The plugin workshop is unavailable: the host has not injected the workshop root directory (the AI assistant plugin may have just been disabled/reloaded). ' +
+    'Ask the user to confirm that "AI Assistant" is enabled in Settings → Plugins and retry.'
   )
 }
 
 /** Draft summary -> a single line of text */
 function draftLine(item: ReturnType<typeof draftSummary>): string {
   const flags: string[] = [item.template, `v${item.version}`]
-  if (item.built) flags.push('已构建')
-  if (item.installed) flags.push(item.enabled ? '已安装·启用中' : '已安装·已停用')
+  if (item.built) flags.push('built')
+  if (item.installed) flags.push(item.enabled ? 'installed · enabled' : 'installed · disabled')
   if (item.lastReport) {
     flags.push(
       item.lastReport.ok
-        ? '验收通过'
-        : `验收未通过（${item.lastReport.failed}/${item.lastReport.total} 项失败）`
+        ? 'verification passed'
+        : `verification failed (${item.lastReport.failed}/${item.lastReport.total} checks)`
     )
   }
-  return `- ${item.id}（${item.title}）[${flags.join('，')}] ${item.fileCount} 个文件`
+  return `- ${item.id} (${item.title}) [${flags.join(', ')}] ${item.fileCount} files`
 }
 
 /** Build result -> text for the model */
 function buildText(info: WorkshopBuildInfo): string {
   if (!info.ok) {
     return (
-      `构建失败（${info.durationMs}ms）：\n` +
+      `Build failed (${info.durationMs}ms):\n` +
       info.errors.map((e) => `- ${e}`).join('\n') +
-      '\n下一步：按上面的文件:行:列改代码；宿主说明符清单见草稿里的 WORKSHOP.md。'
+      '\nNext: fix the file:line:column locations above; the host specifier list is in the draft WORKSHOP.md.'
     )
   }
   const totalKb = Math.round(info.files.reduce((sum, f) => sum + f.size, 0) / 1024)
   const lines = [
-    `构建成功（${info.durationMs}ms）：${info.files.length} 个文件 / ${totalKb}KB`,
-    `产物：${info.files.map((f) => `${f.path} ${Math.round(f.size / 1024)}KB`).join('、')}`
+    `Build succeeded (${info.durationMs}ms): ${info.files.length} files / ${totalKb}KB`,
+    `Output: ${info.files.map((f) => `${f.path} ${Math.round(f.size / 1024)}KB`).join(', ')}`
   ]
   if (info.css) {
     lines.push(
-      `样式：${info.css.mode} 模式，扫到 ${info.css.candidates} 个候选，plugin.css ${info.css.bytes}B` +
-        (info.css.missing.length > 0 ? `；缺规则：${info.css.missing.join('、')}` : '')
+      `CSS: ${info.css.mode} mode, ${info.css.candidates} candidates, plugin.css ${info.css.bytes}B` +
+        (info.css.missing.length > 0 ? `; missing rules: ${info.css.missing.join(', ')}` : '')
     )
   }
   if (info.warnings.length > 0)
-    lines.push('警告：\n' + info.warnings.map((w) => `- ${w}`).join('\n'))
-  lines.push('下一步：plugin_verify 跑验收（含真实装载冒烟），通过后 plugin_publish 装进应用。')
+    lines.push('Warnings:\n' + info.warnings.map((w) => `- ${w}`).join('\n'))
+  lines.push(
+    'Next: run plugin_verify (including the real load smoke test); once it passes, run plugin_publish to install the plugin.'
+  )
   return lines.join('\n')
 }
 
@@ -164,8 +168,8 @@ function contributionHint(report: WorkshopReport | null): string {
     .flatMap((c) => c.labels)
   if (tools.length === 0) return ''
   return (
-    `\n本插件给助手贡献了工具：${tools.join('、')}。` +
-    `用户需要到「设置 → 智能体 → 工具」里勾选它们，下一轮对话才能调用。`
+    `\nThis plugin contributes AI tools: ${tools.join(', ')}. ` +
+    `The user must tick them in Settings → Agents → Tools before the next turn can call them.`
   )
 }
 
@@ -173,13 +177,13 @@ function contributionHint(report: WorkshopReport | null): string {
 function probeLine(probe: WorkshopRendererProbe): string {
   const registrations =
     probe.registrations && probe.registrations.length > 0
-      ? `（注册项：${probe.registrations.join('、')}）`
+      ? ` (registrations: ${probe.registrations.join(', ')})`
       : ''
-  if (probe.status === 'pass') return `渲染层探针：通过${registrations}`
+  if (probe.status === 'pass') return `Renderer probe: passed${registrations}`
   if (probe.status === 'skip') {
-    return `渲染层探针：跳过（${probe.detail ?? '当前没有可用界面'}）——打开界面后重跑验收可覆盖`
+    return `Renderer probe: skipped (${probe.detail ?? 'no UI is available now'}) — open the UI and re-run verification to cover it`
   }
-  return `渲染层探针：失败（${probe.detail ?? '未知原因'}）`
+  return `Renderer probe: failed (${probe.detail ?? 'unknown reason'})`
 }
 
 // ============================================================================
@@ -204,7 +208,7 @@ const createDraftTool = (): StructuredToolInterface =>
       try {
         switch (input.action) {
           case 'create': {
-            if (!input.id) return '缺少 id（插件 id，小写 kebab，例如 pomodoro-timer）'
+            if (!input.id) return 'Missing id (plugin id, lower-case kebab, e.g. pomodoro-timer)'
             const result = createDraftFromTemplate({
               id: input.id,
               title: input.title,
@@ -216,38 +220,38 @@ const createDraftTool = (): StructuredToolInterface =>
               overwrite: input.overwrite
             })
             return (
-              `${result.overwritten ? '已按模板重建' : '已创建'}草稿 '${result.meta.id}'（模板 ${result.meta.template}）\n` +
-              `目录：${result.dir}\n` +
-              (result.backupDir ? `旧草稿已备份到：${result.backupDir}\n` : '') +
-              `文件：${result.files.join('、')}\n` +
-              `下一步：读 WORKSHOP.md 了解契约 → 按需要删掉骨架里用不上的部分 → plugin_build。\n` +
-              `提示：默认模板 'full' 已经把页面/设置页/AI 工具/事件推送/卸载清数据都摆好了，` +
-              `在它上面删比从零拼装可靠——不要重写整个骨架。`
+              `${result.overwritten ? 'Recreated from the template' : 'Created'} draft '${result.meta.id}' (template ${result.meta.template})\n` +
+              `Directory: ${result.dir}\n` +
+              (result.backupDir ? `Previous draft backed up to: ${result.backupDir}\n` : '') +
+              `Files: ${result.files.join(', ')}\n` +
+              `Next: read WORKSHOP.md for the contract → delete the skeleton parts you do not need → plugin_build.\n` +
+              `Tip: the default 'full' template already wires the page / settings page / AI tools / event push / uninstall cleanup; ` +
+              `deleting from it is more reliable than assembling from scratch — do not rewrite the whole skeleton.`
             )
           }
           case 'list': {
             const items = listDraftSummaries()
             if (items.length === 0) {
-              return `工坊里还没有草稿。可用模板：${TEMPLATE_INFOS.map((t) => `${t.template}（${t.label}：${t.description}）`).join('；')}`
+              return `No drafts in the workshop yet. Available templates: ${TEMPLATE_INFOS.map((t) => `${t.template} (${t.label}: ${t.description})`).join('; ')}`
             }
-            return `工坊里有 ${items.length} 份草稿：\n${items.map(draftLine).join('\n')}`
+            return `The workshop has ${items.length} draft(s):\n${items.map(draftLine).join('\n')}`
           }
           case 'tree': {
-            if (!input.id) return '缺少 id'
+            if (!input.id) return 'Missing id'
             const detail = draftDetail(input.id)
             return (
-              `草稿 '${input.id}'：${detail.files.length} 个文件\n` +
-              detail.files.map((f) => `- ${f.path}（${f.size}B）`).join('\n') +
-              `\n目录：${detail.dir}\n样式模式：${detail.css}`
+              `Draft '${input.id}': ${detail.files.length} files\n` +
+              detail.files.map((f) => `- ${f.path} (${f.size}B)`).join('\n') +
+              `\nDirectory: ${detail.dir}\nCSS mode: ${detail.css}`
             )
           }
           case 'read': {
-            if (!input.id || !input.path) return '缺少 id 或 path'
+            if (!input.id || !input.path) return 'Missing id or path'
             return readFile(input.id, input.path)
           }
           case 'write': {
-            if (!input.id || !input.path) return '缺少 id 或 path'
-            if (typeof input.content !== 'string') return '缺少 content'
+            if (!input.id || !input.path) return 'Missing id or path'
+            if (typeof input.content !== 'string') return 'Missing content'
             const file = writeFile(input.id, input.path, input.content)
             // Include a content digest: different content with the same path and size is still
             // recognized as progress by the anti-loop guard
@@ -256,18 +260,18 @@ const createDraftTool = (): StructuredToolInterface =>
               .digest('hex')
               .slice(0, 8)
             return (
-              `已写入 ${input.id}/${file.path}（${file.size}B，sha ${contentDigest}）。` +
-              `下一步：plugin_build → plugin_verify。每次改完源码都要重新验收——` +
-              `发布闸门按源码指纹核对，只重新构建不算。`
+              `Wrote ${input.id}/${file.path} (${file.size}B, sha ${contentDigest}). ` +
+              `Next: plugin_build → plugin_verify. Re-verify after every source change — ` +
+              `the publish gate checks the source fingerprint, so rebuilding alone does not count.`
             )
           }
           case 'remove-file': {
-            if (!input.id || !input.path) return '缺少 id 或 path'
+            if (!input.id || !input.path) return 'Missing id or path'
             removeFile(input.id, input.path)
-            return `已删除 ${input.id}/${input.path}`
+            return `Removed ${input.id}/${input.path}`
           }
           case 'remove': {
-            if (!input.id) return '缺少 id'
+            if (!input.id) return 'Missing id'
             let removedDir = ''
             try {
               removedDir = dirOf(input.id)
@@ -277,13 +281,13 @@ const createDraftTool = (): StructuredToolInterface =>
             removeDraft(input.id)
             if (removedDir) clearActiveWorkspaceIfRemoved(removedDir)
             clearRememberedPluginContent(input.id)
-            return `已删除草稿 '${input.id}'（含它的源码目录、构建产物与验收报告；若它已装进应用，插件本体不受影响，需要的话用 plugin_publish 的 uninstall 卸掉）`
+            return `Removed draft '${input.id}' (its source directory, build output and verification report; the installed plugin itself is unaffected — use plugin_publish uninstall if needed)`
           }
           default:
-            return `未知 action：${String(input.action)}`
+            return `Unknown action: ${String(input.action)}`
         }
       } catch (err) {
-        return `plugin_draft 失败：${(err as Error).message}`
+        return `plugin_draft failed: ${(err as Error).message}`
       }
     },
     {
@@ -308,11 +312,17 @@ const createDraftTool = (): StructuredToolInterface =>
       schema: z.object({
         action: z
           .enum(['create', 'list', 'tree', 'read', 'write', 'remove-file', 'remove'])
-          .describe('要执行的动作'),
-        id: z.string().optional().describe('插件 id（小写 kebab，= 目录名 = plugin.json.id）'),
-        path: z.string().optional().describe('草稿内相对路径，如 renderer/plugin.tsx'),
-        content: z.string().optional().describe('写文件时的完整文件内容'),
-        title: z.string().optional().describe('展示名（create 时用）'),
+          .describe('Action to run'),
+        id: z
+          .string()
+          .optional()
+          .describe('Plugin id (lower-case kebab = directory name = plugin.json.id)'),
+        path: z
+          .string()
+          .optional()
+          .describe('Relative path inside the draft, e.g. renderer/plugin.tsx'),
+        content: z.string().optional().describe('Full file content when writing'),
+        title: z.string().optional().describe('Display name (used by create)'),
         template: z
           .enum(['full', 'page', 'panel', 'tool', 'minimal'])
           .optional()
@@ -320,13 +330,16 @@ const createDraftTool = (): StructuredToolInterface =>
             "Skeleton kind; defaults to 'full' (page + settings page + AI tool + events + purge). " +
               'Narrow ones: page / panel / tool / minimal'
           ),
-        description: z.string().optional().describe('插件说明（写入 plugin.json）'),
-        overwrite: z.boolean().optional().describe('create 时是否覆盖已存在的草稿（默认 false）'),
+        description: z.string().optional().describe('Plugin description (stored in plugin.json)'),
+        overwrite: z
+          .boolean()
+          .optional()
+          .describe('Whether create overwrites an existing draft (default false)'),
         css: z
           .enum(['auto', 'file', 'off'])
           .optional()
           .describe(
-            '样式模式：auto=工坊用 Tailwind 生成 / file=用草稿里的 plugin.css / off=不要样式表'
+            'CSS mode: auto = the workshop generates Tailwind / file = use the draft plugin.css / off = no stylesheet'
           )
       })
     }
@@ -347,7 +360,7 @@ const buildTool = (): StructuredToolInterface =>
       } catch (err) {
         // buildDraft itself does not throw; this catches surprises such as metadata rewrite or
         // file I/O
-        return `plugin_build 失败：${(err as Error).message}`
+        return `plugin_build failed: ${(err as Error).message}`
       }
     },
     {
@@ -357,8 +370,11 @@ const buildTool = (): StructuredToolInterface =>
         'and statically audit it: manifest, host module keys, third-party imports, relative chunk specifiers, CSS coverage.\n' +
         'Use it after every source edit; it returns esbuild diagnostics with file:line:column.',
       schema: z.object({
-        id: z.string().describe('插件 id'),
-        dev: z.boolean().optional().describe('dev 模式：不压缩 + inline sourcemap（默认 false）')
+        id: z.string().describe('Plugin id'),
+        dev: z
+          .boolean()
+          .optional()
+          .describe('dev mode: no minification + inline sourcemap (default false)')
       })
     }
   )
@@ -378,25 +394,31 @@ const verifyTool = (): StructuredToolInterface =>
       } catch (err) {
         // File/permission/host surprises during verification: give the model a readable reason
         // instead of turning the whole tool call into a framework error
-        return `plugin_verify 失败：${(err as Error).message}`
+        return `plugin_verify failed: ${(err as Error).message}`
       }
       const text = [formatReport(report)]
       if (!report.ok) {
-        text.push('验收未通过：按上面 FAIL 项的建议改代码，然后重新 plugin_verify。')
+        text.push(
+          'Verification failed: fix the code following the FAIL items above, then run plugin_verify again.'
+        )
       } else {
-        text.push('验收通过：可以 plugin_publish install 装进应用并启用。')
+        text.push(
+          'Verification passed: run plugin_publish install to install and enable it in the app.'
+        )
         // The pre-install probe can only SKIP (the plugin is not installed yet); make sure the
         // model/user knows this item was not missed
         if (report.renderer && report.renderer.status !== 'pass') {
           text.push(
-            `说明：${probeLine(report.renderer)}。发布时会自动在真界面上复验一次，` +
-              `失败会自动回滚卸载——所以这里 SKIP 不影响安装。`
+            `Note: ${probeLine(report.renderer)}. Publishing re-verifies on the real UI, ` +
+              `and a failure rolls the install back automatically — so SKIP here does not block installation.`
           )
         }
       }
       const stale = buildStale(input.id)
       if (stale) {
-        text.push('注意：产物比源码旧（验收过程中源码又被改过），发布前重新 plugin_verify。')
+        text.push(
+          'Warning: the output is older than the source (the source changed during verification); run plugin_verify again before publishing.'
+        )
       }
       return text.join('\n')
     },
@@ -409,11 +431,13 @@ const verifyTool = (): StructuredToolInterface =>
         '(process.exit / process.abort / direct ipcMain are fatal).\n' +
         'This is how you guarantee the plugin actually works without breaking the host - always run it before plugin_publish.',
       schema: z.object({
-        id: z.string().describe('插件 id'),
+        id: z.string().describe('Plugin id'),
         probe: z
           .boolean()
           .optional()
-          .describe('是否跑渲染层实时探针（默认跑；没有可用界面时该检查会显示 SKIP）')
+          .describe(
+            'Whether to run the live renderer probe (default yes; shows SKIP when no UI is available)'
+          )
       })
     }
   )
@@ -441,53 +465,57 @@ const publishTool = (): StructuredToolInterface =>
             if (!gate.ready) return gate.detail
             const result = await publish(input.id)
             const lines = [
-              `${result.upgraded ? '已升级并启用' : '已安装并启用'}插件 '${result.id}' v${result.version}（${result.files} 个文件）`,
-              `落地目录：${result.dest}`
+              `${result.upgraded ? 'Upgraded and enabled' : 'Installed and enabled'} plugin '${result.id}' v${result.version} (${result.files} files)`,
+              `Installed to: ${result.dest}`
             ]
             if (result.rendererProbe) {
               lines.push(probeLine(result.rendererProbe))
               // The publish flow re-checks in the real UI right after installing; the conclusion has
               // been written back to the latest verification report
               if (result.rendererProbe.status !== 'fail') {
-                lines.push('最近一次验收报告已同步为发布后复验结果（renderer.probe）。')
+                lines.push(
+                  'The latest verification report was updated with the post-publish re-check (renderer.probe).'
+                )
               }
             }
             if (!result.enabled) {
               lines.push(
-                '警告：安装完成但启用状态未生效——请让用户到 设置 → 插件 里手动启用，并查看主日志的 [Plugins] 行。'
+                'Warning: installed, but the enabled state did not take effect — ask the user to enable it in Settings → Plugins and check the [Plugins] lines in the main log.'
               )
             }
             lines.push(
-              '界面应该马上出现它的菜单/设置页；如果没出现，让用户看一眼主日志的 [Plugins] 行。'
+              'Its menu/settings page should appear immediately; if not, ask the user to check the [Plugins] lines in the main log.'
             )
             return lines.join('\n') + contributionHint(lastReport(input.id))
           }
           case 'enable': {
             const result = await enable(input.id)
-            const lines = [`已启用插件 '${result.id}'`]
+            const lines = [`Enabled plugin '${result.id}'`]
             if (result.rendererProbe) lines.push(probeLine(result.rendererProbe))
             if (!result.enabled) {
-              lines.push('警告：启用状态未生效——请检查主日志的 [Plugins] 行。')
+              lines.push(
+                'Warning: the enabled state did not take effect — check the [Plugins] lines in the main log.'
+              )
             } else {
-              lines.push('界面应该马上出现它的菜单/设置页。')
+              lines.push('Its menu/settings page should appear immediately.')
             }
             return lines.join('\n')
           }
           case 'disable':
             disable(input.id)
-            return `已停用插件 '${input.id}'（目录与数据都还在，可用 plugin_publish enable 或面板开关重新启用）`
+            return `Disabled plugin '${input.id}' (files and data are kept; re-enable with plugin_publish enable or the panel toggle)`
           case 'uninstall':
             unpublish(input.id)
-            return `已卸载插件 '${input.id}'（删掉插件代码；数据未动）`
+            return `Uninstalled plugin '${input.id}' (plugin code removed; data untouched)`
           case 'export': {
             const result = await exportZip(input.id)
-            return `已导出 ${result.files.length} 个文件到：${result.file}（${Math.round(result.bytes / 1024)}KB）。用户可以用 设置 → 插件 →「从本地安装」选这个 zip 装到别的机器上。`
+            return `Exported ${result.files.length} files to: ${result.file} (${Math.round(result.bytes / 1024)}KB). The user can install the zip on another machine via Settings → Plugins → "Install from local".`
           }
           default:
-            return `未知 action：${String(input.action)}`
+            return `Unknown action: ${String(input.action)}`
         }
       } catch (err) {
-        return `plugin_publish 失败：${(err as Error).message}`
+        return `plugin_publish failed: ${(err as Error).message}`
       }
     },
     {
@@ -503,10 +531,10 @@ const publishTool = (): StructuredToolInterface =>
         '  uninstall - Remove the plugin code (data is kept)\n' +
         '  export - Write a distributable zip of the built package',
       schema: z.object({
-        id: z.string().describe('插件 id'),
+        id: z.string().describe('Plugin id'),
         action: z
           .enum(['install', 'enable', 'disable', 'uninstall', 'export'])
-          .describe('要执行的动作')
+          .describe('Action to run')
       })
     }
   )

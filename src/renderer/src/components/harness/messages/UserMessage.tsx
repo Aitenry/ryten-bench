@@ -11,7 +11,11 @@ import {
 import { useTranslation } from '@renderer/i18n'
 import GoalRoundBanner from './GoalRoundBanner'
 import FileRefIcon from '../FileRefIcon'
-import { composeQuotedMessage, formatQuoteLineRange, splitQuotedMessage } from '../../../utils/harness/quote'
+import {
+  composeQuotedMessage,
+  formatQuoteLineRange,
+  splitQuotedMessage
+} from '../../../utils/harness/quote'
 import { splitMessageReferences } from '../../../utils/harness/message-refs'
 import type { Message } from '../../../types/harness/types'
 
@@ -201,12 +205,7 @@ const UserMessage: React.FC<UserMessageProps> = ({
   const quoteSource = quoted.quote?.source
   const quoteFilePath =
     quoteSource?.kind === 'file' && quoteSource.path
-      ? quoteSource.path
-          .replace(/\\/g, '/')
-          .split('/')
-          .filter(Boolean)
-          .slice(-3)
-          .join('/')
+      ? quoteSource.path.replace(/\\/g, '/').split('/').filter(Boolean).slice(-3).join('/')
       : null
   const quoteRange = formatQuoteLineRange(quoteSource?.startLine, quoteSource?.endLine)
   const quotedBlock = quoted.quote ? (

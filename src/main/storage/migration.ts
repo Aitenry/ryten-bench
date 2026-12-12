@@ -88,7 +88,7 @@ export function migrateStorageDirectory(
     typeof toRaw !== 'string' ||
     toRaw.trim() === ''
   ) {
-    throw new Error(`${STORAGE_LABELS[kind]}存储目录不能为空`)
+    throw new Error(`${STORAGE_LABELS[kind]} storage directory must not be empty`)
   }
 
   const from = path.resolve(fromRaw)
@@ -108,12 +108,12 @@ export function migrateStorageDirectory(
   }
   if (path.dirname(from) === from || path.dirname(to) === to) {
     throw new Error(
-      `${STORAGE_LABELS[kind]}存储目录不能是磁盘根目录：${path.dirname(from) === from ? from : to}`
+      `${STORAGE_LABELS[kind]} storage directory must not be a disk root: ${path.dirname(from) === from ? from : to}`
     )
   }
   if (isPathInside(to, from) || isPathInside(from, to)) {
     throw new Error(
-      `${STORAGE_LABELS[kind]}存储的新旧目录不能互相包含：${from} → ${to}（请选一个独立的文件夹）`
+      `${STORAGE_LABELS[kind]} storage directories must not contain each other: ${from} → ${to} (choose an independent folder)`
     )
   }
 
@@ -123,7 +123,7 @@ export function migrateStorageDirectory(
     return { ...result, skipped: 'source-missing' }
   }
   if (!fromStat.isDirectory()) {
-    throw new Error(`${STORAGE_LABELS[kind]}存储路径不是文件夹：${from}`)
+    throw new Error(`${STORAGE_LABELS[kind]} storage path is not a directory: ${from}`)
   }
 
   ensureTargetDirectory(kind, to)
@@ -209,7 +209,7 @@ function ensureTargetDirectory(kind: StorageKind, target: string): void {
   const stat = lstatOrNull(target)
   if (stat) {
     if (!stat.isDirectory()) {
-      throw new Error(`${STORAGE_LABELS[kind]}存储的目标路径不是文件夹：${target}`)
+      throw new Error(`${STORAGE_LABELS[kind]} storage target path is not a directory: ${target}`)
     }
     return
   }
@@ -302,7 +302,7 @@ function removeTreeAfterCopy(source: string, warnings: string[]): void {
     fs.rmSync(source, { recursive: true, force: true })
   } catch (err) {
     warnings.push(
-      `数据已复制到新位置，但旧目录清理失败（可手动删除）：${source}（${(err as Error).message}）`
+      `Data was copied to the new location, but cleaning up the old directory failed (delete it manually): ${source} (${(err as Error).message})`
     )
   }
 }

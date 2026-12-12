@@ -176,7 +176,9 @@ function isSameOrigin(url: string, origin: string): boolean {
 function openExternalIfAllowed(url: string, context: string): void {
   const parsed = parseUrlOrNull(url)
   if (!parsed || !ALLOWED_EXTERNAL_PROTOCOLS.has(parsed.protocol)) {
-    logger.warn(`[Window] Blocked external URL (${context}) protocol=${parsed?.protocol ?? 'invalid'}`)
+    logger.warn(
+      `[Window] Blocked external URL (${context}) protocol=${parsed?.protocol ?? 'invalid'}`
+    )
     return
   }
   shell

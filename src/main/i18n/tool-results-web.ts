@@ -26,12 +26,6 @@ export const zhCNWebToolTexts = {
     header: '## 搜索: {{query}}',
     resultLine: '{{index}}. {{title}}\n   {{url}}\n   {{snippet}}',
     contentLine: '正文摘要: {{content}}',
-    fallbackLine: '（{{provider}} 暂不可用，已回退到内置搜索）',
-    providerLabels: {
-      builtin: '内置搜索',
-      deepseek: 'DeepSeek 搜索',
-      tavily: 'Tavily 搜索'
-    },
     errorLabels: {
       'not-configured': '搜索服务尚未配置',
       unauthorized: '密钥无效或已过期',
@@ -64,12 +58,6 @@ export const enUSWebToolTexts: typeof zhCNWebToolTexts = {
     header: '## Search: {{query}}',
     resultLine: '{{index}}. {{title}}\n   {{url}}\n   {{snippet}}',
     contentLine: 'Content excerpt: {{content}}',
-    fallbackLine: '({{provider}} is unavailable; fell back to the built-in search)',
-    providerLabels: {
-      builtin: 'Built-in search',
-      deepseek: 'DeepSeek search',
-      tavily: 'Tavily search'
-    },
     errorLabels: {
       'not-configured': 'The search service is not configured',
       unauthorized: 'The API key is invalid or expired',

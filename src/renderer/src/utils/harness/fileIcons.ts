@@ -71,7 +71,8 @@ const BY_LANGUAGE: Record<string, { icon: FileIconSpec['Icon']; light: string; d
   python: { icon: RiFileCodeLine, light: '#2f6b4f', dark: '#7fc79a' },
   rust: { icon: RiFileCodeLine, light: '#a05a2c', dark: '#e0a06a' },
   go: { icon: RiFileCodeLine, light: '#2f8fa8', dark: '#5fc4dc' },
-  java: { icon: RiJavaFill, light: '#b3452f', dark: '#e08a70' },
+  // IntelliJ's project view paints Java classes blue; the explorer and tabs share this accent.
+  java: { icon: RiJavaFill, light: '#3a6ea5', dark: '#7aa9ef' },
   cpp: { icon: RiCodeSSlashLine, light: '#2f5f8f', dark: '#8ab4d8' },
   ruby: { icon: RiCodeSSlashLine, light: '#b3452f', dark: '#e08a70' },
   php: { icon: RiCodeSSlashLine, light: '#6a5aa8', dark: '#a89ce0' },

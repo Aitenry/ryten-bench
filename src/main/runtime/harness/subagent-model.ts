@@ -1,8 +1,6 @@
 import logger from 'electron-log'
 import type { BaseChatModel } from '../../ai/chat-model'
-import {
-  resolveModelSpecProviderId as resolveSpecProviderId
-} from '../../../shared/harness/model-spec'
+import { resolveModelSpecProviderId as resolveSpecProviderId } from '../../../shared/harness/model-spec'
 
 /**
  * Resolves a `provider:model` spec to the matching **enabled provider row id**.

@@ -1,5 +1,6 @@
 /** xAI (OpenAI-compatible; baseURL defaults to https://api.x.ai/v1) */
 import { ChatOpenAI, OpenAICompatibleFields } from './openai'
+import { PROVIDER_ENDPOINTS } from '../../../shared/provider/catalog'
 
 export class ChatXAI extends ChatOpenAI {
   constructor(fields: OpenAICompatibleFields) {
@@ -7,7 +8,7 @@ export class ChatXAI extends ChatOpenAI {
   }
 
   protected get defaultBaseURL(): string {
-    return 'https://api.x.ai/v1'
+    return PROVIDER_ENDPOINTS.xai
   }
 
   protected get apiKeyEnvNames(): string[] {

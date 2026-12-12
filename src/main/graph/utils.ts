@@ -101,7 +101,7 @@ export function splitByMarkdownHeaders(text: string, maxChunkSize = 2000): strin
           index: pos,
           endIndex: pos,
           level: 2,
-          text: `[场景] ${afterBreak || '...'}`
+          text: `[scene] ${afterBreak || '...'}`
         })
       }
       // Re-sort by position

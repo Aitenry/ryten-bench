@@ -98,10 +98,7 @@ class SafeStorageDeviceKeyStore implements DeviceKeyStore {
       return null
     }
     try {
-      const key = Buffer.from(
-        safeStorage.decryptString(Buffer.from(wrapped, 'base64')),
-        'base64'
-      )
+      const key = Buffer.from(safeStorage.decryptString(Buffer.from(wrapped, 'base64')), 'base64')
       if (key.length !== MASTER_KEY_BYTES || keyIdOf(key) !== keyId) {
         key.fill(0)
         logger.warn('[Vault] The device key copy does not match its recorded id; ignoring it')

@@ -5,8 +5,8 @@
  * UI, tools and settings storage stay unchanged; the entry point is always `registry.searchWeb()`.
  */
 
-/** Available search services */
-export type SearchProviderId = 'builtin' | 'deepseek' | 'tavily'
+/** Available search services (all of them require an API key; there is no keyless default) */
+export type SearchProviderId = 'deepseek' | 'tavily'
 
 /** Stable error codes (the UI / tool layer translates them into the display language) */
 export type SearchErrorCode =
@@ -45,13 +45,12 @@ export interface SearchSuccess {
   provider: SearchProviderId
   items: SearchResultItem[]
   elapsedMs: number
-  /** Whether this fell back to builtin search after the default service failed */
-  fallbackFrom?: SearchProviderId
 }
 
 export interface SearchFailure {
   ok: false
-  provider: SearchProviderId
+  /** Absent when the failure is not attributable to one engine (no engine configured) */
+  provider?: SearchProviderId
   code: SearchErrorCode
   /** Raw provider error message (truncated; used for logs/details, not shown to users directly) */
   message: string
@@ -62,9 +61,7 @@ export type SearchOutcome = SearchSuccess | SearchFailure
 /** Search service adapter */
 export interface SearchProvider {
   id: SearchProviderId
-  /** true for services that require a key; false for builtin search */
-  requiresKey: boolean
-  search(request: SearchRequest, apiKey?: string): Promise<SearchOutcome>
+  search(request: SearchRequest, apiKey: string): Promise<SearchOutcome>
 }
 
 /** Maximum query length (matches the DeepSeek search API) */

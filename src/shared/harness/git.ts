@@ -36,14 +36,7 @@ export interface GitCommitInfo {
 }
 
 export type GitWorkingFileStatus =
-  | 'modified'
-  | 'added'
-  | 'deleted'
-  | 'renamed'
-  | 'copied'
-  | 'conflicted'
-  | 'untracked'
-  | 'unknown'
+  'modified' | 'added' | 'deleted' | 'renamed' | 'copied' | 'conflicted' | 'untracked' | 'unknown'
 
 export interface GitWorkingFile {
   path: string
@@ -114,12 +107,7 @@ export interface GitCommitDetail {
 }
 
 export type GitCommitDetailErrorCode =
-  | 'no-workspace'
-  | 'not-a-repo'
-  | 'git-missing'
-  | 'not-found'
-  | 'timeout'
-  | 'error'
+  'no-workspace' | 'not-a-repo' | 'git-missing' | 'not-found' | 'timeout' | 'error'
 
 export type GitCommitDetailResult =
   | { ok: true; detail: GitCommitDetail }
@@ -180,8 +168,7 @@ export interface GitRepoSnapshot {
 export type GitReadErrorCode = 'no-workspace' | 'not-a-repo' | 'git-missing' | 'timeout' | 'error'
 
 export type GitReadResult =
-  | { ok: true; snapshot: GitRepoSnapshot }
-  | { ok: false; code: GitReadErrorCode; detail?: string }
+  { ok: true; snapshot: GitRepoSnapshot } | { ok: false; code: GitReadErrorCode; detail?: string }
 
 export type GitTreeNodeKind = 'group' | 'folder' | 'branch' | 'remote' | 'tag'
 
@@ -292,16 +279,9 @@ export function parseDecorations(value: string | null | undefined): string[] {
 }
 
 /** `git show -s` format used by the commit hover card (NUL-separated). */
-export const GIT_COMMIT_META_FORMAT = [
-  '%H',
-  '%h',
-  '%an',
-  '%ae',
-  '%aI',
-  '%P',
-  '%s',
-  '%b'
-].join('%x00')
+export const GIT_COMMIT_META_FORMAT = ['%H', '%h', '%an', '%ae', '%aI', '%P', '%s', '%b'].join(
+  '%x00'
+)
 
 /** Parse the metadata half of a commit detail request. */
 export function parseCommitMetaOutput(
@@ -403,11 +383,7 @@ export function buildCommitFileTree(files: GitCommitFileInfo[]): GitCommitFileTr
 
   const compress = (node: GitCommitFileTreeNode): GitCommitFileTreeNode => {
     node.children = node.children.map(compress)
-    while (
-      node.isDirectory &&
-      node.children.length === 1 &&
-      node.children[0].isDirectory
-    ) {
+    while (node.isDirectory && node.children.length === 1 && node.children[0].isDirectory) {
       const child = node.children[0]
       node.name = `${node.name}/${child.name}`
       node.path = child.path
@@ -423,12 +399,10 @@ export function buildCommitFileTree(files: GitCommitFileInfo[]): GitCommitFileTr
     return node
   }
 
-  return roots
-    .map(compress)
-    .sort((left, right) => {
-      if (left.isDirectory !== right.isDirectory) return left.isDirectory ? -1 : 1
-      return left.name.localeCompare(right.name, undefined, { numeric: true })
-    })
+  return roots.map(compress).sort((left, right) => {
+    if (left.isDirectory !== right.isDirectory) return left.isDirectory ? -1 : 1
+    return left.name.localeCompare(right.name, undefined, { numeric: true })
+  })
 }
 
 function compareRefs(left: GitRefInfo, right: GitRefInfo): number {
@@ -469,9 +443,7 @@ function buildGroup(
     let node = group
     for (let index = 0; index < segments.length - 1; index += 1) {
       const segment = segments[index] ?? ''
-      let folder = node.children.find(
-        (child) => child.kind === 'folder' && child.label === segment
-      )
+      let folder = node.children.find((child) => child.kind === 'folder' && child.label === segment)
       if (!folder) {
         folder = {
           id: `${node.id}/folder:${segment}`,
@@ -508,14 +480,10 @@ export function buildRefTree(refs: GitRefInfo[]): GitTreeNode[] {
   const tags = refs.filter((ref) => ref.kind === 'tag').sort(compareRefs)
   const groups: GitTreeNode[] = []
   if (local.length > 0) {
-    groups.push(
-      buildGroup(GROUP_LOCAL, 'Local', local, (ref) => ref.name.split('/'), 'branch')
-    )
+    groups.push(buildGroup(GROUP_LOCAL, 'Local', local, (ref) => ref.name.split('/'), 'branch'))
   }
   if (remote.length > 0) {
-    groups.push(
-      buildGroup(GROUP_REMOTE, 'Remote', remote, (ref) => ref.name.split('/'), 'remote')
-    )
+    groups.push(buildGroup(GROUP_REMOTE, 'Remote', remote, (ref) => ref.name.split('/'), 'remote'))
   }
   if (tags.length > 0) {
     groups.push(buildGroup(GROUP_TAGS, 'Tags', tags, (ref) => ref.name.split('/'), 'tag'))
@@ -541,9 +509,7 @@ export function filterRefTree(nodes: GitTreeNode[], query: string): GitTreeNode[
       .filter((child): child is GitTreeNode => child !== null)
     return children.length > 0 ? { ...node, children } : null
   }
-  return nodes
-    .map((node) => visit(node))
-    .filter((node): node is GitTreeNode => node !== null)
+  return nodes.map((node) => visit(node)).filter((node): node is GitTreeNode => node !== null)
 }
 
 /** Ids of every group/folder on the path to a node matching `predicate`. */
@@ -594,15 +560,10 @@ export function flattenRefTree(nodes: GitTreeNode[], expanded: ReadonlySet<strin
 }
 
 /** Find the ref a request refers to. `head` resolves to the checked-out branch, if any. */
-export function findScopeRef(
-  refs: GitRefInfo[],
-  scope: GitScopeRequest
-): GitRefInfo | null {
+export function findScopeRef(refs: GitRefInfo[], scope: GitScopeRequest): GitRefInfo | null {
   if (scope.kind === 'head') return refs.find((ref) => ref.current) ?? null
   if (!scope.name) return null
-  return (
-    refs.find((ref) => ref.kind === scope.kind && ref.name === scope.name) ?? null
-  )
+  return refs.find((ref) => ref.kind === scope.kind && ref.name === scope.name) ?? null
 }
 
 /** Build the request that selects a specific ref (the inverse of `findScopeRef`). */
@@ -612,9 +573,7 @@ export function refToScope(ref: GitRefInfo): GitScopeRequest {
 
 /** Labels for the group rows; the UI translates these ids through i18n. */
 export type GitGroupTranslationKey =
-  | 'harness.startPage.git.local'
-  | 'harness.startPage.git.remote'
-  | 'harness.startPage.git.tags'
+  'harness.startPage.git.local' | 'harness.startPage.git.remote' | 'harness.startPage.git.tags'
 
 export function groupTranslationKey(node: GitTreeNode): GitGroupTranslationKey | null {
   if (node.kind !== 'group') return null
@@ -815,9 +774,7 @@ export function layoutCommitGraph(commits: GitCommitInfo[], maxLanes = 3): GitGr
 
     for (const parent of parents.slice(1)) {
       if (!parent) continue
-      const existing = active.findIndex(
-        (value, index) => index !== lane && value === parent
-      )
+      const existing = active.findIndex((value, index) => index !== lane && value === parent)
       if (existing >= 0) {
         edges.push({ toLane: existing, parentHash: parent })
         continue

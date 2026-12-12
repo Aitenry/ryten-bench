@@ -12,22 +12,15 @@ import {
   RiBriefcaseLine,
   RiChat3Line,
   RiCloseLine,
-  RiCodeLine,
   RiDatabase2Line,
   RiDeleteBin6Line,
   RiEditLine,
-  RiExternalLinkLine,
   RiFileTextLine,
-  RiFolder2Line,
   RiFolderOpenLine,
   RiFoldersLine,
-  RiGitBranchLine,
   RiHammerLine,
-  RiInboxUnarchiveLine,
   RiMoreLine,
   RiPuzzleLine,
-  RiPushpinFill,
-  RiPushpinLine,
   RiSearchLine,
   RiSettings4Line,
   RiShieldCheckLine,
@@ -35,7 +28,9 @@ import {
 } from '@remixicon/react'
 import { useNavigate } from 'react-router-dom'
 import ChaseDots from './ChaseDots'
-import TopicStatusDot from './TopicStatusDot'
+import SidebarTopicRow, { SidebarArchivedTopicRow } from './SidebarTopicRow'
+import SidebarWorkspaceTree, { SidebarWorkspaceTopicList } from './SidebarWorkspaceTree'
+import TopicRenameDialog from './TopicRenameDialog'
 import NewDraftModal from './workshop/NewDraftModal'
 import { requestWorkshopModal } from './workshop/workshop-modal-request'
 import { useDraftActions } from './workshop/useDraftActions'
@@ -48,10 +43,17 @@ import type { MenuProps } from 'antd'
 import type { TFunction } from 'i18next'
 import type { HarnessTopicRow, WorkspaceRow } from '../../../../shared/harness/types'
 import type { WorkshopDraftSummary } from '../../../../shared/harness/workshop'
+import type { OpenInAppTarget, SidebarTopicRowColors } from './SidebarTopicRow'
+import type {
+  SidebarWorkspaceGroup,
+  SidebarWorkspaceTopicListModel,
+  SidebarWorkspaceTreeColors
+} from './SidebarWorkspaceTree'
 import { harnessApi, type WorkspaceSearchResult } from '../../api/harness'
 import { useMemoryScope } from '../../utils/harness/memory-scope'
 import { OPEN_TOPIC_EVENT, type OpenTopicDetail } from '../../utils/harness/open-topic-request'
 import { resolveTopicRunStatus } from '../../hooks/harness/useTopicRunStatus'
+import { ROUTES, moreTabPath } from '@renderer/route/paths'
 
 interface HarnessSidebarProps {
   /** Conversation list for the current workspace (live + paged, maintained by useHarness) */
@@ -802,7 +804,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
     (id: string): void => {
       window.dispatchEvent(new CustomEvent(WORKSHOP_FOCUS_EVENT))
       requestWorkshopModal(id)
-      navigate('/plugins')
+      navigate(ROUTES.plugins)
     },
     [navigate]
   )
@@ -865,7 +867,6 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
   const clearExpandedWorkspaces = useCallback((): void => {
     setExpandedWorkspaceIds((prev) => (prev.size === 0 ? prev : new Set()))
   }, [])
-  const [hoveredWorkspaceId, setHoveredWorkspaceId] = useState<number | null>(null)
   /** Conversation cache for non-current workspaces (fetched on expand; the current workspace always uses the topics prop for realtime accuracy) */
   const [workspaceTopics, setWorkspaceTopics] = useState<Record<number, HarnessTopicRow[]>>({})
   const [workspaceTopicsLoading, setWorkspaceTopicsLoading] = useState<Record<number, boolean>>({})
@@ -922,11 +923,12 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
   const [renameName, setRenameName] = useState('')
   const [renameSaving, setRenameSaving] = useState(false)
 
-  /* Conversation rename modal (same interaction as the workspace one: one input line + save) */
-  const [topicRenameOpen, setTopicRenameOpen] = useState(false)
+  /**
+   * Conversation rename dialog (same interaction as the workspace one: one input line + save).
+   * Only the target lives here: a non-null row opens the dialog, the input/saving state is local
+   * to `TopicRenameDialog`.
+   */
   const [topicRenameTarget, setTopicRenameTarget] = useState<HarnessTopicRow | null>(null)
-  const [topicRenameName, setTopicRenameName] = useState('')
-  const [topicRenameSaving, setTopicRenameSaving] = useState(false)
 
   /**
    * The "archived" group at the bottom of the sidebar (user 2026-11-25): conversations archived from **all workspaces** are collected here,
@@ -952,7 +954,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
   }, [loadArchivedTopics])
 
   /** Candidate apps for "open in app" (the file explorer is always included; the rest are probed from local installs) */
-  const [openInApps, setOpenInApps] = useState<{ id: string; label: string; icon?: string }[]>([])
+  const [openInApps, setOpenInApps] = useState<OpenInAppTarget[]>([])
   useEffect(() => {
     let alive = true
     harnessApi.harness
@@ -1043,7 +1045,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
    * Here we navigate by route directly (same as `/plugins` in this component), no longer going through the settings modal chain.
    */
   const handleOpenMemoryPage = useCallback(() => {
-    void navigate('/more/memory')
+    void navigate(moreTabPath('memory'))
   }, [navigate])
 
   // Listen for memory-change events (refresh the overview after the model writes memory in a conversation)
@@ -1186,7 +1188,8 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
   /**
    * Whether this workspace's conversation list must **fetch itself**.
    *
-   * The active workspace's list normally comes from the `topics` prop (see the effect below and `renderTopicList`),
+   * The active workspace's list normally comes from the `topics` prop (see the effect below and
+   * `topicListModelOf`),
    * so when a local cache exists or `topics` already belongs to it, no fetch is needed. Conversely, when neither holds, the
    * list has **no data source at all**: no request running and no data coming — that is exactly "the skeleton never moves".
    */
@@ -1251,9 +1254,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
   useEffect(() => {
     if (topicsWorkspaceId == null) return
     setWorkspaceTopicTotals((prev) =>
-      prev[topicsWorkspaceId] === totalTopics
-        ? prev
-        : { ...prev, [topicsWorkspaceId]: totalTopics }
+      prev[topicsWorkspaceId] === totalTopics ? prev : { ...prev, [topicsWorkspaceId]: totalTopics }
     )
   }, [topicsWorkspaceId, totalTopics])
 
@@ -1568,10 +1569,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
         } else console.error('Failed to resolve the workspace to switch to:', workspaceId)
       }
       if (isPluginSession) expandWorkspace(workspaceId)
-      await onSelectTopic(
-        topic,
-        focusDialogueId != null ? { focusDialogueId } : undefined
-      )
+      await onSelectTopic(topic, focusDialogueId != null ? { focusDialogueId } : undefined)
       // This conversation is already painted on screen; now bring the main content area back to the chat page (see onOpenHarness:
       // reversing the order would let the already-mounted `/harness` paint the previous conversation first, flashing)
       onOpenHarness()
@@ -2048,31 +2046,20 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
 
   const openRenameTopic = useCallback((topic: HarnessTopicRow): void => {
     setTopicRenameTarget(topic)
-    setTopicRenameName(topic.title.replace(/\s+/g, ' ').trim())
-    setTopicRenameOpen(true)
   }, [])
 
-  const handleRenameTopicSave = useCallback(async (): Promise<void> => {
-    const name = topicRenameName.trim()
-    if (!name || !topicRenameTarget) {
-      viewMessage('topic-rename-validate', 'warning', t('harness.sidebar.topicNameRequired'))
-      return
-    }
-    const topic = topicRenameTarget
-    try {
-      setTopicRenameSaving(true)
-      await harnessApi.harness.updateTopic(topic.id, { title: name })
-      setTopicRenameOpen(false)
+  const closeRenameTopic = useCallback((): void => {
+    setTopicRenameTarget(null)
+  }, [])
+
+  /** After the new title was persisted: re-read the conversation list + the archived group so both show it */
+  const handleTopicRenamed = useCallback(
+    async (topic: HarnessTopicRow): Promise<void> => {
       await refreshTopicList(topic.workspace_id)
       void loadArchivedTopics()
-      viewMessage('topic-rename-done', 'success', t('harness.sidebar.topicRenameSuccess'), 2)
-    } catch (err) {
-      console.error('Failed to rename topic:', err)
-      viewMessage('topic-rename-error', 'error', t('harness.sidebar.topicRenameFailed'))
-    } finally {
-      setTopicRenameSaving(false)
-    }
-  }, [topicRenameName, topicRenameTarget, refreshTopicList, loadArchivedTopics, viewMessage, t])
+    },
+    [refreshTopicList, loadArchivedTopics]
+  )
 
   /**
    * Fork a conversation: the main process copies "topic + all messages" into a new conversation; here refresh the list and **open that new conversation**
@@ -2178,145 +2165,6 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
       rememberPlugin
     ]
   )
-
-  /** Shortcut hint text: Ctrl + Alt on Windows/Linux, ⌘ + ⌥ on macOS */
-  const shortcutHint = (key: string, shift = false): string => {
-    const mod = isMacPlatform ? '⌘' : 'Ctrl'
-    const alt = shift ? 'Shift' : isMacPlatform ? '⌥' : 'Alt'
-    return `${mod} + ${alt} + ${key}`
-  }
-
-  /**
-   * The conversation row's "…" menu (order matches the mockup the user gave on 2026-11-25):
-   * pin / rename / fork -> open in app ▸ -> archive / delete.
-   * The mockup's "Copy Session ID" is **not** implemented per user wording.
-   *
-   * Every menu item calls `domEvent.stopPropagation()`: the menu lives in **this row's React subtree**
-   * (the portal only changes the DOM location; React events still bubble along the component tree), and without stopping them they would also trigger the row's
-   * onClick -> open this conversation (user 2026-10-26 "the deleted one is the current conversation… content is still the selected history").
-   */
-  const topicMenuItems = (
-    workspaceId: number,
-    topic: HarnessTopicRow,
-    running: boolean
-  ): NonNullable<MenuProps['items']> => {
-    const archived = Boolean(topic.archived_at)
-    const pinned = Boolean(topic.pinned_at)
-    const stop = (domEvent: { stopPropagation(): void }): void => domEvent.stopPropagation()
-
-    const openInChildren: NonNullable<MenuProps['items']> = openInApps.length
-      ? openInApps.map((app) => ({
-          key: `open-in:${app.id}`,
-          label: app.label,
-          // Use the real icon of the app installed on the system (a PNG extracted by the main process via app.getFileIcon); fall back to the generic icon only when unavailable
-          icon: app.icon ? (
-            <img
-              src={app.icon}
-              alt=""
-              width={16}
-              height={16}
-              style={{ display: 'block', objectFit: 'contain', borderRadius: 3 }}
-            />
-          ) : app.id === 'explorer' ? (
-            <RiFolderOpenLine size={14} />
-          ) : (
-            <RiCodeLine size={14} />
-          ),
-          onClick: ({ domEvent }) => {
-            stop(domEvent)
-            void handleOpenTopicInApp(workspaceId, app.id)
-          }
-        }))
-      : [
-          {
-            key: 'open-in:none',
-            label: t('harness.sidebar.topicOpenInAppEmpty'),
-            disabled: true
-          }
-        ]
-
-    const items: NonNullable<MenuProps['items']> = []
-    if (!archived) {
-      items.push({
-        key: 'pin',
-        label: pinned ? t('harness.sidebar.topicUnpin') : t('harness.sidebar.topicPin'),
-        icon: <RiPushpinLine size={14} />,
-        onClick: ({ domEvent }) => {
-          stop(domEvent)
-          void handleToggleTopicPin(workspaceId, topic)
-        }
-      })
-    }
-    items.push(
-      {
-        key: 'rename',
-        label: t('common.action.rename'),
-        icon: <RiEditLine size={14} />,
-        extra: shortcutHint('G'),
-        onClick: ({ domEvent }) => {
-          stop(domEvent)
-          openRenameTopic(topic)
-        }
-      },
-      {
-        key: 'fork',
-        label: t('harness.sidebar.topicFork'),
-        icon: <RiGitBranchLine size={14} />,
-        extra: shortcutHint('F'),
-        onClick: ({ domEvent }) => {
-          stop(domEvent)
-          void handleForkTopic(workspaceId, topic)
-        }
-      },
-      { type: 'divider' },
-      {
-        key: 'open-in',
-        label: t('harness.sidebar.topicOpenInApp'),
-        icon: <RiExternalLinkLine size={14} />,
-        children: openInChildren
-      },
-      { type: 'divider' }
-    )
-    items.push(
-      archived
-        ? {
-            key: 'unarchive',
-            label: t('harness.sidebar.topicUnarchive'),
-            icon: <RiInboxUnarchiveLine size={14} />,
-            extra: shortcutHint('A', true),
-            onClick: ({ domEvent }) => {
-              stop(domEvent)
-              void handleToggleTopicArchive(workspaceId, topic)
-            }
-          }
-        : {
-            key: 'archive',
-            label: running
-              ? t('harness.sidebar.topicArchiveBlocked')
-              : t('harness.sidebar.topicArchive'),
-            icon: <RiArchiveLine size={14} />,
-            extra: shortcutHint('A', true),
-            disabled: running,
-            onClick: ({ domEvent }) => {
-              stop(domEvent)
-              void handleToggleTopicArchive(workspaceId, topic)
-            }
-          }
-    )
-    items.push({
-      key: 'delete',
-      // Deleting is forbidden while a conversation is generating (including topics still streaming in the background)
-      label: running ? t('harness.sidebar.topicDeleteBlocked') : t('harness.sidebar.topicDelete'),
-      danger: true,
-      disabled: running,
-      icon: <RiDeleteBin6Line size={14} />,
-      onClick: ({ domEvent }) => {
-        stop(domEvent)
-        void handleDeleteTopicRow(workspaceId, topic, running)
-      }
-    })
-    return items
-  }
 
   /** The currently selected conversation (may live under any workspace / chat root / plugin workspace) */
   const findTopicById = useCallback(
@@ -2637,8 +2485,16 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
           )}
         </div>
 
-        {/* Expanded = this plugin's own conversations (attached under the plugin workspace, rendered the same as conversations of other workspaces) */}
-        {expanded && pluginWsId != null && renderTopicList(pluginWsId)}
+        {/* Expanded = this plugin's own conversations (attached under the plugin workspace, rendered by the same list component as the workspace tree) */}
+        {expanded && pluginWsId != null && (
+          <SidebarWorkspaceTopicList
+            workspaceId={pluginWsId}
+            model={topicListModelOf(pluginWsId)}
+            colors={workspaceTreeColors}
+            renderTopicRow={renderTopicRow}
+            onShowMoreTopics={handleShowMoreTopics}
+          />
+        )}
       </div>
     )
   }
@@ -2695,387 +2551,124 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
     </button>
   )
 
-  /** Conversation row */
-  const renderTopicRow = (workspaceId: number, topic: HarnessTopicRow): React.ReactNode => {
-    const isTopicLoading = loadingTopicIds.has(topic.id)
-    /**
-     * Which state the row-start indicator slot shows (priority per resolveTopicRunStatus and user wording 2026-11-23):
-     * waiting for user confirmation (yellow breathing dot) > in progress (chasing dots) > just finished (green breathing dot, cleared on open).
-     */
-    const topicStatus = resolveTopicRunStatus({
-      awaiting: awaitingTopicIds.has(topic.id),
-      running: isTopicLoading,
-      completed: completedTopicIds.has(topic.id)
-    })
-    const selected = workspaceId === activeWorkspaceId && currentTopicId === topic.id
-    const archived = Boolean(topic.archived_at)
-    return (
-      <div
-        key={topic.id}
-        onClick={() => handleOpenTopic(workspaceId, topic)}
-        /* Stable hook: the test harness uses it to tell "which conversation is current" (whether content followed after a mode switch) */
-        data-topic-id={topic.id}
-        data-topic-selected={selected ? '1' : '0'}
-        data-topic-archived={archived ? '1' : '0'}
-        data-topic-pinned={topic.pinned_at ? '1' : '0'}
-        /* Stable hook: state of the row-start indicator (idle / running / awaiting / completed), asserted by the test harness */
-        data-topic-status={topicStatus}
-        className="group flex items-center gap-2 mx-2 my-0.5 rounded-md cursor-pointer transition-colors"
-        style={{
-          // Left padding 6 + 16px row-start indicator slot = aligned with the workspace row icon column (14-30px);
-          // with the slot + gap(8) the title lands at 38px, same column as workspace names
-          paddingLeft: 6,
-          paddingRight: 8,
-          height: 30,
-          color: selected ? colorText : colorTextSecondary,
-          background: selected ? token.colorFill : 'transparent',
-          // Archived conversations sit in the "Archived" group: rendered dimmer so they are obviously not in the main list
-          opacity: archived ? 0.62 : 1
-        }}
-        onMouseEnter={(e) => {
-          if (!selected) e.currentTarget.style.background = token.colorFillQuaternary
-        }}
-        onMouseLeave={(e) => {
-          if (!selected) e.currentTarget.style.background = 'transparent'
-        }}
-      >
-        {/* Row-start indicator slot: fixed 16px (empty at rest; in progress = chasing dots, awaiting confirmation = yellow breathing dot,
-            just finished = green breathing dot), keeping the same column as workspace icons and the title from shifting */}
-        <span
-          className="flex items-center justify-center shrink-0"
-          style={{ width: 16, height: 16 }}
-        >
-          {topicStatus === 'awaiting' ? (
-            <TopicStatusDot color={colorWarning} label={t('harness.sidebar.topicAwaiting')} />
-          ) : topicStatus === 'running' ? (
-            <ChaseDots size={14} color={colorTextTertiary} />
-          ) : topicStatus === 'completed' ? (
-            <TopicStatusDot color={colorSuccess} label={t('harness.sidebar.topicCompleted')} />
-          ) : null}
-        </span>
-        {/* Pin marker at the row end (user wording 2026-11-25: "it should go at the back"): time on the left, pin rightmost;
-            on hover only the time is replaced by …, the marker itself does not move */}
-        <span className="flex-1 min-w-0 truncate" style={{ fontSize: 13 }}>
-          {topic.title}
-        </span>
-        {!isTopicLoading && (
-          <span
-            className="shrink-0 group-hover:hidden"
-            style={{ fontSize: 11, color: colorTextTertiary }}
-          >
-            {formatRelativeTime(t, topic.updated_at)}
-          </span>
-        )}
-        <Dropdown
-          menu={{ items: topicMenuItems(workspaceId, topic, isTopicLoading) }}
-          trigger={['click']}
-          placement="bottomRight"
-        >
-          <button
-            onClick={(e) => e.stopPropagation()}
-            title={
-              isTopicLoading ? t('harness.sidebar.topicRunning') : t('harness.sidebar.topicActions')
-            }
-            className="hidden group-hover:flex items-center justify-center shrink-0 rounded"
-            style={{ width: 20, height: 20, color: colorTextTertiary, background: 'transparent' }}
-            onMouseEnter={(e) => (e.currentTarget.style.background = token.colorFillSecondary)}
-            onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
-          >
-            <RiMoreLine size={15} />
-          </button>
-        </Dropdown>
-        {topic.pinned_at ? (
-          <RiPushpinFill
-            size={12}
-            style={{ color: colorTextTertiary, flexShrink: 0 }}
-            aria-label={t('harness.sidebar.topicPinned')}
-          />
-        ) : null}
-      </div>
-    )
+  /** Theme colors the conversation rows read (the rows themselves stay theme-agnostic, see SidebarTopicRow) */
+  const topicRowColors: SidebarTopicRowColors = {
+    text: colorText,
+    textSecondary: colorTextSecondary,
+    textTertiary: colorTextTertiary,
+    fill: token.colorFill,
+    fillQuaternary: token.colorFillQuaternary,
+    fillSecondary: token.colorFillSecondary,
+    warning: colorWarning,
+    success: colorSuccess
   }
 
-  /** Workspace row + its conversations below */
-  const renderWorkspace = (ws: WorkspaceRow): React.ReactNode => {
-    const expanded = expandedWorkspaceIds.has(ws.id)
-    const active = activeWorkspaceId === ws.id
-    // Whether any conversation under this workspace is generating (judged on the unfiltered full list, so search does not miss it):
-    // if so, deleting this workspace is forbidden, otherwise generating conversations would be deleted along with it
-    const hasRunningTopic = topicsOf(ws.id).some((t) => loadingTopicIds.has(t.id))
-    const hovered = hoveredWorkspaceId === ws.id
-    const showControls = hovered || active
-
-    return (
-      <div key={ws.id} className="mb-0.5">
-        <div
-          onClick={() => handleToggleWorkspace(ws.id)}
-          data-workspace-id={ws.id}
-          data-workspace-expanded={expanded ? '1' : '0'}
-          className="flex items-center gap-2 mx-2 rounded-md cursor-pointer transition-colors"
-          style={{
-            padding: '0 6px',
-            height: 32,
-            /* Every workspace header pins to the top while its own section scrolls; the next header
-               pushes the previous one away. That is what keeps "which workspace am I looking at"
-               visible when several workspaces are expanded in one tree. The background must be
-               opaque (a fill layered over the sidebar surface), otherwise rows scroll through it. */
-            position: 'sticky',
-            top: 0,
-            zIndex: 2,
-            background: expanded
-              ? `linear-gradient(${token.colorFillTertiary}, ${token.colorFillTertiary}), ${colorBgContainer}`
-              : colorBgContainer,
-            boxShadow: expanded ? `0 1px 0 ${colorFillAlter}` : undefined
-          }}
-          onMouseEnter={(e) => {
-            setHoveredWorkspaceId(ws.id)
-            if (!expanded) {
-              e.currentTarget.style.background = `linear-gradient(${token.colorFillQuaternary}, ${token.colorFillQuaternary}), ${colorBgContainer}`
-            }
-          }}
-          onMouseLeave={(e) => {
-            setHoveredWorkspaceId(null)
-            if (!expanded) e.currentTarget.style.background = colorBgContainer
-          }}
-        >
-          <span
-            className="flex items-center justify-center shrink-0"
-            style={{ width: 16, color: expanded ? colorTextSecondary : colorTextTertiary }}
-          >
-            {expanded ? <RiFolderOpenLine size={15} /> : <RiFolder2Line size={15} />}
-          </span>
-          <span
-            className="flex-1 min-w-0 truncate"
-            style={{ fontSize: 13, color: colorText, fontWeight: 500 }}
-          >
-            {ws.name}
-          </span>
-
-          {/* Shown on hover/active: rename / show in folder / delete menu + new conversation */}
-          <span className="flex items-center gap-0.5 shrink-0">
-            <Dropdown
-              menu={{
-                items: [
-                  {
-                    key: 'rename',
-                    label: t('common.action.rename'),
-                    icon: <RiEditLine size={14} />,
-                    // Same as the conversation row: menu clicks must not bubble to the workspace row's onClick (that would collapse/expand it as a side effect)
-                    onClick: ({ domEvent }) => {
-                      domEvent.stopPropagation()
-                      openRename(ws)
-                    }
-                  },
-                  {
-                    key: 'reveal',
-                    label: revealWorkspaceLabel,
-                    icon: <RiFolderOpenLine size={14} />,
-                    onClick: ({ domEvent }) => {
-                      domEvent.stopPropagation()
-                      void handleRevealWorkspace(ws)
-                    }
-                  },
-                  {
-                    key: 'delete',
-                    // Forbid deleting while a conversation under this workspace is generating (to avoid deleting in-progress conversations along with it)
-                    label: hasRunningTopic
-                      ? t('harness.sidebar.workspaceHasRunning')
-                      : t('harness.sidebar.workspaceDelete'),
-                    danger: true as const,
-                    disabled: hasRunningTopic,
-                    icon: <RiDeleteBin6Line size={14} />,
-                    onClick: ({ domEvent }) => {
-                      domEvent.stopPropagation()
-                      if (hasRunningTopic) return
-                      handleDeleteWorkspace(ws)
-                    }
-                  }
-                ]
-              }}
-              trigger={['click']}
-              placement="bottomRight"
-            >
-              <button
-                onClick={(e) => e.stopPropagation()}
-                title={
-                  hasRunningTopic
-                    ? t('harness.sidebar.workspaceHasRunning')
-                    : t('harness.sidebar.workspaceActions')
-                }
-                className="flex items-center justify-center rounded transition-opacity"
-                style={{
-                  width: 22,
-                  height: 22,
-                  color: colorTextSecondary,
-                  background: 'transparent',
-                  opacity: showControls ? 1 : 0,
-                  pointerEvents: showControls ? 'auto' : 'none'
-                }}
-                onMouseEnter={(e) => (e.currentTarget.style.background = token.colorFillSecondary)}
-                onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
-              >
-                <RiMoreLine size={15} />
-              </button>
-            </Dropdown>
-            <button
-              onClick={(e) => {
-                e.stopPropagation()
-                handleCreateSession(ws)
-              }}
-              title={t('harness.sidebar.newSession')}
-              className="flex items-center justify-center rounded transition-opacity"
-              style={{
-                width: 22,
-                height: 22,
-                color: colorTextSecondary,
-                background: 'transparent',
-                opacity: showControls ? 1 : 0,
-                pointerEvents: showControls ? 'auto' : 'none'
-              }}
-              onMouseEnter={(e) => (e.currentTarget.style.background = token.colorFillSecondary)}
-              onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
-            >
-              <RiAddLine size={16} />
-            </button>
-          </span>
-        </div>
-
-        {expanded && renderTopicList(ws.id)}
-      </div>
-    )
+  /** Theme colors the extracted workspace tree reads (same idea as topicRowColors: the tree stays theme-agnostic) */
+  const workspaceTreeColors: SidebarWorkspaceTreeColors = {
+    bgContainer: colorBgContainer,
+    text: colorText,
+    textSecondary: colorTextSecondary,
+    textTertiary: colorTextTertiary,
+    fillTertiary: token.colorFillTertiary,
+    fillQuaternary: token.colorFillQuaternary,
+    fillSecondary: token.colorFillSecondary,
+    fillAlter: colorFillAlter
   }
 
   /**
-   * The conversation list under an expanded workspace.
-   *
-   * Workspace rows and plugin rows share it (plugin conversations attach under their "plugin workspace"): loading skeleton / empty state /
-   * conversation rows / scroll pagination landing all behave the same, so the two places do not diverge over time.
-   *
-   * The empty state, like loading, is centered in the whole column: no extra left indent, otherwise text-center only centers inside "what is left after the indent"
-   * and looks shifted right overall.
+   * Conversation row wiring: the sidebar keeps the list state, the run-status sets and every
+   * handler; the row component owns the presentation and its context menu (SidebarTopicRow).
    */
-  /**
-   * Archived row (a row in the "Archived" group at the bottom of the sidebar): title + owning workspace (small text) + … menu.
-   * Opening it = read-only view (input hidden, see currentTopicArchived in useHarnessHandlers).
-   * The archived list is cross-workspace, so every row carries the workspace name to tell same-named conversations apart.
-   */
-  const renderArchivedRow = (topic: HarnessTopicRow): React.ReactNode => {
-    const selected = activeWorkspaceId === topic.workspace_id && currentTopicId === topic.id
-    const workspaceName = workspaces.find((ws) => ws.id === topic.workspace_id)?.name ?? ''
-    return (
-      <div
-        key={topic.id}
-        data-archived-topic-id={topic.id}
-        onClick={() => void handleOpenTopic(topic.workspace_id, topic)}
-        className="group flex items-center gap-2 mx-1 my-0.5 rounded-md cursor-pointer transition-colors"
-        style={{
-          paddingLeft: 6,
-          paddingRight: 6,
-          height: 30,
-          color: selected ? colorText : colorTextSecondary,
-          background: selected ? token.colorFill : 'transparent'
-        }}
-        onMouseEnter={(e) => {
-          if (!selected) e.currentTarget.style.background = token.colorFillQuaternary
-        }}
-        onMouseLeave={(e) => {
-          if (!selected) e.currentTarget.style.background = 'transparent'
-        }}
-      >
-        <RiArchiveLine size={13} style={{ color: colorTextTertiary, flexShrink: 0 }} />
-        <span className="flex-1 min-w-0 truncate" style={{ fontSize: 13 }}>
-          {topic.title}
-        </span>
-        {workspaceName ? (
-          <span
-            className="shrink-0 truncate group-hover:hidden"
-            style={{ maxWidth: 92, fontSize: 11, color: colorTextTertiary }}
-          >
-            {workspaceName}
-          </span>
-        ) : null}
-        <Dropdown
-          menu={{ items: topicMenuItems(topic.workspace_id, topic, false) }}
-          trigger={['click']}
-          placement="bottomRight"
-        >
-          <button
-            onClick={(e) => e.stopPropagation()}
-            title={t('harness.sidebar.topicActions')}
-            className="hidden group-hover:flex items-center justify-center shrink-0 rounded"
-            style={{ width: 20, height: 20, color: colorTextTertiary, background: 'transparent' }}
-            onMouseEnter={(e) => (e.currentTarget.style.background = token.colorFillSecondary)}
-            onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
-          >
-            <RiMoreLine size={15} />
-          </button>
-        </Dropdown>
-      </div>
-    )
-  }
+  const renderTopicRow = (workspaceId: number, topic: HarnessTopicRow): React.ReactNode => (
+    <SidebarTopicRow
+      key={topic.id}
+      workspaceId={workspaceId}
+      topic={topic}
+      selected={workspaceId === activeWorkspaceId && currentTopicId === topic.id}
+      /* Which state the row-start indicator slot shows (priority per resolveTopicRunStatus and user wording 2026-11-23):
+         waiting for user confirmation (yellow breathing dot) > in progress (chasing dots) > just finished (green breathing dot, cleared on open). */
+      status={resolveTopicRunStatus({
+        awaiting: awaitingTopicIds.has(topic.id),
+        running: loadingTopicIds.has(topic.id),
+        completed: completedTopicIds.has(topic.id)
+      })}
+      running={loadingTopicIds.has(topic.id)}
+      timeLabel={formatRelativeTime(t, topic.updated_at)}
+      colors={topicRowColors}
+      openInApps={openInApps}
+      isMacPlatform={isMacPlatform}
+      onOpen={handleOpenTopic}
+      onTogglePin={handleToggleTopicPin}
+      onRename={openRenameTopic}
+      onFork={handleForkTopic}
+      onOpenInApp={handleOpenTopicInApp}
+      onToggleArchive={handleToggleTopicArchive}
+      onDelete={handleDeleteTopicRow}
+    />
+  )
 
-  const renderTopicList = (workspaceId: number): React.ReactNode => {
+  /** Archived row wiring: the cross-workspace lookup and the selected state stay here, the row is SidebarArchivedTopicRow */
+  const renderArchivedRow = (topic: HarnessTopicRow): React.ReactNode => (
+    <SidebarArchivedTopicRow
+      key={topic.id}
+      topic={topic}
+      selected={activeWorkspaceId === topic.workspace_id && currentTopicId === topic.id}
+      workspaceName={workspaces.find((ws) => ws.id === topic.workspace_id)?.name ?? ''}
+      colors={topicRowColors}
+      openInApps={openInApps}
+      isMacPlatform={isMacPlatform}
+      onOpen={handleOpenTopic}
+      onTogglePin={handleToggleTopicPin}
+      onRename={openRenameTopic}
+      onFork={handleForkTopic}
+      onOpenInApp={handleOpenTopicInApp}
+      onToggleArchive={handleToggleTopicArchive}
+      onDelete={handleDeleteTopicRow}
+    />
+  )
+
+  /**
+   * Conversation-list model the extracted workspace tree / plugin row renders.
+   *
+   * The store, paging and reveal state stay here and only the rendering moved: slice the cached
+   * list to the revealed depth, state the backend total for the "show N more" label and whether
+   * the first fetch is still in flight. While searching, show every matching row: the reveal step
+   * only applies to browsing.
+   */
+  const topicListModelOf = (workspaceId: number): SidebarWorkspaceTopicListModel => {
     const all = visibleTopicsOf(workspaceId)
-    // While searching, show every matching row: the reveal step only applies to browsing
     const searching = Boolean(query) || serverSearchActive
     const revealed = searching
       ? all.length
       : Math.min(all.length, topicRevealCounts[workspaceId] ?? TOPIC_REVEAL_STEP)
-    const list = all.slice(0, revealed)
-    const total = workspaceTopicTotals[workspaceId] ?? 0
-    const remaining = Math.max(0, total - revealed)
-    const moreLoading = topicMoreLoading[workspaceId] === true
-    // Only "this workspace's conversations have never loaded" counts as loading: when the cache already has content, render seamlessly.
-    // Workspaces whose fetch failed no longer count as loading (otherwise the row would sit on the skeleton forever, see topicFetchFailedRef)
-    const loading =
-      !hasTopicsLoaded(workspaceId) &&
-      !topicFetchFailedRef.current.has(workspaceId) &&
-      (workspaceId === activeWorkspaceId || workspaceTopicsLoading[workspaceId] === true)
-    return (
-      <div className="pb-1">
-        {loading && list.length === 0 ? (
-          <div className="py-1">
-            <SkeletonListRows rows={5} variant="stacked" />
-          </div>
-        ) : list.length === 0 ? (
-          <p className="text-center py-3" style={{ fontSize: 12, color: colorTextTertiary }}>
-            {query ? t('harness.sidebar.noMatchTopic') : t('harness.sidebar.emptyTopics')}
-          </p>
-        ) : (
-          <>
-            {list.map((topic) => renderTopicRow(workspaceId, topic))}
-            {/* One click reveals five more conversations (no scroll-triggered loading) */}
-            {!searching && remaining > 0 && (
-              <button
-                type="button"
-                onClick={() => void handleShowMoreTopics(workspaceId)}
-                disabled={moreLoading}
-                data-harness-topic-more="1"
-                data-more-count={remaining}
-                className="flex items-center justify-center gap-1.5 mx-2 mt-0.5 mb-1 rounded-md transition-colors"
-                style={{
-                  width: 'calc(100% - 16px)',
-                  height: 30,
-                  fontSize: 12,
-                  color: colorTextSecondary,
-                  background: 'transparent',
-                  opacity: moreLoading ? 0.65 : 1
-                }}
-                onMouseEnter={(e) => {
-                  if (!moreLoading) e.currentTarget.style.background = colorFillAlter
-                }}
-                onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
-              >
-                {moreLoading
-                  ? t('harness.sidebar.showMoreTopicsLoading')
-                  : t('harness.sidebar.showMoreTopics', { count: remaining })}
-              </button>
-            )}
-          </>
-        )}
-      </div>
-    )
+    return {
+      rows: all.slice(0, revealed),
+      total: workspaceTopicTotals[workspaceId] ?? 0,
+      // Only "this workspace's conversations have never loaded" counts as loading: when the cache already has content, render seamlessly.
+      // Workspaces whose fetch failed no longer count as loading (otherwise the row would sit on the skeleton forever, see topicFetchFailedRef)
+      loading:
+        !hasTopicsLoaded(workspaceId) &&
+        !topicFetchFailedRef.current.has(workspaceId) &&
+        (workspaceId === activeWorkspaceId || workspaceTopicsLoading[workspaceId] === true),
+      moreLoading: topicMoreLoading[workspaceId] === true,
+      filtering: searching
+    }
   }
+
+  /**
+   * One workspace grouping row for the extracted tree.
+   *
+   * "Expanded" / "active" are sidebar state (startup restore and plugin rows set them), so they
+   * are resolved here; `hasRunningTopic` is judged on the **unfiltered** cached list, so a title
+   * filter cannot hide a generating conversation and unblock deleting the workspace.
+   */
+  const workspaceGroupOf = (ws: WorkspaceRow): SidebarWorkspaceGroup => ({
+    workspace: ws,
+    expanded: expandedWorkspaceIds.has(ws.id),
+    active: activeWorkspaceId === ws.id,
+    hasRunningTopic: topicsOf(ws.id).some((topic) => loadingTopicIds.has(topic.id)),
+    topics: topicListModelOf(ws.id)
+  })
 
   /* ── Switching modes = also switching to that mode's "current content" ───────────────────────────
    * User wording 2026-09-28: "when switching to work mode or plugin mode, default to the content of the currently selected item in that mode":
@@ -3266,10 +2859,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
         </p>
       )
     }
-    if (
-      !searchResults ||
-      (searchResults.topics.length === 0 && searchResults.hits.length === 0)
-    ) {
+    if (!searchResults || (searchResults.topics.length === 0 && searchResults.hits.length === 0)) {
       return (
         <p className="text-xs text-center py-8 px-3" style={{ color: colorTextTertiary }}>
           {t('harness.sidebar.noMatchResult')}
@@ -3879,12 +3469,20 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
               )}
             </div>
           )
-        ) : visibleWorkspaces.length === 0 ? (
-          <p className="text-xs text-center py-8" style={{ color: colorTextTertiary }}>
-            {query ? t('harness.sidebar.noMatchResult') : t('harness.sidebar.noWorkspace')}
-          </p>
         ) : (
-          visibleWorkspaces.map((ws) => renderWorkspace(ws))
+          <SidebarWorkspaceTree
+            groups={visibleWorkspaces.map(workspaceGroupOf)}
+            queryActive={Boolean(query)}
+            revealLabel={revealWorkspaceLabel}
+            colors={workspaceTreeColors}
+            renderTopicRow={renderTopicRow}
+            onToggleWorkspace={handleToggleWorkspace}
+            onCreateSession={handleCreateSession}
+            onRenameWorkspace={openRename}
+            onRevealWorkspace={handleRevealWorkspace}
+            onDeleteWorkspace={handleDeleteWorkspace}
+            onShowMoreTopics={handleShowMoreTopics}
+          />
         )}
       </OverlayScrollArea>
 
@@ -4123,28 +3721,11 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
       </Modal>
 
       {/* Rename conversation dialog (same interaction as the workspace one: one input line + save) */}
-      <Modal
-        title={t('harness.sidebar.topicRenameTitle')}
-        open={topicRenameOpen}
-        onCancel={() => {
-          setTopicRenameOpen(false)
-          setTopicRenameTarget(null)
-        }}
-        onOk={handleRenameTopicSave}
-        okText={t('common.action.save')}
-        cancelText={t('common.action.cancel')}
-        confirmLoading={topicRenameSaving}
-        width={380}
-      >
-        <Input
-          autoFocus
-          data-topic-field="rename"
-          placeholder={t('harness.sidebar.topicNamePlaceholder')}
-          value={topicRenameName}
-          onChange={(e) => setTopicRenameName(e.target.value)}
-          onPressEnter={handleRenameTopicSave}
-        />
-      </Modal>
+      <TopicRenameDialog
+        topic={topicRenameTarget}
+        onClose={closeRenameTopic}
+        onRenamed={handleTopicRenamed}
+      />
 
       {/* Rename plugin dialog (same interaction as the workspace rename; only the display name changes, directory name/id unchanged) */}
       <Modal

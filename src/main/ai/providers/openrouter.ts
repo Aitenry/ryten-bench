@@ -5,6 +5,7 @@
  * plus OpenRouter's `reasoning` / `reasoning_effort` parameters (passed through via modelKwargs).
  */
 import { ChatOpenAI, OpenAICompatibleFields } from './openai'
+import { PROVIDER_ENDPOINTS } from '../../../shared/provider/catalog'
 
 export interface OpenRouterFields extends OpenAICompatibleFields {
   /** Site URL (OpenRouter leaderboard attribution) */
@@ -24,7 +25,7 @@ export class ChatOpenRouter extends ChatOpenAI {
   }
 
   protected get defaultBaseURL(): string {
-    return 'https://openrouter.ai/api/v1'
+    return PROVIDER_ENDPOINTS.openrouter
   }
 
   protected get apiKeyEnvNames(): string[] {

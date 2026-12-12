@@ -643,19 +643,16 @@ const Harness: React.FC = () => {
    */
   const pendingByPathRef = useRef(workspaceChanges.pendingByPath)
   pendingByPathRef.current = workspaceChanges.pendingByPath
-  const newestPendingChangeFor = useCallback(
-    (realPath: string): { id: number } | null => {
-      if (!realPath) return null
-      const key = normalizeWorkspacePathKey(realPath)
-      for (const [path, list] of pendingByPathRef.current) {
-        if (normalizeWorkspacePathKey(path) !== key) continue
-        const newest = list.length > 0 ? list[list.length - 1] : null
-        return newest ? { id: newest.id } : null
-      }
-      return null
-    },
-    []
-  )
+  const newestPendingChangeFor = useCallback((realPath: string): { id: number } | null => {
+    if (!realPath) return null
+    const key = normalizeWorkspacePathKey(realPath)
+    for (const [path, list] of pendingByPathRef.current) {
+      if (normalizeWorkspacePathKey(path) !== key) continue
+      const newest = list.length > 0 ? list[list.length - 1] : null
+      return newest ? { id: newest.id } : null
+    }
+    return null
+  }, [])
 
   /**
    * Unified "open review" entry: used by the chat segment chip (`onOpenChangedFile`), the
@@ -757,25 +754,22 @@ const Harness: React.FC = () => {
   /**
    * Tool picked on the start page: collapse the start page and open the matching right-column panel
    */
-  const handleStartSelect = useCallback(
-    (kind: StartToolKind): void => {
-      setStartPanelOpen(false)
-      if (kind === 'terminal') {
-        setTerminalOpen(true)
-        setPanelOpen(false)
-        setBrowserOpen(false)
-      } else if (kind === 'browser') {
-        setBrowserOpen(true)
-        setPanelOpen(false)
-        setTerminalOpen(false)
-      } else {
-        setPanelOpen(true)
-        setTerminalOpen(false)
-        setBrowserOpen(false)
-      }
-    },
-    []
-  )
+  const handleStartSelect = useCallback((kind: StartToolKind): void => {
+    setStartPanelOpen(false)
+    if (kind === 'terminal') {
+      setTerminalOpen(true)
+      setPanelOpen(false)
+      setBrowserOpen(false)
+    } else if (kind === 'browser') {
+      setBrowserOpen(true)
+      setPanelOpen(false)
+      setTerminalOpen(false)
+    } else {
+      setPanelOpen(true)
+      setTerminalOpen(false)
+      setBrowserOpen(false)
+    }
+  }, [])
 
   /**
    * Bridge from tool cards → right workspace panel (see contexts/WorkspaceBridgeContext).
@@ -835,11 +829,12 @@ const Harness: React.FC = () => {
   /**
    * Welcome mascot (the fox above the input).
    *
-   * It stays on the blank welcome screen **while the user types** (user request 2026-11-30: "输入内容
-   * 的时候，不要移出这个吉祥物"); typing instead animates the two red strokes above its head. It only
-   * ducks away when something occupies the composer slot above the input — the goal card, plan
-   * tray, task card, queue dock, `/` or `@` palette — because that content covers it (user: "除非进入
-   * 指令的时候，上面内容有遮挡"). Conversation content hides it via `isWelcomeMode`.
+   * It stays on the blank welcome screen **while the user types** (user request 2026-11-30: "do not
+   * move the mascot away while typing"); typing instead animates the two red strokes above its
+   * head. It only ducks away when something occupies the composer slot above the input — the goal
+   * card, plan tray, task card, queue dock, `/` or `@` palette — because that content covers it
+   * (user: "unless a command is open, the content above blocks it"). Conversation content hides it
+   * via `isWelcomeMode`.
    */
   const showWelcomeMascot = isWelcomeMode && !composerTopHasContent
   /**
@@ -905,8 +900,7 @@ const Harness: React.FC = () => {
     if (!text) return
     // A blank session has no topic yet: create it now with the goal text as the title, so the
     // sidebar shows a meaningful row and no empty conversation is left behind if Esc is pressed.
-    const topicId =
-      currentTopicId ?? (await handleEnsureTopic(text.slice(0, 50)))
+    const topicId = currentTopicId ?? (await handleEnsureTopic(text.slice(0, 50)))
     if (topicId == null) {
       message.error(t('harness.goalInline.saveFailed'))
       return
@@ -1046,7 +1040,13 @@ const Harness: React.FC = () => {
       return
     }
     void ensureGoalWillContinueAfterSend().finally(() => void handleSend())
-  }, [ensureGoalWillContinueAfterSend, goalCompose, handleSend, planReviewPending, submitGoalFromInput])
+  }, [
+    ensureGoalWillContinueAfterSend,
+    goalCompose,
+    handleSend,
+    planReviewPending,
+    submitGoalFromInput
+  ])
 
   /**
    * "Quote text" on a conversation selection: the hook stores the quote, then the composer takes
@@ -1219,9 +1219,7 @@ const Harness: React.FC = () => {
         onClearQuote={handleClearQuote}
         focusInputToken={focusInputToken}
         prefillFocusToken={prefillFocusToken}
-        prefillNotice={
-          prefilledActionKey ? t('harness.suggestions.prefillNotice') : null
-        }
+        prefillNotice={prefilledActionKey ? t('harness.suggestions.prefillNotice') : null}
         textareaRef={textareaRef}
         inputHistoryRef={inputHistoryRef}
         attachments={attachments}
@@ -1353,11 +1351,7 @@ const Harness: React.FC = () => {
       prevHasEditorRef.current = panelHasEditor
       setPanelWidth(
         panelHasEditor
-          ? clampWidth(
-              autoOpenPanelWidth(layoutWidth, panelMaxWidth),
-              panelMinWidth,
-              panelMaxWidth
-            )
+          ? clampWidth(autoOpenPanelWidth(layoutWidth, panelMaxWidth), panelMinWidth, panelMaxWidth)
           : PANEL_MIN_WITHOUT_EDITOR
       )
       return
@@ -1726,9 +1720,7 @@ const Harness: React.FC = () => {
                       prefilledActionMessageId={prefilledActionMessageId}
                       onPrefillProposal={handlePrefillProposal}
                       onQuoteSelection={
-                        currentTopicArchived || goalCompose
-                          ? undefined
-                          : handleQuoteFromMessage
+                        currentTopicArchived || goalCompose ? undefined : handleQuoteFromMessage
                       }
                       footer={currentTopicArchived ? null : inputArea}
                     />

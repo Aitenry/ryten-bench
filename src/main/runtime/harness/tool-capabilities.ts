@@ -1,8 +1,5 @@
 import type { StructuredToolInterface } from '../../ai/tools'
-import type {
-  InteractionPolicy,
-  ToolCapability
-} from '../../../shared/harness/interaction/types'
+import type { InteractionPolicy, ToolCapability } from '../../../shared/harness/interaction/types'
 
 /**
  * Capability registry for built-in tools.
@@ -80,13 +77,8 @@ export function capabilitiesOf(tool: StructuredToolInterface): readonly ToolCapa
 }
 
 /** Whether every capability required by the tool is allowed by the policy. */
-export function isToolAllowed(
-  tool: StructuredToolInterface,
-  policy: InteractionPolicy
-): boolean {
-  return capabilitiesOf(tool).every((capability) =>
-    policy.allowedCapabilities.has(capability)
-  )
+export function isToolAllowed(tool: StructuredToolInterface, policy: InteractionPolicy): boolean {
+  return capabilitiesOf(tool).every((capability) => policy.allowedCapabilities.has(capability))
 }
 
 /** Filter a tool list for the current interaction policy (visibility + hard gate at assembly). */

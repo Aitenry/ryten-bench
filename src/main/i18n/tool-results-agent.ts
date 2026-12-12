@@ -133,7 +133,8 @@ export const zhCNAgentToolTexts = {
   agentAuthoring: {
     created:
       '已创建子代理「{{name}}」（id={{id}}）：它会出现在设置 → 智能体的列表中，并已注册为可复用子代理。现在可以直接调用 task(subagent_type="{{name}}", prompt=...) 派发任务。',
-    unknownSkills: '技能不存在：{{ids}}。可用技能：{{available}}（省略 skills = 不启用技能）。本次未创建子代理。',
+    unknownSkills:
+      '技能不存在：{{ids}}。可用技能：{{available}}（省略 skills = 不启用技能）。本次未创建子代理。',
     failed: '创建子代理失败：{{message}}'
   },
   subagentSessions: {

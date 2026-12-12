@@ -17,9 +17,7 @@ export interface CancelledAskAnswer {
 }
 
 /** Build an "unselected, no custom input" answer for each pending question, marked as cancelled */
-export function buildCancelledAnswer(
-  questions: readonly { id: string }[]
-): CancelledAskAnswer {
+export function buildCancelledAnswer(questions: readonly { id: string }[]): CancelledAskAnswer {
   return {
     answers: questions.map((question) => ({ id: question.id, selected: [] })),
     cancelled: true

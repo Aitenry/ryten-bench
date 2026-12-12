@@ -122,5 +122,6 @@ export const DEFAULT_DENIAL_SIGNATURES: readonly string[] = [
   'permission denied',
   'operation not permitted',
   'read-only file system',
-  '拒绝访问'
+  // Chinese-locale Windows cmd output for "Access is denied." (escaped so this source stays ASCII)
+  '\u62D2\u7EDD\u8BBF\u95EE'
 ]

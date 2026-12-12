@@ -152,21 +152,11 @@ const GeneralSettings: React.FC = () => {
       .importModel()
       .then((snapshot) => {
         if (!snapshot) {
-          viewMessage(
-            'pet-model-import',
-            'info',
-            t('settings.general.pet.modelImportCanceled'),
-            2
-          )
+          viewMessage('pet-model-import', 'info', t('settings.general.pet.modelImportCanceled'), 2)
           return
         }
         setPetModels(snapshot)
-        viewMessage(
-          'pet-model-import',
-          'success',
-          t('settings.general.pet.modelImportSuccess'),
-          2
-        )
+        viewMessage('pet-model-import', 'success', t('settings.general.pet.modelImportSuccess'), 2)
       })
       .catch((error) =>
         viewMessage(
@@ -183,12 +173,7 @@ const GeneralSettings: React.FC = () => {
       .deleteModel(activePetModel)
       .then((snapshot) => {
         setPetModels(snapshot)
-        viewMessage(
-          'pet-model-delete',
-          'success',
-          t('settings.general.pet.modelDeleteSuccess'),
-          2
-        )
+        viewMessage('pet-model-delete', 'success', t('settings.general.pet.modelDeleteSuccess'), 2)
       })
       .catch((error) =>
         viewMessage(
@@ -309,12 +294,7 @@ const GeneralSettings: React.FC = () => {
         <SettingRow
           title={t('settings.general.pet.enableTitle')}
           description={t('settings.general.pet.enableDescription')}
-          control={
-            <Switch
-              checked={petState?.visible ?? true}
-              onChange={handlePetEnabled}
-            />
-          }
+          control={<Switch checked={petState?.visible ?? true} onChange={handlePetEnabled} />}
         />
         <SettingRow
           title={t('settings.general.pet.scaleTitle')}
@@ -328,7 +308,9 @@ const GeneralSettings: React.FC = () => {
                 onChange={handlePetScale}
                 style={{ flex: 1, margin: 0 }}
               />
-              <span style={{ minWidth: 42, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+              <span
+                style={{ minWidth: 42, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}
+              >
                 {petScalePercent}%
               </span>
             </div>
@@ -479,7 +461,9 @@ const GeneralSettings: React.FC = () => {
         />
         <SettingRow
           title={t('settings.general.pet.resetPosition')}
-          control={<Button onClick={resetPetPosition}>{t('settings.general.pet.resetPosition')}</Button>}
+          control={
+            <Button onClick={resetPetPosition}>{t('settings.general.pet.resetPosition')}</Button>
+          }
         />
       </SettingsSection>
 

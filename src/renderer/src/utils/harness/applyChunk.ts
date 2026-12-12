@@ -175,7 +175,7 @@ export function applyChunkToMessages(
         // Phase machine lives in shared/harness/tool-merge.ts: completion is idempotent and is
         // never dropped, duplicate/late events cannot revive or duplicate a card, and repeated
         // same-name calls are matched by call id (user report 2026-11-30: plugin_publish stayed
-        // "执行中…" although the tool had returned).
+        // "running…" although the tool had returned).
         const status =
           chunk.tool.status === 'completed'
             ? ('completed' as const)

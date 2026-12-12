@@ -1,8 +1,8 @@
 /**
  * Pure utility functions for web search (no DB / electron / SDK dependencies, offline-testable).
  */
-/** Available search service ids (order matches UI order) */
-export const SEARCH_PROVIDER_IDS = ['builtin', 'deepseek', 'tavily'] as const
+/** Available search engine ids (order matches UI order) */
+export const SEARCH_PROVIDER_IDS = ['deepseek', 'tavily'] as const
 
 export type SearchProviderIdPure = (typeof SEARCH_PROVIDER_IDS)[number]
 

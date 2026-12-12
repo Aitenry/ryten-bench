@@ -20,16 +20,10 @@ export type ScheduleWhen =
   | { kind: 'daily'; time: string }
 
 export type ScheduleValidationFailure =
-  | 'missing'
-  | 'unknown-kind'
-  | 'invalid-at'
-  | 'at-in-past'
-  | 'invalid-minutes'
-  | 'invalid-time'
+  'missing' | 'unknown-kind' | 'invalid-at' | 'at-in-past' | 'invalid-minutes' | 'invalid-time'
 
 export type ScheduleValidationResult =
-  | { ok: true; nextRunAt: string }
-  | { ok: false; reason: ScheduleValidationFailure }
+  { ok: true; nextRunAt: string } | { ok: false; reason: ScheduleValidationFailure }
 
 export const MIN_EVERY_MINUTES = 5
 export const MAX_EVERY_MINUTES = 7 * 24 * 60
@@ -79,11 +73,7 @@ export function validateScheduleWhen(
   }
   if (when.kind === 'every') {
     const minutes = Number(when.minutes)
-    if (
-      !Number.isInteger(minutes) ||
-      minutes < MIN_EVERY_MINUTES ||
-      minutes > MAX_EVERY_MINUTES
-    ) {
+    if (!Number.isInteger(minutes) || minutes < MIN_EVERY_MINUTES || minutes > MAX_EVERY_MINUTES) {
       return { ok: false, reason: 'invalid-minutes' }
     }
     const next = computeNextRun({ kind: 'every', minutes }, now)
@@ -94,7 +84,9 @@ export function validateScheduleWhen(
   if (when.kind === 'daily') {
     if (!parseDailyTime(when.time)) return { ok: false, reason: 'invalid-time' }
     const next = computeNextRun({ kind: 'daily', time: when.time }, now)
-    return next ? { ok: true, nextRunAt: next.toISOString() } : { ok: false, reason: 'invalid-time' }
+    return next
+      ? { ok: true, nextRunAt: next.toISOString() }
+      : { ok: false, reason: 'invalid-time' }
   }
   return { ok: false, reason: 'unknown-kind' }
 }

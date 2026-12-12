@@ -25,7 +25,10 @@ import { app } from 'electron'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import logger from 'electron-log'
-import { getDatabaseInstanceWhenAvailable, onDatabaseInstanceChanged } from '../database/instance.ts'
+import {
+  getDatabaseInstanceWhenAvailable,
+  onDatabaseInstanceChanged
+} from '../database/instance.ts'
 import {
   isLegacyPluginStateMigrated,
   migrateLegacyPluginState,
@@ -35,10 +38,11 @@ import { notifyLocalChange } from '../data-platform/live.ts'
 import { pluginSyncSnapshot } from '../plugins/contributions.ts'
 import { isEnabledPlugin } from '../plugins/host.ts'
 import { scanExternalPlugins } from '../plugins/scanner.ts'
+import { LATTICE_SYNC_FILENAME, PLUGIN_STATE_DIR_NAME } from '../storage/account-data.ts'
 
 /** Legacy sync cache file name (hub plugin-data sync; read once by the migration). */
-const LEGACY_SYNC_CACHE_FILE = 'lattice-sync.json'
-const PLUGIN_STATE_DIR = 'plugin-state'
+const LEGACY_SYNC_CACHE_FILE = LATTICE_SYNC_FILENAME
+const PLUGIN_STATE_DIR = PLUGIN_STATE_DIR_NAME
 /**
  * Legacy merge-base directory (`plugin-state/.lattice-sync-base/<id>.json`): the cloud snapshot of
  * the last successful hub sync. It is the only local copy of a snapshot plugin's payload when the
@@ -262,7 +266,10 @@ async function runMigration(): Promise<void> {
         scheduleRetry()
       }
     } catch (error) {
-      logger.warn('[PluginStateMigration] Legacy plugin-state migration failed (best effort):', error)
+      logger.warn(
+        '[PluginStateMigration] Legacy plugin-state migration failed (best effort):',
+        error
+      )
       scheduleRetry()
     }
   })().finally(() => {

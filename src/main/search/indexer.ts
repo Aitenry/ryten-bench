@@ -262,7 +262,7 @@ export async function indexDocument(docId: number): Promise<void> {
 
     // A document vector built only from body chunks cannot recall a document whose title or summary
     // uses words absent from the body. Blend in a metadata embedding (title/tags/summary) so
-    // "the release plan" can find "Q4 发布计划" even when the body never repeats the title.
+    // "the release plan" can find "Q4 release plan" even when the body never repeats the title.
     const metaText = [doc.title, tagsForEmbedding(doc.tags), doc.summary]
       .filter((part): part is string => Boolean(part?.trim()))
       .join('\n')

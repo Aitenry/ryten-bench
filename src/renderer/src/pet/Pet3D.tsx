@@ -78,14 +78,8 @@ function measureHitRegion(host: HTMLDivElement): PetHitRegion | null {
   return {
     x,
     y,
-    width: Math.min(
-      host.clientWidth - x,
-      (maxX - minX + 1) * scaleX + HIT_PADDING_PX * 2
-    ),
-    height: Math.min(
-      host.clientHeight - y,
-      (maxY - minY + 1) * scaleY + HIT_PADDING_PX * 2
-    )
+    width: Math.min(host.clientWidth - x, (maxX - minX + 1) * scaleX + HIT_PADDING_PX * 2),
+    height: Math.min(host.clientHeight - y, (maxY - minY + 1) * scaleY + HIT_PADDING_PX * 2)
   }
 }
 

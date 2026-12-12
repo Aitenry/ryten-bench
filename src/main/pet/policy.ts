@@ -50,10 +50,7 @@ const SOURCE_SWITCH: Readonly<Record<PetSignalSource, keyof PetInteractionPrefer
   system: 'system'
 }
 
-function sourceEnabled(
-  source: PetSignalSource,
-  preferences: PetInteractionPreferences
-): boolean {
+function sourceEnabled(source: PetSignalSource, preferences: PetInteractionPreferences): boolean {
   return preferences[SOURCE_SWITCH[source]] === true
 }
 
@@ -81,7 +78,10 @@ export class PetInteractionPolicy {
     if (this.isExpired(signal, now)) {
       return { animate: false, wake: false, reason: 'expired' }
     }
-    if (isInsideQuietHours(preferences.quietHours, new Date(now)) && signal.priority !== 'critical') {
+    if (
+      isInsideQuietHours(preferences.quietHours, new Date(now)) &&
+      signal.priority !== 'critical'
+    ) {
       return { animate: false, wake: false, reason: 'quiet-hours' }
     }
 

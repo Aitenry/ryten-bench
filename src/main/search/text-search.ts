@@ -55,32 +55,37 @@ const ENGLISH_STOP_WORDS = new Set([
   'with'
 ])
 
+/**
+ * Single characters and particles ignored by the Chinese query analyzer. They are written as
+ * `\uXXXX` escapes so this source stays ASCII; the decoded strings are the same stop words the
+ * analyzer has always used.
+ */
 const CHINESE_STOP_WORDS = new Set([
-  '的',
-  '了',
-  '是',
-  '在',
-  '和',
-  '与',
-  '及',
-  '我',
-  '你',
-  '他',
-  '她',
-  '它',
-  '这',
-  '那',
-  '有',
-  '无',
-  '吗',
-  '呢',
-  '吧',
-  '啊',
-  '怎么',
-  '如何',
-  '哪些',
-  '什么',
-  '为什么'
+  '\u7684',
+  '\u4E86',
+  '\u662F',
+  '\u5728',
+  '\u548C',
+  '\u4E0E',
+  '\u53CA',
+  '\u6211',
+  '\u4F60',
+  '\u4ED6',
+  '\u5979',
+  '\u5B83',
+  '\u8FD9',
+  '\u90A3',
+  '\u6709',
+  '\u65E0',
+  '\u5417',
+  '\u5462',
+  '\u5427',
+  '\u554A',
+  '\u600E\u4E48',
+  '\u5982\u4F55',
+  '\u54EA\u4E9B',
+  '\u4EC0\u4E48',
+  '\u4E3A\u4EC0\u4E48'
 ])
 
 /** Field weights: a title hit is much stronger evidence than a body hit. */
@@ -138,8 +143,8 @@ function addTerm(
  * Tokenize a query for mixed Chinese/English search.
  *
  * Chinese has no spaces, so a Han run contributes the full run plus all adjacent bigrams. The
- * bigrams let a document match "发布计划" when the user asks about "计划发布" without diluting the
- * exact-run bonus.
+ * bigrams let a document match when the same characters appear in a different order without
+ * diluting the exact-run bonus.
  */
 export function analyzeQuery(query: string): QueryAnalysis {
   const raw = query.trim()
@@ -452,9 +457,9 @@ function splitLongText(text: string, maxChars: number, overlapChars: number): st
     if (end < text.length) {
       const boundary = Math.max(
         text.lastIndexOf('\n', end),
-        text.lastIndexOf('。', end),
+        text.lastIndexOf('\u3002', end),
         text.lastIndexOf('. ', end),
-        text.lastIndexOf('；', end)
+        text.lastIndexOf('\uFF1B', end)
       )
       if (boundary > start + Math.floor(maxChars * 0.5)) end = boundary + 1
     }

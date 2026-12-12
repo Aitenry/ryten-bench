@@ -300,10 +300,7 @@ export class VaultService {
    * identity survive a restart; a failed persist is not fatal for the current session because the
    * account escrow record can restore it again.
    */
-  async installDataKey(
-    key: Buffer,
-    options: { readonly persist?: boolean } = {}
-  ): Promise<void> {
+  async installDataKey(key: Buffer, options: { readonly persist?: boolean } = {}): Promise<void> {
     if (!Buffer.isBuffer(key) || key.length !== MASTER_KEY_BYTES) {
       throw new VaultError('invalid-argument', `The data key must be ${MASTER_KEY_BYTES} bytes`)
     }
@@ -346,7 +343,6 @@ export class VaultService {
     this.deviceKeys = store
   }
 
-
   /**
    * Creates a new vault: generates a random master key, wraps it for every configured provider
    * (passphrase slot + recovery-code slot; interactive factors such as WebAuthn PRF are skipped and
@@ -367,9 +363,7 @@ export class VaultService {
     // A data key may already exist (provisioned into the OS keystore or adopted from the account):
     // the vault must wrap that same identity, never replace it, or every payload/backup sealed with
     // it would become unreadable.
-    const masterKey = this.masterKey
-      ? Buffer.from(this.masterKey)
-      : randomBytes(MASTER_KEY_BYTES)
+    const masterKey = this.masterKey ? Buffer.from(this.masterKey) : randomBytes(MASTER_KEY_BYTES)
     try {
       const created = await this.buildVault(masterKey, factor)
       if (this.masterKey) this.masterKey.fill(0)

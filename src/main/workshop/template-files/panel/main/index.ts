@@ -37,7 +37,7 @@ export function install(ctx: MainPluginContext): void {
 
   // Only reached when "delete data too" is checked on uninstall: remove this settings file
   ctx.contribute(PLUGIN_PURGE, {
-    label: '本插件的设置（plugin-state/${vars.id}.json）',
+    label: 'Settings of this plugin (plugin-state/${vars.id}.json)',
     run: () => {
       if (settingsFile) fs.rmSync(settingsFile, { force: true })
     }

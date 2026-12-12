@@ -96,11 +96,7 @@ export class NotificationCenter {
     return () => this.requestListeners.delete(listener)
   }
 
-  private emitRequest(
-    request: NotificationRequest,
-    delivered: boolean,
-    dedupeKey: string
-  ): void {
+  private emitRequest(request: NotificationRequest, delivered: boolean, dedupeKey: string): void {
     for (const listener of this.requestListeners) {
       try {
         listener({ request, delivered, dedupeKey })

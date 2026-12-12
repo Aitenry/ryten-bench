@@ -40,10 +40,8 @@ export const zhCNMcpToolTexts = {
 
 export const enUSMcpToolTexts: typeof zhCNMcpToolTexts = {
   common: {
-    unknownServer:
-      'No connected MCP server named "{{server}}". Currently connected: {{servers}}',
-    noServers:
-      'No MCP server is connected. Add and connect one under Settings → MCP first.',
+    unknownServer: 'No connected MCP server named "{{server}}". Currently connected: {{servers}}',
+    noServers: 'No MCP server is connected. Add and connect one under Settings → MCP first.',
     notSelected:
       'Server "{{server}}" is not one of the MCP servers enabled for this turn. Enabled: {{servers}}',
     failed: 'Failed to read MCP server "{{server}}": {{message}}'
@@ -63,7 +61,8 @@ export const enUSMcpToolTexts: typeof zhCNMcpToolTexts = {
   read: {
     header: '## Resource content: {{uri}}',
     textPart: '{{text}}',
-    binaryPart: '[binary content: {{mimeType}}, {{bytes}} base64 bytes; this tool returns text only]',
+    binaryPart:
+      '[binary content: {{mimeType}}, {{bytes}} base64 bytes; this tool returns text only]',
     empty: 'Resource "{{uri}}" returned no content.',
     imageNote: 'Image from resource: {{uri}}'
   }

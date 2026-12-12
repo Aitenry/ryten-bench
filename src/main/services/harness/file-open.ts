@@ -6,7 +6,7 @@
  *   (`FileExts\<ext>\OpenWithList` + `OpenWithProgids` → `shell\open\command`), each with its real
  *   icon from the executable. Opening a specific app launches that exe with the file.
  * - **macOS / Linux**: only the system default is offered (via `shell.openPath`, which uses `open` /
- *   `xdg-open`);枚举 per-app lists on those platforms needs LaunchServices / .desktop MIME lookups
+ *   `xdg-open`); enumerating per-app lists on those platforms needs LaunchServices / .desktop MIME lookups
  *   that the UI does not need yet. The UI degrades to a single "default app" entry.
  *
  * Icons come from Electron's `app.getFileIcon` (the OS-provided icon, nothing hand-drawn), converted
@@ -48,7 +48,7 @@ const associationCache = new Map<string, { at: number; has: boolean }>()
 /**
  * Windows: does this extension have a default app?
  *
- * Why we must ask before calling `shell.openPath` (user 2026-12-01: "如果没有就让用户选择"): for an
+ * Why we must ask before calling `shell.openPath` (user 2026-12-01: "if there is none, let the user choose"): for an
  * unassociated file `shell.openPath` reports **success** while Windows opens nothing, so the click
  * dies silently and a chooser keyed on the returned error would never appear. The registry is the
  * same source Explorer uses: the per-user `UserChoice` (written by "Always use this app") or the
@@ -124,7 +124,7 @@ async function scanWindowsApps(ext: string): Promise<FileOpenApp[]> {
     '  $exe = $null',
     '  if ($item -match \'^"([^"]+\\.exe)"\') { $exe = $matches[1] }',
     '  elseif ($item -match \'"([^"]+\\.exe)"\') { $exe = $matches[1] }',
-    '  elseif ($item -match \'([^\\s"]+\\.exe)\') { $exe = $matches[1] }',
+    "  elseif ($item -match '([^\\s\"]+\\.exe)') { $exe = $matches[1] }",
     '  if (-not $exe) { continue }',
     // Registry values are often bare names ("msedge.exe"): resolve them through PATH first, then
     // the "App Paths" registrations (that is how Word/Edge/Typora become launchable paths).

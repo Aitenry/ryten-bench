@@ -2,7 +2,7 @@
  * One-shot "open this workspace file when the harness page mounts" request.
  *
  * The schedules page and its run panel live on a different route than the conversation, so
- * "打开产物" has to cross a route change. Router state would force every caller to thread it
+ * "open artifact" has to cross a route change. Router state would force every caller to thread it
  * through, and the workspace panel handle only exists inside the harness page, so a tiny one-shot
  * module value is the least invasive channel: the caller stores the virtual path, navigates, and
  * the harness page consumes it once on mount (the panel handle is deferred until the panel exists,

@@ -1,4 +1,4 @@
-import { BrowserWindow, app, dialog } from 'electron'
+import { BrowserWindow, dialog } from 'electron'
 import { join } from 'path'
 import * as fs from 'fs'
 import logger from 'electron-log'
@@ -55,7 +55,7 @@ import {
   streamAbortKey,
   activeHarnessStreams
 } from '../../context'
-import { harnessQueue, setHarnessQueueLogger } from '../../services/harness/queue-store'
+import { harnessQueue } from '../../services/harness/queue-store'
 import { drainPendingTurns } from '../../services/harness/turn-drain'
 import {
   rememberSettledTurnRows,
@@ -102,10 +102,7 @@ import { goalStore } from '../../runtime/harness/goal'
 import { planModeStore } from '../../runtime/harness/plan-mode'
 import { listPanelPacks } from '../../runtime/harness/panel-packs'
 import { mergePanelPacksIntoSelection } from '../../runtime/harness/panel-pack-loader'
-import { teamModeStore } from '../../runtime/harness/team-mode'
-import { jobsRegistry } from '../../runtime/harness/jobs'
 import { subagentSessions } from '../../runtime/harness/subagent-sessions'
-import { teamStore } from '../../runtime/harness/team'
 import type {
   SubagentConversationEvent,
   SubagentPromptResult
@@ -115,20 +112,14 @@ import { runEvolutionAfterTurn } from '../../runtime/harness/evolution'
 import { normalizeEvolutionConfig } from '../../runtime/harness/evolution/types'
 import { resolveModelSpecProviderId } from '../../runtime/harness/subagent-model'
 import { questionService } from '../../runtime/harness/ask'
-import {
-  permissionGate,
-  type ApprovalDecision,
-  type ApprovalRequestView
-} from '../../runtime/harness/permission-gate'
+import { permissionGate, type ApprovalDecision } from '../../runtime/harness/permission-gate'
 import {
   permissionStateFor,
   setDefaultPermissionMode,
-  setTopicPermissionMode,
-  wirePermissionGate
+  setTopicPermissionMode
 } from '../../runtime/harness/permission-store'
 import { isPermissionMode, type PermissionMode } from '../../runtime/harness/permission'
-import { ensureExecutable, resolveSandboxAsset, sandboxService } from '../../sandbox/service'
-import { setSandboxLogger } from '../../sandbox/log'
+import { sandboxService } from '../../sandbox/service'
 import { goalRoundDriver } from '../../services/harness/goal-driver'
 import { HarnessSettings } from '../../types/settings'
 import {
@@ -144,8 +135,8 @@ import {
   getAllWorkspaces,
   searchDialogues
 } from '../../database/mapper/harness/harness'
-import { listTeamTaskEvents } from '../../database/mapper/harness/team-task-event'
 import { buildSnippet } from '../../runtime/harness/session-search-core'
+
 import {
   memoryScopeRoot,
   parseMemoryScope,
@@ -168,6 +159,14 @@ import {
 } from '../../services/harness/renderer-memory'
 import { activateChatTopic } from '../../services/harness/chat/activation'
 import { hasPersistableFailure, sanitizeFailedBlocks } from '../../runtime/harness/partial-turn'
+import { SKILL_FILE } from '../../../shared/plugin/package'
+import { configureHarnessSandbox } from './sandbox-wiring'
+import { wireHarnessQueueBroadcasts } from './queue-wiring'
+import { wireHarnessApprovalBroadcasts } from './approval-wiring'
+import { wireHarnessRuntime } from './runtime-wiring'
+import { wireHarnessGoalChannels } from './goal-wiring'
+import { wireHarnessJobsChannels } from './jobs-wiring'
+import { wireHarnessTeamChannels } from './team-wiring'
 
 /**
  * Main process → renderer event channel (send-only; no ipcMain handler).
@@ -2335,99 +2334,40 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
     handlers[`harness:${channel}`] = handler
   }
 
-  // Permission gate wiring: tier source (electron-store) + workspace root + UI-language text
-  wirePermissionGate()
-  // The queue is a pure state machine (no electron dependency, so tests/ can assert directly); the log sink is injected here
-  setHarnessQueueLogger(logger)
-  // The sandbox layer does not import electron (it must run in any node environment: fixtures / container verification); logs are injected here
-  setSandboxLogger(logger)
+  // One-time runtime wiring (permission tier source, queue and sandbox log sinks).
+  wireHarnessRuntime()
 
-  // Sandbox service wiring: inject the real paths of the bundled assets (Windows runner / Linux Landlock launcher).
-  // Two candidates: under resources/sandbox in the repo during development; in packaged builds electron-builder's
-  // extraResources copies them to process.resourcesPath/sandbox (scripts cannot be spawned directly from the asar).
-  const sandboxRoots = { devRoot: app.getAppPath(), resourcesPath: process.resourcesPath }
-  const archDir =
-    process.arch === 'x64'
-      ? 'linux-x64'
-      : process.arch === 'arm64'
-        ? 'linux-arm64'
-        : `linux-${process.arch}`
-  const landlockLauncher =
-    process.platform === 'linux'
-      ? resolveSandboxAsset(join(archDir, 'ryten-landlock-launcher'), sandboxRoots)
-      : undefined
-  if (landlockLauncher) ensureExecutable(landlockLauncher)
-  sandboxService.configure({
-    nodePath: process.execPath,
-    appRoot: app.getAppPath(),
-    windowsRunnerPath:
-      process.platform === 'win32'
-        ? resolveSandboxAsset('win32-sandbox-runner.cjs', sandboxRoots)
-        : undefined,
-    landlockLauncherPath: landlockLauncher
-  })
-  const sandboxStatus = sandboxService.status()
-  logger.info(
-    `[Sandbox] Wiring complete backend=${sandboxStatus.backend ?? 'unavailable'} enforcement=${sandboxStatus.enforcement ?? '-'} ${sandboxStatus.reason ?? ''}`
-  )
+  // Sandbox service wiring: inject the bundled asset paths and log the resolved backend.
+  configureHarnessSandbox()
 
-  // Dangerous / out-of-bounds operations caught by the sandbox → broadcast to all windows; the approval modal asks the user to allow once / deny
-  scope.effect(() => {
-    permissionGate.onApprovalAsked = (pending: ApprovalRequestView) => {
-      // Only broadcast serializable views (no resolve / signal, pure JSON)
-      const payload = {
-        topicId: pending.topicId,
-        requestId: pending.requestId,
-        toolName: pending.toolName,
-        detail: pending.detail,
-        reason: pending.reason,
-        reasonCode: pending.reasonCode,
-        requestedMode: pending.requestedMode,
-        justification: pending.justification
-      }
-      for (const win of BrowserWindow.getAllWindows()) {
-        if (!win.isDestroyed()) safeSend(win.webContents, HARNESS_EVENTS.approvalAsked, payload)
-      }
-      // At the moment of pending, tell the sidebar the topic is waiting: row indicator switches from in progress to the breathing yellow dot
-      broadcastTopicPending(pending.topicId)
-      logger.info(
-        `[Permission] Pending approval requestId=${pending.requestId} tool=${pending.toolName} reason=${pending.reasonCode}`
-      )
-    }
-    // Settled (allow / deny / abort) → retract the yellow dot and return to in progress
-    permissionGate.onResolved = broadcastTopicPending
-    return () => {
-      // Once teardown starts no one can answer: settle all pending approvals as denied (fail closed)
-      permissionGate.onApprovalAsked = undefined
-      permissionGate.onResolved = undefined
-      permissionGate.abortAll()
-    }
+  // Approval modal + topic-row waiting indicator: wired in its own module.
+  wireHarnessApprovalBroadcasts(scope, {
+    approvalAsked: HARNESS_EVENTS.approvalAsked,
+    broadcastTopicPending
   })
 
-  // Queue changed → broadcast to all windows (the interjection queue above the input box refreshes live)
-  scope.effect(() => {
-    harnessQueue.onChanged = ({ topicId }) => broadcastQueue(topicId)
-    return () => {
-      harnessQueue.onChanged = null
-    }
+  // Queue callbacks (changed / consumed) are wired in their own module; the registrar only passes
+  // the channel and the existing topic broadcaster.
+  wireHarnessQueueBroadcasts(scope, {
+    queueSteered: HARNESS_EVENTS.queueSteered,
+    broadcastQueue
   })
-  // Interjection merged into the current turn (pure injection) → broadcast to all windows: the frontend clears the queue row and shows a brief confirmation
-  scope.effect(() => {
-    harnessQueue.onConsumed = (eventPayload) => {
-      for (const win of BrowserWindow.getAllWindows()) {
-        if (!win.isDestroyed()) {
-          safeSend(win.webContents, HARNESS_EVENTS.queueSteered, {
-            topicId: eventPayload.topicId,
-            itemId: eventPayload.item.id,
-            text: eventPayload.item.text
-          })
-        }
-      }
-    }
-    return () => {
-      harnessQueue.onConsumed = null
-    }
+
+  // Goal read/write handlers + live goal broadcast: wired in their own module, which only needs
+  // the registrar's handler helper and the event channel (the turn-driven goal start/pause
+  // handlers stay below, next to the turn pipeline they use).
+  wireHarnessGoalChannels(scope, {
+    handle,
+    goalUpdated: HARNESS_EVENTS.goalUpdated
   })
+
+  // Background jobs (top-bar list / manual stop / output peek) + the live job broadcast: wired in
+  // their own module; it only needs the registrar's handler helper and the event channel.
+  wireHarnessJobsChannels(scope, {
+    handle,
+    jobsUpdated: HARNESS_EVENTS.jobsUpdated
+  })
+
   handle(
     'harness-send-message',
     async (
@@ -2763,58 +2703,8 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
     }
   )
 
-  // Goal queries (the renderer loads goal state)
-  handle('harness-goal-get', async (topicId: number) => {
-    return await goalStore.load(topicId)
-  })
-
-  /**
-   * Goal writes (manual entry points: input box / goal modal).
-   *
-   * Create, edit, pause, resume, complete and clear all go through the same GoalStore (shared state machine, single-goal semantics and CAS with the goal tools);
-   * only the authority differs — UI actions are themselves direct human requests and do not go through the tool layer.
-   * Failures do not throw; they return `{ ok:false, error }` for the renderer to display in its own language (same convention as workshop actions).
-   */
-  handle(
-    'harness-goal-create',
-    async (payload: { topicId: number; objective: string; maxGoalRounds?: number }) => {
-      try {
-        const objective = payload.objective?.trim() ?? ''
-        if (!objective) return { ok: false, error: 'goal-objective-required' }
-        const goal = await goalStore.create(payload.topicId, objective, payload.maxGoalRounds)
-        return { ok: true, goal }
-      } catch (err) {
-        logger.warn('[Goal] Failed to create goal from the UI:', err)
-        return { ok: false, error: (err as Error).message }
-      }
-    }
-  )
-
-  handle(
-    'harness-goal-update',
-    async (payload: {
-      topicId: number
-      action: 'edit' | 'pause' | 'resume' | 'complete'
-      objective?: string
-      maxGoalRounds?: number
-    }) => {
-      try {
-        const current = await goalStore.load(payload.topicId)
-        if (!current) return { ok: false, error: 'goal-missing' }
-        const goal = await goalStore.update(
-          payload.topicId,
-          current.id,
-          current.revision,
-          payload.action,
-          { objective: payload.objective, maxGoalRounds: payload.maxGoalRounds }
-        )
-        return { ok: true, goal }
-      } catch (err) {
-        logger.warn('[Goal] Failed to update goal from the UI:', err)
-        return { ok: false, error: (err as Error).message }
-      }
-    }
-  )
+  // Goal read/write handlers and the goal broadcast live in goal-wiring.ts (called above); only the
+  // turn-driving pause/start handlers stay in the registrar, next to the turn pipeline they use.
 
   /**
    * Pause the goal from the composer's primary button.
@@ -2939,22 +2829,6 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
     }
   })
 
-  handle('harness-goal-clear', async (topicId: number) => {
-    try {
-      await goalStore.delete(topicId)
-      // GoalStore.delete only clears the cache and DB row (topic deletion uses it too): the UI goal bar is retracted by broadcast,
-      // so add a null goal here to keep the banner from lingering above the input box after cleanup.
-      for (const win of BrowserWindow.getAllWindows()) {
-        if (!win.isDestroyed())
-          safeSend(win.webContents, HARNESS_EVENTS.goalUpdated, { topicId, goal: null })
-      }
-      return { ok: true }
-    } catch (err) {
-      logger.warn('[Goal] Failed to clear goal from the UI:', err)
-      return { ok: false, error: (err as Error).message }
-    }
-  })
-
   // Plan mode: read (backfilling the in-memory cache) / toggle (persist + broadcast)
   handle('harness-plan-get', async (topicId: number) => {
     const active = await planModeStore.ensure(topicId)
@@ -2970,7 +2844,9 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
       if (goal?.phase === 'active') {
         await goalStore
           .update(payload.topicId, goal.id, goal.revision, 'pause')
-          .catch((err) => logger.warn('[Goal] Failed to pause the goal when plan mode was enabled:', err))
+          .catch((err) =>
+            logger.warn('[Goal] Failed to pause the goal when plan mode was enabled:', err)
+          )
       }
     }
     return { topicId: payload.topicId, active }
@@ -2989,64 +2865,14 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
     }
   })
 
-  // Agent Teams mode (opt-in, per topic): read (backfilling the in-memory cache) / toggle (persist + broadcast)
-  handle('harness-team-mode-get', async (topicId: number) => {
-    const enabled = await teamModeStore.ensure(topicId)
-    return { topicId, enabled }
+  // Agent Teams mode + shared task board: wired in their own module, which only needs the
+  // registrar's handler helper and the event channels. The plan-mode channels above stay here
+  // because enabling plan mode also pauses an active goal through the goal store.
+  wireHarnessTeamChannels(scope, {
+    handle,
+    teamModeUpdated: HARNESS_EVENTS.teamModeUpdated,
+    teamUpdated: HARNESS_EVENTS.teamUpdated
   })
-
-  handle('harness-team-mode-set', async (payload: { topicId: number; enabled: boolean }) =>
-    teamModeStore.setEnabled(payload.topicId, payload.enabled)
-  )
-
-  // Team mode changed → broadcast to all windows (sidebar menu checkbox / top bar hint refreshes live)
-  scope.effect(() => {
-    teamModeStore.onChange = (view) => {
-      for (const win of BrowserWindow.getAllWindows()) {
-        if (!win.isDestroyed()) safeSend(win.webContents, HARNESS_EVENTS.teamModeUpdated, view)
-      }
-    }
-    return () => {
-      teamModeStore.onChange = undefined
-    }
-  })
-
-  // Goal changed → broadcast to all windows (GoalBar refreshes live)
-  scope.effect(() => {
-    goalStore.onChange = (topicId, goal) => {
-      for (const win of BrowserWindow.getAllWindows()) {
-        if (!win.isDestroyed())
-          safeSend(win.webContents, HARNESS_EVENTS.goalUpdated, { topicId, goal })
-      }
-    }
-    return () => {
-      goalStore.onChange = undefined
-    }
-  })
-
-  // Background task changed → broadcast to all windows (task status refreshes live)
-  scope.effect(() => {
-    jobsRegistry.onChange = (topicId, jobs) => {
-      for (const win of BrowserWindow.getAllWindows()) {
-        if (!win.isDestroyed())
-          safeSend(win.webContents, HARNESS_EVENTS.jobsUpdated, { topicId, jobs })
-      }
-    }
-    return () => {
-      jobsRegistry.onChange = undefined
-    }
-  })
-
-  // Top bar background-tasks entry: list / manual stop / output snapshot (peek does not consume the model cursor)
-  handle('harness-jobs-list', (topicId: number) => jobsRegistry.list(topicId))
-  handle('harness-job-kill', (topicId: number, jobId: string) => {
-    const result = jobsRegistry.kill(jobId, topicId)
-    // undefined is ambiguous after IPC structured cloning, so normalize to null (the renderer checks for null)
-    return { outcome: result.outcome, job: result.job ?? null }
-  })
-  handle('harness-job-output-peek', (topicId: number, jobId: string) =>
-    jobsRegistry.peek(jobId, topicId)
-  )
 
   // Background sub-agent session changed → broadcast (top bar agent list refreshes live)
   scope.effect(() => {
@@ -3061,40 +2887,6 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
     }
   })
   handle('harness-agents-list', (topicId: number) => subagentSessions.list(topicId))
-
-  // Shared task board (Agent Teams / super agent): whole-board snapshot push + per-topic fetch.
-  // The board is small (max 200 items per topic), so whole-board replacement is simpler and more reliable than a delta protocol; the renderer drops old revisions.
-  scope.effect(() => {
-    teamStore.onChange = (snapshot) => {
-      for (const win of BrowserWindow.getAllWindows()) {
-        if (win.isDestroyed()) continue
-        safeSend(win.webContents, HARNESS_EVENTS.teamUpdated, snapshot)
-      }
-    }
-    return () => {
-      teamStore.onChange = undefined
-    }
-  })
-  // Task board read: lazily load the persisted snapshot first (restores the first time the collaboration panel is opened or the tool is called after a restart)
-  handle('harness-team-tasks', async (topicId: number) => {
-    await teamStore.ensureLoaded(topicId)
-    return teamStore.snapshot(topicId)
-  })
-
-  // Agent Teams recent activity (task event log; append-only, the panel footer shows the latest entry)
-  handle('harness-team-events', async (topicId: number, limit = 20) => {
-    const rows = await listTeamTaskEvents(topicId, limit)
-    return rows.map((row) => ({
-      id: row.id,
-      taskId: row.task_id,
-      action: row.action,
-      actorId: row.actor_id,
-      actorName: row.actor_name,
-      subject: row.subject,
-      taskRevision: row.task_revision,
-      createdAt: row.created_at
-    }))
-  })
 
   // Sub-agent conversation view (2026-11-26): watch returns a snapshot immediately; afterwards event deltas are batched at 40ms and pushed,
   // and flushed immediately on turn_end so the in-progress → completed/failed flip is visible promptly.
@@ -3806,7 +3598,7 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
    */
   const isRegularSkillFile = (skillsPath: string, dirName: string): boolean => {
     try {
-      const file = join(skillsPath, dirName, 'SKILL.md')
+      const file = join(skillsPath, dirName, SKILL_FILE)
       if (fs.lstatSync(file).isSymbolicLink()) return false
       return fs.statSync(file).isFile()
     } catch {
@@ -3865,7 +3657,7 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
     let name = dirName
     let description = ''
     try {
-      const raw = decodeSkillText(fs.readFileSync(join(skillsPath, dirName, 'SKILL.md')))
+      const raw = decodeSkillText(fs.readFileSync(join(skillsPath, dirName, SKILL_FILE)))
       const fm = raw?.match(/^---\s*\n([\s\S]*?)\n---/)
       if (fm) {
         const n = fm[1].match(/^name:\s*(.+)$/m)
@@ -3901,7 +3693,7 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
     if (!skillsPath || typeof skillId !== 'string' || !skillId) return null
     if (!listSkillDirNames(skillsPath).includes(skillId)) return null
     try {
-      const raw = decodeSkillText(fs.readFileSync(join(skillsPath, skillId, 'SKILL.md')))
+      const raw = decodeSkillText(fs.readFileSync(join(skillsPath, skillId, SKILL_FILE)))
       if (raw === null) {
         logger.warn(`[Skills] Unsupported encoding for skill "${skillId}"; refusing to edit it`)
         return null
@@ -3930,7 +3722,7 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
       return false
     }
     if (!listSkillDirNames(skillsPath).includes(skillId)) return false
-    const target = join(skillsPath, skillId, 'SKILL.md')
+    const target = join(skillsPath, skillId, SKILL_FILE)
     const temp = `${target}.saving-${process.pid}`
     try {
       fs.writeFileSync(temp, content, 'utf-8')
@@ -4335,7 +4127,7 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
 
   handle(
     'harness-search-behavior-set',
-    async (payload: { autoFallback?: boolean; includeContent?: boolean }) => {
+    async (payload: { includeContent?: boolean }) => {
       try {
         await setSearchBehaviors(payload ?? {})
         return { ok: true }

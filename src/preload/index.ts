@@ -31,10 +31,7 @@ import type {
   PetRuntimeState,
   PetSignal
 } from '../shared/pet-interactions'
-import type {
-  PetModelLoadResult,
-  PetModelsSnapshot
-} from '../shared/pet'
+import type { PetModelLoadResult, PetModelsSnapshot } from '../shared/pet'
 import {
   DATA_PLATFORM_IPC,
   type DataPlatformResult,
@@ -240,7 +237,8 @@ const baseApi = {
       ipcRenderer.invoke(PROVIDER_CHANNELS.getById, id) as Promise<LlmProviderConfig | null>,
     getDefault: () =>
       ipcRenderer.invoke(PROVIDER_CHANNELS.getDefault) as Promise<LlmProviderConfig | null>,
-    getEnabled: () => ipcRenderer.invoke(PROVIDER_CHANNELS.getEnabled) as Promise<LlmProviderConfig[]>,
+    getEnabled: () =>
+      ipcRenderer.invoke(PROVIDER_CHANNELS.getEnabled) as Promise<LlmProviderConfig[]>,
     create: (input: LlmProviderInput) =>
       ipcRenderer.invoke(PROVIDER_CHANNELS.create, input) as Promise<number>,
     createBatch: (inputs: LlmProviderInput[]) =>
@@ -253,7 +251,8 @@ const baseApi = {
     delete: (id: number) => ipcRenderer.invoke(PROVIDER_CHANNELS.delete, id) as Promise<boolean>,
     deleteBatch: (ids: number[]) =>
       ipcRenderer.invoke(PROVIDER_CHANNELS.deleteBatch, ids) as Promise<number>,
-    setDefault: (id: number) => ipcRenderer.invoke(PROVIDER_CHANNELS.setDefault, id) as Promise<boolean>,
+    setDefault: (id: number) =>
+      ipcRenderer.invoke(PROVIDER_CHANNELS.setDefault, id) as Promise<boolean>,
     lookupProfile: (modelId: string) =>
       ipcRenderer.invoke(PROVIDER_CHANNELS.lookupProfile, modelId) as Promise<Record<
         string,
@@ -455,22 +454,19 @@ const baseApi = {
      * Publish the measured clickable area (window-local CSS px) so the main process can toggle
      * click-through from the real cursor position; null means "not measured, use the window".
      */
-    setHitRegion: (region: PetHitRegion | null) =>
-      ipcRenderer.send(PET_IPC.setHitRegion, region),
+    setHitRegion: (region: PetHitRegion | null) => ipcRenderer.send(PET_IPC.setHitRegion, region),
     moveToCorner: () => ipcRenderer.invoke(PET_IPC.moveToCorner) as Promise<void>,
     setScale: (scale: number) => ipcRenderer.invoke(PET_IPC.setScale, scale) as Promise<number>,
     setInteractions: (patch: Partial<PetInteractionPreferences>) =>
       ipcRenderer.invoke(PET_IPC.setInteractions, patch) as Promise<PetInteractionPreferences>,
     resetPosition: () => ipcRenderer.invoke(PET_IPC.resetPosition) as Promise<void>,
     listModels: () => ipcRenderer.invoke(PET_IPC.modelsList) as Promise<PetModelsSnapshot>,
-    importModel: () =>
-      ipcRenderer.invoke(PET_IPC.modelImport) as Promise<PetModelsSnapshot | null>,
+    importModel: () => ipcRenderer.invoke(PET_IPC.modelImport) as Promise<PetModelsSnapshot | null>,
     selectModel: (id: string | null) =>
       ipcRenderer.invoke(PET_IPC.modelSelect, id) as Promise<PetModelsSnapshot>,
     deleteModel: (id: string) =>
       ipcRenderer.invoke(PET_IPC.modelDelete, id) as Promise<PetModelsSnapshot>,
-    loadModel: () =>
-      ipcRenderer.invoke(PET_IPC.modelLoad) as Promise<PetModelLoadResult | null>,
+    loadModel: () => ipcRenderer.invoke(PET_IPC.modelLoad) as Promise<PetModelLoadResult | null>,
     onScale: (callback: (scale: number) => void): (() => void) => {
       const handler = (_event: Electron.IpcRendererEvent, scale: number): void => callback(scale)
       ipcRenderer.on(PET_IPC.scaleChanged, handler)

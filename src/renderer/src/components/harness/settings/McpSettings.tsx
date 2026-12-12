@@ -497,28 +497,23 @@ const McpSettings: React.FC = () => {
   }
 
   /** Fetch the resource list (the first page replaces, cursor pages append) */
-  const loadResources = useCallback(
-    async (server: string, cursor?: string): Promise<void> => {
-      setResourcesLoading(true)
-      setResourcesError(null)
-      try {
-        const result = await harnessApi.mcp.listResources(server, cursor)
-        if (!result.ok) {
-          setResourcesError(result.error)
-          return
-        }
-        setResourceEntries((prev) =>
-          cursor ? [...prev, ...result.resources] : result.resources
-        )
-        setResourceCursor(result.nextCursor)
-      } catch (error) {
-        setResourcesError(String(error))
-      } finally {
-        setResourcesLoading(false)
+  const loadResources = useCallback(async (server: string, cursor?: string): Promise<void> => {
+    setResourcesLoading(true)
+    setResourcesError(null)
+    try {
+      const result = await harnessApi.mcp.listResources(server, cursor)
+      if (!result.ok) {
+        setResourcesError(result.error)
+        return
       }
-    },
-    []
-  )
+      setResourceEntries((prev) => (cursor ? [...prev, ...result.resources] : result.resources))
+      setResourceCursor(result.nextCursor)
+    } catch (error) {
+      setResourcesError(String(error))
+    } finally {
+      setResourcesLoading(false)
+    }
+  }, [])
 
   /** Open the "Resources" modal: fetch resources + templates in parallel (a template failure
    * does not block the resource list) */
@@ -828,17 +823,13 @@ const McpSettings: React.FC = () => {
                     textAlign: 'left',
                     border: 'none',
                     background:
-                      resourcePreview?.uri === entry.uri
-                        ? token.colorFillTertiary
-                        : 'transparent',
+                      resourcePreview?.uri === entry.uri ? token.colorFillTertiary : 'transparent',
                     borderRadius: 7,
                     padding: '6px 8px',
                     cursor: 'pointer'
                   }}
                 >
-                  <div style={{ fontSize: 12.5, color: colorText }}>
-                    {entry.name || entry.uri}
-                  </div>
+                  <div style={{ fontSize: 12.5, color: colorText }}>{entry.name || entry.uri}</div>
                   <div
                     style={{
                       fontSize: 11,
@@ -870,10 +861,7 @@ const McpSettings: React.FC = () => {
                 <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4, color: colorText }}>
                   {t('mcpSettings.resources.templatesTitle')}
                 </div>
-                <div
-                  className="custom-scrollbar"
-                  style={{ maxHeight: 110, overflowY: 'auto' }}
-                >
+                <div className="custom-scrollbar" style={{ maxHeight: 110, overflowY: 'auto' }}>
                   {templateEntries.map((template) => (
                     <div
                       key={template.uriTemplate}

@@ -17,6 +17,7 @@ import {
   writeJson
 } from './paths'
 import { releaseWorkshopDir } from './dir-release'
+import { PLUGIN_MANIFEST_FILE, WORKSHOP_MANIFEST_FILE } from '../../shared/plugin/package'
 
 /**
  * Draft storage: read/write, list and delete under `drafts/<id>/`.
@@ -90,7 +91,7 @@ function defaultMeta(id: string): WorkshopDraftMeta {
 
 /** Read draft metadata (returns null when missing) */
 export function readDraftMeta(id: string): WorkshopDraftMeta | null {
-  const raw = readJson<Partial<WorkshopDraftMeta>>(path.join(draftDir(id), 'workshop.json'))
+  const raw = readJson<Partial<WorkshopDraftMeta>>(path.join(draftDir(id), WORKSHOP_MANIFEST_FILE))
   if (!raw || typeof raw !== 'object') return null
   const base = defaultMeta(id)
   return {
@@ -107,7 +108,7 @@ export function readDraftMeta(id: string): WorkshopDraftMeta | null {
 
 /** Write draft metadata */
 export function writeDraftMeta(meta: WorkshopDraftMeta): void {
-  writeJson(path.join(draftDir(meta.id), 'workshop.json'), meta)
+  writeJson(path.join(draftDir(meta.id), WORKSHOP_MANIFEST_FILE), meta)
 }
 
 /** Partially update draft metadata (refreshes updatedAt automatically) */
@@ -151,7 +152,7 @@ export function assertAllowedExt(rel: string): void {
   const ext = path.extname(rel).toLowerCase()
   if (!ALLOWED_EXT.has(ext)) {
     throw new Error(
-      `草稿里不允许写 ${ext || '（无扩展名）'} 文件：只支持 ${[...ALLOWED_EXT].join(' / ')}`
+      `Drafts cannot contain ${ext || '(no extension)'} files: only ${[...ALLOWED_EXT].join(' / ')} are supported`
     )
   }
 }
@@ -197,12 +198,14 @@ export function listDraftFiles(id: string): WorkshopDraftFile[] {
 export function readDraftFile(id: string, rel: unknown): string {
   const abs = resolveInDraft(id, rel)
   if (!fs.existsSync(abs)) {
-    throw new Error(`草稿 '${id}' 里没有文件 ${normalizeDraftRel(rel)}`)
+    throw new Error(`Draft '${id}' has no file ${normalizeDraftRel(rel)}`)
   }
   const stat = fs.statSync(abs)
-  if (!stat.isFile()) throw new Error(`${normalizeDraftRel(rel)} 不是文件`)
+  if (!stat.isFile()) throw new Error(`${normalizeDraftRel(rel)} is not a file`)
   if (stat.size > MAX_FILE_BYTES * 4) {
-    throw new Error(`文件过大（${Math.round(stat.size / 1024)}KB），工坊不读超过 2MB 的文件`)
+    throw new Error(
+      `File too large (${Math.round(stat.size / 1024)}KB); the workshop does not read files larger than 2MB`
+    )
   }
   return fs.readFileSync(abs, 'utf-8')
 }
@@ -221,24 +224,28 @@ export function writeDraftFile(
 ): WorkshopDraftFile {
   const clean = normalizeDraftRel(rel)
   assertAllowedExt(clean)
-  if (typeof content !== 'string') throw new Error('文件内容必须是字符串')
+  if (typeof content !== 'string') throw new Error('File content must be a string')
   const bytes = Buffer.byteLength(content, 'utf-8')
   if (bytes > MAX_FILE_BYTES) {
     throw new Error(
-      `文件过大（${Math.round(bytes / 1024)}KB > ${MAX_FILE_BYTES / 1024}KB）：${clean}`
+      `File too large (${Math.round(bytes / 1024)}KB > ${MAX_FILE_BYTES / 1024}KB): ${clean}`
     )
   }
   const existing = listDraftFiles(id)
   if (existing.length >= MAX_FILES && !existing.some((f) => f.path === clean)) {
-    throw new Error(`草稿文件数已达上限（${MAX_FILES}），请合并文件或删掉不用的`)
+    throw new Error(
+      `The draft has reached the file-count limit (${MAX_FILES}); merge files or delete unused ones`
+    )
   }
   const total = existing.reduce((sum, f) => sum + f.size, 0)
   const previous = existing.find((f) => f.path === clean)?.size ?? 0
   if (total - previous + bytes > MAX_TOTAL_BYTES) {
-    throw new Error(`草稿总体积超过上限（${MAX_TOTAL_BYTES / 1024 / 1024}MB），请精简代码`)
+    throw new Error(
+      `The draft exceeds the total size limit (${MAX_TOTAL_BYTES / 1024 / 1024}MB); reduce the code`
+    )
   }
   if (opts.create === false && !fs.existsSync(resolveInDraft(id, clean))) {
-    throw new Error(`文件不存在：${clean}（需要新建请用 create 语义）`)
+    throw new Error(`File does not exist: ${clean} (use create semantics to create a new one)`)
   }
 
   const abs = resolveInDraft(id, clean)
@@ -253,10 +260,12 @@ export function writeDraftFile(
 export function deleteDraftFile(id: string, rel: unknown): void {
   const abs = resolveInDraft(id, rel)
   const clean = normalizeDraftRel(rel)
-  if (clean === 'plugin.json' || clean === 'workshop.json') {
-    throw new Error(`${clean} 是工坊的结构文件，不能删（删草稿请用 delete 动作）`)
+  if (clean === PLUGIN_MANIFEST_FILE || clean === WORKSHOP_MANIFEST_FILE) {
+    throw new Error(
+      `${clean} is a structural workshop file and cannot be deleted (use the delete action to delete the draft)`
+    )
   }
-  if (!fs.existsSync(abs)) throw new Error(`文件不存在：${clean}`)
+  if (!fs.existsSync(abs)) throw new Error(`File does not exist: ${clean}`)
   fs.rmSync(abs, { recursive: true, force: true })
   patchDraftMeta(id, {})
 }
@@ -287,7 +296,7 @@ export function deleteDraft(id: string): { removedDir: boolean } {
 
 /** Read the raw draft manifest (returns null when unparsable; the verification checks call it out) */
 export function readDraftManifest(id: string): Record<string, unknown> | null {
-  const raw = readJson<Record<string, unknown>>(path.join(draftDir(id), 'plugin.json'))
+  const raw = readJson<Record<string, unknown>>(path.join(draftDir(id), PLUGIN_MANIFEST_FILE))
   return raw && typeof raw === 'object' ? raw : null
 }
 

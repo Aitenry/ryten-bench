@@ -143,7 +143,8 @@ export const enUSSettings: typeof zhCNSettings = {
       assistantTitle: 'Assistant state',
       assistantDescription: 'Task start/complete/failure and running state',
       notificationsTitle: 'System notifications',
-      notificationsDescription: 'Permission requests, questions, plan approvals and other OS notifications',
+      notificationsDescription:
+        'Permission requests, questions, plan approvals and other OS notifications',
       schedulesTitle: 'Scheduled tasks',
       schedulesDescription: 'Notify when a scheduled task completes or fails',
       pluginsTitle: 'Plugin events',

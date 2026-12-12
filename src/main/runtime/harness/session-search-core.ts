@@ -122,7 +122,8 @@ export function formatSessionSearch(
 }
 
 /** Recent messages of one topic */
-export function formatConversation(  format: Format,
+export function formatConversation(
+  format: Format,
   texts: SessionToolTexts,
   args: {
     topicId: number
@@ -168,7 +169,9 @@ export function formatConversationList(
     return `${header}\n\n${texts.conversationList.empty}`
   }
   const items = entries.map((entry) => {
-    const updated = entry.updatedAt ? entry.updatedAt.replace('T', ' ').slice(0, 16) : texts.conversationList.none
+    const updated = entry.updatedAt
+      ? entry.updatedAt.replace('T', ' ').slice(0, 16)
+      : texts.conversationList.none
     return format(texts.conversationList.item, {
       topicId: String(entry.topicId),
       title: entry.title || texts.sessionSearch.none,

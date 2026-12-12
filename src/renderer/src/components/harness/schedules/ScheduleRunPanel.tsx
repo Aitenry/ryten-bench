@@ -74,7 +74,7 @@ const ScheduleRunPanel: React.FC<Props> = ({
   const { t } = useTranslation()
   const { token } = theme.useToken()
   const [tab, setTab] = useState<Tab>('process')
-  /** Recent runs of this task, newest first (for the "第 N 次 / 切换" control) */
+  /** Recent runs of this task, newest first (for the "run N / switch" control) */
   const [runs, setRuns] = useState<ScheduleRunView[]>([])
 
   // Load the run list whenever the panel opens (or the shown record changes, e.g. after a re-run
@@ -95,7 +95,7 @@ const ScheduleRunPanel: React.FC<Props> = ({
     }
   }, [open, task, run?.id, run?.status, run?.at])
 
-  // Newest-first list → chronological ordinal ("第 3 / 5 次")
+  // Newest-first list → chronological ordinal ("run 3 / 5")
   const runIndex = runs.findIndex((item) => item.id === run?.id)
   const runOrdinal = runIndex >= 0 ? runs.length - runIndex : 0
 
@@ -193,7 +193,12 @@ const ScheduleRunPanel: React.FC<Props> = ({
           boxShadow: '0 24px 60px rgba(0,0,0,.45)'
         }}
       >
-        <div style={{ padding: '14px 16px 10px', borderBottom: `1px solid ${token.colorBorderSecondary}` }}>
+        <div
+          style={{
+            padding: '14px 16px 10px',
+            borderBottom: `1px solid ${token.colorBorderSecondary}`
+          }}
+        >
           <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
             <div style={{ minWidth: 0 }}>
               <div style={{ fontSize: 14, fontWeight: 650, color: token.colorText }}>
@@ -222,16 +227,22 @@ const ScheduleRunPanel: React.FC<Props> = ({
                     background: `${statusColor}1f`
                   }}
                 >
-                  <span style={{ width: 5, height: 5, borderRadius: '50%', background: 'currentColor' }} />
+                  <span
+                    style={{ width: 5, height: 5, borderRadius: '50%', background: 'currentColor' }}
+                  />
                   {statusText}
                 </span>
                 <span>{formatDateTime(run.at)}</span>
-                {duration ? <span>· {t('schedulesPage.runPanelDuration', { seconds: duration })}</span> : null}
+                {duration ? (
+                  <span>· {t('schedulesPage.runPanelDuration', { seconds: duration })}</span>
+                ) : null}
                 {typeof tokens === 'number' ? (
                   <span>· {t('schedulesPage.runPanelTokens', { count: String(tokens) })}</span>
                 ) : null}
                 {run.topicId ? (
-                  <span>· {t('schedulesPage.runPanelConversation', { topicId: String(run.topicId) })}</span>
+                  <span>
+                    · {t('schedulesPage.runPanelConversation', { topicId: String(run.topicId) })}
+                  </span>
                 ) : null}
               </div>
             </div>
@@ -258,7 +269,11 @@ const ScheduleRunPanel: React.FC<Props> = ({
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 12 }}>
-            {tabButton('process', t('schedulesPage.runPanelProcess'), hasProcess ? steps.length : null)}
+            {tabButton(
+              'process',
+              t('schedulesPage.runPanelProcess'),
+              hasProcess ? steps.length : null
+            )}
             {tabButton(
               'artifacts',
               t('schedulesPage.runPanelArtifacts'),
@@ -272,8 +287,24 @@ const ScheduleRunPanel: React.FC<Props> = ({
                   items: runs.map((item, index) => ({
                     key: String(index),
                     label: (
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
-                        <span style={{ color: item.status === 'completed' ? '#3fb950' : item.status === 'failed' ? '#f85149' : token.colorTextTertiary }}>
+                      <span
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 8,
+                          fontSize: 12
+                        }}
+                      >
+                        <span
+                          style={{
+                            color:
+                              item.status === 'completed'
+                                ? '#3fb950'
+                                : item.status === 'failed'
+                                  ? '#f85149'
+                                  : token.colorTextTertiary
+                          }}
+                        >
                           ●
                         </span>
                         {formatDateTime(item.at)}
@@ -324,7 +355,10 @@ const ScheduleRunPanel: React.FC<Props> = ({
           </div>
         </div>
 
-        <div className="custom-scrollbar" style={{ flex: '1 1 auto', overflowY: 'auto', padding: '12px 16px' }}>
+        <div
+          className="custom-scrollbar"
+          style={{ flex: '1 1 auto', overflowY: 'auto', padding: '12px 16px' }}
+        >
           {run.detail ? (
             <div
               style={{
@@ -332,7 +366,8 @@ const ScheduleRunPanel: React.FC<Props> = ({
                 padding: '8px 10px',
                 borderRadius: 9,
                 border: `1px solid ${run.status === 'failed' ? token.colorErrorBorder : token.colorBorderSecondary}`,
-                background: run.status === 'failed' ? token.colorErrorBg : token.colorFillQuaternary,
+                background:
+                  run.status === 'failed' ? token.colorErrorBg : token.colorFillQuaternary,
                 color: run.status === 'failed' ? token.colorErrorText : token.colorTextSecondary,
                 fontSize: 11.5,
                 lineHeight: 1.6
@@ -359,7 +394,10 @@ const ScheduleRunPanel: React.FC<Props> = ({
                   }}
                 />
                 {steps.map((step, index) => (
-                  <div key={`${step.name}-${index}`} style={{ position: 'relative', paddingBottom: 13 }}>
+                  <div
+                    key={`${step.name}-${index}`}
+                    style={{ position: 'relative', paddingBottom: 13 }}
+                  >
                     <span
                       style={{
                         position: 'absolute',
@@ -376,7 +414,9 @@ const ScheduleRunPanel: React.FC<Props> = ({
                       )}
                     </span>
                     <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-                      <span style={{ fontSize: 12.5, color: token.colorText, fontFamily: 'inherit' }}>
+                      <span
+                        style={{ fontSize: 12.5, color: token.colorText, fontFamily: 'inherit' }}
+                      >
                         {step.name}
                       </span>
                       {step.path ? (
@@ -431,7 +471,11 @@ const ScheduleRunPanel: React.FC<Props> = ({
                       background: token.colorPrimaryBg
                     }}
                   >
-                    {isImagePath(artifact.path) ? <RiFileImageLine size={15} /> : <RiFileTextLine size={15} />}
+                    {isImagePath(artifact.path) ? (
+                      <RiFileImageLine size={15} />
+                    ) : (
+                      <RiFileTextLine size={15} />
+                    )}
                   </span>
                   <div style={{ minWidth: 0 }}>
                     <div
@@ -543,11 +587,22 @@ const ScheduleRunPanel: React.FC<Props> = ({
                 : t('schedulesPage.runPanelRerun')}
             </button>
           ) : null}
-          <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: token.colorTextTertiary }}>
+          <span
+            style={{
+              marginLeft: 'auto',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 5,
+              fontSize: 11,
+              color: token.colorTextTertiary
+            }}
+          >
             <RiTimeLine size={12} />
-            {run.usage?.durationMs ? t('schedulesPage.runPanelDuration', {
-              seconds: formatDuration(run.usage.durationMs) ?? '0'
-            }) : t('schedulesPage.runPanelNoDuration')}
+            {run.usage?.durationMs
+              ? t('schedulesPage.runPanelDuration', {
+                  seconds: formatDuration(run.usage.durationMs) ?? '0'
+                })
+              : t('schedulesPage.runPanelNoDuration')}
           </span>
         </div>
       </div>

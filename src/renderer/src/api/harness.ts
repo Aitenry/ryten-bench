@@ -59,7 +59,11 @@ import type {
   WorkshopPublishResult,
   WorkshopReport
 } from '../../../shared/harness/workshop'
-import type { GitReadResult, GitScopeRequest, GitCommitDetailResult } from '../../../shared/harness/git'
+import type {
+  GitReadResult,
+  GitScopeRequest,
+  GitCommitDetailResult
+} from '../../../shared/harness/git'
 
 /** Permission mode state view (main process is source of truth: current topic mode +
  * new-session default) */
@@ -270,13 +274,12 @@ export interface ScheduleRunView {
  * the page) */
 export type ScheduleMutationResult = { ok: true; task: ScheduleView } | { ok: false; error: string }
 
-/** Web search provider id */
-export type SearchProviderId = 'builtin' | 'deepseek' | 'tavily'
+/** Web search engine id (every engine requires an API key; there is no keyless default) */
+export type SearchProviderId = 'deepseek' | 'tavily'
 
-/** External state of a single search provider (keys are only exposed masked) */
+/** External state of a single search engine (keys are only exposed masked) */
 export interface SearchProviderState {
   provider: SearchProviderId
-  requiresKey: boolean
   configured: boolean
   maskedKey?: string
   /** A key for the same vendor already exists under Settings → Models; offer to reuse it */
@@ -285,8 +288,8 @@ export interface SearchProviderState {
 
 /** Complete search settings read by the settings page */
 export interface SearchSettingsView {
-  defaultProvider: SearchProviderId
-  autoFallback: boolean
+  /** null = no engine configured, so the `web_search` tool is not offered to the model */
+  defaultProvider: SearchProviderId | null
   includeContent: boolean
   providers: SearchProviderState[]
 }
@@ -649,7 +652,7 @@ export const harnessApi = {
       invoke('harness:harness-search-default-set', { provider }) as Promise<
         { ok: true; provider: SearchProviderId } | { ok: false; error: string }
       >,
-    setSearchBehaviors: (patch: { autoFallback?: boolean; includeContent?: boolean }) =>
+    setSearchBehaviors: (patch: { includeContent?: boolean }) =>
       invoke('harness:harness-search-behavior-set', patch) as Promise<{ ok: boolean }>,
     testSearchProvider: (provider: SearchProviderId) =>
       invoke('harness:harness-search-provider-test', {
@@ -1037,12 +1040,14 @@ export const harnessApi = {
     setTopicArchived: (id: number, archived: boolean) =>
       invoke('harness:harness-topic-set-archived', id, archived) as Promise<boolean>,
     /**
-     * Fork a topic: copy a topic (topic + all dialogues) into a new independent topic and return
-     * the new row. The title is supplied by the caller (`Original title (fork)`, following the UI
-     * language).
+     * Fork a topic: copy a topic (topic + messages + per-message usage + the compaction
+     * checkpoint) into a new independent topic and return the new row. The title is supplied by
+     * the caller (`Original title (fork)`, following the UI language).
+     * `options.throughDialogueId` copies only the prefix ending at that message (branching from a
+     * message); omitted copies the whole conversation.
      */
-    forkTopic: (id: number, title: string) =>
-      invoke('harness:harness-topic-fork', id, title) as Promise<HarnessTopicRow | null>,
+    forkTopic: (id: number, title: string, options?: { throughDialogueId?: number | null }) =>
+      invoke('harness:harness-topic-fork', id, title, options) as Promise<HarnessTopicRow | null>,
     deleteTopic: (id: number) => invoke('harness:harness-topic-delete', id) as Promise<boolean>,
 
     /** Candidate apps for "Open in app" (File Explorer is always included; the rest are detected
@@ -1341,17 +1346,24 @@ export const harnessApi = {
   /* ── Git (read-only working tree / refs / status / DAG log for the Start page) ── */
   git: {
     read: (workspacePath: string, scope?: GitScopeRequest | null, repoPath?: string | null) =>
-      invoke('harness:git-read', workspacePath, scope ?? null, repoPath ?? null) as Promise<
-        GitReadResult
-      >,
+      invoke(
+        'harness:git-read',
+        workspacePath,
+        scope ?? null,
+        repoPath ?? null
+      ) as Promise<GitReadResult>,
     commitDetail: (workspacePath: string, repoPath: string, hash: string) =>
-      invoke('harness:git-commit-detail', workspacePath, repoPath, hash) as Promise<
-        GitCommitDetailResult
-      >
+      invoke(
+        'harness:git-commit-detail',
+        workspacePath,
+        repoPath,
+        hash
+      ) as Promise<GitCommitDetailResult>
   },
 
   /* ── Workspace files and change review (AI change review + file browser) ── */
-  workspace: {    listDir: (dirPath: string) =>
+  workspace: {
+    listDir: (dirPath: string) =>
       invoke('harness:workspace-list-dir', dirPath) as Promise<
         { name: string; isDirectory: boolean; path: string }[]
       >,

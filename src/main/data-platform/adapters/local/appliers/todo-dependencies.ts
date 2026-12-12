@@ -256,7 +256,8 @@ export async function cleanupTodoDependenciesForDeletedTodo(
 
 export class TodoDependenciesApplier implements DatasetApplier {
   async apply(tx: PgliteTransaction, change: RemoteChange): Promise<void> {
-    if (change.dataset !== DATASET) throw new Error(`TodoDependenciesApplier received ${change.dataset}`)
+    if (change.dataset !== DATASET)
+      throw new Error(`TodoDependenciesApplier received ${change.dataset}`)
     if (change.op === 'delete') {
       await deleteTodoDependency(tx, change.entityId)
       return

@@ -21,19 +21,11 @@ import { buildSubagentControlTools, subagentSessions } from './subagent-sessions
 import { SUBAGENT_CORE_TOOL_NAME_SET } from './subagent-core-tools.ts'
 import { buildTeamTools, teamStore } from './team'
 import { buildWorkflowTool } from './workflow'
-import {
-  buildSkillsPromptSection,
-  hasSkillFiles,
-  loadSkills,
-  type SkillInfo
-} from './skills-core'
+import { buildSkillsPromptSection, hasSkillFiles, loadSkills, type SkillInfo } from './skills-core'
 import { buildSkillTool } from './skill-tool'
 import { buildSkillSearchTool } from './skill-search-tool'
 import { buildSkillLoadingSection } from './skill-loading'
-import {
-  buildSkillExperienceSection,
-  type SkillExperienceResult
-} from './skill-experience'
+import { buildSkillExperienceSection, type SkillExperienceResult } from './skill-experience'
 import { buildSessionSearchTools } from './session-search'
 import { buildTerminalTools } from './terminal-tools'
 import { buildRunCodeTool } from './run-code-tool'
@@ -624,10 +616,7 @@ export class Runtime {
    * rebuilt here: handing back the raw set would let a tool bound mid-turn skip the permission
    * gate (and the memory-write confirmation) for the rest of the turn.
    */
-  private liveRawTools(
-    topicId: number,
-    registry: ToolPackRegistry
-  ): StructuredToolInterface[] {
+  private liveRawTools(topicId: number, registry: ToolPackRegistry): StructuredToolInterface[] {
     return dedupeTools([
       ...this.guard([...this.opts.tools, ...registry.boundTools()], topicId),
       // Panel tools are guarded when they are built; wrapping them twice would ask twice
@@ -696,16 +685,11 @@ export class Runtime {
       usedBytes: 0,
       limitBytes: this.evolution.skillExperienceMaxBytes
     }
-    if (
-      !this.mnemon ||
-      !this.evolution.injectSkillExperience ||
-      this.skills.length === 0
-    ) {
+    if (!this.mnemon || !this.evolution.injectSkillExperience || this.skills.length === 0) {
       this.skillExperienceCache = empty
       return empty
     }
-    const usageBySkill = getEvolutionStateStore(this.mnemon.service.storageRoot).snapshot()
-      .skills
+    const usageBySkill = getEvolutionStateStore(this.mnemon.service.storageRoot).snapshot().skills
     const hotMemory = this.mnemon.runtimeMemory.snapshot().entries.map((entry) => entry.content)
     this.skillExperienceCache = buildSkillExperienceSection(this.skills, {
       limitBytes: this.evolution.skillExperienceMaxBytes,

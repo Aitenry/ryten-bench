@@ -120,16 +120,13 @@ export function terminalIpcHandlers(): IpcHandlerMap {
 
   /** Read-only output snapshot (non-consuming): used for panel polling */
   /** Read-only output snapshot (non-consuming): used for panel polling; `raw: true` keeps ANSI for xterm rendering */
-  handle(
-    'terminal-peek',
-    (payload: { sessionId?: unknown; maxChars?: unknown; raw?: unknown }) => {
-      const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId : ''
-      if (!sessionId) return { ok: false, error: 'invalid-session' }
-      const rawMax = Number(payload?.maxChars)
-      const maxChars = Number.isFinite(rawMax) ? Math.max(1_000, Math.min(80_000, rawMax)) : 20_000
-      return terminalSessions.peek(sessionId, maxChars, { raw: payload?.raw === true })
-    }
-  )
+  handle('terminal-peek', (payload: { sessionId?: unknown; maxChars?: unknown; raw?: unknown }) => {
+    const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId : ''
+    if (!sessionId) return { ok: false, error: 'invalid-session' }
+    const rawMax = Number(payload?.maxChars)
+    const maxChars = Number.isFinite(rawMax) ? Math.max(1_000, Math.min(80_000, rawMax)) : 20_000
+    return terminalSessions.peek(sessionId, maxChars, { raw: payload?.raw === true })
+  })
 
   /** Close a session (terminates the whole tree; idempotent) */
   handle('terminal-close', (payload: { sessionId?: unknown }) => {

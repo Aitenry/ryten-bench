@@ -65,57 +65,11 @@ import {
 } from '@renderer/utils/providerMeta'
 import { SettingsPageHeader, SettingsSection } from './SettingsUI'
 import ProviderMark from '@renderer/components/provider/provider-mark'
-
-// Preset providers (value/label/baseURL); brand colors all live in providerMeta.PROVIDER_BRAND_COLORS so the two cannot drift
-const PROVIDER_TYPES = [
-  { value: 'openai', label: 'OpenAI', baseURL: 'https://api.openai.com/v1' },
-  { value: 'deepseek', label: 'DeepSeek', baseURL: 'https://api.deepseek.com/v1' },
-  { value: 'ollama', label: 'Ollama', baseURL: 'http://localhost:11434' },
-  { value: 'openrouter', label: 'OpenRouter', baseURL: 'https://openrouter.ai/api/v1' },
-  { value: 'mistral', label: 'Mistral AI', baseURL: 'https://api.mistral.ai/v1' },
-  { value: 'xai', label: 'xAI (Grok)', baseURL: 'https://api.x.ai/v1' },
-  { value: 'anthropic', label: 'Anthropic', baseURL: 'https://api.anthropic.com' },
-  {
-    value: 'google-genai',
-    label: 'Google Gemini',
-    baseURL: 'https://generativelanguage.googleapis.com'
-  },
-  { value: 'google-vertexai', label: 'Google Vertex AI', baseURL: '' },
-  { value: 'aws-bedrock', label: 'AWS Bedrock', baseURL: '' },
-  { value: 'cloudflare', label: 'Cloudflare Workers AI', baseURL: '' },
-  { value: 'minimax', label: 'MiniMax', baseURL: 'https://api.minimax.io/v1' },
-  { value: 'moonshot', label: 'Moonshot Kimi', baseURL: 'https://api.moonshot.cn/v1' },
-  {
-    value: 'zhipu',
-    label: 'Zhipu GLM',
-    baseURL: 'https://open.bigmodel.cn/api/paas/v4'
-  },
-  {
-    value: 'aliyun',
-    label: 'Alibaba Cloud Bailian',
-    baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1'
-  },
-  { value: 'qianfan', label: 'Baidu Qianfan', baseURL: 'https://qianfan.baidubce.com/v2' },
-  {
-    value: 'volcengine',
-    label: 'Volcano Engine Ark',
-    baseURL: 'https://ark.cn-beijing.volces.com/api/v3'
-  },
-  {
-    value: 'tencent',
-    label: 'Tencent Hunyuan',
-    baseURL: 'https://api.hunyuan.cloud.tencent.com/v1'
-  },
-  { value: 'siliconflow', label: 'SiliconFlow', baseURL: 'https://api.siliconflow.cn/v1' },
-  { value: 'groq', label: 'Groq', baseURL: 'https://api.groq.com/openai/v1' },
-  { value: 'perplexity', label: 'Perplexity', baseURL: 'https://api.perplexity.ai' },
-  { value: 'together', label: 'Together AI', baseURL: 'https://api.together.xyz/v1' },
-  { value: 'lmstudio', label: 'LM Studio', baseURL: 'http://localhost:1234/v1' },
-  { value: 'custom', label: 'Custom', baseURL: '' }
-]
-
-const getProviderConfig = (provider: string): (typeof PROVIDER_TYPES)[number] | undefined =>
-  PROVIDER_TYPES.find((preset) => preset.value === provider)
+import {
+  PROVIDER_ENDPOINTS,
+  PROVIDER_PRESETS as PROVIDER_TYPES,
+  getProviderPreset as getProviderConfig
+} from '@shared/provider/catalog'
 
 /** Provider display name: most vendors in the preset table already use Latin brand names; only the Chinese vendors and "Custom" need a localized label */
 type ProviderLabelKey =
@@ -413,7 +367,7 @@ const ModelSettings: React.FC = () => {
   // Fetch-models modal
   const [fetchModalOpen, setFetchModalOpen] = useState(false)
   const [fetchProviderType, setFetchProviderType] = useState('ollama')
-  const [fetchBaseUrl, setFetchBaseUrl] = useState('http://localhost:11434')
+  const [fetchBaseUrl, setFetchBaseUrl] = useState<string>(PROVIDER_ENDPOINTS.ollama)
   const [fetchApiKey, setFetchApiKey] = useState('')
   const [fetchModels, setFetchModels] = useState<FetchedModel[]>([])
   const [fetchLoading, setFetchLoading] = useState(false)
@@ -570,9 +524,7 @@ const ModelSettings: React.FC = () => {
   const applyProfileAutofill = useCallback(
     async (modelId: string): Promise<void> => {
       try {
-        const profile = (await window.api.providers.lookupProfile(
-          modelId
-        )) as ModelMetadata | null
+        const profile = (await window.api.providers.lookupProfile(modelId)) as ModelMetadata | null
         if (!profile) {
           setProfileStatus('missing')
           return

@@ -56,7 +56,8 @@ export function initialOf(name?: string | null): string {
 export function normalizeAvatarSrc(avatar?: string | null): string | null {
   const value = (avatar ?? '').trim()
   if (value === '') return null
-  if (/^data:image\/(?:png|jpe?g|webp|gif|svg\+xml);base64,[a-z0-9+/=\s]+$/i.test(value)) return value
+  if (/^data:image\/(?:png|jpe?g|webp|gif|svg\+xml);base64,[a-z0-9+/=\s]+$/i.test(value))
+    return value
   if (/^https?:\/\/\S+$/i.test(value)) return value
   return null
 }

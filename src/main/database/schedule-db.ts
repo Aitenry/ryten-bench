@@ -146,7 +146,9 @@ export async function migrateLegacySchedules(dir: string): Promise<{
     raw = JSON.parse(fs.readFileSync(file, 'utf-8'))
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
-    logger.warn(`[Schedule] Legacy schedules file is not valid JSON, kept for manual fix: ${message}`)
+    logger.warn(
+      `[Schedule] Legacy schedules file is not valid JSON, kept for manual fix: ${message}`
+    )
     return { imported: 0, skipped: false, error: message }
   }
 

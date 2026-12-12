@@ -8,6 +8,7 @@ import { isEnabledPlugin } from './host'
 import { setEnabledOverride } from './store'
 import { broadcastPluginStateChanged } from '../ipc/plugins'
 import { unloadExternalMain } from './host'
+import { PLUGIN_MANIFEST_FILE } from '../../shared/plugin/package'
 
 /**
  * Plugin directory install/uninstall flow:
@@ -26,9 +27,9 @@ import { unloadExternalMain } from './host'
 
 /** Read and validate plugin.json in a directory */
 export function readExternalManifest(dir: string): PluginManifest {
-  const raw = JSON.parse(fs.readFileSync(path.join(dir, 'plugin.json'), 'utf-8'))
+  const raw = JSON.parse(fs.readFileSync(path.join(dir, PLUGIN_MANIFEST_FILE), 'utf-8'))
   if (!isValidManifest(raw)) {
-    throw new Error('plugin.json 字段不完整或非法')
+    throw new Error('plugin.json fields are incomplete or invalid')
   }
   return raw as unknown as PluginManifest
 }
@@ -39,7 +40,7 @@ export async function installExternalPlugin(): Promise<string> {
   // from local" button); internally it reuses the local-install chain: picker + validation +
   // placement have only one implementation (see local-install.ts)
   const src = await pickLocalPluginSource()
-  if (!src) throw new Error('未选择插件压缩包或插件文件夹')
+  if (!src) throw new Error('No plugin archive or plugin folder was selected')
   const info = await installPluginFromLocalPath(src)
   return info.id
 }
@@ -48,7 +49,7 @@ export async function installExternalPlugin(): Promise<string> {
 export function uninstallExternalPlugin(id: string): void {
   const found = findExternalPlugin(id)
   if (!found) {
-    throw new Error(`插件 '${id}' 不存在`)
+    throw new Error(`Plugin '${id}' does not exist`)
   }
   if (isEnabledPlugin(id)) {
     setEnabledOverride(id, false)

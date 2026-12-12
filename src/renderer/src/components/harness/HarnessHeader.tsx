@@ -88,7 +88,7 @@ interface HarnessHeaderProps {
  * own elevated surface, and the header/top bar keeps its normal height, so the messages below
  * are not pushed down. The jobs entry itself moved out of the left cluster to sit right after the
  * subagent/collab entry, and the panel is pinned to the right at the collab popover's 396px width
- * instead of spanning the whole conversation (user request: "放在子代理后面，宽度和菜单一样").
+ * instead of spanning the whole conversation (user request: "put it after the subagent entry, same width as the menu").
  */
 const HarnessHeader: React.FC<HarnessHeaderProps> = ({
   startOpen,
@@ -264,7 +264,7 @@ const HarnessHeader: React.FC<HarnessHeaderProps> = ({
         </div>
         <div className="flex items-center gap-2.5">
           {/* "Background jobs" sits right after the subagent/collab entry (user request
-              2026-11-29: move it out of the left cluster, next to 子代理) */}
+              2026-11-29: move it out of the left cluster, next to the subagent entry) */}
           <CollabButton
             currentTopicId={currentTopicId}
             onSelectAgent={onSelectSubagent}

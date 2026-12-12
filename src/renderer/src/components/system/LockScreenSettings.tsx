@@ -19,6 +19,7 @@ import {
   SettingsSection
 } from '@renderer/components/system/settings/SettingsUI'
 import { configureLock, installLockScreenBridge, useLockScreenState } from './lock-screen-state'
+import { AUTO_LOCK_MINUTES_OPTIONS } from '@shared/lock'
 
 const LockScreenSettings: React.FC<{
   /** True once a vault exists: without it the screen cannot be unlocked, so it cannot be enabled. */
@@ -52,15 +53,16 @@ const LockScreenSettings: React.FC<{
     [message, t]
   )
 
-  /** Auto-lock dropdown: maps one-to-one to `AUTO_LOCK_MINUTES_OPTIONS` in the main process (0 = off) */
+  /** Auto-lock dropdown: the main-process enum, so a new tier cannot be invisible in the UI. */
   const autoLockOptions = useMemo(
-    () => [
-      { value: 0, label: t('data.vault.lockSettings.autoLockOff') },
-      { value: 1, label: t('data.vault.lockSettings.autoLockMinutes', { minutes: 1 }) },
-      { value: 5, label: t('data.vault.lockSettings.autoLockMinutes', { minutes: 5 }) },
-      { value: 15, label: t('data.vault.lockSettings.autoLockMinutes', { minutes: 15 }) },
-      { value: 30, label: t('data.vault.lockSettings.autoLockMinutes', { minutes: 30 }) }
-    ],
+    () =>
+      AUTO_LOCK_MINUTES_OPTIONS.map((minutes) => ({
+        value: minutes,
+        label:
+          minutes === 0
+            ? t('data.vault.lockSettings.autoLockOff')
+            : t('data.vault.lockSettings.autoLockMinutes', { minutes })
+      })),
     [t]
   )
 

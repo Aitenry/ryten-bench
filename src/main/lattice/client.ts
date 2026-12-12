@@ -123,8 +123,8 @@ function apiErrorFromParts(status: number, text: string, context?: string): Latt
   }
   const serverMessage = typeof body?.message === 'string' ? body.message.trim() : ''
   const code = typeof body?.code === 'string' && body.code ? body.code : `HTTP_${status}`
-  const message = serverMessage || `插件中心请求失败（HTTP ${status}）`
-  return new LatticeApiError(context ? `${context}：${message}` : message, {
+  const message = serverMessage || `Plugin hub request failed (HTTP ${status})`
+  return new LatticeApiError(context ? `${context}: ${message}` : message, {
     status,
     code,
     details: body?.details,
@@ -154,15 +154,24 @@ function toNetworkError(err: unknown, action: string): LatticeApiError {
       : String(err)
   const baseUrl = getLatticeBaseUrl()
   if (err instanceof Error && err.name === 'AbortError') {
-    return new LatticeApiError(`${action}超时（${baseUrl}）`, { code: 'TIMEOUT', details: cause })
+    return new LatticeApiError(`${action} timed out (${baseUrl})`, {
+      code: 'TIMEOUT',
+      details: cause
+    })
   }
-  if (cause.includes('上传超时')) {
-    return new LatticeApiError(`${action}超时（${baseUrl}）`, { code: 'TIMEOUT', details: cause })
+  if (cause.includes('Upload timed out')) {
+    return new LatticeApiError(`${action} timed out (${baseUrl})`, {
+      code: 'TIMEOUT',
+      details: cause
+    })
   }
-  return new LatticeApiError(`${action}失败：无法连接插件中心 ${baseUrl}（${cause}）`, {
-    code: 'NETWORK',
-    details: cause
-  })
+  return new LatticeApiError(
+    `${action} failed: cannot connect to the plugin hub ${baseUrl} (${cause})`,
+    {
+      code: 'NETWORK',
+      details: cause
+    }
+  )
 }
 
 // ---------- Low-level fetch (with timeout and error normalization) ----------
@@ -189,7 +198,7 @@ async function fetchOnce(options: FetchOnceOptions): Promise<Response> {
       signal: controller.signal
     })
   } catch (err) {
-    throw toNetworkError(err, '请求插件中心')
+    throw toNetworkError(err, 'Request to the plugin hub')
   } finally {
     clearTimeout(timer)
   }
@@ -249,7 +258,9 @@ export async function refreshLatticeAccessToken(): Promise<string> {
      * broadcasts "login expired" and triggers a data-space switch). After the user logs out, an
      * action from the plugin center should only get "please log in first".
      */
-    throw new LatticeApiError('未登录插件中心，请先登录', { code: 'AUTH_REQUIRED' })
+    throw new LatticeApiError('Not logged in to the plugin hub; please log in first', {
+      code: 'AUTH_REQUIRED'
+    })
   }
   const task = (async (): Promise<string> => {
     // Session epoch at request time: the user may log out or switch accounts before the response
@@ -264,7 +275,7 @@ export async function refreshLatticeAccessToken(): Promise<string> {
       timeoutMs: 15_000
     })
     if (!response.ok) {
-      const apiError = await apiErrorFromResponse(response, '刷新登录态')
+      const apiError = await apiErrorFromResponse(response, 'Refreshing the login session')
       if (response.status === 401 || response.status === 403 || response.status === 409) {
         throw notifyAuthLost(apiError.message)
       }
@@ -273,13 +284,18 @@ export async function refreshLatticeAccessToken(): Promise<string> {
     const data = (await response.json()) as ApiAccessTokenResponse
     const accessToken = readAccessToken(data)
     if (!accessToken) {
-      throw new LatticeApiError('刷新登录态失败：响应里没有 access token', { code: 'FORMAT' })
+      throw new LatticeApiError(
+        'Failed to refresh the login session: the response has no access token',
+        { code: 'FORMAT' }
+      )
     }
     if (epoch !== session.getLatticeSessionEpoch() || !session.hasLatticeSession()) {
       logger.info(
         '[Lattice] Discarded a late refresh response (session changed while it was in flight)'
       )
-      throw new LatticeApiError('登录状态已变更，本次刷新已取消', { code: 'AUTH_REQUIRED' })
+      throw new LatticeApiError('The login state changed; this refresh was cancelled', {
+        code: 'AUTH_REQUIRED'
+      })
     }
     session.applyLatticeRefresh({
       accessToken,
@@ -320,8 +336,8 @@ export async function loginLattice(
   password: string
 ): Promise<{ user: LatticeUser; role?: string }> {
   const account = username.trim()
-  if (!account) throw new LatticeApiError('请输入账号', { code: 'INPUT' })
-  if (password === '') throw new LatticeApiError('请输入密码', { code: 'INPUT' })
+  if (!account) throw new LatticeApiError('Please enter your account', { code: 'INPUT' })
+  if (password === '') throw new LatticeApiError('Please enter your password', { code: 'INPUT' })
 
   const response = await fetchOnce({
     method: 'POST',
@@ -341,10 +357,11 @@ export async function loginLattice(
   const accessToken = readAccessToken(data)
   const refreshToken = typeof data.refresh_token === 'string' ? data.refresh_token : ''
   if (!accessToken || !refreshToken) {
-    throw new LatticeApiError('插件中心登录响应缺少 token', { code: 'FORMAT' })
+    throw new LatticeApiError('Plugin hub login response is missing a token', { code: 'FORMAT' })
   }
   const user = normalizeApiUser(data.user)
-  if (!user) throw new LatticeApiError('插件中心登录响应缺少用户信息', { code: 'FORMAT' })
+  if (!user)
+    throw new LatticeApiError('Plugin hub login response is missing user info', { code: 'FORMAT' })
   session.applyLatticeLogin({
     accessToken,
     refreshToken,
@@ -479,10 +496,13 @@ export async function latticeRequest<T>(
   try {
     return JSON.parse(text) as T
   } catch {
-    throw new LatticeApiError(`插件中心返回了非 JSON 响应（HTTP ${response.status}）`, {
-      status: response.status,
-      code: 'FORMAT'
-    })
+    throw new LatticeApiError(
+      `The plugin hub returned a non-JSON response (HTTP ${response.status})`,
+      {
+        status: response.status,
+        code: 'FORMAT'
+      }
+    )
   }
 }
 
@@ -530,10 +550,13 @@ export async function downloadLatticeFile(
     const location = response.headers.get('location')
     headerSha = response.headers.get('x-content-sha256')
     if (!location) {
-      throw new LatticeApiError(`下载插件包失败：${response.status} 重定向响应里没有 Location`, {
-        status: response.status,
-        code: 'FORMAT'
-      })
+      throw new LatticeApiError(
+        `Failed to download the plugin package: the ${response.status} redirect response has no Location`,
+        {
+          status: response.status,
+          code: 'FORMAT'
+        }
+      )
     }
     const target = new URL(location, getLatticeBaseUrl()).toString()
     const presigned = await fetchOnce({
@@ -542,7 +565,7 @@ export async function downloadLatticeFile(
       headers: {},
       timeoutMs: TRANSFER_TIMEOUT_MS
     })
-    if (!presigned.ok) throw await apiErrorFromResponse(presigned, '下载插件包')
+    if (!presigned.ok) throw await apiErrorFromResponse(presigned, 'Downloading the plugin package')
     bytes = Buffer.from(await presigned.arrayBuffer())
     viaRedirect = true
   } else if (response.ok) {
@@ -557,7 +580,7 @@ export async function downloadLatticeFile(
     const actual = createHash('sha256').update(bytes).digest('hex')
     if (actual !== expected) {
       throw new LatticeApiError(
-        `插件包校验失败（sha256 不一致）：期望 ${expected.slice(0, 12)}…，实际 ${actual.slice(0, 12)}…`,
+        `Plugin package checksum failed (sha256 mismatch): expected ${expected.slice(0, 12)}…, actual ${actual.slice(0, 12)}…`,
         { code: 'CHECKSUM' }
       )
     }
@@ -604,12 +627,16 @@ function nodeUpload(
             })
           )
         )
-        response.on('error', (err) => settle(() => reject(toNetworkError(err, '上传插件包'))))
+        response.on('error', (err) =>
+          settle(() => reject(toNetworkError(err, 'Uploading the plugin package')))
+        )
       }
     )
-    request.on('error', (err) => settle(() => reject(toNetworkError(err, '上传插件包'))))
+    request.on('error', (err) =>
+      settle(() => reject(toNetworkError(err, 'Uploading the plugin package')))
+    )
     request.setTimeout(TRANSFER_TIMEOUT_MS, () => {
-      request.destroy(new Error('上传超时'))
+      request.destroy(new Error('Upload timed out'))
     })
     // Write sequentially in 256KiB chunks: about 80 callbacks for the 20MiB limit, enough for the renderer to draw a smooth progress bar
     const chunkSize = 256 * 1024

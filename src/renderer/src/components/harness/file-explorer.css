@@ -1,0 +1,123 @@
+/* IntelliJ-style project view for the workspace explorer: compact rows, full-width selection. */
+.rb-file-explorer {
+  --rb-row-height: 22px;
+  --rb-text: #d6d9df;
+  --rb-muted: #8b9098;
+  --rb-hover: rgba(255, 255, 255, 0.06);
+  --rb-selection: #4e78cc;
+  --rb-focus: #6f9fe8;
+}
+
+.rb-file-explorer.is-light {
+  --rb-hover: rgba(0, 0, 0, 0.055);
+  --rb-selection: #3574f0;
+  --rb-focus: #3574f0;
+}
+
+.rb-file-explorer:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--rb-focus);
+}
+
+.rb-file-explorer-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: var(--rb-row-height);
+  padding-right: 8px;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  font-size: 13px;
+  line-height: var(--rb-row-height);
+  color: var(--rb-text);
+  outline: none;
+}
+
+.rb-file-explorer-row:hover {
+  background: var(--rb-hover);
+}
+
+.rb-file-explorer-row.is-selected {
+  background: var(--rb-selection);
+}
+
+.rb-file-explorer-row.is-selected .rb-tree-label {
+  color: #fff;
+}
+
+.rb-file-explorer-row.is-selected .rb-tree-chevron {
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.rb-file-explorer-row.is-selected .rb-pending-count {
+  color: #fff !important;
+  background: rgba(255, 255, 255, 0.2) !important;
+}
+
+.rb-file-explorer-row.is-selected .rb-pending-dot {
+  background: #fff !important;
+}
+
+.rb-file-explorer-row:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--rb-focus);
+}
+
+.rb-tree-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  flex: 0 0 14px;
+  color: var(--rb-muted);
+}
+
+.rb-tree-chevron.is-open {
+  transform: rotate(90deg);
+}
+
+.rb-tree-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Java package icon: an outlined folder with the JDT-style centre dot. */
+.rb-package-icon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+}
+
+.rb-package-dot {
+  position: absolute;
+  left: 6px;
+  top: 6px;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+}
+
+/* Resource root: the same amber folder with the lighter gold spine IntelliJ draws. */
+.rb-resource-icon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+}
+
+.rb-resource-stripe {
+  position: absolute;
+  left: 3px;
+  top: 5px;
+  width: 2px;
+  height: 7px;
+  border-radius: 1px;
+  background: #f3d08a;
+}

@@ -287,7 +287,7 @@ function viewText(task: ScheduledTask, runs: ScheduleRunRecord[], target: string
   return lines.join('\n')
 }
 
-/** Changed-field list → readable labels ("标题、触发规则") */
+/** Changed-field list → readable labels ("title, trigger rule") */
 function describeFields(
   texts: ReturnType<typeof getScheduleToolTexts>,
   fields: ScheduleEditField[]

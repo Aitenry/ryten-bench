@@ -75,7 +75,9 @@ export class GoalRoundDriver {
     const goal = await goalStore.load(topicId)
     if (!goal || goal.phase !== 'active' || !goalStore.isArmed(topicId)) {
       if (goal && goal.phase === 'active' && !goalStore.isArmed(topicId)) {
-        logger.info(`[GoalDriver] topicId=${topicId} goal is active but not armed, not continuing automatically`)
+        logger.info(
+          `[GoalDriver] topicId=${topicId} goal is active but not armed, not continuing automatically`
+        )
       }
       return false
     }

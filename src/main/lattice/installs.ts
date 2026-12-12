@@ -11,6 +11,7 @@ import { profileSyncGuard } from '../profiles/runtime'
 import { getLatticeAutoInstallMissing } from './settings'
 import { getLatticeDeviceId } from './session'
 import { renameSyncWithRetry } from '../shared/rename-with-retry.ts'
+import { LATTICE_SYNC_FILENAME } from '../storage/account-data.ts'
 
 import type {
   LatticeInstallPutBody,
@@ -51,7 +52,7 @@ import type {
  * There is deliberately no data revision, merge base or conflict handling left in this module.
  */
 
-const SYNC_CACHE_FILE = 'lattice-sync.json'
+const SYNC_CACHE_FILE = LATTICE_SYNC_FILENAME
 const PUSH_DEBOUNCE_MS = 5_000
 
 interface LatticeSyncCacheFile {
@@ -419,7 +420,10 @@ async function autoInstallMissingPlugin(item: LatticeRemoteInstall): Promise<Aut
     failure: { plugin_id: pluginId, ...(version ? { version } : {}), error }
   })
   const installer = hooks.installPlugin
-  if (!installer) return failure('主进程未接线安装能力，无法自动补齐（请重试或手动安装）')
+  if (!installer)
+    return failure(
+      'The main process has no install capability wired, so missing plugins cannot be restored automatically (retry or install manually)'
+    )
   try {
     logger.info(
       `[Lattice] Plugin ${pluginId}${version ? `@${version}` : ''} missing locally (platform install record exists), auto-restoring...`
@@ -429,7 +433,7 @@ async function autoInstallMissingPlugin(item: LatticeRemoteInstall): Promise<Aut
       logger.warn(
         `[Lattice] Failed to auto-restore ${pluginId} (other plugins unaffected): ${result.error}`
       )
-      return failure(result.error || '安装失败')
+      return failure(result.error || 'Install failed')
     }
     // Enabled state: installs are enabled by default; when the cloud record explicitly says disabled, follow it (never re-enable a plugin the user disabled)
     if (typeof item.enabled === 'boolean' && item.enabled !== isEnabledPlugin(pluginId)) {
@@ -504,7 +508,7 @@ async function pullInstallRecords(installMissing: boolean): Promise<{
         item.plugin_id,
         item.version,
         'plugin_deleted',
-        '平台已删除该插件（本机安装记录与数据已保留）'
+        'The platform deleted this plugin (the local install record and data were kept)'
       )
       continue
     }
@@ -630,7 +634,7 @@ async function runSync(
     ...(options.silent ? { silent: true } : {})
   }
   if (!isLatticeLoggedIn()) {
-    result.error = '未登录插件中心，请先登录'
+    result.error = 'Not logged in to the plugin hub, please log in first'
     // Not logged in is not a "sync result": do not write the cache or broadcast, so a background
     // pull after logout does not write a "not logged in" error into the new account space's cache.
     return result
@@ -643,7 +647,7 @@ async function runSync(
   }
   // Switching the account data space in place: the directories are being swapped, so no sync may write to disk
   if (paused) {
-    result.error = '账号数据空间正在切换，已暂停同步'
+    result.error = 'The account data space is switching; sync is paused'
     return result
   }
   // Without an explicit installMissing, follow the setting (enabled by default), so the background pull after startup/login also auto-restores on a new machine

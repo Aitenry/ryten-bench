@@ -32,6 +32,7 @@ import type { PluginListEntry, PluginManifest } from '../../shared/plugin/types'
 import { setHostUiExports } from '../plugins/host-ui-bridge'
 import { installPluginStateSync } from './plugin-state'
 import { installPluginFromLocalPath, pickLocalPluginSource } from '../plugins/local-install'
+import { PLUGIN_MAIN_FILE, PLUGIN_MANIFEST_FILE } from '../../shared/plugin/package'
 
 /**
  * Plugin management IPC (core, always registered).
@@ -56,9 +57,9 @@ import { installPluginFromLocalPath, pickLocalPluginSource } from '../plugins/lo
  */
 function packageStamp(dir: string, entry?: { main?: string; renderer?: string }): string {
   const files = [
-    'plugin.json',
+    PLUGIN_MANIFEST_FILE,
     'plugin.css',
-    entry?.main ?? 'main.cjs',
+    entry?.main ?? PLUGIN_MAIN_FILE,
     entry?.renderer ?? 'renderer.mjs'
   ]
   let max = 0
@@ -188,9 +189,9 @@ async function uninstallPlugin(id: string, purgeData: boolean): Promise<PluginLi
    * so the plugin comes back.
    */
   if (isProfileSwitchInProgress() || !profileMatchesSession()) {
-    throw new Error('账号数据空间正在切换，请稍候再卸载')
+    throw new Error('The account data space is switching; try uninstalling again in a moment')
   }
-  return await withPluginOperation(id, '正在卸载', () => uninstallPluginInner(id, purgeData), {
+  return await withPluginOperation(id, 'uninstalling', () => uninstallPluginInner(id, purgeData), {
     action: 'uninstall',
     name: id
   })
@@ -198,7 +199,7 @@ async function uninstallPlugin(id: string, purgeData: boolean): Promise<PluginLi
 
 async function uninstallPluginInner(id: string, purgeData: boolean): Promise<PluginListEntry[]> {
   if (!listEntries().some((e) => e.id === id)) {
-    throw new Error(`插件 '${id}' 未安装，无法卸载`)
+    throw new Error(`Plugin '${id}' is not installed and cannot be uninstalled`)
   }
 
   // 1. Clear data (implemented by the plugin itself; plugins without a purge contribution are
@@ -286,7 +287,7 @@ function enableInstalled(id: string): void {
   } catch (err) {
     logger.error(`[Plugins] Installed plugin '${id}' failed to load:`, err)
     throw new Error(
-      `插件 '${id}' 已安装，但装载失败：${err instanceof Error ? err.message : String(err)}`
+      `Plugin '${id}' is installed but failed to load: ${err instanceof Error ? err.message : String(err)}`
     )
   }
 }
@@ -354,11 +355,11 @@ export function registerPluginsIpc(): void {
 
   ipcMain.handle(IPC_PLUGINS_SET_ENABLED, (_event, id: unknown, enabled: unknown) => {
     if (typeof id !== 'string' || typeof enabled !== 'boolean') {
-      throw new Error('plugins-set-enabled 参数非法')
+      throw new Error('plugins-set-enabled received invalid arguments')
     }
     const entry = listEntries().find((e) => e.id === id)
     if (!entry) {
-      throw new Error(`插件 '${id}' 不存在`)
+      throw new Error(`Plugin '${id}' does not exist`)
     }
     if (entry.enabled === enabled) return listEntries()
     /**
@@ -383,7 +384,7 @@ export function registerPluginsIpc(): void {
       }
       broadcastPluginStateChanged()
       throw new Error(
-        `插件 '${id}' ${enabled ? '启用' : '停用'}失败：${err instanceof Error ? err.message : String(err)}`
+        `Plugin '${id}' ${enabled ? 'enable' : 'disable'} failed: ${err instanceof Error ? err.message : String(err)}`
       )
     }
     setEnabledOverride(id, enabled)
@@ -393,9 +394,9 @@ export function registerPluginsIpc(): void {
   })
 
   ipcMain.handle(IPC_PLUGINS_UNINSTALL, async (_event, id: unknown, purgeData: unknown) => {
-    if (typeof id !== 'string') throw new Error('plugins-uninstall 参数非法')
+    if (typeof id !== 'string') throw new Error('plugins-uninstall received invalid arguments')
     if (typeof purgeData !== 'boolean') {
-      throw new Error('plugins-uninstall 需要第二个参数 purgeData（是否清除插件数据）')
+      throw new Error('plugins-uninstall requires purgeData (whether to delete plugin data)')
     }
     return await uninstallPlugin(id, purgeData)
   })
@@ -410,7 +411,9 @@ export function registerPluginsIpc(): void {
    */
   ipcMain.handle(IPC_PLUGINS_INSTALL_LOCAL, async (_event, source: unknown) => {
     if (typeof source !== 'string' || source === '') {
-      throw new Error('plugins-install-local 需要压缩包或插件目录的路径')
+      throw new Error(
+        'plugins-install-local requires the path of a zip archive or plugin directory'
+      )
     }
     return await installLocalAndEnable(source)
   })

@@ -55,7 +55,10 @@ export function mergeAgentSelection(
   override: AgentSelection | null | undefined
 ): AgentSelection {
   return {
-    tools: override?.tools !== null && override?.tools !== undefined ? override.tools : (base?.tools ?? null),
+    tools:
+      override?.tools !== null && override?.tools !== undefined
+        ? override.tools
+        : (base?.tools ?? null),
     skills:
       override?.skills !== null && override?.skills !== undefined
         ? override.skills

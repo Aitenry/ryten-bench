@@ -8,16 +8,14 @@ import { and, eq, isNotNull } from 'drizzle-orm'
 import { withOrm } from '../orm'
 import { llm_providers, search_providers, search_settings } from '../schema'
 
-/** Global search settings (defaults = built-in search + fallback on + no content fetch) */
+/** Global search settings (defaults = no engine selected + no content fetch) */
 export interface SearchSettingsRow {
-  defaultProvider: string
-  autoFallback: boolean
+  defaultProvider: string | null
   includeContent: boolean
 }
 
 export const DEFAULT_SEARCH_SETTINGS: SearchSettingsRow = {
-  defaultProvider: 'builtin',
-  autoFallback: true,
+  defaultProvider: null,
   includeContent: false
 }
 
@@ -28,8 +26,7 @@ export async function getSearchSettingsRow(): Promise<SearchSettingsRow> {
     const row = rows[0]
     if (!row) return { ...DEFAULT_SEARCH_SETTINGS }
     return {
-      defaultProvider: row.default_provider,
-      autoFallback: row.auto_fallback,
+      defaultProvider: row.default_provider ?? null,
       includeContent: row.include_content
     }
   })
@@ -42,16 +39,20 @@ export async function updateSearchSettingsRow(
   return withOrm('updateSearchSettingsRow', async (db) => {
     const current = await db.select().from(search_settings).limit(1)
     const next: SearchSettingsRow = {
-      defaultProvider: patch.defaultProvider ?? current[0]?.default_provider ?? DEFAULT_SEARCH_SETTINGS.defaultProvider,
-      autoFallback: patch.autoFallback ?? current[0]?.auto_fallback ?? DEFAULT_SEARCH_SETTINGS.autoFallback,
-      includeContent: patch.includeContent ?? current[0]?.include_content ?? DEFAULT_SEARCH_SETTINGS.includeContent
+      defaultProvider:
+        'defaultProvider' in patch
+          ? (patch.defaultProvider ?? null)
+          : (current[0]?.default_provider ?? DEFAULT_SEARCH_SETTINGS.defaultProvider),
+      includeContent:
+        patch.includeContent ??
+        current[0]?.include_content ??
+        DEFAULT_SEARCH_SETTINGS.includeContent
     }
     await db
       .insert(search_settings)
       .values({
         id: 1,
         default_provider: next.defaultProvider,
-        auto_fallback: next.autoFallback,
         include_content: next.includeContent,
         updated_at: new Date().toISOString()
       })
@@ -59,7 +60,6 @@ export async function updateSearchSettingsRow(
         target: search_settings.id,
         set: {
           default_provider: next.defaultProvider,
-          auto_fallback: next.autoFallback,
           include_content: next.includeContent,
           updated_at: new Date().toISOString()
         }

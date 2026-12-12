@@ -79,9 +79,7 @@ function errorCode(error: unknown): string | undefined {
 function isMissingGit(error: unknown): boolean {
   const code = errorCode(error)
   if (code === 'ENOENT') return true
-  return /spawn\s+git\s+ENOENT|git.*not recognized|git: command not found/i.test(
-    errorDetail(error)
-  )
+  return /spawn\s+git\s+ENOENT|git.*not recognized|git: command not found/i.test(errorDetail(error))
 }
 
 function pathKey(path: string): string {
@@ -133,11 +131,7 @@ async function discoverRepositories(
     { directory: workspacePath, depth: 0 }
   ]
   let visited = 0
-  while (
-    queue.length > 0 &&
-    visited < REPO_SCAN_MAX_DIRS &&
-    found.size < REPO_SCAN_MAX_REPOS
-  ) {
+  while (queue.length > 0 && visited < REPO_SCAN_MAX_DIRS && found.size < REPO_SCAN_MAX_REPOS) {
     const next = queue.shift()
     if (!next) break
     visited += 1
@@ -238,14 +232,7 @@ async function readWorkingTree(
       '-z',
       '--untracked-files=all'
     ]),
-    git.raw([
-      '-c',
-      'core.quotePath=false',
-      'diff',
-      '--numstat',
-      '--no-renames',
-      '--no-color'
-    ]),
+    git.raw(['-c', 'core.quotePath=false', 'diff', '--numstat', '--no-renames', '--no-color']),
     git.raw([
       '-c',
       'core.quotePath=false',
@@ -277,8 +264,11 @@ async function readWorkingTree(
       // Permission/race: keep the file listed without a line count.
     }
   }
-  workingTree.additions = [...workingTree.staged, ...workingTree.unstaged, ...workingTree.untracked]
-    .reduce((total, file) => total + file.additions, 0)
+  workingTree.additions = [
+    ...workingTree.staged,
+    ...workingTree.unstaged,
+    ...workingTree.untracked
+  ].reduce((total, file) => total + file.additions, 0)
   return workingTree
 }
 
@@ -423,11 +413,7 @@ export async function readGitSnapshot(
     let unpushed: string[] = []
     if (!empty && resolved.scope.kind === 'head' && upstream) {
       try {
-        const rawUnpushed = await git.raw([
-          'rev-list',
-          '--max-count=200',
-          `${upstream}..HEAD`
-        ])
+        const rawUnpushed = await git.raw(['rev-list', '--max-count=200', `${upstream}..HEAD`])
         unpushed = rawUnpushed
           .split('\n')
           .map((line) => line.trim())

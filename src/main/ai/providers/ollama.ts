@@ -9,6 +9,7 @@
  *   top-level `think`.
  */
 import { AIMessage, BaseMessage, contentToBlocks, contentToText, parseDataUrl } from '../messages'
+import { PROVIDER_ENDPOINTS } from '../../../shared/provider/catalog'
 import {
   BaseChatModel,
   hasMeaningfulOutput,
@@ -132,7 +133,7 @@ export class ChatOllama extends BaseChatModel {
     super()
     if (!fields?.model) throw new Error('ChatOllama requires a "model" field')
     this.model = fields.model
-    this.baseUrl = fields.baseUrl ?? process.env.OLLAMA_BASE_URL ?? 'http://127.0.0.1:11434'
+    this.baseUrl = fields.baseUrl ?? process.env.OLLAMA_BASE_URL ?? PROVIDER_ENDPOINTS.ollama
     this.apiKey = fields.apiKey
     this.think = fields.think
     this.timeoutMs = typeof fields.timeout === 'number' ? fields.timeout : undefined

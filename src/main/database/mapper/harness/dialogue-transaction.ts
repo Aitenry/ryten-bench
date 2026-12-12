@@ -146,11 +146,7 @@ export async function deleteDialogueByIdTx(
     if (!previous) return false
     // The reply's usage row cascades from the dialogue row; clean its mapping/deferred payload first
     // (no separate usage tombstone: the message tombstone cascades it on every device).
-    await cleanupUsageTracesForDialogue(
-      tx,
-      id,
-      await findMessageSyncIdForLocalId(tx, id)
-    )
+    await cleanupUsageTracesForDialogue(tx, id, await findMessageSyncIdForLocalId(tx, id))
     await tx.execute(sql`delete from harness_dialogue where id = ${id}`)
     if (options.record !== false) {
       await recordMessageDeleteInTransaction(tx, recorder, previous)

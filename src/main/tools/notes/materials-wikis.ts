@@ -44,21 +44,21 @@ const COMMANDS = [
   'kb.move_doc'
 ] as const
 
-const DESCRIPTION = `「资料整理 · 知识库」知识库、目录树与文档归档关系（文档正文本身用 materials_docs_read / materials_docs_edit）。
+const DESCRIPTION = `Materials · knowledge bases — knowledge bases, directory trees and document archive links (use materials_docs_read / materials_docs_edit for document bodies).
 
-  kb.list           知识库列表：page?, pageSize?
-  kb.get            知识库详情：wikiId
-  kb.directories    目录树（含文档数）：wikiId
-  kb.docs           目录下的文档：directoryId
-  kb.create         新建知识库：title, summary?, tags?
-  kb.update         更新知识库：wikiId, title?, summary?, tags?
-  kb.delete         删除知识库：wikiId
-  kb.create_dir     新建目录：wikiId, name, parentId?
-  kb.rename_dir     重命名目录：directoryId, name
-  kb.delete_dir     删除目录：directoryId
-  kb.archive        归档文档到目录：directoryId, docIds
-  kb.remove_doc     从目录移除文档（文档本身保留）：directoryId, docId
-  kb.move_doc       在同一知识库内移动文档到另一目录：docId, fromDirectoryId, toDirectoryId`
+  kb.list           list knowledge bases: page?, pageSize?
+  kb.get            knowledge base detail: wikiId
+  kb.directories    directory tree (with document counts): wikiId
+  kb.docs           documents under a directory: directoryId
+  kb.create         create a knowledge base: title, summary?, tags?
+  kb.update         update a knowledge base: wikiId, title?, summary?, tags?
+  kb.delete         delete a knowledge base: wikiId
+  kb.create_dir     create a directory: wikiId, name, parentId?
+  kb.rename_dir     rename a directory: directoryId, name
+  kb.delete_dir     delete a directory: directoryId
+  kb.archive        archive documents into a directory: directoryId, docIds
+  kb.remove_doc     remove a document from a directory (the document itself is kept): directoryId, docId
+  kb.move_doc       move a document to another directory in the same knowledge base: docId, fromDirectoryId, toDirectoryId`
 
 const schema = z.object({
   command: z.enum(COMMANDS).describe('Operation to run; see the tool description'),

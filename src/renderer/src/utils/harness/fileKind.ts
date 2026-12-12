@@ -2,15 +2,15 @@
  * Which workspace files belong in the in-app editor, and which belong to the OS.
  *
  * The editor is a text/code editor (CodeMirror). Opening a PNG / MP4 / MP3 / PDF / DOCX in it
- * produced a page of mojibake (user report 2026-12-01: "图片、视频、音频、文档这些内容都没有适配，
- * 点开后都是乱码"), so those are handed to the system default app instead. Text formats — including
- * text-based "documents" such as .md / .csv / .svg — stay in the editor, where they can be edited
- * and diff-reviewed.
+ * produced a page of mojibake (user report 2026-12-01: "images, videos, audio and documents are
+ * not supported; opening them shows mojibake"), so those are handed to the system default app
+ * instead. Text formats — including text-based "documents" such as .md / .csv / .svg — stay in the
+ * editor, where they can be edited and diff-reviewed.
  *
  * Two gates, because an extension is a hint and not a guarantee:
  * 1. `opensInSystemApp` — the well-known binary/media/document extensions;
  * 2. `looksBinary` — a NUL probe on content that was already read (unknown extension, extensionless
- *    file, or an extension that lies). It is the safety net that keeps "乱码" from coming back.
+ *    file, or an extension that lies). It is the safety net that keeps mojibake from coming back.
  */
 
 /** Lower-case extensions (no dot) that the text editor must not try to render */

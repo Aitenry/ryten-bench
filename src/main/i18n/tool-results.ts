@@ -234,8 +234,7 @@ export const enUSToolResults: typeof zhCNToolResults = {
       noActiveSpace: 'No active Memory Space; create or activate one first',
       spaceNotFound: 'Memory Space not found: {{id}}',
       targetSpaceNotFound: 'Target Memory Space not found: {{id}}',
-      archiveSpaceUndeletable:
-        'The archive space backs hot-memory overflow and cannot be deleted',
+      archiveSpaceUndeletable: 'The archive space backs hot-memory overflow and cannot be deleted',
 
       documentTooLarge: 'A single document exceeds the {{limit}} byte limit',
       documentCapacityExceeded:

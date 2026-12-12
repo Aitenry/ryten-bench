@@ -144,7 +144,9 @@ async function extractXlsx(buffer: Buffer): Promise<{ meta: string[]; text: stri
     const rows: string[] = []
     for (const row of elementsByTag(sheet, 'row')) {
       const cells: string[] = []
-      for (const element of sheet(row as never).find('*').toArray()) {
+      for (const element of sheet(row as never)
+        .find('*')
+        .toArray()) {
         const tag = (element as { tagName?: string }).tagName?.toLowerCase?.()
         if (tag !== 'c') continue
         const cell = sheet(element as never)

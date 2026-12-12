@@ -6,6 +6,7 @@ import JSZip from 'jszip'
 import { externalPluginsRoot, findExternalPlugin, invalidateInstalledPluginIds } from './scanner'
 import { readExternalManifest } from './lifecycle'
 import { clearInstallRemoved } from './store'
+import { PLUGIN_MANIFEST_FILE } from '../../shared/plugin/package'
 
 /**
  * **Plugin package install kernel**: an already-staged "package directory" -> `userData/plugins/<id>/`.
@@ -76,25 +77,27 @@ export async function extractZipToTemp(zipPath: string): Promise<string> {
     if (isNoise(name)) continue
     if (name.startsWith('/') || /^[A-Za-z]:/.test(name)) {
       fs.rmSync(dir, { recursive: true, force: true })
-      throw new Error(`插件包里有非法路径（绝对路径）：${rawName}`)
+      throw new Error(`The plugin package contains an invalid path (absolute path): ${rawName}`)
     }
     const segs = name.split('/').filter((s) => s.length > 0)
     if (segs.some((s) => s === '..')) {
       fs.rmSync(dir, { recursive: true, force: true })
-      throw new Error(`插件包里有非法路径（不允许 ..）：${rawName}`)
+      throw new Error(
+        `The plugin package contains an invalid path (".." is not allowed): ${rawName}`
+      )
     }
     if (segs.length === 0) continue
     entries.push({ rel: segs.join('/'), file })
   }
   if (entries.length === 0) {
     fs.rmSync(dir, { recursive: true, force: true })
-    throw new Error('插件压缩包是空的（没有任何文件）')
+    throw new Error('The plugin archive is empty (it contains no files)')
   }
 
   // "Compress the whole folder" packages: all files share one top-level directory name and there
   // is no plugin.json at the root -> strip that level
   const tops = new Set(entries.map((e) => e.rel.split('/')[0]))
-  const hasRootManifest = entries.some((e) => e.rel === 'plugin.json')
+  const hasRootManifest = entries.some((e) => e.rel === PLUGIN_MANIFEST_FILE)
   const prefix = !hasRootManifest && tops.size === 1 ? `${[...tops][0]}/` : ''
 
   try {
@@ -136,22 +139,24 @@ function listFilesRel(dir: string, prefix = ''): string[] {
  * source must be built first.
  */
 export function resolvePackageRoot(dir: string): string {
-  if (fs.existsSync(path.join(dir, 'plugin.json'))) return dir
+  if (fs.existsSync(path.join(dir, PLUGIN_MANIFEST_FILE))) return dir
   const children = fs
     .readdirSync(dir, { withFileTypes: true })
     .filter((e) => e.isDirectory() && !isNoise(e.name))
-  const withManifest = children.filter((e) => fs.existsSync(path.join(dir, e.name, 'plugin.json')))
+  const withManifest = children.filter((e) =>
+    fs.existsSync(path.join(dir, e.name, PLUGIN_MANIFEST_FILE))
+  )
   if (withManifest.length === 1) return path.join(dir, withManifest[0].name)
   if (withManifest.length > 1) {
     throw new Error(
-      `选中的目录下有 ${withManifest.length} 个插件包（${withManifest
+      `The selected directory contains ${withManifest.length} plugin packages (${withManifest
         .map((e) => e.name)
-        .join(' / ')}）：请直接选择其中一个插件的目录`
+        .join(' / ')}): select one of the plugin directories directly`
     )
   }
   throw new Error(
-    '选中的目录里没有 plugin.json：请选择插件**构建产物**目录（例如 dist/<id>）；' +
-      '如果是源码目录，请先在插件源码里跑一次构建'
+    'The selected directory has no plugin.json: select the plugin **build output** directory (for example dist/<id>); ' +
+      'if it is a source directory, build the plugin source first'
   )
 }
 
@@ -168,20 +173,24 @@ export function installPackageDir(
 ): InstalledPackageInfo {
   const manifest = readExternalManifest(sourceDir)
   if (opts.expectId && manifest.id !== opts.expectId) {
-    throw new Error(`插件包清单 id 与索引不一致：索引 ${opts.expectId}，包内 ${manifest.id}`)
+    throw new Error(
+      `Package manifest id does not match the index: index ${opts.expectId}, package ${manifest.id}`
+    )
   }
 
   const files = listFilesRel(sourceDir)
   const mainEntry = manifest.entry?.main ?? ''
   const rendererEntry = manifest.entry?.renderer ?? ''
   if (!mainEntry || !rendererEntry) {
-    throw new Error('plugin.json 的 entry 缺少 main / renderer：插件包必须带主进程与渲染层入口')
+    throw new Error(
+      'plugin.json entry is missing main / renderer: the package needs both entry points'
+    )
   }
   if (!files.includes(mainEntry)) {
-    throw new Error(`插件包缺少主进程入口：${mainEntry}`)
+    throw new Error(`The plugin package is missing its main-process entry: ${mainEntry}`)
   }
   if (!files.includes(rendererEntry)) {
-    throw new Error(`插件包缺少渲染层入口：${rendererEntry}`)
+    throw new Error(`The plugin package is missing its renderer entry: ${rendererEntry}`)
   }
 
   const dest = path.join(externalPluginsRoot(), manifest.id)

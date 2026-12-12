@@ -36,7 +36,7 @@ export function formatClock(iso: string): string {
  * Relative to today: today / tomorrow / yesterday / an explicit date.
  *
  * The label is translated by the caller (`schedulesPage.relativeToday|Tomorrow|Yesterday`); the
- * earlier version returned hardcoded Chinese, so the English UI previewed "Next run: 明天 09:00".
+ * earlier version returned hardcoded Chinese, so the English UI previewed "Next run: tomorrow 09:00".
  */
 export function formatRelativeDay(iso: string | null, t: TFunction, now = new Date()): string {
   if (!iso) return ''
@@ -53,7 +53,7 @@ export function formatRelativeDay(iso: string | null, t: TFunction, now = new Da
 }
 
 /**
- * Remaining time until `iso`, split into whole days / hours / minutes (for the "还有 3 小时 12 分"
+ * Remaining time until `iso`, split into whole days / hours / minutes (for the "in 3 h 12 min"
  * chip on the card). `overdue` is true when the instant has already passed.
  */
 export function remainingParts(
@@ -74,10 +74,7 @@ export function remainingParts(
 }
 
 /** Next trigger (for preview only; same semantics as the main process, but never persisted) */
-export function computeNextRunPreview(
-  when: ScheduleView['when'],
-  now = new Date()
-): Date | null {
+export function computeNextRunPreview(when: ScheduleView['when'], now = new Date()): Date | null {
   if (when.kind === 'once') {
     const at = new Date(when.at)
     return Number.isNaN(at.getTime()) || at.getTime() <= now.getTime() ? null : at

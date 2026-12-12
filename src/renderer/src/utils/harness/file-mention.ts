@@ -10,8 +10,8 @@ export const MENTION_QUERY_MAX_CHARS = 64
  *
  * Everything else counts as a word start: whitespace, CJK text, CJK punctuation, brackets. The
  * original rule only accepted whitespace, which made the picker unusable in Chinese drafts — no
- * one types a space before `@` in "帮我看看@src" (bug report 2026-12-09: the picker only opened at
- * the very start of the input).
+ * one types a space before `@` in "please check@src" (bug report 2026-12-09: the picker only
+ * opened at the very start of the input).
  */
 const EMAIL_LOCAL_PART_END = /[A-Za-z0-9._%+-]/
 
@@ -37,7 +37,7 @@ export function mentionTextBeforeCaret(doc: ProseMirrorNode, from: number): stri
  *
  * Unlike `/`, the file picker opens **anywhere** in the input (user request 2026-11-30):
  * - the `@` must start the input, follow whitespace, or follow a non-email character (CJK text and
- *   punctuation included), so `name@example.com` stays plain text but `看看@src` opens;
+ *   punctuation included), so `name@example.com` stays plain text but `look@src` opens;
  * - the query is everything up to the caret, may contain `/` for a path filter, and must not
  *   contain whitespace — typing a space means the mention is finished;
  * - an over-long token is prose again (an `@` in code, a long address…).
@@ -58,8 +58,9 @@ export function parseMentionQuery(textBeforeCaret: string): string | null {
 /**
  * Listing for the composer's `@` file reference picker.
  *
- * The picker is a **hierarchical browser**, not a flat search (user feedback 2026-11-30: "你没有
- * 按照目录层级来显示，你直接遍历了，我需要 tab 进入目录才显示下一个文件"):
+ * The picker is a **hierarchical browser**, not a flat search (user feedback 2026-11-30: "you did
+ * not display the directory hierarchy, you just walked the tree; I need to Tab into a directory
+ * before the next file is shown"):
  * - the plain `@` lists the workspace root's own entries (folders first, then files);
  * - a query ending in `/` (`@docs/`, produced by Tab on that folder) lists that folder's direct
  *   children, one level at a time;

@@ -411,7 +411,9 @@ class HarnessQueueStore {
     this.injections.delete(topicId)
     this.holds.delete(topicId)
     if (dropped > 0) {
-      logger.info(`[HarnessQueue] Topic ${topicId}: ${dropped} queued messages discarded with this round's cancellation`)
+      logger.info(
+        `[HarnessQueue] Topic ${topicId}: ${dropped} queued messages discarded with this round's cancellation`
+      )
     }
   }
 

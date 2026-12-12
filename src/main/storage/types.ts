@@ -37,9 +37,9 @@ export type StorageSettingKey = (typeof STORAGE_SETTING_KEYS)[StorageKind]
 
 /** Human-readable names for errors/logs */
 export const STORAGE_LABELS: Record<StorageKind, string> = {
-  memory: '记忆',
-  plugins: '插件',
-  skills: '技能'
+  memory: 'Memory',
+  plugins: 'Plugins',
+  skills: 'Skills'
 }
 
 /**

@@ -95,7 +95,8 @@ from the hub or from a local package, and both paths end in the same host instal
   never leaks history or memory between them.
 - **Conversation list** — the sidebar lists workspaces and their conversations. A conversation's
   `⋯` menu pins it to the top, renames it, forks it into an independent copy (topic row plus every
-  message, so the two histories then diverge), opens its workspace in a detected editor
+  message, with its token/cache usage and the compaction checkpoint, so the two histories diverge
+  from the same context), opens its workspace in a detected editor
   (File Explorer, IntelliJ IDEA, PyCharm, WebStorm, GoLand, DataGrip, CLion, VS Code, Cursor —
   located through the Windows uninstall registry / `PATH`, `/Applications` and `~/Applications` on
   macOS, or the `PATH` / JetBrains Toolbox launchers / snap / flatpak on Linux; the file manager

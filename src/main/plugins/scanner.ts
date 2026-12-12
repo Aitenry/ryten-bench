@@ -3,6 +3,7 @@ import * as path from 'path'
 import { app } from 'electron'
 import logger from 'electron-log'
 import { isValidManifest, type PluginManifest } from '../../shared/plugin/types'
+import { PLUGIN_MANIFEST_FILE } from '../../shared/plugin/package'
 
 /**
  * External plugin directory scan (application directory convention pattern).
@@ -58,7 +59,7 @@ export function scanExternalPlugins(): ScannedExternalPlugin[] {
   for (const entry of entries) {
     if (!entry.isDirectory()) continue
     const dir = path.join(root, entry.name)
-    const manifestPath = path.join(dir, 'plugin.json')
+    const manifestPath = path.join(dir, PLUGIN_MANIFEST_FILE)
     try {
       const raw = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'))
       if (!isValidManifest(raw)) {
@@ -68,7 +69,9 @@ export function scanExternalPlugins(): ScannedExternalPlugin[] {
       const manifest = raw as unknown as PluginManifest
       // Directory name and manifest.id consistency (protocol routing addresses by manifest.id)
       if (manifest.id !== entry.name) {
-        logger.warn(`[Plugins] ${entry.name}: manifest.id(${manifest.id}) does not match directory name, skipping`)
+        logger.warn(
+          `[Plugins] ${entry.name}: manifest.id(${manifest.id}) does not match directory name, skipping`
+        )
         continue
       }
       // Reserved ids (host is the host UI bridge address segment; harness/notes are system-level

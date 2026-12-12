@@ -5,6 +5,7 @@ import { awaitInitialized } from '../database/instance'
 import { APP_EVENT_WORKSPACE_CHANGED } from '../plugins/app-hooks'
 import { onAppEvent } from '../plugins/app-events'
 import { configureFileHistory } from '../workspace/file-history'
+import { FILE_HISTORY_DIR_NAME } from '../storage/account-data'
 import { configureToolOutputStore } from '../runtime/harness/tool-output-store'
 import { configureScheduleStoreBackend } from '../runtime/harness/schedule-store'
 import {
@@ -79,6 +80,7 @@ import { readMcpServers } from '../runtime/harness/mcp-store'
 import { setMcpResourceOps, setMcpToolProvider } from '../tools/harness/builders'
 import { setWebSearchImplementation } from '../tools/harness/web'
 import { searchWeb } from '../search/registry'
+import { refreshSearchAvailability } from '../search/settings'
 import { EffectScope, registerIpcHandlers } from '../ipc/register'
 
 /**
@@ -187,7 +189,7 @@ export function startHarness(): void {
     // File change snapshot directory: keep it in userData, not in the workspace — the workspace
     // is mounted as a virtual '/', so writing there would pollute the user's project and show up
     // in the model's own ls/glob results
-    configureFileHistory(join(app.getPath('userData'), 'file-history'))
+    configureFileHistory(join(app.getPath('userData'), FILE_HISTORY_DIR_NAME))
 
     // Tool result detail storage directory (built-in tool results are no longer streamed or
     // persisted; they are read on demand when a card is opened)
@@ -323,13 +325,12 @@ export function startHarness(): void {
       } catch (err) {
         logger.warn('[Harness] Failed to initialize scheduled tasks:', err)
       }
-      // Web search: the web_search tool goes through a unified entry point (the default
-      // service/key come from the settings page; the built-in search is the fallback when
-      // unconfigured)
+      // Web search: the web_search tool goes through a unified entry point (engine/key come from
+      // the settings page). The availability cache decides whether the tool is offered at all:
+      // with no engine configured it stays out of every turn.
       try {
-        setWebSearchImplementation((query, maxResults) =>
-          searchWeb({ query, maxResults })
-        )
+        setWebSearchImplementation((query, maxResults) => searchWeb({ query, maxResults }))
+        await refreshSearchAvailability()
       } catch (err) {
         logger.warn('[Harness] Failed to wire web search:', err)
       }

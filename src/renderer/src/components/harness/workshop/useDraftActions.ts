@@ -99,7 +99,7 @@ export function useDraftActions(opts: {
         () => harnessApi.workshop.build(id),
         (info) => {
           if (info && !info.ok) {
-            viewMessage(`workshop-build-${id}`, 'error', info.errors.join('；'), 6)
+            viewMessage(`workshop-build-${id}`, 'error', info.errors.join('; '), 6)
           } else if (info) {
             viewMessage(
               `workshop-build-${id}`,

@@ -6,10 +6,12 @@
  * nor the DTO imports reach it.
  */
 import { ipcRenderer } from 'electron'
-import { LATTICE_IPC } from '../../main/lattice/types'
+import { LATTICE_IPC } from '../../shared/lattice/channels'
 import type {
+  CloudPreloadContribution,
   HubDetail,
   HubListResult,
+  LatticeAutoInstallSettingResult,
   LatticeImportLocalDirResult,
   LatticeInstallResult,
   LatticeInstallSummary,
@@ -17,6 +19,7 @@ import type {
   LatticeLoginInput,
   LatticeLoginResult,
   LatticeMeResult,
+  LatticePreloadApi,
   LatticeRepublishInput,
   LatticeRepublishResult,
   LatticeSetBaseUrlResult,
@@ -26,10 +29,8 @@ import type {
   LatticeSyncInput,
   LatticeSyncResult,
   LatticeUploadProgress,
-  LatticeUploadResult,
-  LatticeAutoInstallSettingResult,
-} from '../../main/lattice/types'
-import type { CloudPreloadContribution, LatticePreloadApi } from './contract'
+  LatticeUploadResult
+} from './contract'
 
 /**
  * Lattice plugin hub bridge (core channels: login / catalog / upload / download install / data

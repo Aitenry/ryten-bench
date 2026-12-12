@@ -3,7 +3,6 @@ import { useLocation } from 'react-router-dom'
 
 import { useMessage } from '@renderer/hooks/useMessage'
 import { useTranslation } from '@renderer/i18n'
-import { coalesceChunks, answerTailIndices } from '../../utils/harness/harnessHelpers'
 import {
   getCapabilities,
   getProviderDisplayName,
@@ -12,8 +11,6 @@ import {
   supportsCapability,
   supportsReasoningEffort
 } from '@renderer/utils/providerMeta'
-import { createTurnGuard } from '@renderer/utils/harness/turn-guard'
-import { applyChunkToMessages } from '../../utils/harness/applyChunk'
 import {
   composeQuotedMessage,
   messageTitleText,
@@ -22,22 +19,10 @@ import {
   type QuoteItem
 } from '../../utils/harness/quote'
 import { mergeLoadedHistory } from '../../utils/harness/history-merge'
-import {
-  TURN_RECONCILE_POLL_MS,
-  nextTurnReconcile,
-  pickPersistedTurn
-} from '../../utils/harness/turn-reconcile'
-import {
-  applySettledDialogue,
-  attachTurnDialogueIds,
-  ensureStreamTarget,
-  isEmptyAssistantCard
-} from '../../utils/harness/stream-target'
 import type {
   HarnessTopicRow,
   PermissionMode,
-  QueuedMessageView,
-  StreamChunk
+  QueuedMessageView
 } from '../../../../shared/harness/types'
 import type { TurnIntent } from '../../../../shared/harness/interaction/types'
 import { closeInProgressToolBlocks } from '../../../../shared/harness/tool-closeout'
@@ -47,18 +32,14 @@ import type { LlmProviderConfig } from '../../../../shared/provider/types'
 import { harnessApi, type AgentSelectionView } from '../../api/harness'
 import { getMemoryScope, setMemoryScope } from '../../utils/harness/memory-scope'
 import { isChatScope } from '../../../../shared/harness/memory-scope'
+import { resolveDialogueId } from '../../utils/harness/dialogue-id'
+import { resolveExchangeDeleteTargets } from '../../utils/harness/delete-targets'
 import { useTopicRunStatus } from './useTopicRunStatus'
+import { useHarnessStream } from './useHarnessStream'
+import { ROUTES } from '@renderer/route/paths'
 
 const TOPICS_PAGE_SIZE = 20
 const MESSAGES_PAGE_SIZE = 20 // 10 message pairs
-
-// ── Streaming chunk batching parameters (renderer OOM fix) ──────────────
-// See startStreamListener below: high-frequency chunks are queued, then coalesced into one
-// React commit per adaptive interval. The longer the message text, the more expensive each
-// full markdown render, so the interval grows linearly with text length (capped at MAX below).
-const CHUNK_FLUSH_BASE_INTERVAL_MS = 33 // regular flush interval (<= ~30 commits/s)
-const CHUNK_FLUSH_MAX_INTERVAL_MS = 300 // adaptive cap for very long text
-const CHUNK_FLUSH_INTERVAL_PER_CHAR_MS = 1 / 2000 // +1ms interval per 2k characters
 
 const INPUT_HISTORY_STORAGE_KEY = 'rytenbench.harness.inputHistory'
 const INPUT_HISTORY_MAX = 100
@@ -79,21 +60,6 @@ const loadInputHistory = (): string[] => {
     inputHistoryCache = []
   }
   return inputHistoryCache
-}
-
-/** Session cache state for each topic */
-interface SessionState {
-  messages: Message[]
-  inputValue: string
-  attachments: Attachment[]
-  sessionId: string | null
-  /**
-   * true = this cache started from an empty base because a **background** turn mounted into a topic
-   * that was not on screen and had no cache. It holds only the live tail of that turn, so restoring
-   * it alone would hide the conversation's earlier history; opening the topic must load the
-   * database page and merge this tail into it.
-   */
-  partial?: boolean
 }
 
 export interface UseHarnessHandlersReturn {
@@ -266,22 +232,6 @@ export interface UseHarnessHandlersReturn {
 }
 
 /**
- * Resolve a message's dialogue row id in the database.
- *
- * Messages during streaming use temporary ids (user messages `Date.now().toString()`, assistant
- * messages `timestamp_topic_random`); they are **not** harness_dialogue row ids, so deleting or
- * linking usage with them would hit nonexistent rows. Therefore: prefer the dialogueId returned
- * by the main process; otherwise accept only ids shaped like a small auto-increment integer
- * (timestamps are around 1.7e12 and are always treated as temporary ids).
- */
-function resolveDialogueId(message: Message | undefined): number | null {
-  if (!message) return null
-  if (typeof message.dialogueId === 'number') return message.dialogueId
-  const numeric = Number(message.id)
-  return Number.isInteger(numeric) && numeric > 0 && numeric < 1e10 ? numeric : null
-}
-
-/**
  * Wait (bounded) until the main process reports that the topic has no running turn.
  *
  * Used by "delete this exchange" when a bubble still has its temporary id and the settled-turn
@@ -298,19 +248,6 @@ async function waitForTurnSettle(topicId: number, timeoutMs = 3000): Promise<boo
     await new Promise((resolve) => setTimeout(resolve, 100))
   }
   return false
-}
-
-/**
- * User steering **does not alter the conversation flow**: it is a pure injection — the main
- * process merges it into the running turn without persisting it or splitting the assistant
- * message (there is an explicit requirement not to create new conversation content or DB rows).
- *
- * So on the renderer side steering chunks are only receipts and get filtered out: they carry
- * notice text rather than content / reasoning / tool data, and applying them one by one would
- * only trigger useless updates. (The "steered" transient feedback is handled by the queue bar.)
- */
-function isSteerChunk(chunk: StreamChunk): boolean {
-  return Boolean(chunk.steered)
 }
 
 export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
@@ -412,17 +349,6 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
     window.dispatchEvent(new CustomEvent('workspace-changed', { detail: { workspaceId } }))
   }, [])
 
-  /** Active agent causeId sets: routes agent events to the correct block */
-  const activeSubAgentCauseIdsRef = useRef<Map<number, Set<string>>>(new Map())
-  /** Get (or create) a topic's set of running subagent causeIds (used when merging task subagent blocks from chunks) */
-  const activeCauseIdsFor = useCallback((topicId: number): Set<string> => {
-    let activeCauseIds = activeSubAgentCauseIdsRef.current.get(topicId)
-    if (!activeCauseIds) {
-      activeCauseIds = new Set()
-      activeSubAgentCauseIdsRef.current.set(topicId, activeCauseIds)
-    }
-    return activeCauseIds
-  }, [])
   const [currentTopicId, setCurrentTopicId] = useState<number | null>(null)
   const currentTopicIdRef = useRef<number | null>(null)
   /**
@@ -485,7 +411,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
    */
   const location = useLocation()
   const conversationVisible =
-    location.pathname === '/harness' || location.pathname.startsWith('/harness/')
+    location.pathname === ROUTES.harness || location.pathname.startsWith('/harness/')
   const conversationVisibleRef = useRef(conversationVisible)
   conversationVisibleRef.current = conversationVisible
   /** Which topic the messages React state actually belongs to — detects cross-topic pollution during handleSelectTopic's async gap */
@@ -493,8 +419,8 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
   // Hold the latest message snapshot in a ref (fix: handleDeleteMessagePair used to depend on
   // [messages]; during streaming each chunk rebuilt the callback, breaking React.memo for every
   // message component via onDelete → full re-render of the history on every chunk).
-  // Declared early: mounting main-process-initiated turns (mountExternalTurn) also reads it as a
-  // fallback for the session cache.
+  // Declared early: the extracted stream runtime (useHarnessStream) also reads it when mounting
+  // main-process-initiated turns (goal rounds / queued messages / scheduled tasks).
   const messagesSnapshotRef = useRef<Message[]>([])
   messagesSnapshotRef.current = messages
   const [topics, setTopics] = useState<HarnessTopicRow[]>([])
@@ -525,22 +451,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
   const selectedProviderIdRef = useRef<number | null>(selectedProviderId)
   selectedProviderIdRef.current = selectedProviderId
   const [attachments, setAttachments] = useState<Attachment[]>([])
-  /**
-   * Latest composer draft / attachments, readable from callbacks that must keep a **stable
-   * identity**.
-   *
-   * Why refs: `saveSessionToCache` used to depend on `[messages, inputValue, attachments]`, so it
-   * was recreated on every keystroke; `handleNewHarness` (which calls it) was recreated too, and
-   * any effect listing `onNewHarness` in its dependencies re-ran while the user typed. One of
-   * those effects resets a broken plugin workspace by calling `onNewHarness()` — with the draft in
-   * the dependency graph that reset ran on every keystroke and **deleted whatever was typed**.
-   * Keeping the cache writer stable (reading the latest state from refs) removes that churn at the
-   * source.
-   */
-  const inputValueRef = useRef('')
-  inputValueRef.current = inputValue
-  const attachmentsRef = useRef<Attachment[]>([])
-  attachmentsRef.current = attachments
+
   const [isLoading, setIsLoading] = useState(false)
   const [loadingTopicIds, setLoadingTopicIds] = useState<Set<number>>(new Set())
   /**
@@ -568,11 +479,6 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
   /** Steering text just merged into the current turn (2.6s transient feedback only; not persisted, not added to the conversation flow) */
   const [steeredNotice, setSteeredNotice] = useState<string | null>(null)
   const steeredNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  /** topicId → id of the assistant segment currently streaming for that topic (steering splits
-   *  segments, and this locates the one to finalize). Bucketed by topic: several topics may
-   *  stream at once, and a shared ref would finalize the wrong bubble. */
-  const assistantIdByTopicRef = useRef<Map<number, string>>(new Map())
-
   // ── Pagination state ──
   const [topicsPage, setTopicsPage] = useState(0)
   const [topicsHasMore, setTopicsHasMore] = useState(true)
@@ -595,17 +501,6 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
    * user's 2026-11-22 screenshot).
    */
   const topicsRefreshSeqRef = useRef(0)
-
-  // ── Multi-session support ──
-  const sessionsRef = useRef<Map<number, SessionState>>(new Map())
-  /** Loading state per topicId */
-  const isLoadingMapRef = useRef<Map<number, boolean>>(new Map())
-  /** Stream chunk cleanup function per topicId */
-  const chunkCleanupsRef = useRef<Map<number, () => void>>(new Map())
-  /** Stream done cleanup function per topicId */
-  const doneCleanupsRef = useRef<Map<number, () => void>>(new Map())
-  /** Stream error cleanup function per topicId */
-  const errorCleanupsRef = useRef<Map<number, () => void>>(new Map())
 
   // ── Steering queue sync ──
   // The main process is the single source of truth for the queue: subscribe to broadcasts here
@@ -647,11 +542,6 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
       .then((queue) => applyQueue(currentTopicId, queue))
       .catch(console.error)
   }, [currentTopicId, applyQueue])
-
-  /** Sync isLoadingMapRef into the loadingTopicIds state */
-  const syncLoadingTopics = useCallback((): void => {
-    setLoadingTopicIds(new Set(isLoadingMapRef.current.keys()))
-  }, [])
 
   // Welcome typewriter: see components/WelcomeIntro.tsx (high-frequency / infinite animations are
   // not placed here, otherwise the whole chat view would re-render ~25 times per second)
@@ -738,9 +628,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
       setTopics((prev) => prev.map((t) => (t.id === topicId ? { ...t, model: spec } : t)))
       void harnessApi.harness
         .setTopicModel(topicId, spec)
-        .catch(() =>
-          viewMessage('harness-model', 'error', t('harness.input.pickerSaveFailed'), 3)
-        )
+        .catch(() => viewMessage('harness-model', 'error', t('harness.input.pickerSaveFailed'), 3))
     },
     [t, viewMessage]
   )
@@ -839,736 +727,37 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
     })
   }, [refreshTopics])
 
-  // Clean up all stream listeners on unmount
-  useEffect(() => {
-    const chunkCleanups = chunkCleanupsRef.current
-    const doneCleanups = doneCleanupsRef.current
-    const errorCleanups = errorCleanupsRef.current
-    return () => {
-      for (const cleanup of chunkCleanups.values()) cleanup()
-      for (const cleanup of doneCleanups.values()) cleanup()
-      for (const cleanup of errorCleanups.values()) cleanup()
-    }
-  }, [])
-
-  // ── Session cache management ──
-
-  /** Save the current chat window state to the cache (stable identity: reads live state from refs) */
-  const saveSessionToCache = useCallback((): void => {
-    const topicId = currentTopicIdRef.current
-    if (topicId == null) return
-    sessionsRef.current.set(topicId, {
-      messages: [...messagesSnapshotRef.current],
-      inputValue: inputValueRef.current,
-      attachments: [...attachmentsRef.current],
-      sessionId: currentSessionIdRef.current,
-      partial: false
-    })
-  }, [])
-
-  /** Restore a session from the cache into the current chat window */
-  const restoreSessionFromCache = useCallback((topicId: number): boolean => {
-    const cached = sessionsRef.current.get(topicId)
-    if (!cached) return false
-    // A partial cache only holds a live background turn's tail: fall through to the database load,
-    // which merges this tail with the earlier history (see the merge in handleSelectTopic).
-    if (cached.partial) return false
-    setMessages(cached.messages)
-    setInputValue(cached.inputValue)
-    setAttachments(cached.attachments)
-    currentSessionIdRef.current = cached.sessionId
-    return true
-  }, [])
-
-  // ── Start stream listeners (independent per topic) ──
-
-  /**
-   * @param expectedTurnId turn id for this listener (sent by the main process). When provided,
-   *   only its events are handled; when omitted (locally initiated turns do not know the id at
-   *   registration time), the listener locks onto the turn of the **first arriving chunk** and
-   *   drops chunks / done / error from other turns — two overlapping turns on one topic would
-   *   scramble the output.
-   */
-  const startStreamListener = useCallback(
-    (topicId: number, aiMessageId: string, expectedTurnId?: number): void => {
-      // Clean up old listeners
-      chunkCleanupsRef.current.get(topicId)?.()
-      doneCleanupsRef.current.get(topicId)?.()
-      errorCleanupsRef.current.get(topicId)?.()
-
-      /** Turn guard: drop chunks / done / error that do not belong to this turn (see utils/harness/turn-guard) */
-      const matchesTurn = createTurnGuard(expectedTurnId)
-
-      // Frontend temporary id for this turn's assistant message: the whole stream goes into this one bubble
-      assistantIdByTopicRef.current.set(topicId, aiMessageId)
-
-      // ── Streaming chunk batching (renderer OOM fix) ──────────────────
-      // Previously every arriving chunk IPC triggered an immediate full re-render of the whole
-      // message: ReactMarkdown parsing + syntax highlighting + KaTeX over the entire text, which
-      // is O(L²) for a very long reply, saturating the main thread, starving GC and backing up
-      // IPC events until the renderer was OOM-killed. Batching queues high-frequency chunks and
-      // coalesces them into "one session update + one React commit" per interval — commits drop
-      // from one per chunk to ~30/s or less, while content is still appended chunk by chunk in
-      // arrival order (consistent with the existing incremental/dedup contract: nothing lost,
-      // semantics unchanged).
-      let pendingChunks: StreamChunk[] = []
-      let flushTimer: ReturnType<typeof setTimeout> | null = null
-      let flushScheduledAt = 0
-      let flushIntervalMs = CHUNK_FLUSH_BASE_INTERVAL_MS
-
-      /** Drain the backlog: apply chunks one by one in order, with a single session-cache write + one React commit */
-      const applyPendingChunks = (): void => {
-        // Always cancel the scheduled tick first: a visibility flush / done drain can run before
-        // the timer fires, and leaving the old handle alive would lose track of it (the next
-        // scheduleFlush then creates a second timer).
-        if (flushTimer != null) {
-          clearTimeout(flushTimer)
-          flushTimer = null
-        }
-        if (pendingChunks.length === 0) return
-        /**
-         * The cache can disappear **mid-turn** (topic switch, a queued-send rollback, another
-         * turn's completion). This used to `return` and silently discard the entire remaining
-         * stream: the bubble stayed at "generating…" forever while the main process kept
-         * producing content (production 2026-11-28, topic 6 / dialogue 98: 155 blocks persisted,
-         * nothing rendered). Rebuild the cache from the live list instead of dropping the batch.
-         */
-        let session = sessionsRef.current.get(topicId)
-        if (!session) {
-          const topicOnScreen = currentTopicIdRef.current === topicId
-          const base = topicOnScreen ? messagesSnapshotRef.current : []
-          console.warn(
-            `[Stream] Session cache missing for topic ${topicId}; rebuilding from ${base.length} visible message(s)`
-          )
-          session = {
-            messages: [...base],
-            inputValue: '',
-            attachments: [],
-            sessionId: aiMessageId,
-            // Background topic: this is only the live tail, not the conversation history.
-            partial: !topicOnScreen
-          }
-          sessionsRef.current.set(topicId, session)
-        }
-        // First coalesce same-kind "cumulative" deltas: applying per chunk copies the whole text
-        // at every step (O(L²)); after coalescing each batch copies it once (O(F×L)). Deltas
-        // already in incremental form are kept as-is, so semantics do not change.
-        const coalesced = coalesceChunks(pendingChunks)
-        pendingChunks = []
-        const startedAt = performance.now()
-        // Steering receipts (steered) are filtered out: they do not change the conversation flow
-        // (see isSteerChunk), and the assistant message keeps accumulating in the same bubble —
-        // a question/answer turn always has exactly one assistant message
-        const dataChunks = coalesced.filter((chunk) => !isSteerChunk(chunk))
-        const targetId = assistantIdByTopicRef.current.get(topicId) ?? aiMessageId
-        // `applyChunkToMessages` only maps over existing messages: a missing target id is a silent
-        // no-op, which is indistinguishable from "the model produced nothing". Guarantee the bubble
-        // exists before applying, so a batch always lands somewhere visible.
-        let updatedMessages = ensureStreamTarget(session.messages, targetId)
-        if (updatedMessages !== session.messages) {
-          console.warn(
-            `[Stream] Streaming target ${targetId} missing from topic ${topicId}'s list; mounting it`
-          )
-        }
-        for (const chunk of dataChunks) {
-          updatedMessages = applyChunkToMessages(
-            updatedMessages,
-            targetId,
-            chunk,
-            activeCauseIdsFor(topicId)
-          )
-        }
-        sessionsRef.current.set(topicId, { ...session, messages: updatedMessages })
-        // Update React state directly from the session cache result
-        // (avoids duplicate blocks when StrictMode double-invokes the setMessages(prev => ...)
-        // updater)
-        if (currentTopicIdRef.current === topicId) {
-          setMessages(updatedMessages)
-        }
-        // Adaptive interval: the longer the text, the more expensive each full render, so the
-        // interval grows linearly with length; the time taken by this batch (tool/agent-heavy
-        // batches) also widens it, giving the main thread and GC room to breathe
-        const aiMsg = updatedMessages.find((m) => m.id === targetId)
-        const textLen = Math.max(aiMsg?.content?.length ?? 0, aiMsg?.reasoning_content?.length ?? 0)
-        const took = performance.now() - startedAt
-        flushIntervalMs = Math.min(
-          CHUNK_FLUSH_MAX_INTERVAL_MS,
-          Math.max(
-            CHUNK_FLUSH_BASE_INTERVAL_MS,
-            CHUNK_FLUSH_BASE_INTERVAL_MS + textLen * CHUNK_FLUSH_INTERVAL_PER_CHAR_MS,
-            took * 2
-          )
-        )
-        // Chunks that arrived while draining are already re-queued, so reschedule immediately
-        scheduleFlush()
-      }
-
-      /** Schedule a drain timer if none is pending */
-      const scheduleFlush = (): void => {
-        if (flushTimer != null || pendingChunks.length === 0) return
-        flushScheduledAt = performance.now()
-        flushTimer = setTimeout(applyPendingChunks, flushIntervalMs)
-      }
-
-      const chunkCleanup = harnessApi.harness.onStreamChunk((chunk: StreamChunk) => {
-        // topicId guard: only handle chunks for this topic (the Set-based dispatch delivers every chunk to every handler)
-        if (chunk.__topicId !== topicId) return
-        // Turn guard: drop chunks outside this turn (late events from the previous turn / concurrent other turns)
-        if (!matchesTurn(chunk.__turnId)) return
-        // No "session cache present?" check here: the cache is rebuilt from the live list inside
-        // applyPendingChunks, so a cache that was dropped mid-turn cannot swallow the stream.
-        pendingChunks.push(chunk)
-        /**
-         * Timer-independent progress.
-         *
-         * Batching normally rides on a `setTimeout`, but a backgrounded page throttles timers (1/s,
-         * and 1/min after five minutes of intensive throttling) — and a locked/suspended session can
-         * stall them entirely. If the pending tick is far overdue, the platform is not going to run
-         * it on time: commit synchronously instead. While visible this never triggers (the timer
-         * fires well before the 4× threshold), so the batching/OOM behaviour is unchanged; when
-         * backgrounded it bounds the DOM's lag to a few hundred ms instead of the whole turn.
-         */
-        if (
-          flushTimer != null &&
-          performance.now() - flushScheduledAt > flushIntervalMs * 4
-        ) {
-          applyPendingChunks()
-          return
-        }
-        scheduleFlush()
-      })
-      /**
-       * Safety net for a backgrounded window: even with `backgroundThrottling: false` (main window)
-       * a platform can suspend timer callbacks (system suspend, session lock). The moment the page
-       * becomes visible again, drain whatever arrived in the meantime BEFORE the next paint, so the
-       * user never returns to a stale "generating…" card that only catches up seconds later.
-       */
-      const onVisibility = (): void => {
-        if (!document.hidden) applyPendingChunks()
-      }
-      document.addEventListener('visibilitychange', onVisibility)
-
-      // Drain the backlog before unregistering (done/error/topic deletion paths) so the last piece of content is not lost
-      chunkCleanupsRef.current.set(topicId, () => {
-        applyPendingChunks()
-        document.removeEventListener('visibilitychange', onVisibility)
-        chunkCleanup()
-      })
-
-      /**
-       * Fill an empty settled card with the content the main process already persisted.
-       *
-       * The renderer has no stream replay: once a turn's events are missed there is no way to get
-       * them back except the database. Reading the row back is what makes "the page says generating
-       * forever, but the answer exists" self-correcting instead of requiring a topic switch.
-       */
-      const reloadSettledTurn = async (
-        turnTopicId: number,
-        targetId: string,
-        dialogueId: number
-      ): Promise<void> => {
-        try {
-          const page = await harnessApi.harness.getDialoguesByTopicPaginated(turnTopicId, 0, 40)
-          const row = page.items.find((item) => item.id === dialogueId)
-          if (!row) return
-          console.warn(
-            `[Stream] Recovered settled dialogue ${row.id} for topic ${turnTopicId} from the database (live stream was lost)`
-          )
-          // A background topic must not write into the visible conversation: fill its cache, which
-          // is what the user sees when switching back.
-          if (currentTopicIdRef.current !== turnTopicId) {
-            const session = sessionsRef.current.get(turnTopicId)
-            if (session) {
-              sessionsRef.current.set(turnTopicId, {
-                ...session,
-                messages: applySettledDialogue(
-                  session.messages,
-                  targetId,
-                  row,
-                  closeInProgressToolBlocks
-                )
-              })
-            }
-            return
-          }
-          setMessages((prev) => applySettledDialogue(prev, targetId, row, closeInProgressToolBlocks))
-        } catch (error) {
-          console.warn('[Stream] Failed to recover the settled turn from the database:', error)
-        }
-      }
-
-      const doneCleanup = harnessApi.harness.onStreamDone(
-        ({
-          topicId: doneTopicId,
-          turnId: doneTurnId,
-          assistantDialogueId,
-          userDialogueId,
-          segments,
-          turnFinal
-        }) => {
-          // Guard: only handle completion events for this topic (Set dispatch may deliver other topics' events to old handlers)
-          if (doneTopicId !== topicId) return
-          // Turn guard: another turn's finish event must not close this turn (otherwise a running turn would be cut short)
-          if (!matchesTurn(doneTurnId)) return
-
-          // Drain the backlog first: the done event may arrive in the same tick as the last
-          // chunk batch, and without draining, the trailing text would be lost (the session
-          // cache is cleared right after)
-          applyPendingChunks()
-
-          /**
-           * Self-heal: when this turn's bubble is still empty, the renderer lost the stream (see
-           * the 2026-11-28 production incident: 155 blocks and 1107 characters were persisted as
-           * dialogue 98 while the screen kept showing "generating…" and never even received the
-           * done event). The content is never lost — it is already in the database — so the card is
-           * filled from the persisted row instead of leaving an empty answer on screen.
-           *
-           * Captured **before** the cache is cleared below, and applied after the settle commit.
-           */
-          const liveTargetId = assistantIdByTopicRef.current.get(doneTopicId) ?? aiMessageId
-          const liveTarget = sessionsRef.current
-            .get(doneTopicId)
-            ?.messages.find((msg) => msg.id === liveTargetId)
-          // Only recover when the main process named **this turn's** row: using "the newest
-          // assistant row" instead could fill the card with a previous turn's answer.
-          const needsRecovery =
-            assistantDialogueId != null && isEmptyAssistantCard(liveTarget)
-
-          // Clear the loading state for this topic
-          isLoadingMapRef.current.delete(doneTopicId)
-          syncLoadingTopics()
-
-          const isCurrentTopic = currentTopicIdRef.current === doneTopicId
-
-          // Clean up agent tracking
-          activeSubAgentCauseIdsRef.current.delete(doneTopicId)
-          // This turn's segment pointer is done: clear it so the next turn cannot reuse the stale temporary id
-          assistantIdByTopicRef.current.delete(doneTopicId)
-
-          // Clean up the stream listeners (doneCleanup itself is cleared by startStreamListener L575-576 when the same topic starts again)
-          chunkCleanupsRef.current.get(doneTopicId)?.()
-          chunkCleanupsRef.current.delete(doneTopicId)
-          doneCleanupsRef.current.delete(doneTopicId)
-          errorCleanupsRef.current.get(doneTopicId)?.()
-          errorCleanupsRef.current.delete(doneTopicId)
-
-          // Refresh the topic list
-          refreshTopics().then()
-
-          /**
-           * Settle this turn's bubbles.
-           *
-           * The pair is located by the **streaming target id**, never by the `loading` flag:
-           * pressing stop and a stream error both clear `loading` before `done` arrives. The old
-           * "last loading message" lookup then found nothing, so the question and the answer kept
-           * their temporary ids; deleting the exchange had no row id to delete and silently
-           * changed only the screen (the rows came back on the next load, and only an app restart —
-           * which reloads them with real ids — made delete work again).
-           */
-          const settleMessages = (prev: Message[]): Message[] => {
-            const settled = prev.map((msg) => {
-              if (!msg.loading && msg.id !== liveTargetId) return msg
-              // As a fallback on finish, remove the "retrying" transitional block (the success
-              // path already removed it on the first data chunk; this covers aborts / exhausted
-              // retries where no data arrived) — **filter before computing answer bounds**,
-              // otherwise renderer-only transitional blocks offset the "last N blocks" count.
-              // Then close cards whose `completed` event was lost: the turn is over, so no
-              // tool can still be running (2026-11-30: plugin_publish stayed on the in-progress label).
-              const settledBlocks = closeInProgressToolBlocks(
-                msg.blocks.filter((b) => b.type !== 'retrying')
-              )
-              // The error block is renderer-only state (the main process appends it while
-              // persisting): exclude it from the answer-boundary count so a failure notice does
-              // not get treated as part of the final answer.
-              const answerBlocks = settledBlocks.filter((b) => b.type !== 'error')
-              return {
-                ...msg,
-                loading: false,
-                /**
-                 * Final state of this turn: the main process gives the authoritative verdict in
-                 * the done event (TurnFinal).
-                 *
-                 * `answerBlocks` is the number of blocks in the final answer (0 = no answer this
-                 * turn). It is a **count** rather than an index because the two sides can have
-                 * different block counts (the renderer merges adjacent reasoning and has
-                 * transitional blocks); when the count does not match the local array,
-                 * answerTailIndices returns undefined and we fall back to the old behaviour —
-                 * never truncating incorrectly. Missing turnFinal (older main process) also
-                 * changes nothing.
-                 */
-                answer:
-                  turnFinal?.answerBlocks === undefined
-                    ? msg.answer
-                    : (answerTailIndices(answerBlocks, turnFinal.answerBlocks) ?? undefined),
-                blocks: settledBlocks
-              }
-            })
-            // Attach the database row ids of both bubbles (answer + its question) — the pair
-            // "delete this exchange" removes, and what usage / branch lookups key on.
-            return attachTurnDialogueIds(settled, liveTargetId, {
-              userDialogueId,
-              assistantDialogueId,
-              segments
-            })
-          }
-
-          const cachedBeforeDone = sessionsRef.current.get(doneTopicId)
-          if (isCurrentTopic) {
-            setIsLoading(false)
-            setMessages(settleMessages)
-            // The screen now owns the settled list; switching back later re-reads the database.
-            sessionsRef.current.delete(doneTopicId)
-          } else if (cachedBeforeDone) {
-            if (cachedBeforeDone.partial) {
-              // This cache only ever held the live tail of a background turn; the settled rows are
-              // now in the database, so drop it and let opening the topic load the full history.
-              sessionsRef.current.delete(doneTopicId)
-            } else {
-              /**
-               * Keep a background conversation's cache **settled**. The next automatic goal round
-               * mounts onto this cache; deleting it here made that round rebuild from an empty base
-               * (the topic was not on screen), so switching back showed only the newest round and
-               * the earlier history looked lost after several rounds.
-               */
-              sessionsRef.current.set(doneTopicId, {
-                ...cachedBeforeDone,
-                messages: settleMessages(cachedBeforeDone.messages),
-                sessionId: null
-              })
-            }
-          }
-
-          if (needsRecovery && assistantDialogueId != null) {
-            void reloadSettledTurn(doneTopicId, liveTargetId, assistantDialogueId)
-          }
-        }
-      )
-      doneCleanupsRef.current.set(topicId, doneCleanup)
-
-      // Register the stream error listener: startup errors such as a missing or disabled model
-      const errorCleanup = harnessApi.harness.onStreamError(
-        ({ error: errMsg, topicId: errorTopicId, turnId: errorTurnId }) => {
-          // Guard: only handle errors for this topic
-          if (errorTopicId !== topicId) return
-          // Turn guard: another turn's error must not overwrite this turn's content
-          if (!matchesTurn(errorTurnId)) return
-
-          // Drain the backlog first, then replace it with the error message, avoiding a race with the last batch of text
-          applyPendingChunks()
-
-          console.error(`[Stream] Error for topic ${topicId}: ${errMsg}`)
-
-          // Append an error block instead of replacing the content: everything already streamed
-          // (text, reasoning, completed tool cards) is real work and stays visible. Replacing the
-          // bubble with the provider's error text was what made a long turn look like it had been
-          // wiped.
-          const activeId = assistantIdByTopicRef.current.get(topicId) ?? aiMessageId
-          const appendErrorBlock = (msg: Message): Message =>
-            msg.id === activeId
-              ? {
-                  ...msg,
-                  loading: false,
-                  blocks: msg.blocks.some(
-                    (block) => block.type === 'error' && block.error === errMsg
-                  )
-                    ? msg.blocks
-                    : [...msg.blocks, { type: 'error', error: errMsg }]
-                }
-              : msg
-          const session = sessionsRef.current.get(topicId)
-          if (session) {
-            sessionsRef.current.set(topicId, {
-              ...session,
-              messages: session.messages.map(appendErrorBlock)
-            })
-          }
-
-          // If this topic is currently displayed, update React state in sync
-          if (currentTopicIdRef.current === topicId) {
-            setMessages((prev) => prev.map(appendErrorBlock))
-          }
-        }
-      )
-      errorCleanupsRef.current.set(topicId, errorCleanup)
-    },
-    [activeCauseIdsFor, syncLoadingTopics]
-  )
-
-  /**
-   * Settle a turn the renderer believes is still running but the main process has already finished.
-   *
-   * This is the second half of the 2026-11-28 incident: the stream can lose **every** event,
-   * including `done`, and `isLoading` is only ever cleared by a stream event — so the screen kept
-   * showing "generating…" with the stop button lit long after the turn had ended (and its answer
-   * had been persisted). Nothing else in the renderer can prove the turn is over; the main
-   * process's turn state is the only witness that survives a lost stream, so it is the trigger here.
-   *
-   * What it does: clear the loading flags, drop the stale listeners/cache of that turn, then fill
-   * the empty card from the persisted row — or remove the empty card when the turn persisted
-   * nothing (a blank answer is not a state the user can act on).
-   */
-  const settleLostTurn = useCallback(
-    (topicId: number): void => {
-      const targetId = assistantIdByTopicRef.current.get(topicId) ?? null
-      const session = sessionsRef.current.get(topicId)
-      const target =
-        targetId != null && session ? session.messages.find((msg) => msg.id === targetId) : undefined
-      // When the turn started: used to decide whether a persisted row can be this turn's answer
-      const startedAt = target?.timestamp ?? Date.now()
-
-      console.warn(
-        `[Stream] Turn for topic ${topicId} is no longer running but the UI still shows "generating"; settling it`
-      )
-
-      // Drop the lost turn's listeners first: their cleanup drains queued chunks (the tail of the
-      // answer may still be worth showing) and unregisters them so a later turn is not fed by them.
-      chunkCleanupsRef.current.get(topicId)?.()
-      chunkCleanupsRef.current.delete(topicId)
-      doneCleanupsRef.current.get(topicId)?.()
-      doneCleanupsRef.current.delete(topicId)
-      errorCleanupsRef.current.get(topicId)?.()
-      errorCleanupsRef.current.delete(topicId)
-
-      isLoadingMapRef.current.delete(topicId)
-      syncLoadingTopics()
-      if (currentTopicIdRef.current === topicId) setIsLoading(false)
-
-      assistantIdByTopicRef.current.delete(topicId)
-      activeSubAgentCauseIdsRef.current.delete(topicId)
-      sessionsRef.current.delete(topicId)
-
-      if (currentTopicIdRef.current === topicId) {
-        // No tool can still be running once the turn is gone: a lost completion event left the
-        // card spinning (on the in-progress label) otherwise (see closeInProgressToolBlocks).
-        setMessages((prev) =>
-          prev.map((msg) =>
-            msg.loading
-              ? { ...msg, loading: false, blocks: closeInProgressToolBlocks(msg.blocks) }
-              : msg
-          )
-        )
-      }
-      refreshTopics().then()
-
-      if (targetId == null) return
-      void (async () => {
-        try {
-          const page = await harnessApi.harness.getDialoguesByTopicPaginated(topicId, 0, 40)
-          if (currentTopicIdRef.current !== topicId) return
-          const row = pickPersistedTurn(page.items, startedAt)
-          if (row) {
-            console.warn(
-              `[Stream] Recovered settled dialogue ${row.id} for topic ${topicId} from the database (turn ended without a done event)`
-            )
-            setMessages((prev) => applySettledDialogue(prev, targetId, row, closeInProgressToolBlocks))
-            return
-          }
-          // Nothing was persisted for this turn: an empty answer card would just spin forever
-          setMessages((prev) => prev.filter((msg) => !(msg.id === targetId && isEmptyAssistantCard(msg))))
-        } catch (error) {
-          console.warn('[Stream] Failed to settle the lost turn from the database:', error)
-        }
-      })()
-    },
-    [refreshTopics, syncLoadingTopics]
-  )
-
-  /**
-   * Reconciliation watchdog: while any topic claims to be generating, ask the main process (the
-   * only surviving witness) whether a turn is really running there. A turn that ended without a
-   * `done` reaching this window is settled — see {@link settleLostTurn}.
-   *
-   * A single interval covers every topic; it costs nothing while nothing is loading, and it is
-   * deliberately conservative (several consecutive "not running" answers plus a minimum loading
-   * age) so the few-millisecond gap between a goal round and its continuation cannot cut a turn.
-   *
-   * The callback goes through a ref and the effect has no dependencies: recreating the interval on
-   * every render would reset the "how long has this been loading" bookkeeping and the watchdog
-   * could then never accumulate enough age to act.
-   */
-  const settleLostTurnRef = useRef(settleLostTurn)
-  settleLostTurnRef.current = settleLostTurn
-
-  useEffect(() => {
-    const strikes = new Map<number, number>()
-    const loadingSince = new Map<number, number>()
-    let busy = false
-
-    const timer = setInterval(() => {
-      // Forget bookkeeping for topics that stopped loading (done / error / user stop arrived)
-      for (const id of [...loadingSince.keys()]) {
-        if (!isLoadingMapRef.current.has(id)) {
-          loadingSince.delete(id)
-          strikes.delete(id)
-        }
-      }
-      if (isLoadingMapRef.current.size === 0 || busy) return
-
-      busy = true
-      const topicIds = [...isLoadingMapRef.current.keys()]
-      void (async () => {
-        try {
-          for (const topicId of topicIds) {
-            if (!loadingSince.has(topicId)) loadingSince.set(topicId, Date.now())
-            const state = await harnessApi.harness.getTurnState(topicId).catch(() => null)
-            // No answer is not evidence of a dead turn: keep waiting
-            if (!state) continue
-            // Last proof of life for this turn: a live stream keeps bumping `lastChunkAt`, so data
-            // still arriving always wins over a stale "not running" reading. The bubble is looked
-            // up in the cache first and in the live list second — a lost stream may have dropped
-            // the cache, and then only the on-screen list can still answer "when did we last hear
-            // from this turn".
-            const targetId = assistantIdByTopicRef.current.get(topicId)
-            const list =
-              sessionsRef.current.get(topicId)?.messages ??
-              (currentTopicIdRef.current === topicId ? messagesSnapshotRef.current : [])
-            const target =
-              targetId != null ? list.find((msg) => msg.id === targetId) : undefined
-            const lastActivity = target ? (target.lastChunkAt ?? target.timestamp) : null
-            const decision = nextTurnReconcile({
-              active: state.active,
-              loadingForMs: Date.now() - (loadingSince.get(topicId) ?? Date.now()),
-              inactiveStrikes: strikes.get(topicId) ?? 0,
-              msSinceLastChunk: lastActivity == null ? undefined : Date.now() - lastActivity
-            })
-            strikes.set(topicId, decision.strikes)
-            if (!decision.settle) continue
-            strikes.delete(topicId)
-            loadingSince.delete(topicId)
-            settleLostTurnRef.current(topicId)
-          }
-        } finally {
-          busy = false
-        }
-      })()
-    }, TURN_RECONCILE_POLL_MS)
-
-    return () => clearInterval(timer)
-  }, [])
-
-  // ── Listeners for turns initiated by the main process (always mounted; not cleared by a normal turn's done) ──
-  //
-  // Neither kind of turn involves the user clicking "send", so the renderer has no local placeholder:
-  // - goalRound: automatic continuation round for a goal;
-  // - queueTurn: a queued message automatically sent when the previous turn ends.
-  // The main process sends a marker chunk at the start of the stream; on that basis we mount the
-  // user message + assistant placeholder and register this turn's stream listener — without this
-  // step the messages run while the UI shows nothing (the direct cause of the old "queued message
-  // not sent" bug).
-  useEffect(() => {
-    /**
-     * Mount a main-process-initiated turn: user message + assistant placeholder + loading state +
-     * stream listener. Shared by both markers (they differ only in the user message's display
-     * blocks and the temporary id prefix).
-     */
-    const mountExternalTurn = (
-      topicId: number,
-      userMessage: Message,
-      assistantId: string,
-      turnId?: number
-    ): void => {
-      const initialAiMessage: Message = {
-        id: assistantId,
-        role: 'assistant',
-        content: '',
-        blocks: [],
-        timestamp: Date.now(),
-        toolCalls: [],
-        loading: true
-      }
-
-      // Mark the loading state (stop button enabled, sidebar spinner)
-      // This turn has really started: clear any green / yellow dot left over from the previous turn
-      beginTopicTurn(topicId)
-      isLoadingMapRef.current.set(topicId, true)
-      syncLoadingTopics()
-      if (currentTopicIdRef.current === topicId) {
-        setIsLoading(true)
-        setMessages((prev) => [...prev, userMessage, initialAiMessage])
-      }
-
-      // Update the session cache and start this turn's listener (later chunks are handled by it)
-      // The cache may have been cleared when the previous turn finished: when this topic is
-      // currently displayed, fall back to the React list; otherwise the first chunk of this turn
-      // would replace the whole visible message history
-      const session = sessionsRef.current.get(topicId)
-      const topicOnScreen = currentTopicIdRef.current === topicId
-      const base = session?.messages ?? (topicOnScreen ? messagesSnapshotRef.current : [])
-      sessionsRef.current.set(topicId, {
-        messages: [...base, userMessage, initialAiMessage],
-        inputValue: session?.inputValue ?? '',
-        attachments: session?.attachments ?? [],
-        sessionId: assistantId,
-        // A background turn with no cache starts from an empty base: mark the result so opening
-        // the topic loads the database history instead of restoring only this round.
-        partial: session?.partial ?? !topicOnScreen
-      })
-      currentSessionIdRef.current = assistantId
-      assistantIdByTopicRef.current.set(topicId, assistantId)
-      startStreamListener(topicId, assistantId, turnId)
-    }
-
-    const cleanup = harnessApi.harness.onStreamChunk((chunk: StreamChunk) => {
-      const topicId = chunk.__topicId ?? 0
-      if (!topicId) return
-
-      if (chunk.goalRound) {
-        const { round, objective } = chunk.goalRound
-        mountExternalTurn(
-          topicId,
-          {
-            id: `goal-user-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            role: 'user',
-            content: objective,
-            blocks: [{ type: 'goalRound', round, objective }],
-            timestamp: Date.now()
-          },
-          `goal-ai-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-          chunk.__turnId
-        )
-        return
-      }
-
-      if (chunk.queueTurn) {
-        const { text, attachments } = chunk.queueTurn
-        // Queued turns have no dataURL (attachment contents live only in the main process queue):
-        // listing file names here is enough — the bubble only explains what the message is, and
-        // the real attachments are sent with the request
-        mountExternalTurn(
-          topicId,
-          {
-            id: `queue-user-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            role: 'user',
-            content: text,
-            blocks: attachments.map((name) => ({ type: 'document' as const, fileName: name })),
-            timestamp: Date.now()
-          },
-          `queue-ai-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-          chunk.__turnId
-        )
-        return
-      }
-
-      // Scheduled-task turn: the text is the message delivered by the main process (same as what
-      // is persisted), so the live bubble matches the history after refresh
-      if (chunk.scheduleTurn) {
-        const { text } = chunk.scheduleTurn
-        mountExternalTurn(
-          topicId,
-          {
-            id: `schedule-user-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            role: 'user',
-            content: text,
-            blocks: [],
-            timestamp: Date.now()
-          },
-          `schedule-ai-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-          chunk.__turnId
-        )
-      }
-    })
-    return cleanup
-  }, [startStreamListener, syncLoadingTopics, beginTopicTurn])
+  // ── Conversation runtime: stream listeners + session cache (useHarnessStream) ──
+  // The extracted hook owns the per-topic stream listeners (chunk batching, done / error settling,
+  // lost-turn reconciliation), the session cache that keeps background turns alive, and the loading
+  // registry. It returns the registries that the topic handlers below still manipulate directly
+  // (delete / stop / new session), so their behavior stays exactly the same.
+  const {
+    sessionsRef,
+    isLoadingMapRef,
+    syncLoadingTopics,
+    saveSessionToCache,
+    restoreSessionFromCache,
+    startStreamListener,
+    chunkCleanupsRef,
+    doneCleanupsRef,
+    errorCleanupsRef,
+    assistantIdByTopicRef,
+    activeSubAgentCauseIdsRef
+  } = useHarnessStream({
+    inputValue,
+    attachments,
+    currentTopicIdRef,
+    messagesSnapshotRef,
+    currentSessionIdRef,
+    setMessages,
+    setIsLoading,
+    setInputValue,
+    setAttachments,
+    setLoadingTopicIds,
+    refreshTopics,
+    beginTopicTurn
+  })
 
   // ── Handlers ──
 
@@ -1630,9 +819,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
       }
     }
     if (mode == null) return
-    await harnessApi.harness
-      .setPermission({ topicId, mode, scope: 'topic' })
-      .catch(() => undefined)
+    await harnessApi.harness.setPermission({ topicId, mode, scope: 'topic' }).catch(() => undefined)
   }, [])
 
   /**
@@ -1768,10 +955,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
    * highlight it — otherwise a search hit cannot be located, breaking the flow at the last step.
    */
   const handleSelectTopic = useCallback(
-    async (
-      topic: HarnessTopicRow,
-      options?: { focusDialogueId?: number }
-    ): Promise<void> => {
+    async (topic: HarnessTopicRow, options?: { focusDialogueId?: number }): Promise<void> => {
       // Do not block switching while loading; free switching is allowed
 
       // The user opened this session = the just-completed green dot can go away (user requirement,
@@ -1819,8 +1003,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
       // But when "a search hit must be located", skip the cache early-return: the cache may not
       // contain the target message, so reload via pagination uniformly and let the paging logic
       // below ensure the target row enters the list.
-      const restored =
-        options?.focusDialogueId == null ? restoreSessionFromCache(topic.id) : false
+      const restored = options?.focusDialogueId == null ? restoreSessionFromCache(topic.id) : false
       if (restored) {
         // Restored from the cache; sync the loading state
         setIsLoading(isLoadingMapRef.current.get(topic.id) ?? false)
@@ -1935,20 +1118,27 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
   )
 
   /**
-   * Branch: copy the messages up to upToIndex in the current topic into a new topic.
+   * Branch: copy the conversation up to `upToIndex` into a new topic.
    *
-   * Three things must happen together, otherwise it looks like "clicked and nothing happened":
-   *  1) persist the new topic (createTopic) and copy each message (addDialogue);
-   *  2) **refresh the topic list** — the sidebar reads the topics state, and a topic created
-   *     without going through it never appears in the list;
-   *  3) **switch to the new topic** — reuse handleSelectTopic so it goes through the normal
-   *     loading / cache / pagination flow.
+   * The copy itself is done by the main process (`forkTopic` with `throughDialogueId`): it copies
+   * the persisted prefix atomically **and** carries over what makes a branch feel like the same
+   * conversation — each message's `created_at` (so the per-turn elapsed time stays correct), the
+   * per-message usage rows (token / cache details), `team_mode`, and the remapped compaction
+   * checkpoint (so the first branch turn continues from the same summarized context instead of
+   * immediately re-compacting the full pre-compaction history).
+   *
+   * The renderer used to create a topic and re-add the visible messages one by one; that path
+   * stamped every copied message with "now" and dropped usage/checkpoint state.
+   *
+   * A message that has no persisted row (failed persistence or an optimistic bubble) falls back to
+   * the visible-slice copy so the action still works.
    */
   const handleBranchConversation = useCallback(
     async (upToIndex: number): Promise<void> => {
       const messageKey = 'harness-branch'
       const slice = messages.slice(0, upToIndex + 1)
-      if (slice.length === 0) return
+      const branchPoint = slice[slice.length - 1]
+      if (!branchPoint) return
       try {
         viewMessage(messageKey, 'loading', t('harness.handlers.branchCreating'))
         const workspaceId = await getActiveWorkspaceId()
@@ -1957,23 +1147,18 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
         const title = t('harness.handlers.branchTitle', {
           title: firstQuestion.replace(/\s+/g, ' ').trim().slice(0, 30)
         })
-        const branchScope = getMemoryScope()
-        // A branch continues the same collaborative work: carry the source topic's team
-        // collaboration state over, otherwise a branch from a session with an open task board
-        // would suddenly lose the team_task_* tools and team prompt.
         const sourceTopicId = currentTopicIdRef.current
-        const branchTeamMode =
-          sourceTopicId != null
-            ? await harnessApi.harness
-                .getTeamMode(sourceTopicId)
-                .then((view) => view.enabled)
-                .catch(() => false)
-            : false
-        // The branch keeps the model and permission mode it was using: a new session created from
-        // this one should not silently fall back to the defaults.
-        const branchModelSpec = modelSpecOf(
-          providersRef.current.find((item) => item.id === selectedProviderIdRef.current)
-        )
+        // Prefer the row id the message already carries; if a done event was missed, the
+        // settled-turn index still knows which rows that turn wrote.
+        let throughDialogueId = resolveDialogueId(branchPoint)
+        if (throughDialogueId == null) {
+          const rows = await harnessApi.harness
+            .getTurnDialogueRows(branchPoint.id)
+            .catch(() => null)
+          throughDialogueId = rows?.assistantDialogueId ?? rows?.userDialogueId ?? null
+        }
+        // Permission modes live outside `harness_topic`, so the main-process fork cannot copy
+        // them; keep the source conversation's mode on the branch.
         const branchPermissionMode =
           sourceTopicId != null
             ? await harnessApi.harness
@@ -1981,32 +1166,59 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
                 .then((state) => state.mode)
                 .catch(() => null)
             : pendingPermissionModeRef.current
-        const newTopicId = await harnessApi.harness.createTopic(
-          workspaceId,
-          title,
-          branchModelSpec ?? undefined,
-          undefined,
-          // The branched session uses the **same memory** as the source (otherwise a branch from a plugin session would fall back to workspace memory)
-          branchScope,
-          branchTeamMode
-        )
+
+        let newTopicId: number
+        let branchMemoryScope: string | null
+        if (sourceTopicId != null && throughDialogueId != null) {
+          const forked = await harnessApi.harness.forkTopic(sourceTopicId, title, {
+            throughDialogueId
+          })
+          if (!forked) {
+            viewMessage(messageKey, 'error', t('harness.handlers.branchFailed'))
+            return
+          }
+          newTopicId = forked.id
+          branchMemoryScope = forked.memory_scope
+        } else {
+          // Fallback for a branch point that was never persisted: copy the visible slice. Its
+          // usage rows and checkpoint cannot be remapped, but the branch still contains the text.
+          const branchScope = getMemoryScope()
+          const branchTeamMode =
+            sourceTopicId != null
+              ? await harnessApi.harness
+                  .getTeamMode(sourceTopicId)
+                  .then((view) => view.enabled)
+                  .catch(() => false)
+              : false
+          const branchModelSpec = modelSpecOf(
+            providersRef.current.find((item) => item.id === selectedProviderIdRef.current)
+          )
+          branchMemoryScope = branchScope
+          newTopicId = await harnessApi.harness.createTopic(
+            workspaceId,
+            title,
+            branchModelSpec ?? undefined,
+            undefined,
+            branchScope,
+            branchTeamMode
+          )
+          for (const item of slice) {
+            await harnessApi.harness.addDialogue({
+              topic_id: newTopicId,
+              role: item.role,
+              content: item.content,
+              blocks: JSON.stringify(item.blocks ?? [])
+            })
+          }
+        }
         if (branchPermissionMode != null) {
           await harnessApi.harness
             .setPermission({ topicId: newTopicId, mode: branchPermissionMode, scope: 'topic' })
             .catch(() => undefined)
         }
-        // A "chat" mode branch is **another session**: it has its own directory, already switched
-        // to by the main process when creating the topic. Sync the active path here, otherwise the
-        // new branch would still read/write files in the parent session's directory.
-        if (isChatScope(branchScope)) notifyChatTopicActivated(workspaceId)
-        for (const item of slice) {
-          await harnessApi.harness.addDialogue({
-            topic_id: newTopicId,
-            role: item.role,
-            content: item.content,
-            blocks: JSON.stringify(item.blocks ?? [])
-          })
-        }
+        // A "chat" mode branch is **another session** with its own directory; the main process
+        // switched it when forking, so only the renderer's path mapping needs the event.
+        if (isChatScope(branchMemoryScope)) notifyChatTopicActivated(workspaceId)
         // Refresh the list first (the new topic has the newest updated_at and sits at the top of
         // page 0), then take its row from the refreshed result and switch to it
         const result = await harnessApi.harness.getAllTopicsPaginated(
@@ -2155,9 +1367,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
     if (!text) return
     const rawSource = typeof quote === 'string' ? null : quote.source
     const source =
-      rawSource?.kind === 'file' && rawSource.path
-        ? rawSource
-        : ({ kind: 'message' } as const)
+      rawSource?.kind === 'file' && rawSource.path ? rawSource : ({ kind: 'message' } as const)
     quoteIdRef.current += 1
     setPendingQuote({
       id: `quote-${Date.now()}-${quoteIdRef.current}`,
@@ -2413,8 +1623,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
           // Frontend id of the question: the main process remembers it next to the answer id, so
           // "delete this exchange" can still find the question row when `done` was missed. Only a
           // temporary id is useful here (a history row already carries its real id).
-          userMessageId:
-            resolveDialogueId(userMessage) == null ? userMessage.id : undefined,
+          userMessageId: resolveDialogueId(userMessage) == null ? userMessage.id : undefined,
           // Edit-and-resend: have the main process update this existing user message row instead
           // of inserting a new one (otherwise the database would get a duplicate question and the
           // history order would shift it to the end)
@@ -2598,7 +1807,9 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
           if (goal?.phase === 'active') {
             await harnessApi.harness
               .updateGoal({ topicId, action: 'pause' })
-              .catch((err) => console.warn('[Harness] Failed to pause the goal before planning:', err))
+              .catch((err) =>
+                console.warn('[Harness] Failed to pause the goal before planning:', err)
+              )
           }
         } else {
           await harnessApi.harness
@@ -2720,41 +1931,22 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
       /** Topic this exchange belongs to (captured before any await: the user could switch topics) */
       const deletedTopicId = currentTopicIdRef.current
 
-      const indicesToDelete: number[] = []
-      /** Index of this exchange's question (when it has one in the list) */
-      let userIndex = -1
-      /** Index of this exchange's answer (the key the main process remembers the turn by) */
-      let assistantIndex = -1
-
-      if (current.role === 'user') {
-        userIndex = msgIndex
-        indicesToDelete.push(msgIndex)
-        if (msgs[msgIndex + 1]?.role === 'assistant') {
-          assistantIndex = msgIndex + 1
-          indicesToDelete.push(assistantIndex)
-        }
-      } else if (current.role === 'assistant') {
-        if (msgIndex - 1 >= 0 && msgs[msgIndex - 1].role === 'user') {
-          userIndex = msgIndex - 1
-          indicesToDelete.push(userIndex)
-        }
-        indicesToDelete.push(msgIndex)
-        assistantIndex = msgIndex
-      }
-
       /**
-       * Resolve every target to its database row id.
+       * Resolve the exchange (question + answer) and its database row ids.
        *
-       * History messages and settled turns carry a real id already. A bubble that still has the
-       * temporary id has never proven to be persisted, so it must not be removed blindly: the main
-       * process keeps the row ids of every settled turn keyed by the temporary message ids (see
-       * services/harness/settled-turn-rows). No entry there means the turn persisted nothing (e.g.
-       * a send that failed before reaching the database) — only then is a local removal correct.
+       * History messages and settled turns carry a real id already; those ids must go into the
+       * delete set directly. A bubble that still has the temporary id has never proven to be
+       * persisted, so it must not be removed blindly: the main process keeps the row ids of every
+       * settled turn keyed by the temporary message ids (see services/harness/settled-turn-rows).
+       * No entry there means the turn persisted nothing (e.g. a send that failed before reaching
+       * the database) — only then is a local removal correct.
        */
-      const rowIds = new Set<number>()
-      const temporaryLookupKeys = [assistantIndex, userIndex]
-        .filter((index) => index >= 0 && resolveDialogueId(msgs[index]) == null)
-        .map((index) => msgs[index].id)
+      const {
+        indicesToDelete,
+        rowIds: persistedRowIds,
+        temporaryLookupKeys
+      } = resolveExchangeDeleteTargets(msgs, msgIndex)
+      const rowIds = new Set(persistedRowIds)
       if (temporaryLookupKeys.length > 0) {
         /** Ask the main process for the rows; true when a remembered turn answered */
         const collectTurnRows = async (): Promise<boolean> => {

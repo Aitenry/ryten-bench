@@ -11,10 +11,8 @@ import { getMainLanguage } from './index'
 export const zhCNScheduleToolTexts = {
   notConfigured: '定时任务存储未初始化，暂时不可用。',
   notFound: '找不到定时任务 {{id}}。',
-  created:
-    '已创建定时任务 {{id}}「{{title}}」：{{when}}；目标 {{target}}；下次执行 {{next}}。',
-  updated:
-    '已更新定时任务 {{id}}「{{title}}」：{{when}}；目标 {{target}}；下次执行 {{next}}。',
+  created: '已创建定时任务 {{id}}「{{title}}」：{{when}}；目标 {{target}}；下次执行 {{next}}。',
+  updated: '已更新定时任务 {{id}}「{{title}}」：{{when}}；目标 {{target}}；下次执行 {{next}}。',
   updatedFields: '已更新定时任务 {{id}}「{{title}}」：{{fields}}{{next}}；目标 {{target}}。',
   unknownTargetConversation:
     '找不到会话 #{{topicId}}。请先用 schedule_targets 查看可用会话，再把它的 #id 作为 targetConversationId；不要读 settings、日志或数据库来猜 id。',
@@ -132,7 +130,8 @@ export const enUSScheduleToolTexts: typeof zhCNScheduleToolTexts = {
   targetModeChat: 'chat',
   targetModeWork: 'work',
   targetModePlugin: 'plugin',
-  targetsHeader: 'Conversations a scheduled task can target ({{count}}, most recently active first):',
+  targetsHeader:
+    'Conversations a scheduled task can target ({{count}}, most recently active first):',
   targetsItem:
     '- #{{topicId}} "{{title}}" · workspace "{{workspace}}" (#{{workspaceId}}, {{mode}}) · {{updated}}{{current}}',
   targetsEmpty:

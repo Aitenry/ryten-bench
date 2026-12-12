@@ -23,7 +23,8 @@ export const ${vars.pascal}ZhCN = {
       overview: '概览',
       records: '记录',
       pending: '待完成',
-      loading: '读取中…'
+      loading: '读取中…',
+      tableTooSmall: '空间不足，放大窗口后显示表格'
     },
     form: {
       createTitle: '新建记录',

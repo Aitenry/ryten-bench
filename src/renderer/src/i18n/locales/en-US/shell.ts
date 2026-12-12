@@ -179,4 +179,3 @@ export const enUSShell: typeof zhCNShell = {
     completedSummary_other: '{{entityCount}} entities, {{relationCount}} relations'
   }
 }
-

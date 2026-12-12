@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { harnessApi } from '@renderer/api/harness'
 import { requestOpenTopic } from '@renderer/utils/harness/open-topic-request'
 import type { NotificationTarget } from '@shared/notifications'
+import { ROUTES } from '@renderer/route/paths'
 
 /**
  * Open an assistant conversation by id.
@@ -25,7 +26,7 @@ export function useOpenHarnessTopic(): (topicId: number) => Promise<boolean> {
       // No assistant sidebar (the standalone /login layout) took the request: plain navigation is
       // the best that page can do, and it keeps the old "click a notification, land in the app"
       // behaviour instead of a silent no-op.
-      if (!requestOpenTopic(topic)) navigate('/harness')
+      if (!requestOpenTopic(topic)) navigate(ROUTES.harness)
       return true
     },
     [navigate]

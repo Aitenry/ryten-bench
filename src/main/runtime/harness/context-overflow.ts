@@ -53,9 +53,9 @@ const CONTEXT_OVERFLOW_PATTERNS: readonly RegExp[] = [
   /token limit/i,
   /context_length_exceeded/i,
   /CONTEXT_WINDOW_EXCEEDED/,
-  // Chinese gateways: 上下文超长 / 上下文预算 / 超出上下文
-  /上下文(?:长度|窗口|预算)?[^，。;；]{0,16}(?:超|限制)/,
-  /超出[^，。;；]{0,8}上下文/
+  // Chinese gateways (wordings escaped as \uXXXX): over-long context / context budget / over context
+  /\u4E0A\u4E0B\u6587(?:\u957F\u5EA6|\u7A97\u53E3|\u9884\u7B97)?[^\uFF0C\u3002;\uFF1B]{0,16}(?:\u8D85|\u9650\u5236)/,
+  /\u8D85\u51FA[^\uFF0C\u3002;\uFF1B]{0,8}\u4E0A\u4E0B\u6587/
 ]
 
 /** Whether an error message means the request was rejected because it is over the context budget */

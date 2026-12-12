@@ -20,6 +20,7 @@ import { scanWorkshopLayouts } from './layout'
 import { isWorkshopConfigured, workshopHostOrNull, type WorkshopHost } from './host'
 import { sanitizePluginCss } from '../../shared/plugin/css-safety'
 import { HOST_FORCED_PACKAGES, type DependencyReport } from './deps'
+import { PLUGIN_MAIN_FILE, PLUGIN_MANIFEST_FILE } from '../../shared/plugin/package'
 
 /**
  * Acceptance battery: turns "does this plugin work once installed" into a set of
@@ -205,19 +206,22 @@ function loadSmokeCases(draftRoot: string): { cases: SmokeCases | null; error?: 
     .trim()
   const match = /^export\s+default\s+([\s\S]+?);?$/.exec(body)
   if (!match) {
-    return { cases: null, error: 'workshop.smoke.mjs 只支持 `export default { … }` 一个导出表达式' }
+    return {
+      cases: null,
+      error: 'workshop.smoke.mjs must contain one `export default { … }` expression'
+    }
   }
   try {
     const value = new Function(`return (${match[1]});`)() as SmokeCases
     if (!value || typeof value !== 'object' || typeof value.channels !== 'object') {
-      return { cases: null, error: 'workshop.smoke.mjs 的 default 需要形如 { channels: { … } }' }
+      return { cases: null, error: 'workshop.smoke.mjs default must look like { channels: { … } }' }
     }
     if (value.cleanup !== undefined && !Array.isArray(value.cleanup)) {
-      return { cases: null, error: 'workshop.smoke.mjs 的 cleanup 需要是数组' }
+      return { cases: null, error: 'workshop.smoke.mjs cleanup must be an array' }
     }
     return { cases: value }
   } catch (err) {
-    return { cases: null, error: `workshop.smoke.mjs 求值失败：${(err as Error).message}` }
+    return { cases: null, error: `workshop.smoke.mjs evaluation failed: ${(err as Error).message}` }
   }
 }
 
@@ -232,15 +236,15 @@ async function runExpect(
       const result = await (expect as (v: unknown) => unknown)(value)
       if (result === true || result === undefined) return { ok: true }
       if (typeof result === 'string') return { ok: false, detail: result }
-      return { ok: false, detail: `expect 返回了 ${JSON.stringify(result)}` }
+      return { ok: false, detail: `expect returned ${JSON.stringify(result)}` }
     } catch (err) {
-      return { ok: false, detail: `expect 抛错：${(err as Error).message}` }
+      return { ok: false, detail: `expect threw: ${(err as Error).message}` }
     }
   }
   const same = JSON.stringify(expect) === JSON.stringify(value)
   return same
     ? { ok: true }
-    : { ok: false, detail: `期望 ${JSON.stringify(expect)}，实际 ${JSON.stringify(value)}` }
+    : { ok: false, detail: `expected ${JSON.stringify(expect)}, got ${JSON.stringify(value)}` }
 }
 
 /**
@@ -283,7 +287,7 @@ function resolveSmokeArgs(
 function checkManifest(manifest: Record<string, unknown> | null, id: string): WorkshopCheck {
   const base: WorkshopCheck = {
     id: 'pkg.manifest',
-    title: '清单 plugin.json',
+    title: 'Manifest plugin.json',
     status: 'pass',
     fatal: true
   }
@@ -291,31 +295,31 @@ function checkManifest(manifest: Record<string, unknown> | null, id: string): Wo
     return {
       ...base,
       status: 'fail',
-      detail: 'plugin.json 缺失或不是合法 JSON',
-      hint: '补一份 plugin.json（字段见 WORKSHOP.md 第 3 节）'
+      detail: 'plugin.json is missing or not valid JSON',
+      hint: 'add a plugin.json (fields are in WORKSHOP.md section 3)'
     }
   }
   const problems: string[] = []
   if (typeof manifest.id !== 'string' || manifest.id !== id) {
-    problems.push(`id 必须是 '${id}'（当前 ${JSON.stringify(manifest.id)}）`)
+    problems.push(`id must be '${id}' (currently ${JSON.stringify(manifest.id)})`)
   }
   if (typeof manifest.name !== 'string' || manifest.name.trim() === '')
-    problems.push('缺 name（展示名）')
+    problems.push('missing name (display name)')
   if (typeof manifest.version !== 'string' || !/^\d+\.\d+\.\d+/.test(manifest.version)) {
-    problems.push('version 必须是 semver（如 "0.1.0"）')
+    problems.push('version must be semver (e.g. "0.1.0")')
   }
   if (problems.length > 0) {
     return {
       ...base,
       status: 'fail',
       detail: problems.join('；'),
-      hint: '按 WORKSHOP.md 第 3 节改 plugin.json（entry 由构建写入，不要手写）'
+      hint: 'edit plugin.json as described in WORKSHOP.md section 3 (entry is written by the build; do not hand-write it)'
     }
   }
   const extras: string[] = []
   if (Array.isArray(manifest.routes) && manifest.routes.length > 0)
-    extras.push(`${manifest.routes.length} 条路由`)
-  if (manifest.background === true) extras.push('后台常驻')
+    extras.push(`${manifest.routes.length} routes`)
+  if (manifest.background === true) extras.push('background resident')
   return {
     ...base,
     detail: `${String(manifest.name)} v${String(manifest.version)}${extras.length ? `（${extras.join('、')}）` : ''}`
@@ -327,14 +331,29 @@ function checkManifest(manifest: Record<string, unknown> | null, id: string): Wo
  * main-process privileges).
  */
 const RISK_PATTERNS: { re: RegExp; label: string }[] = [
-  { re: /child_process|execSync\(|spawnSync\(|\bspawn\(/, label: '起子进程（child_process）' },
-  { re: /fs\.rmSync\([^)]*recursive:\s*true/, label: '递归删目录（fs.rmSync recursive）' },
-  { re: /process\.exit\(/, label: '直接退出应用（process.exit）' },
-  { re: /\beval\(|new Function\(/, label: '动态求值（eval / new Function）' },
-  { re: /["'](node:)?net["']|["'](node:)?http["']/, label: '原始网络访问（net / http）' },
-  { re: /shell\.openExternal|shell\.openPath/, label: '调起系统程序（shell.openExternal）' },
-  { re: /webContents\.(send|executeJavaScript)/, label: '直接操作渲染进程（webContents）' },
-  { re: /ipcMain\.(handle|on)\(/, label: '绕过 ctx.registerIpc 直接注册通道' }
+  {
+    re: /child_process|execSync\(|spawnSync\(|\bspawn\(/,
+    label: 'spawns a child process (child_process)'
+  },
+  {
+    re: /fs\.rmSync\([^)]*recursive:\s*true/,
+    label: 'recursive directory delete (fs.rmSync recursive)'
+  },
+  { re: /process\.exit\(/, label: 'exits the app directly (process.exit)' },
+  { re: /\beval\(|new Function\(/, label: 'dynamic evaluation (eval / new Function)' },
+  { re: /["'](node:)?net["']|["'](node:)?http["']/, label: 'raw network access (net / http)' },
+  {
+    re: /shell\.openExternal|shell\.openPath/,
+    label: 'launches a system program (shell.openExternal)'
+  },
+  {
+    re: /webContents\.(send|executeJavaScript)/,
+    label: 'manipulates the renderer directly (webContents)'
+  },
+  {
+    re: /ipcMain\.(handle|on)\(/,
+    label: 'registers a channel directly instead of through ctx.registerIpc'
+  }
 ]
 
 /**
@@ -350,22 +369,22 @@ const HOST_SAFETY_RULES: Array<{ re: RegExp; label: string; hint: string }> = [
   {
     re: /\bprocess\.exit\s*\(/,
     label: 'process.exit()',
-    hint: '删掉退出调用：插件是宿主的一部分，应用何时退出由宿主决定（运行期也会被拦截）'
+    hint: 'remove the exit call: a plugin is part of the host, and the host decides when the app exits (also blocked at runtime)'
   },
   {
     re: /\bprocess\.abort\s*\(/,
     label: 'process.abort()',
-    hint: '删掉 abort：它会让整个应用无清理地死掉（运行期也会被拦截）'
+    hint: 'remove abort: it kills the whole app without cleanup (also blocked at runtime)'
   },
   {
     re: /\bprocess\.kill\s*\(\s*process\.pid/,
-    label: 'process.kill(自己)',
-    hint: '删掉自杀调用：应用何时退出由宿主决定（运行期也会被拦截）'
+    label: 'process.kill(self)',
+    hint: 'remove the self-kill: the host decides when the app exits (also blocked at runtime)'
   },
   {
     re: /\bipcMain\s*\.\s*(?:handle|handleOnce|on)\s*\(/,
-    label: '直接注册 ipcMain 通道',
-    hint: '通道一律经 ctx.registerIpc 注册，否则停用/卸载时摘不掉（宿主会留下永远应答的通道）'
+    label: 'registers an ipcMain channel directly',
+    hint: 'register every channel through ctx.registerIpc; otherwise disable/uninstall cannot remove it (the host keeps a channel that answers forever)'
   }
 ]
 
@@ -374,7 +393,7 @@ const HOST_SAFETY_RULES: Array<{ re: RegExp; label: string; hint: string }> = [
  * only looks at call shapes).
  */
 function safetyScan(outDir: string): Array<{ label: string; hint: string; file: string }> {
-  const file = path.join(outDir, 'main.cjs')
+  const file = path.join(outDir, PLUGIN_MAIN_FILE)
   if (!fs.existsSync(file)) return []
   let code = ''
   try {
@@ -384,7 +403,8 @@ function safetyScan(outDir: string): Array<{ label: string; hint: string; file: 
   }
   const findings: Array<{ label: string; hint: string; file: string }> = []
   for (const rule of HOST_SAFETY_RULES) {
-    if (rule.re.test(code)) findings.push({ label: rule.label, hint: rule.hint, file: 'main.cjs' })
+    if (rule.re.test(code))
+      findings.push({ label: rule.label, hint: rule.hint, file: PLUGIN_MAIN_FILE })
   }
   return findings
 }
@@ -442,7 +462,9 @@ const REMOVED_INJECT_KEYS: readonly string[] = ['menu', 'globalComponent', 'bott
 
 /** Read a string-array field from a JSON manifest without trusting its shape */
 function stringArrayOf(value: unknown): string[] {
-  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string')
+    : []
 }
 
 /**
@@ -488,13 +510,13 @@ async function runMainSmoke(
   }
   const base: WorkshopCheck = {
     id: 'main.smoke',
-    title: '主进程冒烟（真实装载）',
+    title: 'Main-process smoke test (real load)',
     status: 'pass',
     fatal: true
   }
-  const entry = path.join(outDir, 'main.cjs')
+  const entry = path.join(outDir, PLUGIN_MAIN_FILE)
   if (!fs.existsSync(entry)) {
-    return { check: { ...base, status: 'fail', detail: '产物里没有 main.cjs' }, smoke }
+    return { check: { ...base, status: 'fail', detail: 'the output has no main.cjs' }, smoke }
   }
 
   const record = createRecordingContext(id)
@@ -509,8 +531,8 @@ async function runMainSmoke(
       check: {
         ...base,
         status: 'fail',
-        detail: `require 失败：${(err as Error).message}`,
-        hint: '通常是引了宿主没有的模块（见 pkg.host-main）或产物语法问题'
+        detail: `require failed: ${(err as Error).message}`,
+        hint: 'usually a module the host does not provide (see pkg.host-main) or a syntax problem in the output'
       },
       smoke
     }
@@ -521,8 +543,8 @@ async function runMainSmoke(
       check: {
         ...base,
         status: 'fail',
-        detail: 'main.cjs 没有导出 install(ctx)',
-        hint: '主进程入口需要 `export function install(ctx)`'
+        detail: 'main.cjs does not export install(ctx)',
+        hint: 'the main entry must export `export function install(ctx)`'
       },
       smoke
     }
@@ -537,8 +559,8 @@ async function runMainSmoke(
       check: {
         ...base,
         status: 'fail',
-        detail: `install(ctx) 抛出：${(err as Error).message}`,
-        hint: 'install 里有立即抛错的代码（读文件/读设置/参数校验）；挪进 handler 里或加兜底'
+        detail: `install(ctx) threw: ${(err as Error).message}`,
+        hint: 'install throws immediately (file/settings read, argument validation); move it into a handler or add a fallback'
       },
       smoke
     }
@@ -556,7 +578,7 @@ async function runMainSmoke(
   const prefix = `plugin:${record.namespace}:`
   const badChannels = smoke.channels.filter((channel) => !channel.startsWith(prefix))
   if (badChannels.length > 0)
-    problems.push(`通道没有落在 ${prefix} 前缀内：${badChannels.join('、')}`)
+    problems.push(`channel is outside the ${prefix} prefix: ${badChannels.join(', ')}`)
 
   // Smoke cases: called through the real handlers, with arguments and assertions from the draft
   const loadedCases = loadSmokeCases(draftRoot)
@@ -573,7 +595,7 @@ async function runMainSmoke(
         smoke.cases.push({
           name: channel,
           ok: false,
-          detail: `通道不存在（插件注册的是：${smoke.channels.join('、') || '（无）'}）`,
+          detail: `channel does not exist (the plugin registers: ${smoke.channels.join(', ') || '(none)'})`,
           durationMs: Date.now() - caseStarted
         })
         continue
@@ -592,7 +614,7 @@ async function runMainSmoke(
         smoke.cases.push({
           name: channel,
           ok: false,
-          detail: `调用抛出：${(err as Error).message}`,
+          detail: `call threw: ${(err as Error).message}`,
           durationMs: Date.now() - caseStarted
         })
       }
@@ -610,7 +632,7 @@ async function runMainSmoke(
       const channel = typeof step.channel === 'string' ? step.channel : ''
       const caseStarted = Date.now()
       if (channel === '') {
-        smoke.cases.push({ name: 'cleanup', ok: false, detail: 'cleanup 缺少 channel' })
+        smoke.cases.push({ name: 'cleanup', ok: false, detail: 'cleanup is missing channel' })
         continue
       }
       const handler = record.channels[channel] as ((...args: unknown[]) => unknown) | undefined
@@ -618,7 +640,7 @@ async function runMainSmoke(
         smoke.cases.push({
           name: `cleanup ${channel}`,
           ok: false,
-          detail: '收尾通道不存在',
+          detail: 'cleanup channel does not exist',
           durationMs: Date.now() - caseStarted
         })
         continue
@@ -629,7 +651,7 @@ async function runMainSmoke(
         smoke.cases.push({
           name: `cleanup ${channel}`,
           ok: true,
-          detail: `跳过（前置结果不可用：${resolved.missing.join('、')}）`,
+          detail: `skipped (previous result unavailable: ${resolved.missing.join(', ')})`,
           durationMs: Date.now() - caseStarted
         })
         continue
@@ -647,7 +669,7 @@ async function runMainSmoke(
         smoke.cases.push({
           name: `cleanup ${channel}`,
           ok: false,
-          detail: `收尾抛出：${(err as Error).message}`,
+          detail: `cleanup threw: ${(err as Error).message}`,
           durationMs: Date.now() - caseStarted
         })
       }
@@ -656,8 +678,8 @@ async function runMainSmoke(
     const failedCases = smoke.cases.filter((c) => !c.ok)
     if (failedCases.length > 0) {
       problems.push(
-        `冒烟用例 ${failedCases.length}/${smoke.cases.length} 条失败：` +
-          failedCases.map((c) => `${c.name}（${c.detail ?? '断言不通过'}）`).join('；')
+        `Smoke cases failed: ${failedCases.length}/${smoke.cases.length} — ` +
+          failedCases.map((c) => `${c.name} (${c.detail ?? 'assertion failed'})`).join('; ')
       )
     }
   }
@@ -666,29 +688,29 @@ async function runMainSmoke(
   record.dispose()
   if (smoke.effects > 0 && record.rolledBack < smoke.effects) {
     problems.push(
-      `有 ${smoke.effects - record.rolledBack} 个 effect 没有返回回滚函数（插件停用时不会撤销）`
+      `${smoke.effects - record.rolledBack} effect(s) did not return a rollback function (disable will not undo them)`
     )
   }
   try {
     record.dispose()
   } catch (err) {
-    problems.push(`重复 dispose 抛错：${(err as Error).message}`)
+    problems.push(`duplicate dispose threw: ${(err as Error).message}`)
   }
   clearRequireCache(entry)
 
   smoke.durationMs = Date.now() - startedAt
-  const detailParts = [`通道 ${smoke.channels.length} 个`]
-  if (smoke.events.length > 0) detailParts.push(`事件通道 ${smoke.events.length} 个`)
+  const detailParts = [`${smoke.channels.length} channel(s)`]
+  if (smoke.events.length > 0) detailParts.push(`${smoke.events.length} event channel(s)`)
   if (smoke.contributions.length > 0) {
     detailParts.push(
-      `贡献 ${smoke.contributions.map((c) => `${c.key}:${c.labels.join('/') || '（无标签）'}`).join('、')}`
+      `Contributions: ${smoke.contributions.map((c) => `${c.key}:${c.labels.join('/') || '(no labels)'}`).join(', ')}`
     )
   }
   if (smoke.effects > 0)
-    detailParts.push(`可逆效果 ${smoke.effects} 个（已回滚 ${record.rolledBack}）`)
+    detailParts.push(`${smoke.effects} reversible effect(s) (${record.rolledBack} rolled back)`)
   if (smoke.cases.length > 0) {
     detailParts.push(
-      `冒烟用例 ${smoke.cases.filter((c) => c.ok).length}/${smoke.cases.length} 通过`
+      `Smoke cases passed: ${smoke.cases.filter((c) => c.ok).length}/${smoke.cases.length}`
     )
   }
 
@@ -700,7 +722,7 @@ async function runMainSmoke(
       hint:
         problems.length === 0
           ? undefined
-          : '按点名改：通道前缀必须 plugin:<id>: / 每个通道要有函数 / effect 要返回回滚函数 / 冒烟用例断言'
+          : 'Fix the listed items: channel prefix must be plugin:<id>: / every channel needs a function / effects must return a rollback / smoke assertions'
     },
     smoke
   }
@@ -757,22 +779,26 @@ export async function verifyDraft(id: string, opts: VerifyOptions = {}): Promise
   }
 
   if (!isWorkshopConfigured() || !host) {
-    return bail('工坊接线', '插件工坊尚未接线（宿主未注入工坊能力）', {
-      ok: false,
-      durationMs: 0,
-      files: [],
-      errors: ['插件工坊尚未接线'],
-      warnings: []
-    })
+    return bail(
+      'Workshop wiring',
+      'The plugin workshop is not wired up (the host did not inject workshop capabilities)',
+      {
+        ok: false,
+        durationMs: 0,
+        files: [],
+        errors: ['The plugin workshop is not wired up'],
+        warnings: []
+      }
+    )
   }
 
   const draftRoot = draftDir(id)
   if (!fs.existsSync(draftRoot)) {
-    const report = bail('草稿存在', `草稿 '${id}' 不存在`, {
+    const report = bail('Draft exists', `Draft '${id}' does not exist`, {
       ok: false,
       durationMs: 0,
       files: [],
-      errors: [`草稿 '${id}' 不存在`],
+      errors: [`Draft '${id}' does not exist`],
       warnings: []
     })
     writeJson(reportPath(id), report)
@@ -793,11 +819,11 @@ export async function verifyDraft(id: string, opts: VerifyOptions = {}): Promise
   if (!build.ok) {
     push({
       id: 'pkg.build',
-      title: '构建产物',
+      title: 'Build output',
       status: 'fail',
       fatal: true,
-      detail: build.errors.join(' / ') || '构建失败',
-      hint: '先修构建错误（宿主说明符 / 第三方依赖 / 语法），再跑验收',
+      detail: build.errors.join(' / ') || 'build failed',
+      hint: 'fix the build errors first (host specifiers / third-party deps / syntax), then re-run verification',
       durationMs: build.durationMs
     })
     const report: WorkshopReport = {
@@ -814,23 +840,23 @@ export async function verifyDraft(id: string, opts: VerifyOptions = {}): Promise
 
   push({
     id: 'pkg.build',
-    title: '构建产物',
+    title: 'Build output',
     status: 'pass',
-    detail: `${build.files.length} 个文件，共 ${Math.round(
+    detail: `${build.files.length} files, ${Math.round(
       build.files.reduce((sum, f) => sum + f.size, 0) / 1024
     )}KB，${build.durationMs}ms`,
     durationMs: build.durationMs
   })
 
   // ── Entries ───────────────────────────────────────────────────────────────
-  const entryFiles = ['plugin.json', 'main.cjs', 'renderer.mjs']
+  const entryFiles = [PLUGIN_MANIFEST_FILE, PLUGIN_MAIN_FILE, 'renderer.mjs']
   const missingEntries = entryFiles.filter(
     (file) =>
       !fs.existsSync(path.join(outDir, file)) || fs.statSync(path.join(outDir, file)).size === 0
   )
   push({
     id: 'pkg.entries',
-    title: '入口文件',
+    title: 'Entry files',
     status: missingEntries.length === 0 ? 'pass' : 'fail',
     fatal: true,
     detail:
@@ -838,29 +864,32 @@ export async function verifyDraft(id: string, opts: VerifyOptions = {}): Promise
         ? entryFiles
             .map((f) => `${f} ${Math.round(fs.statSync(path.join(outDir, f)).size / 1024)}KB`)
             .join('、')
-        : `缺失/空文件：${missingEntries.join('、')}`,
+        : `missing/empty file(s): ${missingEntries.join(', ')}`,
     hint:
       missingEntries.length > 0
-        ? '渲染层入口必须是 renderer/plugin.tsx（或 .ts/.jsx/.js）'
+        ? 'The renderer entry must be renderer/plugin.tsx (or .ts/.jsx/.js)'
         : undefined
   })
 
   // ── Identity (reserved ids / namespace occupancy) ─────────────────────────
   const identityProblems: string[] = []
-  if (RESERVED_DRAFT_IDS.has(id)) identityProblems.push(`'${id}' 是宿主保留 id`)
+  if (RESERVED_DRAFT_IDS.has(id)) identityProblems.push(`'${id}' is a host-reserved id`)
   if (host.usedNamespaces(id).includes(id)) {
-    identityProblems.push(`通道命名空间 plugin:${id}: 已被别的插件占用`)
+    identityProblems.push(`channel namespace plugin:${id}: is already used by another plugin`)
   }
   push({
     id: 'pkg.identity',
-    title: '插件身份',
+    title: 'Plugin identity',
     status: identityProblems.length === 0 ? 'pass' : 'fail',
     fatal: true,
     detail:
       identityProblems.length === 0
-        ? `id=${id}，命名空间 plugin:${id}: 可用`
+        ? `id=${id}, namespace plugin:${id}: is available`
         : identityProblems.join('；'),
-    hint: identityProblems.length > 0 ? '换一个草稿 id（保留 id 不能用）' : undefined
+    hint:
+      identityProblems.length > 0
+        ? 'choose another draft id (reserved ids cannot be used)'
+        : undefined
   })
 
   // ── Main-process host specifiers ──────────────────────────────────────────
@@ -888,22 +917,22 @@ export async function verifyDraft(id: string, opts: VerifyOptions = {}): Promise
   })
   push({
     id: 'pkg.host-main',
-    title: '主进程宿主依赖',
+    title: 'Main-process host dependencies',
     status: missingMainHost.length === 0 && unresolvable.length === 0 ? 'pass' : 'fail',
     fatal: missingMainHost.length > 0,
     detail:
       missingMainHost.length > 0
-        ? `不在宿主运行时表里：${missingMainHost.join('、')}`
+        ? `not in the host runtime table: ${missingMainHost.join(', ')}`
         : unresolvable.length > 0
-          ? `宿主应用根解析不到：${unresolvable.join('、')}`
+          ? `not resolvable from the host app root: ${unresolvable.join(', ')}`
           : mainSpecs.length === 0
-            ? '没有引用宿主模块'
-            : `${mainSpecs.length} 个：${mainSpecs.join('、')}`,
+            ? 'no host modules are referenced'
+            : `${mainSpecs.length}: ${mainSpecs.join(', ')}`,
     hint:
       missingMainHost.length > 0
-        ? '把模块加进 src/main/plugins/runtime.ts 的宿主运行时表，或改用表里已有的键（见 WORKSHOP.md 第 5 节）'
+        ? 'Add the module to the host runtime table in src/main/plugins/runtime.ts, or use an existing key (see WORKSHOP.md section 5)'
         : unresolvable.length > 0
-          ? '宿主没装这个依赖：改用宿主已有的模块（electron / electron-log / zod/v4 / @host/main/ai/tools 等）'
+          ? 'The host does not provide this dependency: use a module the host ships (electron / electron-log / zod/v4 / @host/main/ai/tools …)'
           : undefined
   })
 
@@ -925,7 +954,9 @@ export async function verifyDraft(id: string, opts: VerifyOptions = {}): Promise
         )
       }
     } catch {
-      depProblems.push('草稿 package.json 不是合法 JSON，依赖声明无法核对')
+      depProblems.push(
+        'The draft package.json is not valid JSON; dependency declarations cannot be checked'
+      )
     }
   }
   let dependencyReport: DependencyReport | null = null
@@ -936,7 +967,7 @@ export async function verifyDraft(id: string, opts: VerifyOptions = {}): Promise
         fs.readFileSync(dependencyReportFile, 'utf-8')
       ) as DependencyReport
     } catch {
-      depProblems.push('产物 plugin-deps.json 解析失败（重新构建）')
+      depProblems.push('Failed to parse the output plugin-deps.json (rebuild)')
     }
   }
   const depDecisions = dependencyReport
@@ -947,7 +978,7 @@ export async function verifyDraft(id: string, opts: VerifyOptions = {}): Promise
     const decision = depDecisionByName.get(name)
     if (!decision) {
       depProblems.push(
-        `package.json 声明了 '${name}'@${range}，但它没有参与构建（重新 plugin_build）`
+        `package.json declares '${name}'@${range}, but it did not take part in the build (run plugin_build again)`
       )
       continue
     }
@@ -955,20 +986,27 @@ export async function verifyDraft(id: string, opts: VerifyOptions = {}): Promise
       try {
         host.loader.resolve(name)
       } catch {
-        depProblems.push(`复用了宿主依赖 '${name}'，但宿主应用根已解析不到它`)
+        depProblems.push(
+          `Reused host dependency '${name}', but it no longer resolves from the host app root`
+        )
       }
     }
-    if (decision.source === 'plugin') depNotes.push(`${name}@${decision.version ?? '?'}（打进产物）`)
+    if (decision.source === 'plugin')
+      depNotes.push(`${name}@${decision.version ?? '?'} (bundled into the output)`)
     if (decision.source === 'plugin-runtime') {
-      depNotes.push(`${name}@${decision.version ?? '?'}（原生，运行期从产物 node_modules 加载）`)
+      depNotes.push(
+        `${name}@${decision.version ?? '?'} (native; loaded from the output node_modules at runtime)`
+      )
     }
   }
   if (Object.keys(declaredDeps).length === 0 && depDecisions.length === 0) {
-    depNotes.push('没有第三方依赖（只用宿主能力）')
+    depNotes.push('No third-party dependencies (host capabilities only)')
   }
   for (const decision of depDecisions) {
     if (HOST_FORCED_PACKAGES.has(decision.name) && decision.source === 'plugin') {
-      depProblems.push(`宿主单例 '${decision.name}' 被插件打包了一份（构建策略异常）`)
+      depProblems.push(
+        `Host singleton '${decision.name}' was bundled by the plugin (build strategy violation)`
+      )
     }
   }
   const depVersionsByName = new Map<string, Set<string>>()
@@ -985,7 +1023,9 @@ export async function verifyDraft(id: string, opts: VerifyOptions = {}): Promise
         'package.json'
       )
       if (!fs.existsSync(copiedManifest)) {
-        depProblems.push(`原生依赖 '${decision.name}' 未复制到产物 node_modules（重新构建）`)
+        depProblems.push(
+          `Native dependency '${decision.name}' was not copied into the output node_modules (rebuild)`
+        )
       } else {
         try {
           const copiedVersion = (
@@ -997,11 +1037,13 @@ export async function verifyDraft(id: string, opts: VerifyOptions = {}): Promise
             copiedVersion !== decision.version
           ) {
             depProblems.push(
-              `原生依赖 '${decision.name}' 版本不一致：报告 ${decision.version}，产物 ${copiedVersion}`
+              `Native dependency '${decision.name}' version mismatch: report ${decision.version}, output ${copiedVersion}`
             )
           }
         } catch {
-          depProblems.push(`原生依赖 '${decision.name}' 的产物 package.json 无法解析`)
+          depProblems.push(
+            `Cannot parse the output package.json of native dependency '${decision.name}'`
+          )
         }
       }
     }
@@ -1012,13 +1054,13 @@ export async function verifyDraft(id: string, opts: VerifyOptions = {}): Promise
   for (const [name, versions] of depVersionsByName) {
     if (versions.size > 1) {
       depProblems.push(
-        `'${name}' 在产物里出现多个版本：${[...versions].join(' / ')}（同一个包不允许重复）`
+        `'${name}' appears in multiple versions in the output: ${[...versions].join(' / ')} (duplicates are not allowed)`
       )
     }
   }
   push({
     id: 'pkg.deps',
-    title: '插件依赖与去重',
+    title: 'Plugin dependencies and deduplication',
     status: depProblems.length === 0 ? 'pass' : 'fail',
     fatal: depProblems.length > 0,
     detail:
@@ -1026,10 +1068,10 @@ export async function verifyDraft(id: string, opts: VerifyOptions = {}): Promise
         ? depProblems.join('；')
         : depNotes.length > 0
           ? depNotes.join('、')
-          : '只用宿主能力，没有第三方依赖',
+          : 'Host capabilities only, no third-party dependencies',
     hint:
       depProblems.length > 0
-        ? '规则：宿主已提供的包优先复用（不重复打包）；宿主没有的包在该插件目录 npm install 后重新构建；不要自带与宿主冲突的版本'
+        ? 'Rule: reuse packages the host provides (never bundle a duplicate); for packages the host lacks, npm install in the plugin directory and rebuild; do not carry a version that conflicts with the host'
         : undefined
   })
 
@@ -1038,18 +1080,18 @@ export async function verifyDraft(id: string, opts: VerifyOptions = {}): Promise
   const declaredNetwork = stringArrayOf(manifest?.permissions).includes('network')
   push({
     id: 'pkg.network',
-    title: '出网声明',
+    title: 'Network declaration',
     status: networkUses.length === 0 ? 'pass' : declaredNetwork ? 'pass' : 'warn',
     fatal: false,
     detail:
       networkUses.length === 0
-        ? '没有检测到出网调用'
+        ? 'No network calls detected'
         : declaredNetwork
-          ? `已声明 network；检测到：${networkUses.join('、')}`
-          : `检测到出网调用，但 plugin.json 没有声明 "network"：${networkUses.join('、')}`,
+          ? `network is declared; detected: ${networkUses.join(', ')}`
+          : `Network calls detected, but plugin.json does not declare "network": ${networkUses.join(', ')}`,
     hint:
       networkUses.length > 0 && !declaredNetwork
-        ? '在 plugin.json 的 permissions 里加 "network"；优先用 ctx.net.fetch(...)（宿主会加超时与 8MiB 响应上限）'
+        ? 'Add "network" to plugin.json permissions; prefer ctx.net.fetch(...) (the host adds a timeout and an 8MiB response cap)'
         : undefined
   })
 
@@ -1058,16 +1100,16 @@ export async function verifyDraft(id: string, opts: VerifyOptions = {}): Promise
   )
   push({
     id: 'pkg.inject',
-    title: '注入点声明',
+    title: 'Injection points',
     status: removedInjects.length === 0 ? 'pass' : 'warn',
     fatal: false,
     detail:
       removedInjects.length === 0
-        ? 'inject 里的注入点都还在'
-        : `inject 里含有已移除的注入点：${removedInjects.join('、')}`,
+        ? 'All inject points still exist'
+        : `inject contains removed injection points: ${removedInjects.join(', ')}`,
     hint:
       removedInjects.length > 0
-        ? 'menu / globalComponent / bottomBar 已删除且没有替代注入点：插件不再有侧栏入口，页面从「插件仓库」或 Ctrl/Cmd+K 插件搜索打开'
+        ? 'menu / globalComponent / bottomBar were removed and have no replacement: the plugin no longer has a sidebar entry; open its page from "Plugin Repository" or the Ctrl/Cmd+K plugin search'
         : undefined
   })
 
@@ -1081,10 +1123,11 @@ export async function verifyDraft(id: string, opts: VerifyOptions = {}): Promise
   if (uiKeys === null) {
     push({
       id: 'pkg.host-ui',
-      title: '渲染层宿主依赖',
+      title: 'Renderer host dependencies',
       status: 'skip',
-      detail: '宿主 UI 表尚未上报（渲染层还没起来）：打开一次应用界面后重跑验收即可覆盖这一项',
-      hint: `产物里引用了 ${rendererSpecs.length} 个宿主键：${rendererSpecs.join('、') || '（无）'}`
+      detail:
+        'The host UI table has not been reported yet (the renderer is not up): open the app UI once, then re-run acceptance to cover this check',
+      hint: `the output references ${rendererSpecs.length} host key(s): ${rendererSpecs.join('、') || '(none)'}`
     })
   } else {
     const known = new Set(uiKeys)
@@ -1092,25 +1135,29 @@ export async function verifyDraft(id: string, opts: VerifyOptions = {}): Promise
       (spec) => !spec.startsWith('!') && !known.has(bridgeKey(spec))
     )
     const problems = [
-      ...(leftover.length > 0 ? [`产物里还有未改写的宿主说明符：${leftover.join('、')}`] : []),
-      ...(missingUi.length > 0 ? [`宿主 UI 表里没有：${missingUi.map(bridgeKey).join('、')}`] : [])
+      ...(leftover.length > 0
+        ? [`the output still has unrewritten host specifiers: ${leftover.join('、')}`]
+        : []),
+      ...(missingUi.length > 0
+        ? [`not in the host UI table: ${missingUi.map(bridgeKey).join('、')}`]
+        : [])
     ]
     push({
       id: 'pkg.host-ui',
-      title: '渲染层宿主依赖',
+      title: 'Renderer host dependencies',
       status: problems.length === 0 ? 'pass' : 'fail',
       fatal: true,
       detail:
         problems.length > 0
           ? problems.join('；')
           : rendererSpecs.length === 0
-            ? '没有引用宿主模块'
-            : `${rendererSpecs.length} 个键：${rendererSpecs.join('、')}`,
+            ? 'no host modules are referenced'
+            : `${rendererSpecs.length} keys: ${rendererSpecs.join(', ')}`,
       hint:
         missingUi.length > 0
-          ? '宿主 UI 表（src/renderer/src/plugin-host/host-ui.ts）没有这些模块：改用表里已有的键'
+          ? 'The host UI table (src/renderer/src/plugin-host/host-ui.ts) does not have these modules: use an existing key'
           : leftover.length > 0
-            ? '构建器的说明符改写漏了（rewriteHostSpecifiersInBundle）：请反馈给宿主维护者'
+            ? 'The builder missed a specifier rewrite (rewriteHostSpecifiersInBundle): report this to the host maintainers'
             : undefined
     })
   }
@@ -1119,14 +1166,15 @@ export async function verifyDraft(id: string, opts: VerifyOptions = {}): Promise
   const relativeSpecs = relativeSpecifiersInBundle(outDir)
   push({
     id: 'pkg.chunks',
-    title: 'chunk 说明符绝对化',
+    title: 'Chunk specifier absolutization',
     status: relativeSpecs.length === 0 ? 'pass' : 'fail',
     fatal: true,
     detail:
       relativeSpecs.length === 0
-        ? '产物内没有相对说明符'
-        : `仍有相对说明符：${relativeSpecs.join('、')}`,
-    hint: relativeSpecs.length > 0 ? '这是构建器的问题（absolutizeChunkSpecifiers）' : undefined
+        ? 'no relative specifiers in the output'
+        : `relative specifiers remain: ${relativeSpecs.join('、')}`,
+    hint:
+      relativeSpecs.length > 0 ? 'this is a builder problem (absolutizeChunkSpecifiers)' : undefined
   })
 
   // ── Main-process smoke ────────────────────────────────────────────────────
@@ -1136,23 +1184,23 @@ export async function verifyDraft(id: string, opts: VerifyOptions = {}): Promise
   // ── Live renderer probe ───────────────────────────────────────────────────
   let rendererProbe: WorkshopRendererProbe
   if (opts.probeRenderer === false || !host.probeRenderer) {
-    rendererProbe = { status: 'skip', detail: '本次未启用渲染层探针' }
+    rendererProbe = { status: 'skip', detail: 'Renderer probe was not enabled for this run' }
   } else {
     try {
       rendererProbe = await host.probeRenderer(id)
     } catch (err) {
-      rendererProbe = { status: 'fail', detail: `探针异常：${(err as Error).message}` }
+      rendererProbe = { status: 'fail', detail: `Probe error: ${(err as Error).message}` }
     }
   }
   push({
     id: 'renderer.probe',
-    title: '渲染层装载探针',
+    title: 'Renderer load probe',
     status:
       rendererProbe.status === 'pass' ? 'pass' : rendererProbe.status === 'skip' ? 'skip' : 'fail',
     detail: rendererProbe.detail,
     hint:
       rendererProbe.status === 'fail'
-        ? '渲染模块能在宿主环境里 import + install 才会真的出界面：检查 @host/** 引用与顶层代码'
+        ? 'The renderer module must import + install successfully in the host environment: check @host/** references and top-level code'
         : undefined,
     durationMs: rendererProbe.durationMs
   })
@@ -1164,18 +1212,18 @@ export async function verifyDraft(id: string, opts: VerifyOptions = {}): Promise
   const missing = missingClasses(css, scanned.strict)
   push({
     id: 'style.coverage',
-    title: '样式覆盖',
+    title: 'Style coverage',
     status: missing.length === 0 ? 'pass' : 'fail',
     fatal: false,
     detail:
       scanned.strict.length === 0
-        ? '没有用到 class 名（全内联样式）'
+        ? 'no class names are used (all inline styles)'
         : missing.length === 0
-          ? `${scanned.strict.length} 个类名全部有规则（plugin.css ${Math.round(Buffer.byteLength(css) / 1024)}KB）`
-          : `plugin.css 里缺 ${missing.length} 个类名的规则：${missing.join('、')}`,
+          ? `${scanned.strict.length} class name(s) all have rules (plugin.css ${Math.round(Buffer.byteLength(css) / 1024)}KB)`
+          : `plugin.css is missing rules for ${missing.length} class name(s): ${missing.join('、')}`,
     hint:
       missing.length > 0
-        ? "类名必须是字面量才能被 Tailwind 扫到（'p-' + n 扫不到）；也可以把 workshop.json 的 css 改成 'file' 手写 plugin.css"
+        ? "class names must be literals so Tailwind can scan them (a computed 'p-' + n is not scanned); alternatively change css to 'file' in workshop.json and write plugin.css by hand"
         : undefined
   })
 
@@ -1183,19 +1231,19 @@ export async function verifyDraft(id: string, opts: VerifyOptions = {}): Promise
   const cssAudit = sanitizePluginCss(css)
   push({
     id: 'style.safety',
-    title: '样式作用域',
+    title: 'Style scoping',
     status: cssAudit.dropped.length === 0 && cssAudit.imports.length === 0 ? 'pass' : 'warn',
     fatal: false,
     detail:
       cssAudit.dropped.length === 0 && cssAudit.imports.length === 0
-        ? 'plugin.css 没有会波及宿主的全局规则'
-        : `以下规则会作用于宿主，运行期会被丢弃：${cssAudit.dropped.join('、') || '（无）'}` +
+        ? 'plugin.css has no global rules that affect the host'
+        : `these rules would affect the host and are dropped at runtime: ${cssAudit.dropped.join('、') || '(none)'}` +
           (cssAudit.imports.length > 0
-            ? `；另有 ${cssAudit.imports.length} 条 @import 被移除`
+            ? `; ${cssAudit.imports.length} @import(s) are also removed`
             : ''),
     hint:
       cssAudit.dropped.length > 0 || cssAudit.imports.length > 0
-        ? '改成自己的类名（Tailwind 工具类或带前缀的类）作用在插件 DOM 上：html/body/#root/*/宿主外壳类名与 :root 里的真声明都会被丢'
+        ? 'use your own class names (Tailwind utilities or prefixed classes) on the plugin DOM: html/body/#root/*/host shell class names and real declarations under :root are all dropped'
         : undefined
   })
 
@@ -1203,12 +1251,12 @@ export async function verifyDraft(id: string, opts: VerifyOptions = {}): Promise
   const safetyFindings = safetyScan(outDir)
   push({
     id: 'safety.scan',
-    title: '宿主安全',
+    title: 'Host safety',
     status: safetyFindings.length === 0 ? 'pass' : 'fail',
     fatal: true,
     detail:
       safetyFindings.length === 0
-        ? '没有会破坏宿主运转的调用（process.exit / abort / 直接 ipcMain）'
+        ? 'no calls that break the host (process.exit / abort / direct ipcMain)'
         : safetyFindings.map((finding) => `${finding.label}（${finding.file}）`).join('、'),
     hint: safetyFindings[0]?.hint
   })
@@ -1217,20 +1265,20 @@ export async function verifyDraft(id: string, opts: VerifyOptions = {}): Promise
   const layoutFindings = scanWorkshopLayouts(id)
   push({
     id: 'layout.scan',
-    title: '布局与主题',
+    title: 'Layout and theme',
     // warn, not fail: these are "works but looks wrong / is wrong" issues; publishing is not
     // blocked, but the report must name them
     status: layoutFindings.length === 0 ? 'pass' : 'warn',
     fatal: false,
     detail:
       layoutFindings.length === 0
-        ? '没有命中布局与主题的反模式（整页滚动条 / 页签叠在一起 / dark: 变体 / 弹窗无高度上限）'
+        ? 'no layout/theme anti-patterns found (full-page scrollbar / stacked tabs / dark: variant / modal without a max height)'
         : layoutFindings
             .map((finding) => `${finding.file}:${finding.line} ${finding.message}`)
             .join('；'),
     hint:
       layoutFindings.length > 0
-        ? '按每条的文件:行号改；模板 full 的 renderer/components/ui.tsx 里有现成的正确写法（PageShell / pageTabsProps / formModalProps / usePluginPalette）'
+        ? "fix each item by file:line; the full template's renderer/components/ui.tsx has ready-made correct patterns (PageShell / pageTabsProps / formModalProps / usePluginPalette)"
         : undefined
   })
 
@@ -1238,11 +1286,14 @@ export async function verifyDraft(id: string, opts: VerifyOptions = {}): Promise
   const findings = riskScan(outDir)
   push({
     id: 'risk.scan',
-    title: '危险 API 扫描',
+    title: 'Dangerous API scan',
     status: findings.length === 0 ? 'pass' : 'warn',
     fatal: false,
-    detail: findings.length === 0 ? '没有命中危险 API 清单' : findings.join('、'),
-    hint: findings.length > 0 ? '插件在主进程拥有完整权限：发布前确认这些调用是必要的' : undefined
+    detail: findings.length === 0 ? 'no dangerous API hits' : findings.join('、'),
+    hint:
+      findings.length > 0
+        ? 'a plugin has full main-process privileges: confirm these calls are necessary before publishing'
+        : undefined
   })
 
   const ok = checks.every((c) => !(c.fatal && c.status === 'fail'))
@@ -1321,21 +1372,21 @@ export function formatReport(report: WorkshopReport): string {
   }
   const failed = report.checks.filter((c) => c.status === 'fail')
   const lines: string[] = [
-    `插件 '${report.id}' 验收${report.ok ? '通过' : '未通过'}：` +
-      `${report.checks.filter((c) => c.status === 'pass').length}/${report.checks.length} 项通过` +
-      `${failed.length > 0 ? `，${failed.length} 项失败` : ''}（${report.durationMs}ms）`
+    `Plugin '${report.id}' acceptance ${report.ok ? 'passed' : 'failed'}: ` +
+      `${report.checks.filter((c) => c.status === 'pass').length}/${report.checks.length} checks passed` +
+      `${failed.length > 0 ? `, ${failed.length} check(s) failed` : ''} (${report.durationMs}ms)`
   ]
   for (const check of report.checks) {
     lines.push(
-      `- [${tag[check.status]}] ${check.id} ${check.title}${check.detail ? `：${check.detail}` : ''}`
+      `- [${tag[check.status]}] ${check.id} ${check.title}${check.detail ? `: ${check.detail}` : ''}`
     )
-    if (check.hint && check.status !== 'pass') lines.push(`  建议：${check.hint}`)
+    if (check.hint && check.status !== 'pass') lines.push(`  Hint: ${check.hint}`)
   }
   if (report.main && report.main.channels.length > 0) {
-    lines.push(`主进程通道：${report.main.channels.join('、')}`)
+    lines.push(`Main-process channels: ${report.main.channels.join('、')}`)
   }
   if (report.renderer?.registrations?.length) {
-    lines.push(`渲染层注册：${report.renderer.registrations.join('、')}`)
+    lines.push(`Renderer registrations: ${report.renderer.registrations.join('、')}`)
   }
   return lines.join('\n')
 }

@@ -16,6 +16,7 @@ import {
   type DependencyDecision,
   type DependencyReport
 } from './deps'
+import { PLUGIN_MAIN_FILE, PLUGIN_MANIFEST_FILE } from '../../shared/plugin/package'
 
 /**
  * Draft → installable plugin package.
@@ -110,8 +111,9 @@ function packageVersionFromResolved(resolved: string): string | null {
     const manifestFile = path.join(dir, 'package.json')
     if (fs.existsSync(manifestFile)) {
       try {
-        const version = (JSON.parse(fs.readFileSync(manifestFile, 'utf-8')) as { version?: unknown })
-          .version
+        const version = (
+          JSON.parse(fs.readFileSync(manifestFile, 'utf-8')) as { version?: unknown }
+        ).version
         if (typeof version === 'string' && version.trim()) return version.trim()
       } catch {
         // Fall through: keep walking up (a broken package.json should not crash the build)
@@ -174,9 +176,9 @@ function createDependencyResolver(
   const nativeCache = new Map<string, boolean>()
   let dependencies: Record<string, string> = {}
   try {
-    const manifest = JSON.parse(
-      fs.readFileSync(path.join(draftRoot, 'package.json'), 'utf-8')
-    ) as { dependencies?: Record<string, unknown> }
+    const manifest = JSON.parse(fs.readFileSync(path.join(draftRoot, 'package.json'), 'utf-8')) as {
+      dependencies?: Record<string, unknown>
+    }
     if (manifest?.dependencies && typeof manifest.dependencies === 'object') {
       dependencies = Object.fromEntries(
         Object.entries(manifest.dependencies).filter(
@@ -213,9 +215,11 @@ function createDependencyResolver(
       const dir = draftPackageDir(name)
       if (!dir) return null
       try {
-        const version = (JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf-8')) as {
-          version?: unknown
-        }).version
+        const version = (
+          JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf-8')) as {
+            version?: unknown
+          }
+        ).version
         return typeof version === 'string' ? version : null
       } catch {
         return null
@@ -267,24 +271,27 @@ function copyRuntimeDependencyTrees(
       resolved = createRequire(path.join(fromDir, 'package.json')).resolve(name)
     } catch {
       throw new Error(
-        `运行期依赖 '${name}' 在草稿里解析不到：在插件目录执行 npm install 后重新构建`
+        `Runtime dependency '${name}' cannot be resolved in the draft: run npm install in the plugin directory and rebuild`
       )
     }
     const dir = packageRootOfResolved(resolved)
-    if (!dir) throw new Error(`运行期依赖 '${name}' 的 package.json 找不到（安装不完整，重新 npm install）`)
+    if (!dir)
+      throw new Error(
+        `Cannot find package.json for runtime dependency '${name}' (incomplete install; run npm install again)`
+      )
     let manifest: { version?: unknown; dependencies?: Record<string, unknown> }
     try {
       manifest = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf-8'))
     } catch {
-      throw new Error(`运行期依赖 '${name}' 的 package.json 无法解析`)
+      throw new Error(`Cannot parse package.json for runtime dependency '${name}'`)
     }
     const version = typeof manifest.version === 'string' ? manifest.version : '0.0.0'
     const existing = plan.get(name)
     if (existing) {
       if (existing.version !== version) {
         throw new Error(
-          `运行期依赖 '${name}' 出现多个版本（${existing.version} / ${version}）：` +
-            `同一个包不允许重复，请统一依赖版本或在插件里避免同时引用两棵依赖树`
+          `Runtime dependency '${name}' has multiple versions (${existing.version} / ${version}): ` +
+            `duplicate copies are not allowed; align the versions or avoid referencing two dependency trees`
         )
       }
       continue
@@ -308,8 +315,8 @@ function copyRuntimeDependencyTrees(
   }
   if (plan.size > 0) {
     warnings.push(
-      `已把 ${plan.size} 个运行期依赖复制到产物 node_modules：${[...plan.keys()].join('、')}` +
-        `（安装器会随插件一起复制；云端插件中心目前排除 node_modules，原生依赖插件暂用本地分发）`
+      `Copied ${plan.size} runtime dependencies into the output node_modules: ${[...plan.keys()].join(', ')}` +
+        ` (the installer copies them with the plugin; the cloud hub currently excludes node_modules, so native-dependency plugins use local distribution for now)`
     )
   }
   return {
@@ -390,7 +397,8 @@ function hostPlugin(
               name,
               source: 'plugin',
               version: decision.version,
-              reason: '渲染层第三方包：打进插件自己的 chunk（宿主没有运行时模块解析）'
+              reason:
+                'Renderer third-party package: bundled into the plugin chunk (the host has no runtime module resolution)'
             })
             if (decision.warning) specs.deps.warnings.push(decision.warning)
             // No explicit path: esbuild's default resolver resolves it from the draft's node_modules
@@ -403,7 +411,8 @@ function hostPlugin(
               name,
               source: 'host',
               version: resolver.hostVersion(name) ?? undefined,
-              reason: '宿主强制单例（electron 系能力只能由宿主提供）'
+              reason:
+                'Host-enforced singleton (electron-family capabilities can only come from the host)'
             })
             return { path: spec, namespace: HOST_MODULE_NS }
           }
@@ -429,7 +438,7 @@ function hostPlugin(
             native: decision.action === 'runtime' ? true : undefined,
             reason:
               decision.action === 'runtime'
-                ? '原生模块（.node）：不打包进 JS，改为运行期 require + 产物 node_modules 副本'
+                ? 'Native module (.node): not bundled into JS; loaded with runtime require + a node_modules copy in the output'
                 : undefined
           })
           if (decision.action === 'bundle') {
@@ -454,8 +463,8 @@ function hostPlugin(
             errors: [
               {
                 text:
-                  `导入越出草稿目录：'${spec}'（解析为 ${abs}）。` +
-                  `插件只能引用草稿内的文件与 '@host/**' 宿主模块。`
+                  `Import escapes the draft directory: '${spec}' (resolved to ${abs}). ` +
+                  `A plugin may only reference files inside its draft and '@host/**' host modules.`
               }
             ]
           }
@@ -629,24 +638,26 @@ async function buildDraftInner(
   }
 
   if (!isWorkshopConfigured()) {
-    info.errors.push('插件工坊尚未接线，无法构建')
+    info.errors.push('The plugin workshop is not wired up; cannot build')
     return finish()
   }
 
   const draftRoot = draftDir(id)
   if (!fs.existsSync(draftRoot)) {
-    info.errors.push(`草稿 '${id}' 不存在（先 plugin_draft create 生成骨架）`)
+    info.errors.push(`Draft '${id}' does not exist (run plugin_draft create first)`)
     return finish()
   }
 
-  const raw = readJson<Record<string, unknown>>(path.join(draftRoot, 'plugin.json'))
+  const raw = readJson<Record<string, unknown>>(path.join(draftRoot, PLUGIN_MANIFEST_FILE))
   if (!raw || typeof raw !== 'object') {
-    info.errors.push('plugin.json 缺失或不是合法 JSON')
+    info.errors.push('plugin.json is missing or not valid JSON')
     return finish()
   }
   manifest = raw
   if (raw.id !== id) {
-    info.errors.push(`plugin.json 的 id (${String(raw.id)}) 与草稿目录名 (${id}) 不一致`)
+    info.errors.push(
+      `plugin.json id (${String(raw.id)}) does not match the draft directory name (${id})`
+    )
     return finish()
   }
 
@@ -671,7 +682,7 @@ async function buildDraftInner(
   try {
     sourceHash = draftSourceHash(id, cssMode)
   } catch (err) {
-    info.errors.push(`读取草稿源码失败：${(err as Error).message}`)
+    info.errors.push(`Failed to read the draft source: ${(err as Error).message}`)
     return finish()
   }
 
@@ -683,7 +694,7 @@ async function buildDraftInner(
   const esbuild = host?.loader.require('esbuild') as typeof import('esbuild') | undefined
   if (!esbuild || typeof esbuild.build !== 'function') {
     info.errors.push(
-      '构建器不可用：宿主里没有可用的 esbuild（打包后的应用需要把 esbuild 放进 dependencies 并 asarUnpack）'
+      'Builder unavailable: no usable esbuild in the host (a packaged app must put esbuild in dependencies and asarUnpack)'
     )
     return finish()
   }
@@ -691,7 +702,7 @@ async function buildDraftInner(
   const rendererEntry = findEntry(draftRoot, RENDERER_ENTRIES)
   if (!rendererEntry) {
     info.errors.push(
-      `缺少渲染层入口：需要 ${RENDERER_ENTRIES[0]}（导出 default { install(ctx) }）—— 插件包必须带渲染层入口`
+      `Missing renderer entry: ${RENDERER_ENTRIES[0]} is required (export default { install(ctx) }) — the package must have a renderer entry`
     )
     return finish()
   }
@@ -714,25 +725,26 @@ async function buildDraftInner(
       await esbuild.build({
         ...shared,
         entryPoints: [mainEntry],
-        outfile: path.join(outDir, 'main.cjs')
+        outfile: path.join(outDir, PLUGIN_MAIN_FILE)
       })
     } else {
       await esbuild.build({
         ...shared,
         stdin: {
           contents:
-            '/** 本插件没有主进程代码（草稿里没有 main/index.ts）：空 install 满足包契约。 */\n' +
+            '/** This plugin has no main-process code (no main/index.ts in the draft): an empty install satisfies the package contract. */\n' +
             'exports.install = function install() {}\n',
           resolveDir: draftRoot,
           sourcefile: 'main-stub.cjs',
           loader: 'js'
         },
-        outfile: path.join(outDir, 'main.cjs')
+        outfile: path.join(outDir, PLUGIN_MAIN_FILE)
       })
     }
   } catch (err) {
     info.errors.push(...formatEsbuildErrors((err as { errors?: never[] }).errors))
-    if (info.errors.length === 0) info.errors.push(`主进程构建失败：${(err as Error).message}`)
+    if (info.errors.length === 0)
+      info.errors.push(`Main-process build failed: ${(err as Error).message}`)
     return finish()
   }
 
@@ -768,7 +780,8 @@ async function buildDraftInner(
     hostRewrites = rewriteHostSpecifiersInBundle(outDir)
   } catch (err) {
     info.errors.push(...formatEsbuildErrors((err as { errors?: never[] }).errors))
-    if (info.errors.length === 0) info.errors.push(`渲染层构建失败：${(err as Error).message}`)
+    if (info.errors.length === 0)
+      info.errors.push(`Renderer build failed: ${(err as Error).message}`)
     return finish()
   }
 
@@ -786,7 +799,7 @@ async function buildDraftInner(
         }
       }
     } catch (err) {
-      info.errors.push(`运行期依赖复制失败：${(err as Error).message}`)
+      info.errors.push(`Runtime dependency copy failed: ${(err as Error).message}`)
       return finish()
     }
   }
@@ -800,8 +813,8 @@ async function buildDraftInner(
       appendCss(cssParts, generated)
     } catch (err) {
       info.warnings.push(
-        `Tailwind 生成样式表失败（降级为不带样式）：${(err as Error).message}。` +
-          `可以把 workshop.json 的 css 改成 'file' 并手写 plugin.css。`
+        `Tailwind stylesheet generation failed (falling back to no stylesheet): ${(err as Error).message}. ` +
+          `Set workshop.json css to 'file' and write plugin.css by hand.`
       )
     }
   }
@@ -809,7 +822,9 @@ async function buildDraftInner(
   if (cssMode !== 'off' && fs.existsSync(manualCss)) {
     appendCss(cssParts, fs.readFileSync(manualCss, 'utf-8'))
   } else if (cssMode === 'file' && !fs.existsSync(manualCss)) {
-    info.warnings.push("css 模式是 'file'，但草稿里没有 plugin.css（产物将不含样式表）")
+    info.warnings.push(
+      "css mode is 'file', but the draft has no plugin.css (the output will have no stylesheet)"
+    )
   }
   // esbuild css loader output: `import './x.css'` in plugin sources gets merged into plugin.css
   const emittedCss = path.join(outDir, 'renderer.css')
@@ -831,9 +846,9 @@ async function buildDraftInner(
   // ── ④ Manifest (entry is written by the build) ──
   const nextManifest: Record<string, unknown> = {
     ...raw,
-    entry: { renderer: 'renderer.mjs', main: 'main.cjs' }
+    entry: { renderer: 'renderer.mjs', main: PLUGIN_MAIN_FILE }
   }
-  writeJson(path.join(outDir, 'plugin.json'), nextManifest)
+  writeJson(path.join(outDir, PLUGIN_MANIFEST_FILE), nextManifest)
 
   // ── ④b Dependency report (host reuse vs bundled copies) ────────────────────
   // Written next to the output so acceptance can check the same decisions the bundle was built
@@ -855,7 +870,7 @@ async function buildDraftInner(
       host!.loader.resolve(spec)
     } catch {
       info.warnings.push(
-        `主进程依赖 '${spec}' 在宿主应用根解析不到：装载时会失败（可用宿主已有依赖，或改进 @host/main/** 桥）`
+        `Main-process dependency '${spec}' cannot be resolved from the host app root: loading will fail (use a host dependency or improve the @host/main/** bridge)`
       )
     }
   }
@@ -872,13 +887,15 @@ async function buildDraftInner(
   info.sourceHash = sourceHash
   if (chunkRewrites > 0) {
     info.warnings.push(
-      `已把 ${chunkRewrites} 处产物内相对说明符改写为 plugin://${id}/…（blob import 前提）`
+      `Rewrote ${chunkRewrites} relative specifiers in the output to plugin://${id}/… (required for blob imports)`
     )
   }
   if (hostRewrites > 0) {
-    info.warnings.push(`已把 ${hostRewrites} 处宿主说明符改写为 plugin://host/ui.js 桥 URL`)
+    info.warnings.push(
+      `Rewrote ${hostRewrites} host specifiers to the plugin://host/ui.js bridge URL`
+    )
   }
-  if (files === 0) info.warnings.push('草稿里一个文件都没有（异常状态）')
+  if (files === 0) info.warnings.push('The draft contains no files (unexpected state)')
 
   // Update the "output fingerprint" only when writing into the real output directory: offline
   // tooling may build into a temporary outDir, and such a build does not mean dist/<id> was
@@ -891,7 +908,7 @@ async function buildDraftInner(
 
 /** Host specifiers the main process really resolves in the output (the acceptance battery checks the runtime table against this) */
 export function bundleMainSpecs(outDir: string): string[] {
-  const file = path.join(outDir, 'main.cjs')
+  const file = path.join(outDir, PLUGIN_MAIN_FILE)
   if (!fs.existsSync(file)) return []
   const code = fs.readFileSync(file, 'utf-8')
   const out = new Set<string>()

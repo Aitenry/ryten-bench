@@ -52,8 +52,7 @@ export type PatchOperation =
   | { kind: 'update'; path: string; hunks: PatchHunk[] }
 
 export type ParsePatchResult =
-  | { ok: true; operations: PatchOperation[] }
-  | { ok: false; error: string }
+  { ok: true; operations: PatchOperation[] } | { ok: false; error: string }
 
 /** Structured reason for a parse/apply failure (the caller localizes the message) */
 export type PatchFailure =
@@ -137,7 +136,10 @@ export function parsePatch(input: string): ParsePatchResult {
       while (index < lines.length) {
         const body = lines[index]
         const trimmed = body.trimStart()
-        if (/^\*\*\* End Patch\s*$/.test(body.trim()) || /^\*\*\* (Add|Update|Delete) File:/.test(trimmed)) {
+        if (
+          /^\*\*\* End Patch\s*$/.test(body.trim()) ||
+          /^\*\*\* (Add|Update|Delete) File:/.test(trimmed)
+        ) {
           break
         }
         if (trimmed.startsWith('@@')) {
@@ -189,9 +191,7 @@ export function parsePatch(input: string): ParsePatchResult {
   return { ok: true, operations }
 }
 
-export type ApplyHunksResult =
-  | { ok: true; content: string }
-  | { ok: false; failure: PatchFailure }
+export type ApplyHunksResult = { ok: true; content: string } | { ok: false; failure: PatchFailure }
 
 /**
  * Apply hunks to text content one after another.
@@ -232,7 +232,12 @@ function findSequence(lines: string[], sequence: string[], from: number): number
   // Tolerant fallback: ignore **trailing** whitespace only (common when the model copies from an
   // editor). Leading indentation still matches strictly -- leading whitespace is semantic in code,
   // and being lenient would apply the patch at the wrong branch or nesting level.
-  return findSequenceWith(lines, sequence, from, (line, expected) => line.trimEnd() === expected.trimEnd())
+  return findSequenceWith(
+    lines,
+    sequence,
+    from,
+    (line, expected) => line.trimEnd() === expected.trimEnd()
+  )
 }
 
 /** Find a contiguous sequence using the given line comparator */

@@ -66,3 +66,33 @@ All 3D asset work belongs under `deliverables/`: source scenes and scripts, expo
 `.glb` files, renders, contact sheets, preview pages, reports and metrics. Do not use
 `.tmp/` or the repository root as a delivery location for model assets; `.tmp/` is
 disposable runtime cache only.
+
+## User engineering profile (standing requirements)
+
+The user's original brief is a standing standard, not a one-off task. Apply it to **every**
+request — bug fix, refactor, feature or cleanup — unless the user explicitly narrows the scope:
+
+1. **Scan before changing.** Read the relevant code and the engineering audit first; look for
+   the adaptive/structural change rather than a local patch or a special case.
+2. **Engineer for iteration and upgrade.** Single-source constants, contracts and types; no
+   magic strings/numbers, no duplicated logic, explicit module boundaries and layered
+   dependencies (renderer → preload → main; shared contracts; ports and adapters).
+3. **Behavior-preserving refactors.** Extract god components/hooks and oversized registrars
+   incrementally; keep the public shape stable and prove parity (handler counts, tests).
+4. **Record findings and the long-term plan.** Maintain
+   `docs/audit-2026-12/00-engineering-reaudit-and-roadmap.md` with findings, landed batches,
+   metrics and a verification table. That document is the durable engineering memory.
+5. **Tests, scripts and docs are local-only.** `tests/`, `scripts/`, `docs/` and `docker/` stay
+   gitignored and out of CI/release; the release gate is the local `pnpm verify`
+   (typecheck + lint:errors + full offline suite).
+6. **Verify every batch.** Run `pnpm typecheck`, `pnpm lint:errors`, the full
+   `node scripts/run-all-tests.mjs`, and `pnpm build`; report exact pass counts rather than
+   general claims.
+7. **Update the metrics after each batch**: files/lines, duplication clusters, IPC literal
+   drift, layer violations, code-facing Chinese, import cycles, lint warnings.
+8. **Report the remainder honestly.** Do not claim completion without fresh evidence; list
+   known debt and next steps.
+9. **Language and UI.** Code-facing text is English (see above); end-user UI text goes through
+   i18n (`zh-CN` / `en-US`), never hard-coded Chinese in components.
+
+If a request conflicts with this profile, call out the tradeoff and ask before deviating.

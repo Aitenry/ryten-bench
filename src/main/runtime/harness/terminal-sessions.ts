@@ -301,7 +301,9 @@ export class TerminalSessionManager {
   read(
     sessionId: string,
     maxChars: number = MAX_RESULT_CHARS
-  ): { ok: true; text: string; truncated: boolean; droppedChars: number; binary: boolean } | { ok: false; error: TerminalErrorCode } {
+  ):
+    | { ok: true; text: string; truncated: boolean; droppedChars: number; binary: boolean }
+    | { ok: false; error: TerminalErrorCode } {
     const session = this.sessions.get(sessionId)
     if (!session) return { ok: false, error: 'session-not-found' }
     const drained = session.ring.drain(maxChars)
@@ -451,9 +453,9 @@ export class TerminalSessionManager {
         : session.shell.kind === 'pwsh'
           ? "Write-Output ''"
           : 'echo'
-    const payload = session.shell.initCommands
-      .map((command) => `${command}${session.shell.newline}`)
-      .join('') + `${flushLine}${session.shell.newline}`
+    const payload =
+      session.shell.initCommands.map((command) => `${command}${session.shell.newline}`).join('') +
+      `${flushLine}${session.shell.newline}`
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         session.pending = null

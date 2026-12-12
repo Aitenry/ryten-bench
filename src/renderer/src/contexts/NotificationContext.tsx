@@ -84,8 +84,7 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
   }, [])
 
   const notifications = useMemo(
-    () =>
-      [...hostItems, ...inbox.map(toPanelItem)].sort((a, b) => a.timestamp - b.timestamp),
+    () => [...hostItems, ...inbox.map(toPanelItem)].sort((a, b) => a.timestamp - b.timestamp),
     [hostItems, inbox]
   )
 

@@ -1,11 +1,10 @@
 import React, { useMemo, useState, useCallback, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
-import { App, Button, Image, Input, Modal, Popover, Switch, Tooltip, theme } from 'antd'
+import { App, Button, Input, Modal, Popover, Switch, Tooltip, theme } from 'antd'
 import type { InputRef } from 'antd'
 import {
   RiArrowUpLine,
   RiAttachment2,
-  RiCloseLine,
   RiStopFill,
   RiPauseFill,
   RiPlayFill,
@@ -48,7 +47,7 @@ import FileRef from './FileRefNode'
 import QuoteRef from './QuoteRefNode'
 import { fileRefText } from '../../utils/harness/file-ref'
 import { hasQuoteChip, syncQuoteChip } from '../../utils/harness/quote-chip'
-import { ImageCoverLabel } from './ImageCoverLabel'
+import HarnessAttachmentBar from './HarnessAttachmentBar'
 import HarnessUsageMeter from './HarnessUsageMeter'
 import HarnessSlashMenu from './HarnessSlashMenu'
 import HarnessFileMentionMenu from './HarnessFileMentionMenu'
@@ -327,7 +326,7 @@ interface HarnessInputProps {
    * Slash command "goal": the page opens the goal editor above the input.
    *
    * `draft` is what was written after the `/goal` prefix. The page keeps it in the composer instead
-   * of replacing it with an empty goal (reported 2026-11-30: "目标会清空之前输入的内容").
+   * of replacing it with an empty goal (reported 2026-11-30: "setting a goal wipes the text already typed").
    */
   onGoalCommand?: (draft: string) => void
   /** Slash command "plan": the page toggles plan mode above the input */
@@ -1441,8 +1440,8 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
      *
      * With a draft after the caret (put the caret at the start of an existing line and type `/`),
      * the rest of the line used to be read as the command: it contains spaces, so `parseSlashQuery`
-     * rejected it and the palette never opened (reported 2026-11-30: "后面有文字的时候，我在开头
-     * 输入 / 都不行"). Only what was actually typed before the caret can be a command.
+     * rejected it and the palette never opened (reported 2026-11-30: "typing / at the start does not work when there is
+     * text after it"). Only what was actually typed before the caret can be a command.
      */
     const textBeforeCaret =
       ed && startsWithSlashText ? ed.state.doc.textBetween(0, ed.state.selection.from, '\n') : null
@@ -2172,8 +2171,8 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
   /**
    * Tab on a folder: rewrite the mention to `@<folder relPath>/` and keep the picker open.
    *
-   * This is what makes the picker walkable level by level (user request 2026-11-30: "目录文件，
-   * 按层级进行 tab 进入目录"): the query's trailing `/` switches the ranking to "direct children of
+   * This is what makes the picker walkable level by level (user request 2026-11-30: "folder files,
+   * tab into a directory level by level"): the query's trailing `/` switches the ranking to "direct children of
    * that folder", so each Tab goes one level deeper and Backspace goes one level back to search.
    * The text after the caret is untouched.
    */
@@ -2237,8 +2236,7 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
   // only text counted, so the primary button stayed disabled after an upload and the attachment
   // could never be sent. A quote is content as well: a message that only carries quoted context
   // is valid and must be sendable.
-  const hasContent =
-    inputValue.trim().length > 0 || attachments.length > 0 || pendingQuote != null
+  const hasContent = inputValue.trim().length > 0 || attachments.length > 0 || pendingQuote != null
 
   /**
    * Primary button semantics (one control, see resolveComposerPrimaryAction):
@@ -2860,7 +2858,7 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
           )
         : null}
       {/* Assistant mascot: welcome decoration. It stays while the user types (user request
-          2026-11-30: "输入内容的时候，不要移出这个吉祥物"); only when the composer gets a panel above
+          2026-11-30: "do not move the mascot away while typing"); only when the composer gets a panel above
           the input (goal card / plan tray / task card / `/` or `@` palette) does it duck away,
           because that content would cover it. It peeks out from behind the input card and ducks
           back behind it (`z-index: 0` here, the card is `z-index: 1`).
@@ -2918,7 +2916,7 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
           position: 'relative',
           /* Above the mascot: the fox must duck *behind* the input card, not slide over it.
              Both are positioned siblings; without this the mascot's `z-index: 0` still painted
-             over the card's `auto` (reported 2026-11-30: "怎么看起来还是在前面"). */
+             over the card's `auto` (reported 2026-11-30: "it still looks like it is in front"). */
           zIndex: 1,
           background: token.colorBgContainer,
           /* Goal compose highlight in the neutral palette (the app's primary is white/black, so the
@@ -3330,66 +3328,12 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
         `}</style>
         </div>
         {attachments.length > 0 && (
-          <div className="flex gap-2 px-4 pb-3 flex-wrap">
-            {attachments.map((att, idx) =>
-              att.isImage ? (
-                <div key={idx} className="relative group">
-                  {/*
-                    Pasted / picked image: an antd `<Image>`, so clicking the chip opens the same
-                    preview component as the chat images (wheel zoom + drag) instead of doing
-                    nothing (user 2026-12-01: "输入框里面粘贴这个图片点击没有预览"). The remove
-                    button stays a sibling: hovering the chip shows it, clicking it delists the
-                    attachment without opening the preview.
-                  */}
-                  <Image
-                    src={att.dataUrl}
-                    alt={att.fileName || `upload-${idx}`}
-                    // The cover clamps the name to the 64px tile, so the full name needs another
-                    // surface; the native title is the same fallback the file chips use.
-                    title={att.fileName || undefined}
-                    width={64}
-                    height={64}
-                    style={{
-                      width: 64,
-                      height: 64,
-                      objectFit: 'cover',
-                      borderRadius: 8,
-                      border: `1px solid ${colorBorderSecondary}`
-                    }}
-                    preview={{
-                      src: att.dataUrl,
-                      cover: <ImageCoverLabel text={att.fileName} />
-                    }}
-                  />
-                  <button
-                    onClick={() => onAttachmentsChange(attachments.filter((_, i) => i !== idx))}
-                    className="absolute -top-2 -right-2 w-5 h-5 bg-red-500 text-white rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
-                  >
-                    <RiCloseLine size={12} />
-                  </button>
-                </div>
-              ) : (
-                <div
-                  key={idx}
-                  className="relative group flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg"
-                  style={{
-                    background: isDarkMode ? '#1a2744' : '#eff6ff',
-                    color: isDarkMode ? '#93c5fd' : '#1d4ed8',
-                    border: isDarkMode ? '1px solid #1e3a5f' : '1px solid #bfdbfe'
-                  }}
-                >
-                  <span className="max-w-[120px] truncate">{att.fileName}</span>
-                  <button
-                    onClick={() => onAttachmentsChange(attachments.filter((_, i) => i !== idx))}
-                    className="ml-1 hover:text-red-500"
-                    style={{ color: isDarkMode ? '#60a5fa' : '#60a5fa' }}
-                  >
-                    <RiCloseLine size={14} />
-                  </button>
-                </div>
-              )
-            )}
-          </div>
+          <HarnessAttachmentBar
+            attachments={attachments}
+            onAttachmentsChange={onAttachmentsChange}
+            isDarkMode={isDarkMode}
+            colorBorderSecondary={colorBorderSecondary}
+          />
         )}
         <div className="flex items-center justify-between px-4 pb-4">
           <div className="flex min-w-0 items-center gap-2">

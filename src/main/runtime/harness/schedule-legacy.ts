@@ -82,7 +82,8 @@ export function parseLegacySchedules(raw: unknown, now = new Date()): LegacySche
     seen.add(id)
     out.push({
       id,
-      title: typeof task.title === 'string' && task.title.trim() ? task.title.trim() : '定时任务',
+      title:
+        typeof task.title === 'string' && task.title.trim() ? task.title.trim() : 'Scheduled task',
       prompt,
       when,
       enabled: planned.enabled,

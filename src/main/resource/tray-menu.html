@@ -244,7 +244,7 @@
     />
     <div class="meta">
       <div class="name" id="name">RytenBench</div>
-      <div class="desc">AI 桌面工作台</div>
+      <div class="desc">AI Desktop Workspace</div>
     </div>
     <span class="ver" id="ver"></span>
   </div>
@@ -292,7 +292,7 @@
     document.documentElement.dataset.theme = data.theme
     document.documentElement.dataset.flip = data.flip || 'up'
     document.getElementById('ver').textContent = 'v' + (data.version || '')
-    // Subtitle follows the UI language; the main process overrides the Chinese placeholder in HTML
+    // Subtitle follows the UI language; the main process overrides the English placeholder in HTML
     if (data.subtitle) {
       const desc = document.querySelector('.desc')
       if (desc) desc.textContent = data.subtitle

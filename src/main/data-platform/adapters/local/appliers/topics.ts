@@ -307,10 +307,7 @@ export async function replayDeferredAssistantTopics(tx: PgliteTransaction): Prom
   }
 }
 
-async function clearDeferredPayloadIfAny(
-  tx: PgliteTransaction,
-  syncId: string
-): Promise<void> {
+async function clearDeferredPayloadIfAny(tx: PgliteTransaction, syncId: string): Promise<void> {
   await tx.execute(sql`
     delete from data_deferred_entity where dataset = ${DATASET} and sync_id = ${syncId}
   `)

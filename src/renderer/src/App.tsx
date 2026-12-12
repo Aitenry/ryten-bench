@@ -43,7 +43,6 @@ const CoreProviders = composeProviders(
   [NotificationProvider]
 )
 
-
 /**
  * System feature provider layer (AI assistant / notes).
  *
@@ -209,7 +208,10 @@ const App: React.FC = () => {
       const list = window.api.plugin.listSync()
       return Array.isArray(list) ? list : null
     } catch (err) {
-      console.warn('[plugins] Failed to sync plugin manifest, loading with default enabled state:', err)
+      console.warn(
+        '[plugins] Failed to sync plugin manifest, loading with default enabled state:',
+        err
+      )
       return null
     }
   }, [])

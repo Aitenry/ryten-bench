@@ -19,6 +19,7 @@ import {
   contentToText,
   MessageContentComplex
 } from '../messages'
+import { PROVIDER_ENDPOINTS } from '../../../shared/provider/catalog'
 import {
   BaseChatModel,
   hasMeaningfulOutput,
@@ -553,7 +554,7 @@ export class ChatGoogleGenerativeAI extends GoogleChatModelBase {
     const base = (
       this.fields.baseUrl ??
       this.fields.baseURL ??
-      'https://generativelanguage.googleapis.com'
+      PROVIDER_ENDPOINTS['google-genai']
     ).replace(/\/+$/, '')
     const method = streaming ? 'streamGenerateContent' : 'generateContent'
     const key = `key=${encodeURIComponent(this.apiKey)}`

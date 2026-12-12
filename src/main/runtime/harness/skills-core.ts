@@ -1,6 +1,7 @@
 import * as fs from 'fs'
 import * as path from 'path'
 import logger from 'electron-log'
+import { SKILL_FILE } from '../../../shared/plugin/package'
 
 /**
  * Skill loader — replaces the skills middleware
@@ -72,7 +73,7 @@ export function loadSkills(options: SkillLoaderOptions): SkillInfo[] {
     for (const entry of entries) {
       if (!entry.isDirectory()) continue
       if (options.enabledSkills && !options.enabledSkills.includes(entry.name)) continue
-      const skillMdPath = path.join(options.skillsPath, entry.name, 'SKILL.md')
+      const skillMdPath = path.join(options.skillsPath, entry.name, SKILL_FILE)
       try {
         fs.accessSync(skillMdPath, fs.constants.R_OK)
         const content = fs.readFileSync(skillMdPath, 'utf-8')
@@ -84,12 +85,11 @@ export function loadSkills(options: SkillLoaderOptions): SkillInfo[] {
           id: entry.name,
           name: name ?? entry.name,
           description: description ?? '',
-          content:
-            !includeContent
-              ? ''
-              : body.length > MAX_SKILL_CHARS
-                ? body.slice(0, MAX_SKILL_CHARS) + '\n... (truncated)'
-                : body,
+          content: !includeContent
+            ? ''
+            : body.length > MAX_SKILL_CHARS
+              ? body.slice(0, MAX_SKILL_CHARS) + '\n... (truncated)'
+              : body,
           ...(version ? { version } : {}),
           ...(updatedAt ? { updatedAt } : {})
         })
@@ -134,7 +134,7 @@ export function hasSkillFiles(skillsPath?: string): boolean {
   try {
     for (const entry of fs.readdirSync(skillsPath, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue
-      const file = path.join(skillsPath, entry.name, 'SKILL.md')
+      const file = path.join(skillsPath, entry.name, SKILL_FILE)
       try {
         fs.accessSync(file, fs.constants.R_OK)
         return true
@@ -160,4 +160,3 @@ export function findSkill(skills: SkillInfo[], nameOrId: string): SkillInfo | un
     skills.find((skill) => skill.id.toLowerCase() === lowered)
   )
 }
-

@@ -73,7 +73,8 @@ export interface TurnReconcileDecision {
 export function nextTurnReconcile(input: TurnReconcileInput): TurnReconcileDecision {
   if (input.active) return { strikes: 0, settle: false }
   const strikes = input.inactiveStrikes + 1
-  const silent = input.msSinceLastChunk === undefined || input.msSinceLastChunk >= TURN_RECONCILE_MIN_LOADING_MS
+  const silent =
+    input.msSinceLastChunk === undefined || input.msSinceLastChunk >= TURN_RECONCILE_MIN_LOADING_MS
   const settle =
     strikes >= TURN_RECONCILE_STRIKES &&
     input.loadingForMs >= TURN_RECONCILE_MIN_LOADING_MS &&

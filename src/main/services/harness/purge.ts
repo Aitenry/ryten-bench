@@ -4,6 +4,7 @@ import { app } from 'electron'
 import logger from 'electron-log'
 import { settingsStore } from '../../context'
 import { withOrm } from '../../database/orm'
+import { FILE_HISTORY_DIR_NAME } from '../../storage/account-data'
 import { agent_config } from '../../database/schema/harness/agent'
 import { file_change } from '../../database/schema/harness/file-change'
 import {
@@ -82,7 +83,7 @@ export async function purgeHarnessData(): Promise<void> {
   await closeAllMnemon()
 
   const dirs = [
-    path.join(app.getPath('userData'), 'file-history'),
+    path.join(app.getPath('userData'), FILE_HISTORY_DIR_NAME),
     path.join(app.getPath('userData'), 'tool-output')
   ]
   const memoryPath = (settingsStore.get('harness') as { memoryPath?: string } | undefined)
@@ -98,7 +99,10 @@ export async function purgeHarnessData(): Promise<void> {
         }
       }
     } catch (err) {
-      logger.warn(`[harness] Failed to read memory directory (skipping directory cleanup): ${memoryPath}`, err)
+      logger.warn(
+        `[harness] Failed to read memory directory (skipping directory cleanup): ${memoryPath}`,
+        err
+      )
     }
   }
 

@@ -153,7 +153,9 @@ async function quiesceForSwitch(): Promise<void> {
   // data into the new account (account cross-talk).
   const syncSettled = await sync.pauseLatticeSync(15_000)
   if (!syncSettled) {
-    throw new Error('云同步仍在进行（网络较慢），本次账号切换已取消；请等同步结束后重试')
+    throw new Error(
+      'Cloud sync is still running (slow network); this account switch was canceled — retry after the sync finishes'
+    )
   }
 
   /**
@@ -165,7 +167,9 @@ async function quiesceForSwitch(): Promise<void> {
    */
   const pluginsSettled = await waitForPluginOperations(15_000)
   if (!pluginsSettled) {
-    throw new Error('插件安装/卸载仍在进行，本次账号切换已取消；请稍后重试')
+    throw new Error(
+      'Plugin install/uninstall is still running; this account switch was canceled — retry shortly'
+    )
   }
 
   // System features (AI assistant / docs library): unregister IPC, stop workspace listeners and the workshop, close MCP clients
@@ -283,7 +287,7 @@ export async function switchAccountProfile(
       key: desired,
       from: current,
       reason,
-      error: '账号数据空间正在切换，请稍候'
+      error: 'The account data space is switching; please wait'
     }
   }
   if (current === desired) {

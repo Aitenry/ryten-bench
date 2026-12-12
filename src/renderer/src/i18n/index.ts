@@ -5,7 +5,13 @@ import 'dayjs/locale/zh-cn'
 import 'dayjs/locale/en'
 
 import { DEFAULT_NS, resources } from './resources'
-import { DEFAULT_LANGUAGE, LANGUAGES, SUPPORTED_LANGUAGES, detectSystemLanguage, type ResolvedLanguage } from './types'
+import {
+  DEFAULT_LANGUAGE,
+  LANGUAGES,
+  SUPPORTED_LANGUAGES,
+  detectSystemLanguage,
+  type ResolvedLanguage
+} from './types'
 
 export * from './types'
 export { DEFAULT_NS, resources }
@@ -54,7 +60,8 @@ export function registerCloudResources(
 }
 
 /** Synchronize language-related global state outside React: `<html lang>` and the dayjs locale */
-export function applyLanguageGlobals(language: ResolvedLanguage): void {  if (typeof document !== 'undefined') {
+export function applyLanguageGlobals(language: ResolvedLanguage): void {
+  if (typeof document !== 'undefined') {
     document.documentElement.lang = language
   }
   dayjs.locale(LANGUAGES[language].dayjs)

@@ -36,9 +36,7 @@ export function buildPresentTool(): StructuredToolInterface {
 
       const cfg = config as PresentInvokeConfig | undefined
       const callId =
-        typeof cfg?.configurable?.toolCallId === 'string'
-          ? cfg.configurable.toolCallId
-          : undefined
+        typeof cfg?.configurable?.toolCallId === 'string' ? cfg.configurable.toolCallId : undefined
       /**
        * Every failure path records the structured error before returning the model-facing text:
        * the projection uses this fact (not the text) to mark the call as failed, so a failed
@@ -69,8 +67,7 @@ export function buildPresentTool(): StructuredToolInterface {
           file.documentId > 0
             ? file.documentId
             : undefined
-        const description =
-          typeof file?.description === 'string' ? file.description.trim() : ''
+        const description = typeof file?.description === 'string' ? file.description.trim() : ''
         const suffix = description ? ` — ${description}` : ''
 
         if (rawPath && documentId !== undefined) return fail(texts.both)

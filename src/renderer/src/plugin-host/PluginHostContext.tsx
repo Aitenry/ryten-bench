@@ -128,7 +128,7 @@ export const PluginHostProvider: React.FC<PluginHostProviderProps> = ({
 
 export function usePluginHost(): PluginHost {
   const host = useContext(PluginHostCtx)
-  if (!host) throw new Error('usePluginHost 必须在 PluginHostProvider 内使用')
+  if (!host) throw new Error('usePluginHost must be used within a PluginHostProvider')
   return host
 }
 

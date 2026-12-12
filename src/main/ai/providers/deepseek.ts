@@ -1,5 +1,6 @@
-/** DeepSeek (OpenAI-compatible; baseURL defaults to https://api.deepseek.com) */
+/** DeepSeek (OpenAI-compatible; baseURL defaults to https://api.deepseek.com/v1) */
 import { ChatOpenAI, OpenAICompatibleFields } from './openai'
+import { PROVIDER_ENDPOINTS } from '../../../shared/provider/catalog'
 
 export class ChatDeepSeek extends ChatOpenAI {
   constructor(fields: OpenAICompatibleFields) {
@@ -7,7 +8,7 @@ export class ChatDeepSeek extends ChatOpenAI {
   }
 
   protected get defaultBaseURL(): string {
-    return 'https://api.deepseek.com'
+    return PROVIDER_ENDPOINTS.deepseek
   }
 
   protected get apiKeyEnvNames(): string[] {

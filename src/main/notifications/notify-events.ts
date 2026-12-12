@@ -29,7 +29,9 @@ export async function notifyApprovalAsked(view: ApprovalRequestView): Promise<vo
     notificationCenter.notify({
       kind: 'permission',
       title: copy.permission.title,
-      body: copy.permission.body(view.toolName, view.reason, view.detail) + (topic ? copy.permission.topicSuffix(topic) : ''),
+      body:
+        copy.permission.body(view.toolName, view.reason, view.detail) +
+        (topic ? copy.permission.topicSuffix(topic) : ''),
       target: { kind: 'harness-topic', topicId: view.topicId },
       dedupeKey: `permission:${view.requestId}`
     })

@@ -18,6 +18,7 @@ import {
   SettingsSection
 } from '@renderer/components/system/settings/SettingsUI'
 import { harnessApi } from '../../../api/harness'
+import { SKILL_FILE } from '../../../../../shared/plugin/package'
 
 interface SkillInfo {
   id: string
@@ -481,7 +482,7 @@ const SkillsSettings: React.FC = () => {
                 color: colorTextTertiary
               }}
             >
-              {t('skillsSettings.emptyDescription', { filename: 'SKILL.md' })}
+              {t('skillsSettings.emptyDescription', { filename: SKILL_FILE })}
             </div>
           )}
         </SettingsSection>

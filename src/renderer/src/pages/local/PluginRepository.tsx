@@ -206,7 +206,9 @@ const LocalPluginRepository: React.FC = () => {
       {!loading && visible.length === 0 ? (
         <div style={{ marginTop: 40 }}>
           <Empty
-            description={normalizedQuery ? t('settings.plugins.noMatch') : t('settings.plugins.noPlugins')}
+            description={
+              normalizedQuery ? t('settings.plugins.noMatch') : t('settings.plugins.noPlugins')
+            }
           />
         </div>
       ) : (
@@ -235,12 +237,7 @@ const LocalPluginRepository: React.FC = () => {
                 onClick={() => openDetail(entry.id)}
               >
                 <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
-                  <PluginIcon
-                    id={entry.id}
-                    icon={entry.icon}
-                    iconName={entry.iconName}
-                    size={44}
-                  />
+                  <PluginIcon id={entry.id} icon={entry.icon} iconName={entry.iconName} size={44} />
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
                       <span

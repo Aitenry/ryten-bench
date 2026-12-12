@@ -38,7 +38,7 @@ export async function listItems(): Promise<${vars.pascal}Item[]> {
 export async function createItem(input: ${vars.pascal}ItemInput): Promise<${vars.pascal}Item> {
   await schemaReady
   const title = String(input?.title ?? '').trim()
-  if (!title) throw new Error('标题不能为空')
+  if (!title) throw new Error('Title must not be empty')
   const rows = await withOrm('${vars.id}.createItem', async (db) =>
     db
       .insert(${vars.itemsToolName})
@@ -57,7 +57,7 @@ export async function updateItem(
   const next: Partial<${vars.pascal}ItemRow> = { updated_at: new Date().toISOString() }
   if (patch.title !== undefined) {
     const title = String(patch.title).trim()
-    if (!title) throw new Error('标题不能为空')
+    if (!title) throw new Error('Title must not be empty')
     next.title = title
   }
   if (patch.note !== undefined) next.note = String(patch.note).trim() || null

@@ -131,10 +131,10 @@ export function rewriteHostSpecifiers(id: string, source: string): string {
   if (leftover.length > 0) {
     const missing = [...new Set(leftover)].filter((s) => !hostKeys.has(s))
     throw new Error(
-      `插件 '${id}' 的产物里还有未改写的宿主说明符：${[...new Set(leftover)].join(', ')}。` +
+      `Plugin '${id}' build output still contains host specifiers that were not rewritten: ${[...new Set(leftover)].join(', ')}. ` +
         (missing.length > 0
-          ? `其中 ${missing.join(', ')} 不在宿主 UI 表里——请确认 src/renderer/src/plugin-host/host-ui.ts 是否覆盖了插件用到的宿主模块。`
-          : `打包器输出的说明符形态可能变了，请检查工坊的产物改写规则与本文件的改写规则是否一致。`)
+          ? `Of these, ${missing.join(', ')} are not in the host UI table — check whether src/renderer/src/plugin-host/host-ui.ts covers the host modules the plugin uses.`
+          : `The specifier shape emitted by the bundler may have changed; check that the workshop's output rewrite rules match this file's rewrite rules.`)
     )
   }
   return code
@@ -157,16 +157,18 @@ export async function loadExternalPlugin(
   // screen).
   if (!(globalThis as typeof globalThis & { __RB_HOST_UI__?: unknown }).__RB_HOST_UI__) {
     throw new Error(
-      `宿主 UI 表未安装，无法加载插件 '${manifest.id}'：` +
-        `渲染层启动时必须先调用 installHostUi()（见 src/renderer/src/main.tsx）。`
+      `Host UI table is not installed; cannot load plugin '${manifest.id}': ` +
+        `the renderer must call installHostUi() during startup (see src/renderer/src/main.tsx).`
     )
   }
 
   const entry = manifest.entry?.renderer ?? 'renderer.js'
-  const url = pluginUrl(manifest.id, entry) + (options.cacheBust ? `?v=${encodeURIComponent(options.cacheBust)}` : '')
+  const url =
+    pluginUrl(manifest.id, entry) +
+    (options.cacheBust ? `?v=${encodeURIComponent(options.cacheBust)}` : '')
   const res = await fetch(url)
   if (!res.ok) {
-    throw new Error(`插件 '${manifest.id}' 入口加载失败: HTTP ${res.status}`)
+    throw new Error(`Plugin '${manifest.id}' entry failed to load: HTTP ${res.status}`)
   }
   const code = rewriteHostSpecifiers(manifest.id, await res.text())
   const blob = new Blob([code], { type: 'text/javascript' })
@@ -191,8 +193,8 @@ export async function loadExternalPlugin(
     const install = candidates.find((c) => typeof c === 'function')
     if (typeof install !== 'function') {
       throw new Error(
-        `插件 '${manifest.id}' 渲染入口需导出 install(ctx)（default 或具名 install）；` +
-          `实际导出：${Object.keys(mod ?? {}).join(', ') || '无'}`
+        `Plugin '${manifest.id}' render entry must export install(ctx) (default or named install); ` +
+          `actual exports: ${Object.keys(mod ?? {}).join(', ') || 'none'}`
       )
     }
     return { manifest, install: install as Plugin['install'] }

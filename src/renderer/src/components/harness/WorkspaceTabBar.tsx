@@ -1,11 +1,4 @@
-import React, {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState
-} from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { RiArrowDownSLine, RiCloseLine, RiFolderOpenLine } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
@@ -88,10 +81,8 @@ const CONTEXT_MENU_ITEM_HEIGHT = 30
 /** Close / close others / close right / separator / close all */
 const CONTEXT_MENU_HEIGHT = CONTEXT_MENU_ITEM_HEIGHT * 4 + 24
 
-const pendingCountOf = (
-  pendingByPath: Map<string, FileChangeView[]>,
-  path: string
-): number => pendingByPath.get(path)?.filter((change) => change.status === 'pending').length ?? 0
+const pendingCountOf = (pendingByPath: Map<string, FileChangeView[]>, path: string): number =>
+  pendingByPath.get(path)?.filter((change) => change.status === 'pending').length ?? 0
 
 const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = ({
   files,
@@ -555,17 +546,14 @@ const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = ({
           event.dataTransfer.dropEffect = 'move'
           const rect = event.currentTarget.getBoundingClientRect()
           const edge = event.clientX < rect.left + rect.width / 2 ? 'before' : 'after'
-          setDrag((current) =>
-            current ? { ...current, overPath: file.path, edge } : current
-          )
+          setDrag((current) => (current ? { ...current, overPath: file.path, edge } : current))
         }}
         onDrop={(event) => {
           if (!onReorderFiles || !drag) return
           event.preventDefault()
           event.stopPropagation()
           const edge = drag.edge
-          const beforePath =
-            edge === 'before' ? file.path : (files[index + 1]?.path ?? null)
+          const beforePath = edge === 'before' ? file.path : (files[index + 1]?.path ?? null)
           onReorderFiles(drag.fromPath, beforePath)
           setDrag(null)
         }}

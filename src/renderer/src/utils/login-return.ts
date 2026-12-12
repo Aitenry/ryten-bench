@@ -1,4 +1,4 @@
-/**
+import { ROUTES } from '@renderer/route/paths' /**
  * Login page: where it came from and where to return.
  *
  * Background (user requirement 2026-11-23): the exit of the login page used to be
@@ -20,7 +20,7 @@
 const STORAGE_KEY = 'rytenbench.lattice.loginReturn'
 
 /** Fallback when there is no record: the app home page (conversation page), i.e. what the login page button calls "workspace" */
-export const DEFAULT_LOGIN_RETURN = '/harness'
+export const DEFAULT_LOGIN_RETURN = ROUTES.harness
 
 /** Last non-login address within the same run */
 let lastRoute: string | null = null

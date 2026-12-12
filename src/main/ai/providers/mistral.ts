@@ -5,6 +5,7 @@
  * https://api.mistral.ai/v1.
  */
 import { ChatOpenAI, OpenAICompatibleFields } from './openai'
+import { PROVIDER_ENDPOINTS } from '../../../shared/provider/catalog'
 import { toMistralMessages } from './converters'
 import type { BaseMessage } from '../messages'
 
@@ -33,7 +34,7 @@ export class ChatMistralAI extends ChatOpenAI {
   }
 
   protected get defaultBaseURL(): string {
-    return 'https://api.mistral.ai/v1'
+    return PROVIDER_ENDPOINTS.mistral
   }
 
   protected get apiKeyEnvNames(): string[] {

@@ -1,8 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { theme } from 'antd'
-import {
-  RiTerminalBoxLine
-} from '@remixicon/react'
+import { RiTerminalBoxLine } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
 import { harnessApi, type PtySessionView } from '../../api/harness'
 import { HARNESS_TOP_BAR_HEIGHT } from '../../utils/harness/topBarLayout'
@@ -39,8 +37,7 @@ const TERMINAL_ERROR_KEYS = {
 } as const
 
 type TerminalErrorKey =
-  | (typeof TERMINAL_ERROR_KEYS)[keyof typeof TERMINAL_ERROR_KEYS]
-  | 'harness.terminalPanel.failed'
+  (typeof TERMINAL_ERROR_KEYS)[keyof typeof TERMINAL_ERROR_KEYS] | 'harness.terminalPanel.failed'
 
 const errorKey = (code: string | undefined): TerminalErrorKey => {
   if (code && code in TERMINAL_ERROR_KEYS) {
@@ -212,7 +209,9 @@ const TerminalPanel: React.FC<TerminalPanelProps> = ({
               fontWeight: 600
             }}
           >
-            <span style={{ width: 5, height: 5, borderRadius: '50%', background: 'currentColor' }} />
+            <span
+              style={{ width: 5, height: 5, borderRadius: '50%', background: 'currentColor' }}
+            />
             {t('harness.terminalPanel.runningCount', {
               count: sessions.filter((session) => session.alive).length
             })}

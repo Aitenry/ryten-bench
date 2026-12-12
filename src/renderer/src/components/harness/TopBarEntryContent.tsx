@@ -9,9 +9,9 @@ interface TopBarEntryContentProps {
   icon: React.ReactNode
   /** Whether the entry has running work (shows a spinner instead of the static icon) */
   spinning?: boolean
-  /** Entry name, e.g. "后台任务" / "子代理" */
+  /** Entry name, e.g. "Background jobs" / "Subagents" */
   title: string
-  /** Right-hand count/status text, e.g. "1 个运行中" */
+  /** Right-hand count/status text, e.g. "1 running" */
   summary: string
 }
 
@@ -67,11 +67,7 @@ const TopBarEntryContent: React.FC<TopBarEntryContentProps> = ({
           justifyContent: 'center'
         }}
       >
-        {spinning ? (
-          <Spinner size={15} color={token.colorPrimary} />
-        ) : (
-          icon
-        )}
+        {spinning ? <Spinner size={15} color={token.colorPrimary} /> : icon}
       </span>
       <span style={{ fontSize: 12, color: token.colorTextSecondary }}>{title}</span>
       {/*

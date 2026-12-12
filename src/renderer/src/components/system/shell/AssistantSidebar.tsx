@@ -4,6 +4,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { useHarness } from '../../../contexts/harness/HarnessContextCore'
 import HarnessSidebar from '../../harness/HarnessSidebar'
+import { ROUTES } from '@renderer/route/paths'
 
 /**
  * The conversation sidebar inside the system shell.
@@ -25,7 +26,7 @@ const AssistantSidebar: React.FC = () => {
    * Previous approach: navigation was decided here based on whether the conversation page was
    * already active. The intent was to block the startup restoration right after mount — it resets
    * the content to a blank session / restores the last session, and the callback used to call
-   * `navigate('/harness')` unconditionally, so entering `/plugins` from the login page pulled the
+   * `navigate(ROUTES.harness)` unconditionally, so entering `/plugins` from the login page pulled the
    * freshly mounted shell back to the conversation page.
    *
    * But that guard also blocked **real clicks**: while the user stays on the library / plugin
@@ -40,9 +41,10 @@ const AssistantSidebar: React.FC = () => {
    * already on the conversation page nothing is pushed again, avoiding extra history entries from
    * repeated "new session" clicks.
    */
-  const inHarness = location.pathname === '/harness' || location.pathname.startsWith('/harness/')
+  const inHarness =
+    location.pathname === ROUTES.harness || location.pathname.startsWith('/harness/')
   const openHarness = useCallback((): void => {
-    if (!inHarness) navigate('/harness')
+    if (!inHarness) navigate(ROUTES.harness)
   }, [inHarness, navigate])
 
   const { token } = theme.useToken()

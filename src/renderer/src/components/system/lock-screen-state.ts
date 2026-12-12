@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import type { LockScreenSnapshot, LockUnlockResult } from '@renderer/types/settings'
+import { DEFAULT_AUTO_LOCK_MINUTES } from '@shared/lock'
 
 /**
  * Renderer-side snapshot of the lock screen (the main process is the single source of truth;
@@ -16,11 +17,9 @@ import type { LockScreenSnapshot, LockUnlockResult } from '@renderer/types/setti
  * known at all.
  */
 
-const FALLBACK_AUTO_LOCK_MINUTES = 5
-
 const INITIAL: LockScreenSnapshot = {
   enabled: false,
-  autoLockMinutes: FALLBACK_AUTO_LOCK_MINUTES,
+  autoLockMinutes: DEFAULT_AUTO_LOCK_MINUTES,
   locked: false
 }
 
@@ -50,7 +49,7 @@ function normalize(raw: unknown): LockScreenSnapshot | null {
     autoLockMinutes:
       typeof value.autoLockMinutes === 'number' && value.autoLockMinutes >= 0
         ? value.autoLockMinutes
-        : FALLBACK_AUTO_LOCK_MINUTES,
+        : DEFAULT_AUTO_LOCK_MINUTES,
     locked: value.locked === true
   }
 }

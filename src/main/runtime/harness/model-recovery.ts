@@ -286,10 +286,15 @@ export async function invokeWithModelRecovery<T>(req: ModelCallRecovery<T>): Pro
         if (newModel) {
           req.onSwitch?.(newModel)
           attempt = 0
-          logger.info(`${req.label} Switched to the user-selected model, retry count reset, continuing in place`)
+          logger.info(
+            `${req.label} Switched to the user-selected model, retry count reset, continuing in place`
+          )
           continue
         }
-        logger.warn(`${req.label} User abandoned model switch, ending this turn with the original error:`, raw.message)
+        logger.warn(
+          `${req.label} User abandoned model switch, ending this turn with the original error:`,
+          raw.message
+        )
       }
       throw new ModelRequestError(info, attempt)
     }
@@ -371,6 +376,8 @@ export async function askUserToSwitchModel(
   }
   const { getProviderService } = await import('../../provider/service')
   const newModel = await getProviderService().createModel(providerId)
-  logger.info(`[ModelRecovery] User chose to switch models (providerId=${providerId}), continuing in place`)
+  logger.info(
+    `[ModelRecovery] User chose to switch models (providerId=${providerId}), continuing in place`
+  )
   return newModel
 }

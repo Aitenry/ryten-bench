@@ -1089,10 +1089,7 @@ export class DataPlatformService {
     const vault = this.vault()
     if (vault.status.state === 'unlocked') return success({ created: false })
     if (vault.status.initialized) {
-      return failure(
-        'vault-locked',
-        'The vault is locked; unlock it before using backups or sync'
-      )
+      return failure('vault-locked', 'The vault is locked; unlock it before using backups or sync')
     }
 
     const escrow = await this.getVaultEscrowStatus()

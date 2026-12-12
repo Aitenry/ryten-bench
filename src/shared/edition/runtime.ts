@@ -9,11 +9,23 @@
 import type { EditionName } from './types'
 
 declare const __RBT_EDITION__: EditionName | undefined
+declare const __RBT_CLOUD_BASE_URL__: string | null | undefined
 
 /** Edition this bundle was compiled for. Falls back to `connected` outside a Vite build (tests). */
 export function getBuildEdition(): EditionName {
   return typeof __RBT_EDITION__ === 'string' ? __RBT_EDITION__ : 'connected'
 }
+
+/**
+ * Default account endpoint baked into this build from `rytenbench.config.json` (`cloud.baseUrl`).
+ * `null` when unset or when running outside a Vite build.
+ */
+export function getBuildCloudBaseUrl(): string | null {
+  return typeof __RBT_CLOUD_BASE_URL__ === 'string' ? __RBT_CLOUD_BASE_URL__ : null
+}
+
+/** Build-time cloud base URL; see {@link getBuildCloudBaseUrl}. */
+export const BUILD_CLOUD_BASE_URL: string | null = getBuildCloudBaseUrl()
 
 /** Edition constant, suitable for `if (BUILD_EDITION === 'pristine')` branches. */
 export const BUILD_EDITION: EditionName = getBuildEdition()

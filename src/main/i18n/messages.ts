@@ -496,7 +496,8 @@ export const enUS: typeof zhCN = {
     },
     'schedule-tasks': {
       label: 'Schedules',
-      description: 'Create, list, view and edit schedules, and list target conversations (one selection)'
+      description:
+        'Create, list, view and edit schedules, and list target conversations (one selection)'
     },
     mcp: {
       label: 'MCP servers',

@@ -277,10 +277,7 @@ export class ToolPackRegistry {
       }
     }
 
-    const already = [
-      ...expanded.filter((id) => this.loaded.has(id)),
-      ...hiddenRequested
-    ]
+    const already = [...expanded.filter((id) => this.loaded.has(id)), ...hiddenRequested]
     const toLoad = expanded.filter((id) => !this.loaded.has(id) && !PACK_BY_ID.get(id)?.resident)
 
     if (errors.length > 0) {

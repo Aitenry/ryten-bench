@@ -10,10 +10,7 @@ import type { PluginNotificationInput } from '../../shared/notifications'
 import { sanitizeNotificationTarget } from '../../shared/notifications'
 import type { PluginInboxPushInput } from '../../shared/plugin/inbox'
 import { pushInboxMessage } from '../notifications/inbox'
-import {
-  getPluginLatticeCapability,
-  type PluginLatticeApi
-} from './lattice-capability'
+import { getPluginLatticeCapability, type PluginLatticeApi } from './lattice-capability'
 import { unavailableLatticeApi } from './lattice-unavailable'
 import { createPluginClipboard } from './clipboard-service'
 import type { PluginClipboardApi } from '../../shared/plugin/clipboard'
@@ -70,7 +67,9 @@ export function setPluginSyncRequester(fn: ((pluginId: string) => void) | null):
 function claimNamespace(id: string, namespace: string): void {
   const owner = namespaceOwners.get(namespace)
   if (owner && owner !== id) {
-    throw new Error(`通道命名空间 'plugin:${namespace}:' 已被插件 '${owner}' 占用`)
+    throw new Error(
+      `Channel namespace 'plugin:${namespace}:' is already claimed by plugin '${owner}'`
+    )
   }
   namespaceOwners.set(namespace, id)
 }
@@ -156,7 +155,7 @@ export interface MainPluginContext {
    *   the user is not looking at the window"), so a plugin cannot bypass the user's preferences.
    *   Plugins cannot impersonate host events: the kind is always `plugin` and the title is
    *   prefixed with the plugin's display name.
-   * - `push(...)` adds a **persisted row** to the shell's message center ("消息" panel) with unread
+   * - `push(...)` adds a **persisted row** to the shell's message center ("Messages" panel) with unread
    *   state; it survives a restart and is the right call when the user should find it later.
    *   Clicking a row follows `target`.
    *
@@ -252,7 +251,7 @@ export class MainPluginContextImpl implements MainPluginContext {
         const target = sanitizeNotificationTarget(input?.target)
         if (target?.kind === 'plugin-route' && target.pluginId !== this.id) {
           throw new Error(
-            `ctx.notifications.push 的 target.pluginId 必须是本插件 '${this.id}'（插件只能把自己的消息指到自己的页面）`
+            `ctx.notifications.push target.pluginId must be this plugin '${this.id}' (a plugin may only target its own page with its own messages)`
           )
         }
         return pushInboxMessage(this.id, this.manifest?.name ?? this.id, {
@@ -290,11 +289,11 @@ export class MainPluginContextImpl implements MainPluginContext {
    */
   private assertPermission(permission: string, api: string): void {
     if (this.disposed) {
-      throw new Error(`插件 '${this.id}' 已停用，不能再调用 ${api}`)
+      throw new Error(`Plugin '${this.id}' is disabled and can no longer call ${api}`)
     }
     if (!this.manifest?.permissions?.includes(permission)) {
       throw new Error(
-        `插件 '${this.id}' 没有 ${permission} 权限：在 plugin.json 的 permissions 里声明 "${permission}" 后才能调用 ${api}`
+        `Plugin '${this.id}' lacks the ${permission} permission: declare "${permission}" in plugin.json permissions before calling ${api}`
       )
     }
   }
@@ -308,7 +307,7 @@ export class MainPluginContextImpl implements MainPluginContext {
     const prefix = `plugin:${this.namespace}:`
     for (const channel of channels) {
       if (typeof channel !== 'string' || !channel.startsWith(prefix)) {
-        throw new Error(`事件通道 '${String(channel)}' 必须以 ${prefix} 开头`)
+        throw new Error(`Event channel '${String(channel)}' must start with ${prefix}`)
       }
       this.eventChannels.add(channel)
     }
@@ -320,10 +319,10 @@ export class MainPluginContextImpl implements MainPluginContext {
     try {
       for (const [channel, handler] of Object.entries(handlers)) {
         if (!channel.startsWith(prefix)) {
-          throw new Error(`通道 '${channel}' 必须以 ${prefix} 开头`)
+          throw new Error(`Channel '${channel}' must start with ${prefix}`)
         }
         if (typeof handler !== 'function') {
-          throw new Error(`通道 '${channel}' 缺少处理函数`)
+          throw new Error(`Channel '${channel}' has no handler function`)
         }
         ipcMain.handle(channel, async (_event, ...args: unknown[]) => {
           // Every call enters the plugin context: 1) so things like a plugin's `process.exit` are
@@ -384,11 +383,11 @@ export class MainPluginContextImpl implements MainPluginContext {
 
   contribute<T>(key: string, value: T): void {
     if (typeof key !== 'string' || key.trim() === '') {
-      throw new Error(`贡献点 key 不能为空（插件 '${this.id}'）`)
+      throw new Error(`Contribution key must not be empty (plugin '${this.id}')`)
     }
     // Contributing from an already-disposed context would land in the registry and never be reclaimed, so block it
     if (this.disposed) {
-      throw new Error(`插件 '${this.id}' 已停用，不能再贡献 '${key}'`)
+      throw new Error(`Plugin '${this.id}' is disabled and can no longer contribute '${key}'`)
     }
     addContribution(this.id, key, value)
   }
@@ -415,13 +414,13 @@ export class MainPluginContextImpl implements MainPluginContext {
    */
   onAppEvent(name: string, handler: (payload: unknown) => void): () => void {
     if (this.disposed) {
-      throw new Error(`插件 '${this.id}' 已停用，不能再订阅应用事件`)
+      throw new Error(`Plugin '${this.id}' is disabled and can no longer subscribe to app events`)
     }
     if (typeof name !== 'string' || name.trim() === '') {
-      throw new Error('ctx.onAppEvent 需要事件名')
+      throw new Error('ctx.onAppEvent requires an event name')
     }
     if (typeof handler !== 'function') {
-      throw new Error('ctx.onAppEvent 需要处理函数')
+      throw new Error('ctx.onAppEvent requires a handler function')
     }
     const unsubscribe = onHostAppEvent(name, (payload: unknown) => {
       withPluginScope({ id: this.id, surface: `app-event:${name}` }, () => handler(payload))
@@ -431,22 +430,24 @@ export class MainPluginContextImpl implements MainPluginContext {
   }
 
   /** OS notification through the host capability (permission-gated; see `notifications`) */
-  private async showNotification(input: PluginNotificationInput): Promise<void> {    if (this.disposed) throw new Error(`插件 '${this.id}' 已停用，不能再发送通知`)
+  private async showNotification(input: PluginNotificationInput): Promise<void> {
+    if (this.disposed)
+      throw new Error(`Plugin '${this.id}' is disabled and can no longer send notifications`)
     if (!this.manifest?.permissions?.includes('notifications')) {
       throw new Error(
-        `插件 '${this.id}' 没有通知权限：在 plugin.json 的 permissions 里声明 "notifications" 后再调用 ctx.notifications.show(...)`
+        `Plugin '${this.id}' lacks the notifications permission: declare "notifications" in plugin.json permissions before calling ctx.notifications.show(...)`
       )
     }
     if (!input || typeof input.title !== 'string' || typeof input.body !== 'string') {
-      throw new Error('ctx.notifications.show 需要 { title, body }')
+      throw new Error('ctx.notifications.show requires { title, body }')
     }
     const title = input.title.trim()
     const body = input.body.trim()
-    if (!title || !body) throw new Error('ctx.notifications.show 的 title / body 不能为空')
+    if (!title || !body) throw new Error('ctx.notifications.show title / body must not be empty')
     const target = sanitizeNotificationTarget(input.target)
     if (target?.kind === 'plugin-route' && target.pluginId !== this.id) {
       throw new Error(
-        `ctx.notifications.show 的 target.pluginId 必须是本插件 '${this.id}'（插件只能把自己的通知指到自己的页面）`
+        `ctx.notifications.show target.pluginId must be this plugin '${this.id}' (a plugin may only target its own page with its own notifications)`
       )
     }
     await notifyPlugin(this.id, this.manifest?.name ?? this.id, {

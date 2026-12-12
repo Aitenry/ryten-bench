@@ -94,13 +94,13 @@ export async function ensureChatWorkspace(): Promise<WorkspaceRow> {
     if (existing.kind !== 'chat') await setWorkspaceKind(existing.id, 'chat')
     return { ...existing, kind: 'chat' }
   }
-  const name = '对话'
+  const name = 'Chat'
   const id = await createWorkspace(name, root, 'chat')
   const created = await findWorkspaceByPath(root)
   if (!created) {
     // It is always readable right after creation; if not, something else is wrong with the
     // database, so throw it as-is rather than fabricating a fake row
-    throw new Error(`对话工作区创建后读不回来（id=${id}，path=${root}）`)
+    throw new Error(`Chat workspace could not be read back after creation (id=${id}, path=${root})`)
   }
   logger.info(`[Chat] created chat workspace id=${id} at ${root}`)
   return created
@@ -146,7 +146,10 @@ export function removeChatTopicDir(topicId: number): boolean {
     logger.info(`[Chat] removed conversation dir ${target}`)
     return true
   } catch (err) {
-    logger.warn(`[Chat] Failed to delete conversation dir (does not affect topic deletion): ${target}`, err)
+    logger.warn(
+      `[Chat] Failed to delete conversation dir (does not affect topic deletion): ${target}`,
+      err
+    )
     return false
   }
 }

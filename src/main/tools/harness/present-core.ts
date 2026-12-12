@@ -23,8 +23,7 @@ export type PresentPathFailure =
   | { code: 'not-file'; path: string }
 
 export type PresentPathResult =
-  | { ok: true; virtualPath: string; realPath: string }
-  | { ok: false; failure: PresentPathFailure }
+  { ok: true; virtualPath: string; realPath: string } | { ok: false; failure: PresentPathFailure }
 
 /** Normalize a user/model supplied path into a workspace virtual path; on failure returns the reason */
 export function normalizePresentPath(raw: string, workspaceRoot?: string): PresentPathResult {

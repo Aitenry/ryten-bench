@@ -58,8 +58,7 @@ export const zhCNData = {
     invalidArgument: '请求参数无效。',
     vaultLocked: '保险库已锁定，请先在「设置 → 系统数据 → 保险库」中解锁。',
     vaultUninitialized: '此设备还没有数据密钥，请初始化保险库或登录账户。',
-    keyMismatch:
-      '本机数据密钥与账户保存的密钥不一致，同步已暂停，以免数据在其他设备上无法解密。',
+    keyMismatch: '本机数据密钥与账户保存的密钥不一致，同步已暂停，以免数据在其他设备上无法解密。',
     vaultAlreadyInitialized: '保险库已存在，无需重复初始化。',
     invalidFactor: '口令或恢复码不正确，请重试。',
     vaultMissingSlot: '保险库没有该解锁方式，请换一种方式。',

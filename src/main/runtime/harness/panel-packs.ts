@@ -30,6 +30,7 @@ function toolMember(value: string): PanelPackMember {
 }
 
 export function listPanelPacks(options: PanelPackCatalogOptions = {}): PanelPack[] {
+  // Chinese keywords are runtime matching data (users may query in Chinese); escaped as \uXXXX so code-facing source text stays English.
   const packs: PanelPack[] = [
     {
       id: 'system:web',
@@ -37,7 +38,7 @@ export function listPanelPacks(options: PanelPackCatalogOptions = {}): PanelPack
       when: 'search the web or fetch a page',
       plane: 'panel',
       source: 'system',
-      keywords: ['web', 'search', 'fetch', '网页', '搜索', '抓取'],
+      keywords: ['web', 'search', 'fetch', '\u7F51\u9875', '\u641C\u7D22', '\u6293\u53D6'],
       members: [toolMember(WEB_TOOL_GROUP)]
     },
     {
@@ -53,11 +54,11 @@ export function listPanelPacks(options: PanelPackCatalogOptions = {}): PanelPack
         'todos',
         'knowledge base',
         'wiki',
-        '资料库',
-        '文档',
-        '待办',
-        '知识库',
-        '笔记'
+        '\u8D44\u6599\u5E93',
+        '\u6587\u6863',
+        '\u5F85\u529E',
+        '\u77E5\u8BC6\u5E93',
+        '\u7B14\u8BB0'
       ],
       members: [toolMember(MATERIALS_TOOL_GROUP)]
     },
@@ -67,7 +68,14 @@ export function listPanelPacks(options: PanelPackCatalogOptions = {}): PanelPack
       when: 'create or manage recurring or fixed-time tasks',
       plane: 'panel',
       source: 'system',
-      keywords: ['schedule', 'reminder', 'cron', '定时', '提醒', '计划任务'],
+      keywords: [
+        'schedule',
+        'reminder',
+        'cron',
+        '\u5B9A\u65F6',
+        '\u63D0\u9192',
+        '\u8BA1\u5212\u4EFB\u52A1'
+      ],
       members: [toolMember(SCHEDULE_TOOL_GROUP)]
     },
     {
@@ -76,7 +84,7 @@ export function listPanelPacks(options: PanelPackCatalogOptions = {}): PanelPack
       when: 'read the current time or weather',
       plane: 'panel',
       source: 'system',
-      keywords: ['time', 'weather', 'clock', '时间', '天气', '时钟'],
+      keywords: ['time', 'weather', 'clock', '\u65F6\u95F4', '\u5929\u6C14', '\u65F6\u949F'],
       members: [toolMember('get_time'), toolMember('get_weather')]
     },
     {
@@ -85,7 +93,7 @@ export function listPanelPacks(options: PanelPackCatalogOptions = {}): PanelPack
       when: 'declare finished files or knowledge-base documents',
       plane: 'panel',
       source: 'system',
-      keywords: ['deliverable', 'present', '交付物', '文件', '成果'],
+      keywords: ['deliverable', 'present', '\u4EA4\u4ED8\u7269', '\u6587\u4EF6', '\u6210\u679C'],
       members: [toolMember('present')]
     }
   ]
@@ -105,7 +113,7 @@ export function listPanelPacks(options: PanelPackCatalogOptions = {}): PanelPack
       when: 'use a tool contributed by this plugin',
       plane: 'panel',
       source: 'plugin',
-      keywords: ['plugin', '插件', pluginId],
+      keywords: ['plugin', '\u63D2\u4EF6', pluginId],
       members: members.map(toolMember)
     })
   }
@@ -117,7 +125,7 @@ export function listPanelPacks(options: PanelPackCatalogOptions = {}): PanelPack
       when: skill.description || 'load a reusable skill',
       plane: 'panel',
       source: 'skill',
-      keywords: ['skill', '技能', skill.id],
+      keywords: ['skill', '\u6280\u80FD', skill.id],
       members: [{ dimension: 'skills', value: skill.id }]
     })
   }
@@ -130,7 +138,7 @@ export function listPanelPacks(options: PanelPackCatalogOptions = {}): PanelPack
       when: 'use a tool exposed by this MCP server',
       plane: 'panel',
       source: 'mcp',
-      keywords: ['mcp', '服务器', name],
+      keywords: ['mcp', '\u670D\u52A1\u5668', name],
       members: [{ dimension: 'mcpTools', value: mcpServerGroupValue(mcpNamespace(name)) }]
     })
   }

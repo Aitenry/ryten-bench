@@ -77,13 +77,14 @@ const taskStatusMeta = (t: TFunction, task: TeamTaskView): { text: string; color
 }
 
 /**
- * Session labels are stored as "name：task" (zh) / "name: task" (en). Rows show the name and
- * the task brief as separate segments so the name never gets lost inside a long label. The
+ * Session labels are stored as "<name><separator><task>", where zh labels use a fullwidth
+ * colon and en labels a plain colon. Rows show the name and the task brief as separate
+ * segments so the name never gets lost inside a long label. The
  * prefix of the stored label is the displayed name (it may be a renamed agent), so split there
  * instead of relying on `agent.name`.
  */
 function splitAgentLabel(agent: SubagentSessionRow): { name: string; brief: string } {
-  const zhIndex = agent.label.indexOf('：')
+  const zhIndex = agent.label.indexOf('\uFF1A') // U+FF1A: fullwidth colon
   if (zhIndex > 0) {
     return { name: agent.label.slice(0, zhIndex), brief: agent.label.slice(zhIndex + 1) }
   }
@@ -188,18 +189,18 @@ const CollabButton: React.FC<CollabButtonProps> = ({
 
   const tasks = useMemo(() => board?.tasks ?? [], [board])
   const tasksById = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks])
-  /** Running subagents shown in the section header, e.g. "1 个运行中" */
+  /** Running subagents shown in the section header, e.g. "1 running" */
   const runningAgents = useMemo(
     () => agents.filter((agent) => agent.status === 'running').length,
     [agents]
   )
-  /** Completed ratio shown in the task section header, e.g. "1/3 已完成" */
+  /** Completed ratio shown in the task section header, e.g. "1/3 done" */
   const completedTasks = useMemo(
     () => tasks.filter((task) => task.status === 'completed').length,
     [tasks]
   )
 
-  // Entry label/summary shown on the top-bar button. The title mirrors "后台任务" and the
+  // Entry label/summary shown on the top-bar button. The title mirrors "Background jobs" and the
   // summary uses the same running/total pattern, with the task count appended when present.
   const collabEntry = useMemo(() => {
     if (agents.length === 0) {
@@ -224,7 +225,7 @@ const CollabButton: React.FC<CollabButtonProps> = ({
   const hasAny = agents.length > 0 || tasks.length > 0
   if (!hasAny) return null
 
-  /** Compact relative time for task rows ("刚刚" / "12 分钟前" / "3 小时前" / "2 天前") */
+  /** Compact relative time for task rows ("just now" / "12 min ago" / "3 h ago" / "2 d ago") */
   const relativeTime = (at: number): string => {
     const diff = Math.max(0, Date.now() - at)
     if (diff < 60_000) return t('harness.collab.timeJustNow')
@@ -314,10 +315,7 @@ const CollabButton: React.FC<CollabButtonProps> = ({
   )
 
   const chevron = (
-    <RiArrowRightSLine
-      size={14}
-      style={{ color: token.colorTextTertiary, flexShrink: 0 }}
-    />
+    <RiArrowRightSLine size={14} style={{ color: token.colorTextTertiary, flexShrink: 0 }} />
   )
 
   const listContent = (
@@ -327,9 +325,7 @@ const CollabButton: React.FC<CollabButtonProps> = ({
           {sectionHeader(
             t('harness.collab.sectionAgents'),
             agents.length,
-            runningAgents > 0
-              ? t('harness.collab.runningSummary', { count: runningAgents })
-              : ''
+            runningAgents > 0 ? t('harness.collab.runningSummary', { count: runningAgents }) : ''
           )}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             {agents.map((agent) => {

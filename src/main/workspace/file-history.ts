@@ -327,10 +327,7 @@ async function pruneSnapshots(force = false, maxFilesOverride?: number): Promise
  * protection rule (never evict a snapshot referenced by a pending or kept change) is unchanged and
  * is what the regression test asserts.
  */
-export async function pruneFileHistorySnapshots(
-  force = true,
-  maxFiles?: number
-): Promise<void> {
+export async function pruneFileHistorySnapshots(force = true, maxFiles?: number): Promise<void> {
   await pruneSnapshots(force, maxFiles)
 }
 
@@ -459,10 +456,7 @@ export async function recordFileChange(
 
   // A create + delete pair with no kept state in between is a no-op: clean up the pending create
   // instead of adding a second review entry for a file that never entered the workspace.
-  if (
-    kind === 'delete' &&
-    (await supersedeUnreviewedCreateOnDelete(input.workspaceId, realPath))
-  ) {
+  if (kind === 'delete' && (await supersedeUnreviewedCreateOnDelete(input.workspaceId, realPath))) {
     markPathWritten(realPath)
     return null
   }
@@ -532,7 +526,13 @@ export async function recordFileChange(
   }
 
   const view = toChangeView(
-    { ...row, path: realPath, rel_path: toRelPath(canonicalRoot, realPath), has_before: hasBefore ? 1 : 0, has_after: hasAfter ? 1 : 0 },
+    {
+      ...row,
+      path: realPath,
+      rel_path: toRelPath(canonicalRoot, realPath),
+      has_before: hasBefore ? 1 : 0,
+      has_after: hasAfter ? 1 : 0
+    },
     exact
   )
   void pruneSnapshots()
@@ -565,7 +565,6 @@ export async function listWorkspacePendingChanges(
     .map((row) => toChangeView(row))
     .filter((view) => view.reviewable && (!root || isPathInsideKey(root, view.path)))
 }
-
 
 /** Change history of a single file (newest first) */
 export async function listFileChangeHistory(
@@ -718,9 +717,10 @@ export async function applyReviewChange(
     return { ok: false, code: 'invalid-path' }
   }
   const pending = await pendingOfFile(workspaceId, realPath)
-  const reviewed = input.changeIds && input.changeIds.length > 0
-    ? pending.filter((view) => input.changeIds!.includes(view.id))
-    : pending
+  const reviewed =
+    input.changeIds && input.changeIds.length > 0
+      ? pending.filter((view) => input.changeIds!.includes(view.id))
+      : pending
   const latest = pending.length > 0 ? pending[pending.length - 1] : null
 
   const current = await readCurrentOrNull(realPath)
@@ -764,4 +764,3 @@ export async function recordReviewWrite(input: {
 }): Promise<void> {
   await recordFileChange({ ...input, source: 'review', status: 'kept' })
 }
-

@@ -15,6 +15,7 @@ import SpinningIcon from '@renderer/components/SpinningIcon'
 import { useLattice } from '@renderer/lattice/useLattice'
 import { LatticeUserAvatar } from '@renderer/lattice/UserAvatar'
 import { formatSyncTime } from '@renderer/lattice/format'
+import { ROUTES } from '@renderer/route/paths'
 
 /**
  * Display copy for known roles; unknown roles are shown as-is (do not guess "member", to avoid
@@ -78,7 +79,7 @@ export const CloudAccountDock: React.FC = () => {
           autoInstalled > 0
             ? t('sync.autoInstall.partial', { ok: autoInstalled, fail: autoFailed })
             : t('sync.autoInstall.allFailed', { fail: autoFailed }),
-        onClick: () => navigate('/plugins')
+        onClick: () => navigate(ROUTES.plugins)
       })
       return
     }
@@ -142,7 +143,7 @@ export const CloudAccountDock: React.FC = () => {
         return
       }
       if (key === 'hub') {
-        navigate('/plugins')
+        navigate(ROUTES.plugins)
         return
       }
       if (key === 'sync') {
@@ -161,7 +162,7 @@ export const CloudAccountDock: React.FC = () => {
   const accountRows: Array<[string, string]> = [
     [t('lattice.account.userId'), user?.id || '—'],
     [t('lattice.account.server'), status.baseUrl || '—'],
-    [t('lattice.account.lastSync'), lastSyncLabel],
+    [t('lattice.account.lastSync'), lastSyncLabel]
   ]
 
   const guestName = !available

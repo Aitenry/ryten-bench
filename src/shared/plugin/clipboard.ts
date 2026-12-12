@@ -78,9 +78,7 @@ export function hasClipboardPermission(
  * Parse a `data:` URL into its MIME type and bytes (pure; used by the host clipboard adapter and
  * unit-tested offline). Returns null for malformed URLs / unsupported encodings.
  */
-export function parseImageDataUrl(
-  dataUrl: string
-): { mime: string; bytes: Uint8Array } | null {
+export function parseImageDataUrl(dataUrl: string): { mime: string; bytes: Uint8Array } | null {
   if (typeof dataUrl !== 'string') return null
   const match = /^data:([^;,]+)?(;base64)?,(.*)$/s.exec(dataUrl)
   if (!match) return null

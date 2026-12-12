@@ -54,6 +54,7 @@ import type {
   LatticeUploadProgress,
   LatticeUploadResult
 } from './types'
+import { PLUGIN_MANIFEST_FILE, WORKSHOP_MANIFEST_FILE } from '../../shared/plugin/package'
 
 /**
  * Plugin hub (`/v1/hub`) main-process business logic: catalog / detail / publish upload / download install.
@@ -100,7 +101,7 @@ const NOISE_NAMES = new Set(['.DS_Store', 'Thumbs.db', 'desktop.ini', '__MACOSX'
  */
 const PACKAGE_EXCLUDED_DIRS = new Set(['.git', 'node_modules'])
 /** Host metadata files in the package root that are not package content (workshop draft / source download marker) */
-const PACKAGE_ROOT_META_FILES = new Set(['source.json', 'workshop.json'])
+const PACKAGE_ROOT_META_FILES = new Set(['source.json', WORKSHOP_MANIFEST_FILE])
 
 interface LatticeHubHooks {
   onUploadProgress?: (progress: LatticeUploadProgress) => void
@@ -282,7 +283,7 @@ export async function listLatticeHub(query: LatticeListQuery = {}): Promise<HubL
 /** Detail: `GET /v1/hub/plugins/{plugin_id}` */
 export async function getLatticeHubDetail(pluginId: string): Promise<HubDetail> {
   const id = pluginId.trim()
-  if (!id) throw new Error('缺少插件 id')
+  if (!id) throw new Error('Missing plugin id')
   const raw = await latticeRequest<unknown>(`/v1/hub/plugins/${encodeURIComponent(id)}`)
   const record = asRecord(raw) ?? {}
   const entry = mapHubEntry(record)
@@ -371,10 +372,10 @@ function readLocalPackageManifest(
   manifest: LocalPackageManifest
   rawText: string
 } {
-  const manifestPath = path.join(root, 'plugin.json')
+  const manifestPath = path.join(root, PLUGIN_MANIFEST_FILE)
   if (!fs.existsSync(manifestPath)) {
     throw new Error(
-      '插件包目录里没有 plugin.json：请选择插件**构建产物**目录（例如插件仓库里的 dist/<id>）'
+      'The plugin package directory has no plugin.json: select the plugin build output directory (for example dist/<id> in the plugin repository)'
     )
   }
   const rawText = fs.readFileSync(manifestPath, 'utf-8')
@@ -384,33 +385,37 @@ function readLocalPackageManifest(
     parsed = JSON.parse(rawText.replace(/^\uFEFF/u, '')) as unknown
   } catch (err) {
     throw new Error(
-      `plugin.json 不是合法 JSON：${err instanceof Error ? err.message : String(err)}`
+      `plugin.json is not valid JSON: ${err instanceof Error ? err.message : String(err)}`
     )
   }
   const record = asRecord(parsed)
-  if (!record) throw new Error('plugin.json 必须是 JSON 对象')
+  if (!record) throw new Error('plugin.json must be a JSON object')
   const manifest = record as unknown as LocalPackageManifest
   if (typeof manifest.id !== 'string' || !PLUGIN_ID_RE.test(manifest.id)) {
     throw new Error(
-      `插件 id 不合法（平台要求 2–64 位小写字母/数字/./_/-，且以字母或数字开头）：${String(manifest.id)}`
+      `Invalid plugin id (the platform requires 2–64 lower-case letters/digits/./_/-, starting with a letter or digit): ${String(manifest.id)}`
     )
   }
   if (typeof manifest.name !== 'string' || manifest.name.trim() === '') {
-    throw new Error('plugin.json 缺少 name')
+    throw new Error('plugin.json is missing name')
   }
   if (typeof manifest.version !== 'string' || !VERSION_RE.test(manifest.version)) {
     throw new Error(
-      `版本号不合法（平台要求 semver，如 1.2.0 或 1.2.0-beta.1）：${String(manifest.version)}`
+      `Invalid version (the platform requires semver, e.g. 1.2.0 or 1.2.0-beta.1): ${String(manifest.version)}`
     )
   }
   const mainEntry = typeof manifest.entry?.main === 'string' ? manifest.entry.main : ''
   const rendererEntry = typeof manifest.entry?.renderer === 'string' ? manifest.entry.renderer : ''
   if (!mainEntry || !rendererEntry) {
-    throw new Error('plugin.json 的 entry 缺少 main / renderer：插件包必须带主进程与渲染层入口')
+    throw new Error(
+      'plugin.json entry is missing main / renderer: the package needs both entry points'
+    )
   }
   const relSet = new Set(files.map((file) => file.rel))
-  if (!relSet.has(mainEntry)) throw new Error(`插件包缺少主进程入口：${mainEntry}`)
-  if (!relSet.has(rendererEntry)) throw new Error(`插件包缺少渲染层入口：${rendererEntry}`)
+  if (!relSet.has(mainEntry))
+    throw new Error(`The plugin package is missing its main entry: ${mainEntry}`)
+  if (!relSet.has(rendererEntry))
+    throw new Error(`The plugin package is missing its renderer entry: ${rendererEntry}`)
   return { manifest, rawText }
 }
 
@@ -564,20 +569,24 @@ function publishPhaseError(
   }
   if (phase === 'meta' && err.status === 409) {
     return new Error(
-      `发布 ${pluginId}@${version} 被平台拒绝（409 ${err.code}）：${err.message}。` +
-        '版本号必须大于当前最新版本，同一版本不能重复发布不同内容'
+      `Publishing ${pluginId}@${version} was rejected by the platform (409 ${err.code}): ${err.message}. ` +
+        'The version must be greater than the current latest version, and the same version cannot be published with different content'
     )
   }
   if (phase === 'source') {
     if (err.status === 409 && err.code === 'source_published') {
       return new Error(
-        '源码已发布过且与本次内容不同（409 source_published）：同一版本的源码不可替换，请提升版本号后重试'
+        "The source was already published with different content (409 source_published): a version's source cannot be replaced; bump the version and retry"
       )
     }
-    return new Error(`源码包上传失败${err.status ? `（HTTP ${err.status}）` : ''}：${err.message}`)
+    return new Error(
+      `Source package upload failed${err.status ? ` (HTTP ${err.status})` : ''}: ${err.message}`
+    )
   }
   if (phase === 'package') {
-    return new Error(`安装包上传失败${err.status ? `（HTTP ${err.status}）` : ''}：${err.message}`)
+    return new Error(
+      `Install package upload failed${err.status ? ` (HTTP ${err.status})` : ''}: ${err.message}`
+    )
   }
   return err
 }
@@ -594,28 +603,28 @@ async function resolveSourceArchive(
   options: { silent?: boolean } = {}
 ): Promise<{ buffer: Buffer; sha256: string; size: number }> {
   const trimmed = String(sourcePath ?? '').trim()
-  if (trimmed === '') throw new Error('源码目录为空')
+  if (trimmed === '') throw new Error('The source directory is empty')
   let stat: fs.Stats
   try {
     stat = fs.statSync(trimmed)
   } catch {
-    throw new Error(`源码路径不存在：${trimmed}`)
+    throw new Error(`Source path does not exist: ${trimmed}`)
   }
   let buffer: Buffer
   if (stat.isDirectory()) {
     const files = collectPackageFiles(trimmed)
-    if (files.length === 0) throw new Error('源码目录是空的')
+    if (files.length === 0) throw new Error('The source directory is empty')
     const zipped = await zipPackageDir(files, options.silent ? { silent: true } : {})
     buffer = zipped.buffer
   } else if (stat.isFile() && trimmed.toLowerCase().endsWith('.zip')) {
     buffer = fs.readFileSync(trimmed)
   } else {
-    throw new Error('源码必须是目录或 .zip 文件')
+    throw new Error('The source must be a directory or a .zip file')
   }
-  if (buffer.length === 0) throw new Error('源码包是空的')
+  if (buffer.length === 0) throw new Error('The source package is empty')
   if (buffer.length > SOURCE_MAX_BYTES) {
     throw new Error(
-      `源码包 ${(buffer.length / 1024 / 1024).toFixed(1)}MiB 超过平台上限 50MiB，请去掉不需要的文件`
+      `Source package is ${(buffer.length / 1024 / 1024).toFixed(1)}MiB, over the 50MiB platform limit; remove unneeded files`
     )
   }
   return { buffer, sha256: createHash('sha256').update(buffer).digest('hex'), size: buffer.length }
@@ -627,13 +636,13 @@ async function publishPackageDir(
   options: PublishPackageOptions = {}
 ): Promise<PublishPackageResult> {
   const files = collectPackageFiles(root)
-  if (files.length === 0) throw new Error('插件包目录是空的')
+  if (files.length === 0) throw new Error('The plugin package directory is empty')
   const { manifest, rawText } = readLocalPackageManifest(root, files)
   const pluginId = manifest.id
   const version = (options.versionOverride ?? manifest.version).trim()
   if (!VERSION_RE.test(version)) {
     throw new Error(
-      `版本号不合法（平台要求 semver，如 1.2.0 或 1.2.0-beta.1）：${version || '（空）'}`
+      `Invalid version (the platform requires semver, e.g. 1.2.0 or 1.2.0-beta.1): ${version || '(empty)'}`
     )
   }
 
@@ -645,7 +654,7 @@ async function publishPackageDir(
     const patchedText = `${JSON.stringify({ ...manifest, version }, null, 2)}\n`
     effectiveManifest = { ...manifest, version }
     effectiveRawText = patchedText
-    overrides.set('plugin.json', Buffer.from(patchedText, 'utf-8'))
+    overrides.set(PLUGIN_MANIFEST_FILE, Buffer.from(patchedText, 'utf-8'))
   }
 
   const { buffer } = await zipPackageDir(files, {
@@ -654,7 +663,7 @@ async function publishPackageDir(
   })
   if (buffer.length > PACKAGE_MAX_BYTES) {
     throw new Error(
-      `插件包 ${(buffer.length / 1024 / 1024).toFixed(1)}MiB 超过平台上限 20MiB，请去掉不需要的文件`
+      `Plugin package is ${(buffer.length / 1024 / 1024).toFixed(1)}MiB, over the 20MiB platform limit; remove unneeded files`
     )
   }
   const sha256 = createHash('sha256').update(buffer).digest('hex')
@@ -684,7 +693,7 @@ async function publishPackageDir(
       ? options.changelogOverride
       : typeof effectiveManifest.changelog === 'string' && effectiveManifest.changelog.trim() !== ''
         ? effectiveManifest.changelog
-        : `发布 v${version}`
+        : `Publish v${version}`
   const changelog = clampChars(changelogSource, CHANGELOG_MAX_CHARS)
 
   const meta: Record<string, unknown> = {
@@ -762,7 +771,9 @@ async function publishPackageDir(
         // Submitted and awaiting admin review: this is a normal outcome, not a failure
         status = 'review'
       } else if (uploadStatus !== '' && uploadStatus !== 'published') {
-        throw new Error(`插件包上传后状态异常：${uploadStatus}（期望 published 或 review）`)
+        throw new Error(
+          `Unexpected package status after upload: ${uploadStatus} (expected published or review)`
+        )
       }
     } catch (err) {
       throw publishPhaseError(err, 'package', pluginId, version)
@@ -842,7 +853,7 @@ async function resolveUploadRoot(source: string): Promise<{ root: string; cleanu
   try {
     stat = fs.statSync(source)
   } catch {
-    throw new Error(`路径不存在：${source}`)
+    throw new Error(`Path does not exist: ${source}`)
   }
   if (stat.isDirectory()) return { root: resolvePackageRoot(source) }
   if (stat.isFile() && source.toLowerCase().endsWith('.zip')) {
@@ -858,7 +869,7 @@ async function resolveUploadRoot(source: string): Promise<{ root: string; cleanu
       }
     }
   }
-  throw new Error('请选择插件包目录（含 plugin.json）或 .zip 压缩包')
+  throw new Error('Select a plugin package directory (containing plugin.json) or a .zip archive')
 }
 
 /** Upload by explicit path (directory or zip); when `sourcePath` is given, source and install package are uploaded separately */
@@ -867,7 +878,7 @@ export async function uploadLatticePackage(
   sourcePath?: string
 ): Promise<LatticeUploadResult> {
   const trimmed = String(source ?? '').trim()
-  if (!trimmed) return { ok: false, error: '缺少插件包路径' }
+  if (!trimmed) return { ok: false, error: 'Missing plugin package path' }
   try {
     const resolved = await resolveUploadRoot(trimmed)
     try {
@@ -893,7 +904,7 @@ function sourceDirForInstalledPublish(pluginId: string): string | undefined {
   const resolved = resolvePluginSource(pluginId)
   if (!resolved?.path) return undefined
   try {
-    const raw = fs.readFileSync(path.join(resolved.path, 'plugin.json'), 'utf-8')
+    const raw = fs.readFileSync(path.join(resolved.path, PLUGIN_MANIFEST_FILE), 'utf-8')
     const manifest = JSON.parse(raw.replace(/^\uFEFF/u, '')) as { id?: unknown }
     return manifest?.id === pluginId ? resolved.path : undefined
   } catch {
@@ -914,10 +925,13 @@ export async function publishInstalledLatticePlugin(
   pluginId: string
 ): Promise<LatticeUploadResult> {
   const id = String(pluginId ?? '').trim()
-  if (!id) return { ok: false, error: '缺少插件 id' }
+  if (!id) return { ok: false, error: 'Missing plugin id' }
   const installed = findExternalPlugin(id)
   if (!installed) {
-    return { ok: false, error: `插件 '${id}' 没有安装在本机，无法直接发布` }
+    return {
+      ok: false,
+      error: `Plugin '${id}' is not installed on this machine and cannot be published directly`
+    }
   }
   try {
     return await uploadPackageDirAsLatticeResult(installed.dir, sourceDirForInstalledPublish(id))
@@ -931,7 +945,8 @@ export async function publishInstalledLatticePlugin(
 /** Open a directory picker and upload (user cancel returns `{ok:true,canceled:true}`, which is not a failure) */
 export async function pickAndUploadLatticePackage(): Promise<LatticeUploadResult> {
   const result = await dialog.showOpenDialog({
-    title: '选择要发布到插件中心的插件包目录（含 plugin.json 的构建产物目录）',
+    title:
+      'Select the plugin package directory to publish (build output directory containing plugin.json)',
     properties: ['openDirectory']
   })
   if (result.canceled || result.filePaths.length === 0) {
@@ -949,14 +964,15 @@ export async function pickAndUploadLatticePackage(): Promise<LatticeUploadResult
  */
 export async function pickAndUploadLatticePackageWithSource(): Promise<LatticeUploadResult> {
   const pkg = await dialog.showOpenDialog({
-    title: '选择要发布到插件中心的安装包目录（构建产物，含 plugin.json）',
+    title: 'Select the install package directory to publish (build output, containing plugin.json)',
     properties: ['openDirectory']
   })
   if (pkg.canceled || pkg.filePaths.length === 0) {
     return { ok: true, canceled: true }
   }
   const src = await dialog.showOpenDialog({
-    title: '选择该版本的源码目录（源码工程，不含 node_modules；将与安装包分开上传）',
+    title:
+      'Select the source directory for this version (source project, without node_modules; uploaded separately from the install package)',
     properties: ['openDirectory']
   })
   if (src.canceled || src.filePaths.length === 0) {
@@ -968,9 +984,9 @@ export async function pickAndUploadLatticePackageWithSource(): Promise<LatticeUp
 /** Open a .zip install package picker and upload (goes through the same extract/manifest/publish pipeline) */
 export async function pickAndUploadZipLatticePackage(): Promise<LatticeUploadResult> {
   const result = await dialog.showOpenDialog({
-    title: '选择要发布到插件中心的 .zip 安装包（根目录含 plugin.json）',
+    title: 'Select the .zip install package to publish (root contains plugin.json)',
     properties: ['openFile'],
-    filters: [{ name: 'Lattice 插件包', extensions: ['zip'] }]
+    filters: [{ name: 'Lattice plugin package', extensions: ['zip'] }]
   })
   if (result.canceled || result.filePaths.length === 0) {
     return { ok: true, canceled: true }
@@ -984,14 +1000,14 @@ export async function pickAndUploadZipLatticePackage(): Promise<LatticeUploadRes
 function pickVersion(detail: HubDetail, requested?: string): HubVersion {
   const versions = detail.versions
   if (versions.length === 0) {
-    throw new Error(`插件 '${detail.plugin_id}' 没有可下载的已发布版本`)
+    throw new Error(`Plugin '${detail.plugin_id}' has no published version available for download`)
   }
   const wanted = requested?.trim()
   if (wanted) {
     const hit = versions.find((item) => item.version === wanted)
     if (!hit) {
       throw new Error(
-        `插件 '${detail.plugin_id}' 不存在版本 '${wanted}'（可用：${versions.map((item) => item.version).join('、')}）`
+        `Plugin '${detail.plugin_id}' has no version '${wanted}' (available: ${versions.map((item) => item.version).join(', ')})`
       )
     }
     return hit
@@ -1009,15 +1025,20 @@ export async function installLatticePlugin(
   version?: string
 ): Promise<LatticeInstallResult> {
   const id = String(pluginId ?? '').trim()
-  if (!id) return { ok: false, error: '缺少插件 id' }
-  if (!hasLatticeSession()) return { ok: false, error: '未登录插件中心，请先登录' }
+  if (!id) return { ok: false, error: 'Missing plugin id' }
+  if (!hasLatticeSession()) {
+    return { ok: false, error: 'Not logged in to the plugin hub, please log in first' }
+  }
   if (isProfileSwitchInProgress() || !profileMatchesSession()) {
-    return { ok: false, error: '账号数据空间正在切换，请稍候再安装/更新' }
+    return {
+      ok: false,
+      error: 'The account data space is switching, please wait before installing/updating'
+    }
   }
   try {
     return await withPluginOperation(
       id,
-      '正在安装/更新',
+      'Installing/updating',
       () => installLatticePluginInner(id, version),
       { action: 'install', name: id }
     )
@@ -1032,11 +1053,14 @@ async function installLatticePluginInner(
   version?: string
 ): Promise<LatticeInstallResult> {
   const id = String(pluginId ?? '').trim()
-  if (!id) return { ok: false, error: '缺少插件 id' }
+  if (!id) return { ok: false, error: 'Missing plugin id' }
   try {
     const detail = await getLatticeHubDetail(id)
     if (detail.install_enabled === false) {
-      return { ok: false, error: `插件 '${id}' 暂不可安装（平台已禁用该插件的安装）` }
+      return {
+        ok: false,
+        error: `Plugin '${id}' cannot be installed right now (the platform has disabled installation for this plugin)`
+      }
     }
     const target = pickVersion(detail, version)
     logger.info(
@@ -1093,7 +1117,7 @@ async function installLatticePluginInner(
     if (loadError) {
       return {
         ok: false,
-        error: `插件 '${info.id}' 已安装（v${info.version}），但装载失败：${loadError}。可在插件面板中重新启用。`
+        error: `Plugin '${info.id}' is installed (v${info.version}) but failed to load: ${loadError}. You can re-enable it in the plugin panel.`
       }
     }
 
@@ -1192,7 +1216,7 @@ async function installLatticePluginInner(
     let message = latticeErrorMessage(err)
     // Convert a 404 into a user-understandable reason when the platform deleted the plugin (auto-complete failures need readable text)
     if (err instanceof LatticeApiError && err.status === 404) {
-      message = `插件 '${id}' 在插件中心不存在（可能已被作者删除）：${message}`
+      message = `Plugin '${id}' does not exist in the plugin hub (it may have been deleted by the author): ${message}`
     }
     logger.warn(`[Lattice] Failed to install '${id}' from plugin hub: ${message}`)
     return { ok: false, error: message }
@@ -1228,9 +1252,12 @@ export async function ensureLatticePluginSource(
   pluginIdRaw: unknown
 ): Promise<EnsureLatticeSourceResult> {
   const pluginId = typeof pluginIdRaw === 'string' ? pluginIdRaw.trim() : ''
-  if (!pluginId) return { ok: false, error: '缺少插件 id' }
+  if (!pluginId) return { ok: false, error: 'Missing plugin id' }
   if (isPluginOperationRunning(pluginId)) {
-    return { ok: false, error: '插件正在安装/更新，请等它完成后再打开源码' }
+    return {
+      ok: false,
+      error: 'The plugin is installing/updating; wait for it to finish before opening the source'
+    }
   }
 
   const existing = resolvePluginSource(pluginId)
@@ -1246,8 +1273,8 @@ export async function ensureLatticePluginSource(
     return {
       ok: false,
       error:
-        '本机没有这份插件的源码，且当前未登录插件中心，无法自动下载源码。' +
-        '请先登录插件中心后重试，或重新安装带源码包的新版本。'
+        'This machine has no source for this plugin and you are not logged in to the plugin hub, ' +
+        'so the source cannot be downloaded automatically. Log in to the plugin hub and retry, or reinstall a version that ships with a source package.'
     }
   }
 
@@ -1255,7 +1282,7 @@ export async function ensureLatticePluginSource(
   if (!installed) {
     return {
       ok: false,
-      error: `本机没有安装插件 '${pluginId}'，也没有它的源码：请先在插件中心安装（会自动下载源码）`
+      error: `Plugin '${pluginId}' is not installed on this machine and there is no source for it either: install it from the plugin hub first (the source is downloaded automatically)`
     }
   }
 
@@ -1267,14 +1294,14 @@ export async function ensureLatticePluginSource(
       return {
         ok: false,
         error:
-          `插件中心没有本机安装的版本 v${installedVersion}（可能已被作者删除），` +
-          '无法下载与安装包一致的源码。请更新/重装一个带源码的版本。'
+          `The plugin hub has no version v${installedVersion} installed on this machine (it may have been deleted by the author), ` +
+          'so the source matching the install package cannot be downloaded. Update/reinstall a version that ships with source.'
       }
     }
     if (!versionHasSource(target)) {
       return {
         ok: false,
-        error: `插件 v${installedVersion} 没有发布源码包，无法创建插件工作区（请让作者发布源码，或安装带源码的版本）。`
+        error: `Plugin v${installedVersion} has no published source package, so a plugin workspace cannot be created (ask the author to publish the source, or install a version that ships with source).`
       }
     }
 
@@ -1309,7 +1336,7 @@ export async function ensureLatticePluginSource(
     logger.warn(`[Lattice] Failed to download the missing source on demand: ${message}`)
     return {
       ok: false,
-      error: `下载源码失败：${message}。请检查网络/插件中心登录状态后重试，或重新安装该插件。`
+      error: `Failed to download the source: ${message}. Check the network / plugin hub login state and retry, or reinstall the plugin.`
     }
   }
 }
@@ -1412,9 +1439,9 @@ function resolveRepublishRoot(pluginId: string, sourceDir?: string): string {
     try {
       stat = fs.statSync(explicit)
     } catch {
-      throw new Error(`源码目录不存在：${explicit}`)
+      throw new Error(`Source directory does not exist: ${explicit}`)
     }
-    if (!stat.isDirectory()) throw new Error(`源码目录不是文件夹：${explicit}`)
+    if (!stat.isDirectory()) throw new Error(`Source directory is not a folder: ${explicit}`)
     assertNotInstalledPackageRoot(pluginId, explicit)
     return resolvePackageRoot(explicit)
   }
@@ -1439,8 +1466,8 @@ function resolveRepublishRoot(pluginId: string, sourceDir?: string): string {
    * Refuse honestly when there is no source.
    */
   throw new Error(
-    `本机没有 '${pluginId}' 的源码目录，无法发布新版本。请先在插件中心安装带源码的版本，` +
-      '或在详情里用「打开源码 / 在对话中修改」自动补下源码后再试。'
+    `This machine has no source directory for '${pluginId}', so a new version cannot be published. Install a version that ships with source from the plugin hub first, ` +
+      'or use "Open source / Modify in chat" in the details to fetch the source automatically and retry.'
   )
 }
 
@@ -1449,8 +1476,8 @@ function assertNotInstalledPackageRoot(pluginId: string, dir: string): void {
   const installed = installedPackageDirOf(pluginId)
   if (installed && isSamePath(dir, installed)) {
     throw new Error(
-      `目录是本机已安装的插件包（构建产物），不是可编辑的源码：${dir}。` +
-        '请先在插件工坊/插件中心打开源码（会下载源码包）后再发布新版本。'
+      `The directory is this machine's installed plugin package (build output), not editable source: ${dir}. ` +
+        'Open the source in the plugin workshop / plugin hub first (this downloads the source package), then publish a new version.'
     )
   }
 }
@@ -1465,7 +1492,7 @@ function assertNotInstalledPackageRoot(pluginId: string, dir: string): void {
  */
 function isBuiltPackageDir(dir: string): boolean {
   try {
-    const raw = fs.readFileSync(path.join(dir, 'plugin.json'), 'utf-8')
+    const raw = fs.readFileSync(path.join(dir, PLUGIN_MANIFEST_FILE), 'utf-8')
     const parsed = JSON.parse(raw.replace(/^\uFEFF/u, '')) as {
       entry?: { main?: unknown; renderer?: unknown }
     }
@@ -1485,7 +1512,7 @@ function isBuiltPackageDir(dir: string): boolean {
 /** Read a source directory's plugin.json (a source manifest may have no entry; returns null when unreadable/invalid) */
 function readSourceManifest(dir: string): LocalPackageManifest | null {
   try {
-    const raw = fs.readFileSync(path.join(dir, 'plugin.json'), 'utf-8')
+    const raw = fs.readFileSync(path.join(dir, PLUGIN_MANIFEST_FILE), 'utf-8')
     const parsed = JSON.parse(raw.replace(/^\uFEFF/u, '')) as unknown
     return asRecord(parsed) ? (parsed as LocalPackageManifest) : null
   } catch {
@@ -1523,8 +1550,8 @@ async function resolveRepublishPackageRoot(pluginId: string, sourceRoot: string)
 
   if (!isWorkshopSourceRoot(pluginId, sourceRoot)) {
     throw new Error(
-      `源码目录不是可发布的**构建产物**（plugin.json 缺少 entry，或入口文件不存在）：${sourceRoot}。` +
-        '插件中心只接受带 main / renderer 入口的安装包：请先在插件工坊/插件仓库里构建（生成 dist/<id>），再发布新版本。'
+      `The source directory is not a publishable **build output** (plugin.json has no entry, or the entry files do not exist): ${sourceRoot}. ` +
+        'The plugin hub only accepts install packages with main / renderer entries: build in the plugin workshop / plugin repository first (producing dist/<id>), then publish a new version.'
     )
   }
 
@@ -1539,15 +1566,15 @@ async function resolveRepublishPackageRoot(pluginId: string, sourceRoot: string)
     const built = await buildDraft(pluginId)
     if (!built.info.ok) {
       throw new Error(
-        `发布前构建失败：${built.info.errors.join('；') || '未知原因'}（可用插件工坊的 plugin_build 查看详细诊断）`
+        `Build failed before publishing: ${built.info.errors.join('; ') || 'unknown reason'} (use plugin_build in the plugin workshop for detailed diagnostics)`
       )
     }
   }
   const dist = distDir(pluginId)
   if (!isBuiltPackageDir(dist)) {
     throw new Error(
-      `构建产物不完整（plugin.json 的 entry 或 main.cjs / renderer.mjs 缺失）：${dist}。` +
-        '请在插件工坊里重新构建后再发布。'
+      `The build output is incomplete (plugin.json entry, or main.cjs / renderer.mjs, is missing): ${dist}. ` +
+        'Rebuild in the plugin workshop, then publish.'
     )
   }
   return dist
@@ -1566,10 +1593,12 @@ export async function republishLatticePlugin(
 ): Promise<LatticeRepublishResult> {
   try {
     const pluginId = String(input?.pluginId ?? '').trim()
-    if (!PLUGIN_ID_RE.test(pluginId)) throw new Error(`插件 id 不合法：${pluginId || '（空）'}`)
+    if (!PLUGIN_ID_RE.test(pluginId)) throw new Error(`Invalid plugin id: ${pluginId || '(empty)'}`)
     const version = String(input?.version ?? '').trim()
     if (!VERSION_RE.test(version)) {
-      throw new Error(`版本号必填且必须是 semver（例如 1.4.2）：${version || '（空）'}`)
+      throw new Error(
+        `Version is required and must be semver (for example 1.4.2): ${version || '(empty)'}`
+      )
     }
     const sourceRoot = resolveRepublishRoot(pluginId, input?.sourceDir)
     /**
@@ -1581,11 +1610,12 @@ export async function republishLatticePlugin(
      */
     const packageRoot = await resolveRepublishPackageRoot(pluginId, sourceRoot)
     const files = collectPackageFiles(packageRoot)
-    if (files.length === 0) throw new Error(`安装包目录是空的：${packageRoot}`)
+    if (files.length === 0)
+      throw new Error(`The install package directory is empty: ${packageRoot}`)
     const { manifest } = readLocalPackageManifest(packageRoot, files)
     if (manifest.id !== pluginId) {
       throw new Error(
-        `安装包的 plugin.json.id（${manifest.id}）与要发布的插件 id（${pluginId}）不一致`
+        `The install package plugin.json.id (${manifest.id}) does not match the plugin id to publish (${pluginId})`
       )
     }
     /**
@@ -1596,7 +1626,7 @@ export async function republishLatticePlugin(
     const sourceManifest = readSourceManifest(sourceRoot)
     if (sourceManifest && typeof sourceManifest.id === 'string' && sourceManifest.id !== pluginId) {
       throw new Error(
-        `源码目录的 plugin.json.id（${sourceManifest.id}）与要发布的插件 id（${pluginId}）不一致`
+        `The source directory plugin.json.id (${sourceManifest.id}) does not match the plugin id to publish (${pluginId})`
       )
     }
     const changelog =
@@ -1617,7 +1647,7 @@ export async function republishLatticePlugin(
     if (sourceManifest && sourceVersion !== published.version) {
       try {
         fs.writeFileSync(
-          path.join(sourceRoot, 'plugin.json'),
+          path.join(sourceRoot, PLUGIN_MANIFEST_FILE),
           `${JSON.stringify({ ...sourceManifest, version: published.version }, null, 2)}\n`,
           'utf-8'
         )
@@ -1668,14 +1698,15 @@ export async function republishLatticePlugin(
  *    `node_modules` / `.git` / hidden directories are never scanned.
  */
 function scanLocalPluginDirs(root: string): string[] {
-  const looksLikePlugin = (dir: string): boolean => fs.existsSync(path.join(dir, 'plugin.json'))
+  const looksLikePlugin = (dir: string): boolean =>
+    fs.existsSync(path.join(dir, PLUGIN_MANIFEST_FILE))
   if (looksLikePlugin(root)) return [root]
 
   let entries: fs.Dirent[]
   try {
     entries = fs.readdirSync(root, { withFileTypes: true })
   } catch (err) {
-    throw new Error(`读取目录失败：${latticeErrorMessage(err)}`)
+    throw new Error(`Failed to read directory: ${latticeErrorMessage(err)}`)
   }
   const candidates: fs.Dirent[] = entries.filter(
     (entry) =>
@@ -1716,7 +1747,8 @@ export async function importLocalPlugins(
     return await importLocalPluginsFromDir(preset)
   }
   const picked = await dialog.showOpenDialog({
-    title: '选择本地插件源码目录（每个子目录一个插件；也可以直接选单个插件目录）',
+    title:
+      'Select the local plugin source directory (one plugin per subdirectory; you can also select a single plugin directory directly)',
     properties: ['openDirectory']
   })
   if (picked.canceled || picked.filePaths.length === 0) {
@@ -1740,14 +1772,14 @@ export async function importLocalPluginsFromDir(
     try {
       stat = fs.statSync(root)
     } catch {
-      throw new Error(`目录不存在：${root}`)
+      throw new Error(`Directory does not exist: ${root}`)
     }
-    if (!stat.isDirectory()) throw new Error(`不是文件夹：${root}`)
+    if (!stat.isDirectory()) throw new Error(`Not a folder: ${root}`)
     const candidates = scanLocalPluginDirs(root)
     if (candidates.length === 0) {
       throw new Error(
-        '所选目录下没有找到带 plugin.json 的插件：可以选插件目录本身、含多个插件子目录的仓库根，' +
-          '或「构建产物」容器目录（如仓库根/dist，其下每个子目录带 plugin.json）'
+        'No plugin with a plugin.json was found under the selected directory: select the plugin directory itself, a repository root with multiple plugin subdirectories, ' +
+          'or a "build output" container directory (for example repository root/dist, where every subdirectory has a plugin.json)'
       )
     }
     logger.info(`[Lattice] Local directory import: ${root} (found ${candidates.length} plugins)`)
@@ -1756,17 +1788,17 @@ export async function importLocalPluginsFromDir(
     for (const dir of candidates) {
       try {
         const files = collectPackageFiles(dir)
-        if (files.length === 0) throw new Error('插件目录是空的')
+        if (files.length === 0) throw new Error('The plugin directory is empty')
         const { manifest } = readLocalPackageManifest(dir, files)
         const version = typeof manifest.version === 'string' ? manifest.version.trim() : ''
         if (!VERSION_RE.test(version)) {
-          throw new Error(`plugin.json.version 不合法（需要 semver）：${version || '（空）'}`)
+          throw new Error(`Invalid plugin.json.version (semver required): ${version || '(empty)'}`)
         }
         // Install package and source package are both the whole-directory zip; batch imports emit no progress events (progress is meaningless across several pipelines)
         await publishPackageDir(dir, {
           includeSource: true,
           silent: true,
-          changelogOverride: `从本地源码导入 v${version}`
+          changelogOverride: `Imported from local source v${version}`
         })
         imported.push({ plugin_id: manifest.id, version })
         logger.info(`[Lattice] Local import published: ${manifest.id}@${version} (${dir})`)

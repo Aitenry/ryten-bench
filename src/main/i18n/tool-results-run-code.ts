@@ -41,7 +41,8 @@ export const enUSRunCodeTexts: typeof zhCNRunCodeTexts = {
   result: 'Return value:\n{{result}}',
   emptyResult: '(no return value)',
   error: 'The code failed: {{message}}',
-  timedOut: 'Execution timed out: stopped waiting (the code may still run in the background — beware of side effects).',
+  timedOut:
+    'Execution timed out: stopped waiting (the code may still run in the background — beware of side effects).',
   truncated: '(return value truncated to {{max}} characters)',
   toolCalls: '{{count}} tool calls · {{ms}}ms',
   noTools: '(no read-only tools available to bridge)',

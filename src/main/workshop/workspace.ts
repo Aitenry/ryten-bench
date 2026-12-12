@@ -102,7 +102,7 @@ export async function ensurePluginWorkspace(pluginId: string): Promise<Workspace
      */
     if (!fs.existsSync(dir)) {
       throw new Error(
-        `插件源码目录不存在：${dir}（源码可能已被删除或移走；重新下载/导入插件后再开会话）`
+        `Plugin source directory does not exist: ${dir} (the source may have been deleted or moved; re-download or re-import the plugin before opening the session)`
       )
     }
     if (existing.name !== name) {
@@ -128,14 +128,16 @@ export async function ensurePluginWorkspace(pluginId: string): Promise<Workspace
    */
   if (!fs.existsSync(dir)) {
     throw new Error(
-      `插件源码目录不存在：${dir}（插件可能已被删除或移走；请恢复插件存放路径，或重新导入插件后再开会话）`
+      `Plugin source directory does not exist: ${dir} (the plugin may have been deleted or moved; restore the plugin storage path or re-import the plugin before opening the session)`
     )
   }
   const id = await createWorkspace(name, dir, 'plugin')
   const created = await findPluginWorkspace(pluginId)
   if (!created) {
     // It was just created, so it must be readable; if not, the database has another problem — throw instead of inventing a fake row
-    throw new Error(`插件工作区创建后读不回来（id=${id}，path=${dir}）`)
+    throw new Error(
+      `Plugin workspace could not be read back after creation (id=${id}, path=${dir})`
+    )
   }
   await reparentPluginTopics(created.id, `plugin:${pluginId}`)
   return created

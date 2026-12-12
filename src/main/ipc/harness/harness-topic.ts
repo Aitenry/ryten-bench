@@ -295,22 +295,51 @@ export function harnessTopicIpcHandlers(): IpcHandlerMap {
   })
 
   /**
-   * Fork a session: copy the topic row and all dialogues into a new independent session, and
-   * return the new row.
+   * Fork a session: copy the topic row, its messages, their usage rows and the compaction
+   * checkpoint into a new independent session, and return the new row.
    *
    * The title comes from the renderer (e.g. `Original title (fork)`, following the UI
-   * language); the main process only handles data, not copy. Return the whole row rather than
-   * the id: the UI inserts it into the list and opens it immediately without another query.
+   * language); the main process only handles data, not copy. `options.throughDialogueId` copies
+   * only the prefix ending at that message (the message-action branch); omitted copies all.
+   * Return the whole row rather than the id: the UI inserts it into the list and opens it
+   * immediately without another query.
    */
-  handle('harness-topic-fork', async (id: number, title: string) => {
-    try {
-      clearTopicCache()
-      return await forkTopic(id, title)
-    } catch (error) {
-      logger.error('Error in harness-topic-fork:', error)
-      throw error
+  handle(
+    'harness-topic-fork',
+    async (id: number, title: string, options?: { throughDialogueId?: number | null }) => {
+      try {
+        clearTopicCache()
+        // `null` means "fork the whole conversation"; a supplied id must be a real row id, otherwise
+        // a malformed branch request would silently turn into a full-topic copy.
+        const requestedThrough = options?.throughDialogueId
+        if (requestedThrough !== undefined && requestedThrough !== null) {
+          if (!Number.isInteger(requestedThrough) || requestedThrough <= 0) {
+            throw new Error(`Invalid branch dialogue id: ${String(requestedThrough)}`)
+          }
+        }
+        const forked = await forkTopic(id, title, {
+          throughDialogueId: requestedThrough ?? null
+        })
+        // "Chat" sessions each own a working directory. Forking creates a new topic id, so the
+        // active directory must follow it just like `harness-topic-create` does; otherwise the
+        // first message in the branch would write into the parent session's directory.
+        if (forked && isChatScope(forked.memory_scope)) {
+          try {
+            await activateChatTopic(forked.id)
+          } catch (err) {
+            logger.warn(
+              '[Chat] Failed to switch session directory for the forked topic (fork unaffected):',
+              err
+            )
+          }
+        }
+        return forked
+      } catch (error) {
+        logger.error('Error in harness-topic-fork:', error)
+        throw error
+      }
     }
-  })
+  )
 
   handle('harness-topic-delete', async (id: number) => {
     try {

@@ -46,9 +46,11 @@ export function withPluginScope<T>(scope: PluginScope, run: () => T): T {
 function denied(action: string): Error {
   const scope = storage.getStore()
   const where = scope
-    ? `插件 '${scope.id}' 在 ${scope.surface}${scope.channel ? `（${scope.channel}）` : ''} 中`
-    : '插件代码中'
-  return new Error(`${where}调用了 ${action}；宿主已拦截（插件不得终止应用进程）`)
+    ? `Plugin '${scope.id}' in ${scope.surface}${scope.channel ? ` (${scope.channel})` : ''}`
+    : 'Plugin code'
+  return new Error(
+    `${where} called ${action}; the host blocked it (a plugin must not terminate the app process)`
+  )
 }
 
 /**
@@ -96,5 +98,7 @@ export function installPluginProcessGuard(): void {
     }
   })
 
-  logger.info('[Plugins] Process guard enabled (exit / abort / kill-self in plugin contexts will be blocked)')
+  logger.info(
+    '[Plugins] Process guard enabled (exit / abort / kill-self in plugin contexts will be blocked)'
+  )
 }

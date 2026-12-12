@@ -46,6 +46,7 @@ import {
 import { publishDraft, disableDraft, enableDraft, unpublishDraft, exportDraft } from './install'
 import { readReport, verifyDraft, type VerifyOptions } from './verify'
 import { releaseWorkshopDir } from './dir-release'
+import { PLUGIN_MANIFEST_FILE } from '../../shared/plugin/package'
 
 /**
  * Workshop facade: the AI tools (`main/tools/workshop.ts`) and the settings page
@@ -176,7 +177,7 @@ export function createDraftFromTemplate(opts: CreateDraftOptions): ReturnType<ty
   const host = workshopHostOrNull()
   if (!hasPluginsRoot()) {
     throw new Error(
-      '还没有配置「插件存放路径」：先在 设置 → 助手 → 插件工坊 里选一个文件夹（所有插件都放在它下面）'
+      'The plugin storage path is not configured yet: choose a folder in Settings → Assistant → Workshop first (all plugins are stored under it)'
     )
   }
   return createDraft({
@@ -197,7 +198,8 @@ export function writeFile(
   rel: string,
   content: string
 ): ReturnType<typeof writeDraftFile> {
-  if (!draftExists(id)) throw new Error(`草稿 '${id}' 不存在（先 plugin_draft create）`)
+  if (!draftExists(id))
+    throw new Error(`Draft '${id}' does not exist (run plugin_draft create first)`)
   return writeDraftFile(id, rel, content)
 }
 
@@ -221,17 +223,21 @@ export function removeFile(id: string, rel: string): void {
  * the existing `staleBuild` notion.
  */
 export function renameDraft(id: string, title: string): WorkshopDraftSummary {
-  if (!draftExists(id)) throw new Error(`草稿 '${id}' 不存在`)
+  if (!draftExists(id)) throw new Error(`Draft '${id}' does not exist`)
   const clean = typeof title === 'string' ? title.trim() : ''
-  if (!clean) throw new Error('插件名称不能为空')
-  if (clean.length > 60) throw new Error('插件名称最多 60 个字')
+  if (!clean) throw new Error('Plugin name cannot be empty')
+  if (clean.length > 60) throw new Error('Plugin name must be at most 60 characters')
   if (clean === readDraftMeta(id)?.title) return draftSummary(id)
 
   patchDraftMeta(id, { title: clean })
   const manifest = readDraftManifest(id)
   if (manifest && typeof manifest === 'object') {
     // The manifest is generated JSON: rewrite it wholesale (keep 2-space indentation, matching template generation)
-    writeDraftFile(id, 'plugin.json', JSON.stringify({ ...manifest, name: clean }, null, 2) + '\n')
+    writeDraftFile(
+      id,
+      PLUGIN_MANIFEST_FILE,
+      JSON.stringify({ ...manifest, name: clean }, null, 2) + '\n'
+    )
   }
   return draftSummary(id)
 }
@@ -276,13 +282,15 @@ export function adoptPluginsRoot(dir: string): {
   const target = path.resolve(dir)
   const workshop = path.resolve(host.root)
   if (target === workshop || target.startsWith(workshop + path.sep)) {
-    throw new Error('插件存放路径不能选在工坊自己的目录里（会话/产物/报告都在那儿）')
+    throw new Error(
+      "The plugin storage path cannot be inside the workshop's own directory (sessions/build output/reports live there)"
+    )
   }
   if (!fs.existsSync(target)) {
     fs.mkdirSync(target, { recursive: true })
   }
   if (!fs.statSync(target).isDirectory()) {
-    throw new Error(`插件存放路径必须是文件夹：${target}`)
+    throw new Error(`The plugin storage path must be a folder: ${target}`)
   }
 
   // Migrate the old path's data first: if migration fails, throw and keep the settings at the old
@@ -380,28 +388,28 @@ export function publishGate(id: string): WorkshopPublishGate {
       ready: false,
       reason: 'no-report',
       detail:
-        `拒绝安装：'${id}' 还没有一次通过的验收。先跑 plugin_verify（构建 + 全部检查，` +
-        `含宿主安全的 safety.scan），全绿再安装——没验过的插件装上去大概率是「菜单不出现 / 调用报无处理器」。`
+        `Install refused: '${id}' has not passed a verification yet. Run plugin_verify first (build + all checks, ` +
+        `including the host-safety safety.scan); install only once everything is green — an unverified plugin will most likely show "no menu entry / call fails with 'No handler registered'".`
     }
   }
   if (!report.ok) {
     const fatal = report.checks.filter((c) => c.status === 'fail' && c.fatal)
     const problems = fatal
-      .map((c) => `${c.id} ${c.title}${c.detail ? `：${c.detail}` : ''}`)
-      .join('；')
+      .map((c) => `${c.id} ${c.title}${c.detail ? `: ${c.detail}` : ''}`)
+      .join('; ')
     return {
       ready: false,
       reason: 'report-failed',
       detail:
-        `拒绝安装：最近一次验收没有通过（致命项 ${fatal.length} 项失败` +
-        `${problems ? `：${problems}` : ''}）。按报告里的建议改完，重新 plugin_verify。`
+        `Install refused: the latest verification did not pass (${fatal.length} fatal check(s) failed` +
+        `${problems ? `: ${problems}` : ''}). Apply the suggestions in the report, then run plugin_verify again.`
     }
   }
   if (!hasBuild(id)) {
     return {
       ready: false,
       reason: 'no-build',
-      detail: `拒绝安装：草稿 '${id}' 还没有构建产物。先跑 plugin_build（或直接 plugin_verify，它会重新构建）。`
+      detail: `Install refused: draft '${id}' has no build output yet. Run plugin_build first (or just plugin_verify, which rebuilds).`
     }
   }
 
@@ -412,7 +420,7 @@ export function publishGate(id: string): WorkshopPublishGate {
     return {
       ready: false,
       reason: 'sources-changed',
-      detail: `拒绝安装：读不到当前草稿源码（${(err as Error).message}）。先确认插件存放路径与草稿目录还在。`
+      detail: `Install refused: cannot read the current draft source (${(err as Error).message}). Make sure the plugin storage path and the draft directory still exist.`
     }
   }
   // Old (or hand-made) reports have no source fingerprint: they cannot prove they represent the
@@ -422,8 +430,8 @@ export function publishGate(id: string): WorkshopPublishGate {
       ready: false,
       reason: 'stale-report',
       detail:
-        `拒绝安装：这份验收报告来自旧版本（没有源码指纹，无法确认它验的是当前源码）。` +
-        `重新跑一次 plugin_verify 即可——第一次会慢一点，之后同源码的构建/发布都不再重复拦。`
+        `Install refused: this verification report comes from an older version (it has no source fingerprint, so it cannot prove it verified the current source). ` +
+        `Just run plugin_verify again — the first run is slower; afterwards builds/publishes of the same source are no longer blocked repeatedly.`
     }
   }
   const built = readDraftMeta(id)?.sourceHash
@@ -432,8 +440,8 @@ export function publishGate(id: string): WorkshopPublishGate {
       ready: false,
       reason: 'sources-changed',
       detail:
-        `拒绝安装：验收之后源码又改过（报告的指纹与当前源码不一致）。` +
-        `重新构建不算——没重新验收的新代码不许装，先 plugin_verify。`
+        `Install refused: the source changed after verification (the report's fingerprint does not match the current source). ` +
+        `Rebuilding alone does not count — new code that has not been re-verified may not be installed; run plugin_verify first.`
     }
   }
   if (typeof built === 'string' && built !== current) {
@@ -441,8 +449,8 @@ export function publishGate(id: string): WorkshopPublishGate {
       ready: false,
       reason: 'stale-build',
       detail:
-        `拒绝安装：产物比源码旧（构建之后草稿又被改过）。先 plugin_verify` +
-        `（它会重新构建并跑完整验收），再 plugin_publish install。`
+        `Install refused: the build output is older than the source (the draft was changed after the build). Run plugin_verify first ` +
+        `(it rebuilds and runs the full verification), then plugin_publish install.`
     }
   }
   return { ready: true, detail: '' }

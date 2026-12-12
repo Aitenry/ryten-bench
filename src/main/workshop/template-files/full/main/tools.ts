@@ -84,8 +84,8 @@ export function createToolContribution(): {
           description: desc.zh,
           schema: z.object({
             action: z.enum(['list', 'add', 'done', 'remove']),
-            title: z.string().optional().describe('add 时的标题'),
-            id: z.number().optional().describe('done / remove 时的记录 id')
+            title: z.string().optional().describe('Title for the add action'),
+            id: z.number().optional().describe('Record id for the done / remove actions')
           })
         }
       )

@@ -12,10 +12,7 @@ import type { ActivitySnapshot } from '../../shared/activity'
 import { notificationCenter } from '../notifications'
 import type { NotificationRequestEvent } from '../notifications/center'
 import { onAppEvent } from '../plugins/app-events'
-import {
-  APP_EVENT_POWER_RESUME,
-  APP_EVENT_POWER_SUSPEND
-} from '../plugins/app-hooks'
+import { APP_EVENT_POWER_RESUME, APP_EVENT_POWER_SUSPEND } from '../plugins/app-hooks'
 import { safeSend } from '../safe-send'
 import { PET_IPC } from '../../shared/pet'
 import {
@@ -329,10 +326,7 @@ if (process.env['RYTENBENCH_PET_TEST'] === '1') {
         notification: (request: NotificationRequestEvent['request']) => boolean
         setSleeping: (sleeping: boolean) => void
         resetPolicy: () => void
-        activityBegin: (
-          id: string,
-          topicId?: number
-        ) => { done: () => void; fail: () => void }
+        activityBegin: (id: string, topicId?: number) => { done: () => void; fail: () => void }
         state: () => { sleeping: boolean }
       }
     }

@@ -36,7 +36,8 @@ const zhCN = {
   },
   turnComplete: {
     title: '任务已完成',
-    body: (topicTitle: string) => (topicTitle ? `会话「${topicTitle}」本轮已完成` : '这一轮任务已完成'),
+    body: (topicTitle: string) =>
+      topicTitle ? `会话「${topicTitle}」本轮已完成` : '这一轮任务已完成',
     goalClosedSuffix: '，目标已结束'
   },
   schedule: {

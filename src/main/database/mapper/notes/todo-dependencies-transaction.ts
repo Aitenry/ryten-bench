@@ -25,7 +25,10 @@
  */
 import { sql } from 'drizzle-orm'
 import type { Orm } from '../../orm'
-import type { ChangeRecorder, RecorderTransaction } from '../../../data-platform/app/change-recorder.ts'
+import type {
+  ChangeRecorder,
+  RecorderTransaction
+} from '../../../data-platform/app/change-recorder.ts'
 import { notifyLocalChange } from '../../../data-platform/local-change.ts'
 import { ensureEntityMapping } from '../../../data-platform/adapters/local/appliers/deferred.ts'
 import { todoDependencySyncId } from '../../../data-platform/adapters/local/appliers/todo-dependencies.ts'

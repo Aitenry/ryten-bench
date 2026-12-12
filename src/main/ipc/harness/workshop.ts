@@ -228,7 +228,7 @@ export function workshopIpcHandlers(): IpcHandlerMap {
     async () =>
       await act(async () => {
         const picked = await dialog.showOpenDialog({
-          title: '选择插件的存放路径（每个插件会在它下面占一个文件夹）',
+          title: 'Choose the plugin storage path (each plugin gets its own folder under it)',
           properties: ['openDirectory', 'createDirectory']
         })
         if (picked.canceled || picked.filePaths.length === 0) {

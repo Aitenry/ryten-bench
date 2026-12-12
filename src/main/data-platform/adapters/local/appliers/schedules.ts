@@ -161,7 +161,9 @@ export function schedulePayloadFromRow(
 
 function parseWhenKind(value: unknown): ScheduleWhenKind {
   if (value !== 'once' && value !== 'every' && value !== 'daily') {
-    throw new Error(`assistant.schedules: when_kind must be once/every/daily (got ${String(value)})`)
+    throw new Error(
+      `assistant.schedules: when_kind must be once/every/daily (got ${String(value)})`
+    )
   }
   return value
 }
@@ -294,9 +296,7 @@ async function resolveTopicLocalId(
 }
 
 async function scheduleRowExists(tx: PgliteTransaction, localId: string): Promise<boolean> {
-  const rows = await tx.execute(
-    sql`select 1 from scheduled_tasks where id = ${localId} limit 1`
-  )
+  const rows = await tx.execute(sql`select 1 from scheduled_tasks where id = ${localId} limit 1`)
   return rows.rows.length > 0
 }
 
@@ -324,8 +324,7 @@ async function resolveScheduleRefs(
       ? null
       : await resolveWorkspaceLocalId(tx, payload.targetWorkspaceKey)
   if (payload.targetWorkspaceKey !== null && targetWorkspaceId === null) return null
-  const topicId =
-    payload.topicId === null ? null : await resolveTopicLocalId(tx, payload.topicId)
+  const topicId = payload.topicId === null ? null : await resolveTopicLocalId(tx, payload.topicId)
   if (payload.topicId !== null && topicId === null) return null
   return { workspaceId, targetWorkspaceId, topicId }
 }

@@ -455,13 +455,9 @@ export async function migrateLegacyPluginState(
         continue
       }
       const legacyRev = source.revs[pluginId]
-      const rev = Number.isSafeInteger(legacyRev) && (legacyRev as number) >= 0 ? (legacyRev as number) : 0
-      const payload = buildPluginsStatePayload(
-        pluginId,
-        rev,
-        data,
-        new Date(nowMs).toISOString()
-      )
+      const rev =
+        Number.isSafeInteger(legacyRev) && (legacyRev as number) >= 0 ? (legacyRev as number) : 0
+      const payload = buildPluginsStatePayload(pluginId, rev, data, new Date(nowMs).toISOString())
       await tx.execute(sql`
         insert into data_entity_map (dataset, local_id, sync_id)
         values (${PLUGINS_STATE_DATASET}, ${pluginId}, ${pluginsStateSyncId(pluginId)})

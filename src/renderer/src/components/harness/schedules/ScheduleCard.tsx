@@ -63,9 +63,9 @@ const ScheduleCard: React.FC<{ task: ScheduleView; topicTitle?: string } & Sched
     : t('schedulesPage.nextNone')
 
   /**
-   * "还有 3 小时 12 分" chip: makes the stored next-run readable at a glance. When the instant has
+   * "in 3 h 12 min" chip: makes the stored next-run readable at a glance. When the instant has
    * already passed (the app was closed when it was due, and the runner has not ticked yet) it says
-   * "即将执行" instead of showing a negative countdown.
+   * "about to run" instead of showing a negative countdown.
    */
   const remaining = task.enabled && task.nextRunAt ? remainingParts(task.nextRunAt) : null
   const remainingText = remaining
@@ -86,7 +86,7 @@ const ScheduleCard: React.FC<{ task: ScheduleView; topicTitle?: string } & Sched
             })
     : null
 
-  /** Task-level run selection summary ("跟随会话" when the task has no override) */
+  /** Task-level run selection summary ("follow session" when the task has no override) */
   const selection = task.agentConfig
   const toolCount = selection?.tools?.length ?? 0
   const skillCount = selection?.skills?.length ?? 0
@@ -171,7 +171,9 @@ const ScheduleCard: React.FC<{ task: ScheduleView; topicTitle?: string } & Sched
               type="text"
               size="small"
               disabled={busy}
-              icon={task.enabled ? <RiPauseLine size={ICON_SIZE} /> : <RiPlayLine size={ICON_SIZE} />}
+              icon={
+                task.enabled ? <RiPauseLine size={ICON_SIZE} /> : <RiPlayLine size={ICON_SIZE} />
+              }
               onClick={() => (task.enabled ? onPause(task) : onResume(task))}
             />
           </Tooltip>
@@ -339,7 +341,11 @@ const ScheduleCard: React.FC<{ task: ScheduleView; topicTitle?: string } & Sched
         >
           {task.lastRunAt ? (
             <>
-              <span style={{ color: task.lastStatus === 'completed' ? '#49aa19' : token.colorTextTertiary }}>
+              <span
+                style={{
+                  color: task.lastStatus === 'completed' ? '#49aa19' : token.colorTextTertiary
+                }}
+              >
                 ✓
               </span>
               {t('schedulesPage.lastRunAt', {
@@ -364,7 +370,7 @@ const ScheduleCard: React.FC<{ task: ScheduleView; topicTitle?: string } & Sched
           // Padding lives here, **not** on the clamped element: `-webkit-line-clamp` sizes the
           // content box while `overflow: hidden` clips at the padding box, so a padded clamp box
           // leaks the first few pixels of the next line into its own bottom padding (the
-          // "2 行省略却还能看到第 3 行" bug).
+          // "line 3 still peeks through a 2-line clamp" bug).
           overflow: 'hidden'
         }}
       >

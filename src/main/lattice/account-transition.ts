@@ -79,7 +79,7 @@ export async function completeLoginTransition(
   const switched = await deps.switchProfile(`login ${username}`, targetKey)
   if (switched.restarted) return { status: 'restarting', switched: false }
   if (!switched.ok) {
-    const error = switched.error ?? '账号数据空间切换失败'
+    const error = switched.error ?? 'Failed to switch the account data space'
     // The session is on disk but the data space still belongs to the previous account: dropping
     // the session keeps the UI truthful (login failed) instead of half-logged-in.
     deps.discardSession()
@@ -113,7 +113,9 @@ export async function completeLogoutTransition(
   const switched = await deps.switchProfile('logout -> anonymous', ANONYMOUS_PROFILE)
   if (switched.restarted) return { status: 'restarting', switched: false }
   if (!switched.ok) {
-    const error = switched.error ?? '退出登录失败：账号数据空间切换未完成，请重试'
+    const error =
+      switched.error ??
+      'Logout failed: the account data space switch did not complete; please retry'
     deps.setLastError(error)
     deps.publishState()
     return { status: 'failed', error }

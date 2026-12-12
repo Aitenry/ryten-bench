@@ -98,10 +98,7 @@ export function isPointInPetRegion(
 ): boolean {
   if (!region) return x >= 0 && y >= 0 && x <= windowSize.width && y <= windowSize.height
   return (
-    x >= region.x &&
-    y >= region.y &&
-    x <= region.x + region.width &&
-    y <= region.y + region.height
+    x >= region.x && y >= region.y && x <= region.x + region.width && y <= region.y + region.height
   )
 }
 

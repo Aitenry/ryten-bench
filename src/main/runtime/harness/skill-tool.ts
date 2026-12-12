@@ -49,7 +49,9 @@ export function buildSkillTool(
   const candidateList = (sections: SkillSection[]): string =>
     sections
       .slice(0, 12)
-      .map((section) => `- ${section.id} ${section.path} (L${section.startLine}-${section.endLine})`)
+      .map(
+        (section) => `- ${section.id} ${section.path} (L${section.startLine}-${section.endLine})`
+      )
       .join('\n')
 
   return tool(

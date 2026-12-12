@@ -143,7 +143,7 @@ async function resumeLatticeSession(stage: 'startup' | 'profile-switch'): Promis
     // When credentials expire, authLostHandler already broadcast a login-expired notice; add a
     // diagnosable lastError here as well
     if (client.isLatticeAuthError(err)) {
-      lastError = '登录已过期，请重新登录'
+      lastError = 'Login expired; please log in again'
     } else {
       lastError = message
     }
@@ -204,7 +204,9 @@ function alignProfileAfterAuthLost(): void {
           targetKey: ANONYMOUS_PROFILE
         })
         if (switched.ok || switched.restarted) return
-        if (switched.error?.includes('正在切换')) return
+        // A concurrent in-place switch (e.g. an explicit logout) owns the transition: let it finish
+        // instead of scheduling a restart.
+        if (live.isProfileSwitchRunning()) return
         logger.warn(
           `[Lattice] Failed to move to the anonymous data space after auth loss, restarting: ${switched.error ?? 'unknown'}`
         )
@@ -261,7 +263,7 @@ export function initLattice(): void {
   // Refresh rejected -> the client clears the session; this handles status broadcast + moving the
   // data space back to anonymous
   client.setLatticeAuthLostHandler(() => {
-    lastError = '登录已过期，请重新登录'
+    lastError = 'Login expired; please log in again'
     /**
      * Same ordering rule as login/logout: when a data-space switch is imminent it starts by
      * stopping the system modules, so publishing the logged-out state now would let the still

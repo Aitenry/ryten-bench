@@ -16,7 +16,7 @@ import {
  * Main-process store for the **plugin message center** (in-app inbox).
  *
  * Deliberately distinct from `notifications/center.ts`: that module raises transient OS toasts; this
- * one persists rows that the shell's "消息" panel renders. Plugins reach it through
+ * one persists rows that the shell's "Messages" panel renders. Plugins reach it through
  * `ctx.notifications.push(...)`.
  *
  * Storage: one JSON file under `userData` (`plugin-inbox.json`). The inbox is a convenience feed, so
@@ -111,7 +111,7 @@ export function pushInboxMessage(
   input: PluginInboxPushInput
 ): PluginInboxMessage {
   const title = trimText(input?.title, PLUGIN_INBOX_FIELD_LIMITS.title)
-  if (!title) throw new Error('ctx.notifications.push 需要 title')
+  if (!title) throw new Error('ctx.notifications.push requires a title')
   const message: PluginInboxMessage = {
     id: `${pluginId}:${Date.now().toString(36)}:${Math.random().toString(36).slice(2, 10)}`,
     pluginId,

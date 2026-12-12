@@ -442,35 +442,4 @@ export interface LatticeInstallPutBody {
 }
 
 /** IPC channel names (one shared constant used by main registration / preload calls, avoiding string drift) */
-export const LATTICE_IPC = {
-  status: 'lattice:status',
-  login: 'lattice:login',
-  logout: 'lattice:logout',
-  me: 'lattice:me',
-  setBaseUrl: 'lattice:set-base-url',
-  hubList: 'lattice:hub-list',
-  hubDetail: 'lattice:hub-detail',
-  hubPickUpload: 'lattice:hub-pick-upload',
-  /** Publish a locally installed plugin directly (install package + source, no directory picker) */
-  hubPublishInstalled: 'lattice:hub-publish-installed',
-  hubUpload: 'lattice:hub-upload',
-  hubPickUploadZip: 'lattice:hub-pick-upload-zip',
-  /** Pick two directories — "install package directory + source directory" — then publish (the source and package are two different zips) */
-  hubPickUploadWithSource: 'lattice:hub-pick-upload-with-source',
-  hubInstall: 'lattice:hub-install',
-  hubInstalls: 'lattice:hub-installs',
-  /** Republish a new version (install package + source uploaded as one package) */
-  republish: 'lattice:republish',
-  /** Show a directory picker and batch-publish local plugin source directories to the platform */
-  importLocalDir: 'lattice:import-local-dir',
-  setPluginRoot: 'lattice:set-plugin-root',
-  /** Install-record sync (version/enabled/auto-restore); plugin data syncs through the data platform */
-  sync: 'lattice:sync',
-  /** Sync details: auto-restore/orphaned record details of the most recent sync (failures can be inspected) */
-  syncDetails: 'lattice:sync-details',
-  /** Auto-restore missing plugins switch (persisted setting; on by default) */
-  setAutoInstallMissing: 'lattice:set-auto-install-missing',
-  stateChanged: 'lattice:state-changed',
-  uploadProgress: 'lattice:upload-progress',
-  syncState: 'lattice:sync-state'
-} as const
+export { LATTICE_IPC } from '../../shared/lattice/channels'

@@ -94,9 +94,7 @@ export async function recordScheduleUpsertInTransaction(
   const topicId =
     row.topic_id === null
       ? null
-      : (
-          await recorder.syncIdFor(tx, 'assistant.topics', String(row.topic_id))
-        ).syncId
+      : (await recorder.syncIdFor(tx, 'assistant.topics', String(row.topic_id))).syncId
   const workspaceKey = await readWorkspaceKey(tx, row.workspace_id)
   const targetWorkspaceKey = await readWorkspaceKey(tx, row.target_workspace_id)
   await recorder.recordUpsert(tx, {
@@ -158,11 +156,7 @@ export async function recordScheduleRunUpsertInTransaction(
 ): Promise<boolean> {
   const row = await readScheduleRunRecordRow(tx, runId)
   if (!row) return false
-  const { syncId: scheduleSyncId } = await recorder.syncIdFor(
-    tx,
-    SCHEDULES_DATASET,
-    row.task_id
-  )
+  const { syncId: scheduleSyncId } = await recorder.syncIdFor(tx, SCHEDULES_DATASET, row.task_id)
   const value = scheduleRunPayloadFromRow(row, scheduleSyncId)
   const entityId = scheduleRunSyncId(scheduleSyncId, value.startedAt)
   await ensureEntityMapping(tx, SCHEDULE_RUNS_DATASET, String(row.id), entityId)

@@ -6,7 +6,7 @@ import { workspaceImagePath } from './workspace-image-path'
  * An `<img>` for Markdown replies that also understands **workspace paths**.
  *
  * Background (production 2026-12-10): an assistant reply embedded its screenshots as
- * `![现状](/shot.png)`. The files were in the conversation workspace, but the renderer resolved
+ * `![current state](/shot.png)`. The files were in the conversation workspace, but the renderer resolved
  * `/shot.png` against its own origin - in a packaged build that is `file:///D:/shot.png`, i.e. the
  * drive root - so every image showed the browser's broken-image icon. Similarly, a plain
  * `shot.png` resolved against the HTML file, not the workspace.

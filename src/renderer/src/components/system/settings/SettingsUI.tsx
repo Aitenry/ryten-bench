@@ -88,16 +88,18 @@ export const SettingsSection: React.FC<{
   return (
     <div
       className="sui-section"
-      style={{
-        border: `1px solid ${token.colorBorderSecondary}`,
-        borderRadius: 14,
-        background: token.colorBgContainer,
-        overflow: 'hidden',
-        marginBottom: 14,
-        '--sui-hairline': token.colorBorderSecondary,
-        '--sui-bg': token.colorBgContainer,
-        ...style
-      } as React.CSSProperties}
+      style={
+        {
+          border: `1px solid ${token.colorBorderSecondary}`,
+          borderRadius: 14,
+          background: token.colorBgContainer,
+          overflow: 'hidden',
+          marginBottom: 14,
+          '--sui-hairline': token.colorBorderSecondary,
+          '--sui-bg': token.colorBgContainer,
+          ...style
+        } as React.CSSProperties
+      }
     >
       <style>{ROW_DIVIDER_STYLE}</style>
       {title && (
@@ -121,8 +123,8 @@ export const SettingsSection: React.FC<{
               fontWeight: 600,
               letterSpacing: '-0.005em',
               color: token.colorText,
-              // Never let a long section description squeeze the title into a wrap ("系统通\n知"):
-              // the title keeps its natural width, the description takes the remaining space.
+              // Never let a long section description squeeze the title into a wrap (e.g. a two-line
+              // title): the title keeps its natural width, the description takes the remaining space.
               flexShrink: 0,
               whiteSpace: 'nowrap'
             }}

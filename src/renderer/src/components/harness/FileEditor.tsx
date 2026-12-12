@@ -16,7 +16,11 @@ import ToolDetailView, { type ToolDetailTab } from './ToolDetailView'
 import TipTapMarkdownEditor from '@renderer/components/markdown/TipTapMarkdownEditor'
 import WorkspaceTabBar from './WorkspaceTabBar'
 import { getLanguageLabel, getLanguageId } from '../../utils/harness/fileLang'
-import { normalizeQuoteText, findMarkdownQuoteRange, type QuoteDraft } from '../../utils/harness/quote'
+import {
+  normalizeQuoteText,
+  findMarkdownQuoteRange,
+  type QuoteDraft
+} from '../../utils/harness/quote'
 import QuoteTextButton, {
   QUOTE_TEXT_BUTTON_HEIGHT,
   QUOTE_TEXT_BUTTON_WIDTH
@@ -381,9 +385,7 @@ const FileEditor: React.FC<FileEditorProps> = ({
     const left = Math.min(Math.max(coords.left, minLeft), maxLeft)
     const above = coords.top - height - 6
     const top =
-      above >= rect.top + 4
-        ? above
-        : Math.min(coords.bottom + 6, rect.bottom - height - 4)
+      above >= rect.top + 4 ? above : Math.min(coords.bottom + 6, rect.bottom - height - 4)
     setSourceQuoteAnchor({ top, left })
   }, [caret, markdownPreview, viewMode])
 

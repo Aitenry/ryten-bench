@@ -61,15 +61,17 @@ interface KeyState {
  * alone — if those change, something really changed.
  */
 function normalizeOutput(text: string): string {
-  return text
-    .replace(/\d+(?:\.\d+)?\s?ms\b/g, '<ms>')
-    .replace(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?\b/g, '<time>')
-    // The spill-file locator is a new UUID every time (differs even with identical content), so
-    // it cannot count as progress
-    .replace(
-      /spill-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.txt/gi,
-      'spill-<id>.txt'
-    )
+  return (
+    text
+      .replace(/\d+(?:\.\d+)?\s?ms\b/g, '<ms>')
+      .replace(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?\b/g, '<time>')
+      // The spill-file locator is a new UUID every time (differs even with identical content), so
+      // it cannot count as progress
+      .replace(
+        /spill-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.txt/gi,
+        'spill-<id>.txt'
+      )
+  )
 }
 
 /**

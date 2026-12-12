@@ -1,14 +1,22 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react'
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import {
-  RiFolder3Line,
-  RiFolderOpenLine,
   RiArrowRightSLine,
-  RiRefreshLine,
-  RiCheckLine
+  RiCheckLine,
+  RiFolder3Fill,
+  RiFolder3Line,
+  RiFolderOpenFill,
+  RiRefreshLine
 } from '@remixicon/react'
 import { getFileIcon } from '../../utils/harness/fileIcons'
 import { useTranslation } from '@renderer/i18n'
 import { harnessApi } from '../../api/harness'
+import {
+  isJavaPackagePath,
+  isJavaResourceRoot,
+  isJavaSourceRoot,
+  loadPackageChain
+} from '../../utils/harness/workspaceTree'
+import './file-explorer.css'
 
 export interface FileEntry {
   name: string
@@ -57,6 +65,17 @@ interface TreeNode extends FileEntry {
   children: TreeNode[] | null
   expanded: boolean
   loaded: boolean
+  /**
+   * Absolute paths folded into this row by Java package compaction (`cn.iocoder.yudao...`).
+   * Reveal requests and disk-change refreshes can target an intermediate path, so lookups match
+   * the whole chain instead of only the deepest directory.
+   */
+  packageChain?: string[]
+}
+
+interface VisibleRow {
+  node: TreeNode
+  depth: number
 }
 
 /** Persistence key for the expanded state (isolated per workspace) */
@@ -76,6 +95,31 @@ function parentOf(p: string): string {
   return index > 0 ? normalized.slice(0, index) : normalized
 }
 
+/** Does this row (or one of the directories folded into it) stand for `wanted`? */
+function nodeHasPath(node: TreeNode, wanted: string): boolean {
+  if (normalizePath(node.path) === wanted) return true
+  return node.packageChain?.some((path) => normalizePath(path) === wanted) ?? false
+}
+
+/**
+ * IntelliJ-style Java package icon: an outlined folder with a dot in the middle.
+ * Plain folders use the filled amber icon so packages remain distinguishable at a glance.
+ */
+const PackageIcon: React.FC<{ color: string }> = ({ color }) => (
+  <span className="rb-package-icon" aria-hidden="true">
+    <RiFolder3Line size={15} style={{ color }} />
+    <span className="rb-package-dot" style={{ background: color }} />
+  </span>
+)
+
+/** Resource-root folder: a normal folder with the lighter gold stripe IntelliJ uses */
+const ResourceFolderIcon: React.FC<{ color: string }> = ({ color }) => (
+  <span className="rb-resource-icon" aria-hidden="true">
+    <RiFolder3Fill size={15} style={{ color }} />
+    <span className="rb-resource-stripe" />
+  </span>
+)
+
 const FileExplorer: React.FC<FileExplorerProps> = ({
   workspacePath,
   isDarkMode,
@@ -93,6 +137,7 @@ const FileExplorer: React.FC<FileExplorerProps> = ({
 }) => {
   const [rootNodes, setRootNodes] = useState<TreeNode[]>([])
   const [loading, setLoading] = useState(false)
+  const [selectedPath, setSelectedPath] = useState<string | null>(activeFilePath ?? null)
   const { t } = useTranslation()
   /** Current snapshot of the tree: revealPath needs to read/load child nodes level by level without triggering extra renders */
   const rootNodesRef = useRef<TreeNode[]>([])
@@ -105,15 +150,63 @@ const FileExplorer: React.FC<FileExplorerProps> = ({
    */
   const expandedRef = useRef<Set<string>>(new Set())
   const saveTimerRef = useRef<number | null>(null)
+  /** The tree receives keyboard focus for arrow-key navigation (see handleTreeKeyDown) */
+  const scrollRef = useRef<HTMLDivElement>(null)
 
   const fetchDir = useCallback(async (dirPath: string): Promise<FileEntry[]> => {
     return harnessApi.workspace.listDir(dirPath)
   }, [])
 
-  const makeNodes = useCallback(
-    (entries: FileEntry[]): TreeNode[] =>
-      entries.map((e) => ({ ...e, children: null, expanded: false, loaded: false })),
+  const makeNode = useCallback(
+    (entry: FileEntry): TreeNode => ({
+      ...entry,
+      children: null,
+      expanded: false,
+      loaded: false
+    }),
     []
+  )
+
+  const makeNodes = useCallback(
+    (entries: FileEntry[]): TreeNode[] => entries.map((entry) => makeNode(entry)),
+    [makeNode]
+  )
+
+  /**
+   * Build the rows for one directory.
+   *
+   * The IntelliJ project view shows a Java package chain as one dotted row. We only compact the
+   * direct children of a source root (`src/main/java`), which is where the long
+   * `cn.iocoder.yudao.module.system` chains live; deeper directories load normally when expanded.
+   * Each chain costs one listDirectory call per folded directory, so this stays bounded.
+   */
+  const listTree = useCallback(
+    async (dirPath: string): Promise<TreeNode[]> => {
+      const entries = await fetchDir(dirPath)
+      if (!isJavaSourceRoot(dirPath)) return makeNodes(entries)
+      return Promise.all(
+        entries.map(async (entry) => {
+          if (!entry.isDirectory) return makeNode(entry)
+          try {
+            const chain = await loadPackageChain(entry, fetchDir)
+            return {
+              name: chain.label,
+              isDirectory: true,
+              path: chain.path,
+              children: makeNodes(chain.children),
+              expanded: false,
+              loaded: true,
+              packageChain: chain.chain
+            }
+          } catch (err) {
+            // A directory that vanished mid-walk falls back to an ordinary (lazy) row.
+            console.warn('Failed to compact a Java package chain:', err)
+            return makeNode(entry)
+          }
+        })
+      )
+    },
+    [fetchDir, makeNode, makeNodes]
   )
 
   /** Persist the expanded state (debounced: expanding several directories in a row writes once) */
@@ -153,7 +246,7 @@ const FileExplorer: React.FC<FileExplorerProps> = ({
         if (!expandedRef.current.has(normalizePath(node.path))) continue
         if (!node.loaded) {
           try {
-            node.children = makeNodes(await fetchDir(node.path))
+            node.children = await listTree(node.path)
             node.loaded = true
           } catch {
             // The directory may have been deleted: skip it but keep the parent
@@ -165,7 +258,7 @@ const FileExplorer: React.FC<FileExplorerProps> = ({
         if (node.children) await restoreExpanded(node.children, cancelled)
       }
     },
-    [fetchDir, makeNodes]
+    [listTree]
   )
 
   /**
@@ -177,9 +270,8 @@ const FileExplorer: React.FC<FileExplorerProps> = ({
     if (!workspacePath) return
     setLoading(true)
     let cancelled = false
-    fetchDir(workspacePath)
-      .then(async (entries) => {
-        const nodes = makeNodes(entries)
+    listTree(workspacePath)
+      .then(async (nodes) => {
         await restoreExpanded(nodes, () => cancelled)
         if (cancelled) return
         setRootNodes(nodes)
@@ -195,7 +287,7 @@ const FileExplorer: React.FC<FileExplorerProps> = ({
     return () => {
       cancelled = true
     }
-  }, [workspacePath, fetchDir, makeNodes, restoreExpanded])
+  }, [workspacePath, listTree, restoreExpanded])
 
   // Workspace change: first read back this workspace's expanded state, then load the root directory
   useEffect(() => {
@@ -212,16 +304,22 @@ const FileExplorer: React.FC<FileExplorerProps> = ({
     } catch {
       // Treat a parse failure as "everything collapsed"
     }
+    setSelectedPath(null)
     const cancel = loadRoot()
     return cancel
   }, [workspacePath, loadRoot])
 
-  /** Find a directory node by path in the tree */
+  // Opening a file elsewhere (tool card, tab strip, command palette) highlights its row.
+  useEffect(() => {
+    if (activeFilePath) setSelectedPath(activeFilePath)
+  }, [activeFilePath])
+
+  /** Find a directory node by path (including paths folded into a package row) */
   const findNode = useCallback((targetPath: string): TreeNode | null => {
     const wanted = normalizePath(targetPath)
     const walk = (nodes: TreeNode[]): TreeNode | null => {
       for (const node of nodes) {
-        if (normalizePath(node.path) === wanted) return node
+        if (nodeHasPath(node, wanted)) return node
         if (node.children) {
           const found = walk(node.children)
           if (found) return found
@@ -244,6 +342,18 @@ const FileExplorer: React.FC<FileExplorerProps> = ({
       const node = isRoot ? null : findNode(dirPath)
       if (!isRoot && (!node || !node.isDirectory || !node.loaded)) return
       try {
+        // A source root's rows are package chains, so there is nothing to merge by path:
+        // rebuild the rows (and the chain labels) from disk, then restore the expanded state.
+        if (isJavaSourceRoot(dirPath)) {
+          const rebuilt = await listTree(dirPath)
+          await restoreExpanded(rebuilt, () => false)
+          if (isRoot) setRootNodes(rebuilt)
+          else {
+            node!.children = rebuilt
+            setRootNodes([...rootNodesRef.current])
+          }
+          return
+        }
         const entries = await fetchDir(dirPath)
         const existing = isRoot ? rootNodesRef.current : (node!.children ?? [])
         const byPath = new Map(existing.map((child) => [normalizePath(child.path), child]))
@@ -253,7 +363,7 @@ const FileExplorer: React.FC<FileExplorerProps> = ({
             byPath.delete(normalizePath(entry.path))
             return found
           }
-          return { ...entry, children: null, expanded: false, loaded: false }
+          return makeNode(entry)
         })
         if (isRoot) setRootNodes(merged)
         else {
@@ -264,7 +374,7 @@ const FileExplorer: React.FC<FileExplorerProps> = ({
         console.warn('Failed to refresh directory:', err)
       }
     },
-    [workspacePath, fetchDir, findNode]
+    [workspacePath, fetchDir, findNode, listTree, makeNode, restoreExpanded]
   )
 
   /**
@@ -273,7 +383,7 @@ const FileExplorer: React.FC<FileExplorerProps> = ({
    * Paths are compared with forward slashes — the workspace path and the sub-paths returned by the
    * main process both use backslashes on Windows, but the target path held by the renderer comes
    * from virtual path concatenation, so the two sides are not guaranteed to use the same separator.
-   * Levels not yet loaded are loaded in place (same fetchDir as toggleExpand), then the tree is
+   * Levels not yet loaded are loaded in place (same listTree as toggleExpand), then the tree is
    * refreshed once at the end.
    */
   useEffect(() => {
@@ -294,13 +404,23 @@ const FileExplorer: React.FC<FileExplorerProps> = ({
       let changed = false
       for (const segment of segments) {
         const wanted = `${parentNorm}/${segment}`
-        const node = nodes.find((n) => normalizePath(n.path) === wanted)
+        const node = nodes.find((n) => nodeHasPath(n, wanted))
         if (!node || !node.isDirectory) return
+        // The target is an intermediate directory of a compacted package row: reveal the row
+        // itself, since the individual level has no row of its own anymore.
+        if (normalizePath(node.path) !== wanted) {
+          if (!node.expanded) {
+            node.expanded = true
+            expandedRef.current.add(normalizePath(node.path))
+            changed = true
+          }
+          break
+        }
         if (!node.loaded) {
           try {
-            const entries = await fetchDir(node.path)
+            const entries = await listTree(node.path)
             if (cancelled) return
-            node.children = makeNodes(entries)
+            node.children = entries
             node.loaded = true
           } catch (err) {
             console.warn('Failed to reveal directory:', err)
@@ -325,7 +445,7 @@ const FileExplorer: React.FC<FileExplorerProps> = ({
     // rootNodes.length is a dependency: when the panel just mounted the root is still loading
     // asynchronously and the reveal request would miss; once the root is loaded (length changes)
     // it reruns automatically. run is idempotent (expansion only) and cannot self-trigger.
-  }, [revealRequest, workspacePath, fetchDir, makeNodes, persistExpanded, rootNodes.length])
+  }, [revealRequest, workspacePath, listTree, persistExpanded, rootNodes.length])
 
   /** Disk change: refresh only the affected directories (preserving the expanded state), not the whole tree */
   useEffect(() => {
@@ -347,7 +467,20 @@ const FileExplorer: React.FC<FileExplorerProps> = ({
           continue
         }
         const node = findNode(target)
-        if (node) await refreshDir(node.path)
+        if (!node) continue
+        // A change inside a folded package chain is not visible to the deepest directory:
+        // rebuild the chain from its source root instead of refreshing the wrong level.
+        if (
+          normalizePath(node.path) !== target &&
+          node.packageChain &&
+          node.packageChain.length > 1
+        ) {
+          const chainStart = node.packageChain[0]
+          const chainParent = chainStart.replace(/[\\/][^\\/]+$/, '')
+          await refreshDir(chainParent)
+          continue
+        }
+        await refreshDir(node.path)
       }
     })()
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -369,8 +502,8 @@ const FileExplorer: React.FC<FileExplorerProps> = ({
       }
       if (!node.loaded) {
         try {
-          const entries = await fetchDir(node.path)
-          node.children = makeNodes(entries)
+          const entries = await listTree(node.path)
+          node.children = entries
           node.loaded = true
         } catch (err) {
           console.error('Failed to expand directory:', err)
@@ -382,15 +515,111 @@ const FileExplorer: React.FC<FileExplorerProps> = ({
       persistExpanded()
       setRootNodes([...rootNodesRef.current])
     },
-    [fetchDir, makeNodes, onOpenFile, persistExpanded]
+    [listTree, onOpenFile, persistExpanded]
   )
+
+  /** Flatten the expanded tree into rows: keyboard navigation and reveal both work on this list */
+  const visibleRows = useMemo<VisibleRow[]>(() => {
+    const rows: VisibleRow[] = []
+    const walk = (nodes: TreeNode[], depth: number): void => {
+      for (const node of nodes) {
+        rows.push({ node, depth })
+        if (node.isDirectory && node.expanded && node.children) walk(node.children, depth + 1)
+      }
+    }
+    walk(rootNodes, 0)
+    return rows
+  }, [rootNodes])
+
+  const selectedIndex = useMemo(() => {
+    if (!selectedPath) return -1
+    const wanted = normalizePath(selectedPath)
+    return visibleRows.findIndex((row) => normalizePath(row.node.path) === wanted)
+  }, [visibleRows, selectedPath])
+
+  const selectRowAt = useCallback(
+    (index: number): void => {
+      const row = visibleRows[index]
+      if (!row) return
+      setSelectedPath(row.node.path)
+      requestAnimationFrame(() => {
+        const element = scrollRef.current?.querySelector(`[data-row-index="${index}"]`)
+        element?.scrollIntoView({ block: 'nearest' })
+      })
+    },
+    [visibleRows]
+  )
+
+  /** Arrow keys follow IntelliJ's project view: up/down move, right expands, left collapses/parent */
+  const handleTreeKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
+    if (visibleRows.length === 0) return
+    const row = selectedIndex >= 0 ? visibleRows[selectedIndex] : null
+    switch (event.key) {
+      case 'ArrowDown':
+        event.preventDefault()
+        selectRowAt(selectedIndex < 0 ? 0 : Math.min(selectedIndex + 1, visibleRows.length - 1))
+        break
+      case 'ArrowUp':
+        event.preventDefault()
+        selectRowAt(selectedIndex < 0 ? visibleRows.length - 1 : Math.max(selectedIndex - 1, 0))
+        break
+      case 'Home':
+        event.preventDefault()
+        selectRowAt(0)
+        break
+      case 'End':
+        event.preventDefault()
+        selectRowAt(visibleRows.length - 1)
+        break
+      case 'ArrowRight':
+        if (!row) return
+        event.preventDefault()
+        if (!row.node.isDirectory) return
+        if (!row.node.expanded) {
+          void toggleExpand(row.node)
+        } else if (
+          selectedIndex + 1 < visibleRows.length &&
+          visibleRows[selectedIndex + 1].depth > row.depth
+        ) {
+          selectRowAt(selectedIndex + 1)
+        }
+        break
+      case 'ArrowLeft':
+        if (!row) return
+        event.preventDefault()
+        if (row.node.isDirectory && row.node.expanded) {
+          void toggleExpand(row.node)
+          return
+        }
+        for (let index = selectedIndex - 1; index >= 0; index -= 1) {
+          if (visibleRows[index].depth < row.depth) {
+            selectRowAt(index)
+            break
+          }
+        }
+        break
+      case 'Enter':
+        if (!row) return
+        event.preventDefault()
+        setSelectedPath(row.node.path)
+        void toggleExpand(row.node)
+        break
+      default:
+        break
+    }
+  }
 
   const titleBarBg = isDarkMode ? '#252526' : '#f3f3f3'
   const titleBarBorder = isDarkMode ? '#1e1e1e' : '#e4e4e4'
-  const hoverBg = isDarkMode ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.04)'
-  const activeBg = isDarkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)'
+  const folderColor = isDarkMode ? '#dcb67a' : '#b8863b'
+  const sourceColor = isDarkMode ? '#7aa9ef' : '#3f7fca'
+  const resourceColor = isDarkMode ? '#d9b06a' : '#b08832'
   /** Folder name shown in the explorer toolbar (the tab itself reads "Explorer") */
-  const workspaceName = workspacePath.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || workspacePath
+  const workspaceName =
+    workspacePath
+      .replace(/[\\/]+$/, '')
+      .split(/[\\/]/)
+      .pop() || workspacePath
 
   const getRelativePath = (absPath: string): string => {
     const normalizedWs = workspacePath.replace(/\\/g, '/').replace(/\/$/, '')
@@ -412,7 +641,7 @@ const FileExplorer: React.FC<FileExplorerProps> = ({
   }
 
   /** Set of directories containing pending changes (parent directories show a dot, visible whether expanded or not) */
-  const pendingDirs = React.useMemo(() => {
+  const pendingDirs = useMemo(() => {
     const dirs = new Set<string>()
     if (!pendingByPath) return dirs
     for (const filePath of pendingByPath.keys()) {
@@ -429,93 +658,87 @@ const FileExplorer: React.FC<FileExplorerProps> = ({
     return dirs
   }, [pendingByPath, workspacePath])
 
-  const renderNode = (node: TreeNode, depth: number): React.ReactNode => {
-    const padLeft = 8 + depth * 16
-    const isActiveFile = !node.isDirectory && activeFilePath === node.path
+  const renderDirectoryIcon = (node: TreeNode): React.ReactNode => {
+    if (isJavaSourceRoot(node.path)) {
+      return <RiFolder3Fill size={15} style={{ color: sourceColor, flexShrink: 0 }} />
+    }
+    if (isJavaResourceRoot(node.path)) {
+      return <ResourceFolderIcon color={resourceColor} />
+    }
+    if (isJavaPackagePath(node.path)) {
+      return <PackageIcon color={folderColor} />
+    }
+    const FolderIcon = node.expanded ? RiFolderOpenFill : RiFolder3Fill
+    return <FolderIcon size={15} style={{ color: folderColor, flexShrink: 0 }} />
+  }
+
+  const renderRow = (row: VisibleRow, index: number): React.ReactNode => {
+    const { node, depth } = row
+    const isSelected =
+      selectedPath !== null && normalizePath(selectedPath) === normalizePath(node.path)
     const pendingCount = !node.isDirectory ? (pendingByPath?.get(node.path) ?? 0) : 0
     const dirPending = node.isDirectory && pendingDirs.has(normalizePath(node.path))
     return (
-      <React.Fragment key={node.path}>
-        <div
-          draggable
-          className="flex items-center gap-0.5 py-[2px] cursor-pointer select-none text-[13px]"
-          style={{
-            paddingLeft: padLeft,
-            paddingRight: 8,
-            color: colorText,
-            background: isActiveFile ? activeBg : 'transparent'
-          }}
-          onClick={() => toggleExpand(node)}
-          onDragStart={(e) => handleDragStart(e, node)}
-          onMouseEnter={(e) => {
-            if (!isActiveFile) e.currentTarget.style.background = hoverBg
-          }}
-          onMouseLeave={(e) => {
-            if (!isActiveFile) e.currentTarget.style.background = 'transparent'
-          }}
-          title={node.path}
+      <div
+        key={node.path}
+        data-row-index={index}
+        role="treeitem"
+        aria-level={depth + 1}
+        aria-selected={isSelected}
+        aria-expanded={node.isDirectory ? node.expanded : undefined}
+        className={`rb-file-explorer-row${isSelected ? ' is-selected' : ''}`}
+        style={{ paddingLeft: 6 + depth * 16 }}
+        title={node.path}
+        draggable
+        onClick={() => {
+          setSelectedPath(node.path)
+          scrollRef.current?.focus({ preventScroll: true })
+          void toggleExpand(node)
+        }}
+        onDragStart={(e) => handleDragStart(e, node)}
+      >
+        <span
+          className={`rb-tree-chevron${node.expanded ? ' is-open' : ''}`}
+          style={{ visibility: node.isDirectory ? 'visible' : 'hidden' }}
         >
-          {node.isDirectory ? (
-            <RiArrowRightSLine
-              size={14}
-              style={{
-                color: colorTextTertiary,
-                transform: node.expanded ? 'rotate(90deg)' : 'rotate(0deg)',
-                transition: 'transform 0.1s',
-                flexShrink: 0
-              }}
-            />
-          ) : (
-            <span style={{ width: 14, flexShrink: 0 }} />
-          )}
-          {node.isDirectory ? (
-            node.expanded ? (
-              <RiFolderOpenLine size={16} style={{ color: '#dcb67a', flexShrink: 0 }} />
-            ) : (
-              <RiFolder3Line size={16} style={{ color: '#dcb67a', flexShrink: 0 }} />
-            )
-          ) : (
-            (() => {
+          <RiArrowRightSLine size={14} />
+        </span>
+        {node.isDirectory
+          ? renderDirectoryIcon(node)
+          : (() => {
               // Icons are colored by file type (file names keep the body text color — no rainbow)
               const { Icon, color } = getFileIcon(node.path, isDarkMode)
-              return (
-                <Icon size={16} style={{ color, flexShrink: 0, opacity: isActiveFile ? 1 : 0.9 }} />
-              )
-            })()
-          )}
-          <span className="truncate leading-5">{node.name}</span>
-          <div className="flex-1" />
-          {pendingCount > 0 && (
-            <span
-              className="shrink-0 tabular-nums"
-              style={{
-                fontSize: 10,
-                lineHeight: '14px',
-                padding: '0 4px',
-                borderRadius: 7,
-                color: isDarkMode ? '#9ecf8a' : '#2f6b4f',
-                background: isDarkMode ? 'rgba(120,190,140,0.16)' : 'rgba(70,150,100,0.14)'
-              }}
-            >
-              {pendingCount}
-            </span>
-          )}
-          {dirPending && (
-            <span
-              className="shrink-0"
-              style={{
-                width: 6,
-                height: 6,
-                borderRadius: '50%',
-                background: isDarkMode ? '#9ecf8a' : '#4a8f5b'
-              }}
-            />
-          )}
-        </div>
-        {node.expanded &&
-          node.children &&
-          node.children.map((child) => renderNode(child, depth + 1))}
-      </React.Fragment>
+              return <Icon size={15} style={{ color, flexShrink: 0 }} />
+            })()}
+        <span className="rb-tree-label">{node.name}</span>
+        <div className="flex-1" />
+        {pendingCount > 0 && (
+          <span
+            className="rb-pending-count shrink-0 tabular-nums"
+            style={{
+              fontSize: 10,
+              lineHeight: '14px',
+              padding: '0 4px',
+              borderRadius: 7,
+              color: isDarkMode ? '#9ecf8a' : '#2f6b4f',
+              background: isDarkMode ? 'rgba(120,190,140,0.16)' : 'rgba(70,150,100,0.14)'
+            }}
+          >
+            {pendingCount}
+          </span>
+        )}
+        {dirPending && (
+          <span
+            className="rb-pending-dot shrink-0"
+            style={{
+              width: 6,
+              height: 6,
+              borderRadius: '50%',
+              background: isDarkMode ? '#9ecf8a' : '#4a8f5b'
+            }}
+          />
+        )}
+      </div>
     )
   }
 
@@ -524,13 +747,14 @@ const FileExplorer: React.FC<FileExplorerProps> = ({
       {/* Toolbar: the pinned tab already names the view, so this row shows which folder is open
           plus the review entry and the refresh action */}
       <div
-        className="flex items-center gap-2 px-2 shrink-0"
+        className="flex items-center gap-1.5 px-2 shrink-0"
         style={{
           height: 28,
           background: titleBarBg,
           borderBottom: `1px solid ${titleBarBorder}`
         }}
       >
+        <RiFolder3Line size={13} style={{ color: colorTextTertiary, flexShrink: 0 }} />
         <span
           className="text-[11px] truncate min-w-0"
           style={{ color: colorTextTertiary }}
@@ -579,7 +803,27 @@ const FileExplorer: React.FC<FileExplorerProps> = ({
       </div>
 
       {/* Tree content */}
-      <div className="flex-1 overflow-y-auto py-1 history-scrollbar">
+      <div
+        ref={scrollRef}
+        className={`rb-file-explorer flex-1 overflow-y-auto history-scrollbar${isDarkMode ? '' : ' is-light'}`}
+        style={
+          {
+            '--rb-text': colorText,
+            '--rb-muted': colorTextTertiary,
+            '--rb-hover': isDarkMode ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.055)',
+            '--rb-selection': isDarkMode ? '#4e78cc' : '#3574f0',
+            '--rb-focus': isDarkMode ? '#6f9fe8' : '#3574f0',
+            paddingTop: 4,
+            paddingBottom: 8,
+            overflowX: 'hidden',
+            outline: 'none'
+          } as React.CSSProperties
+        }
+        role="tree"
+        aria-label={t('harness.fileExplorer.tabTitle')}
+        tabIndex={0}
+        onKeyDown={handleTreeKeyDown}
+      >
         {loading ? (
           <p className="text-xs text-center py-6" style={{ color: colorTextTertiary }}>
             {t('harness.fileExplorer.loading')}
@@ -589,7 +833,7 @@ const FileExplorer: React.FC<FileExplorerProps> = ({
             {t('harness.fileExplorer.empty')}
           </p>
         ) : (
-          rootNodes.map((node) => renderNode(node, 0))
+          visibleRows.map((row, index) => renderRow(row, index))
         )}
       </div>
     </div>

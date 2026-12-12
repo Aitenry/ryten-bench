@@ -27,7 +27,9 @@ export function buildSkillSearchTool(skills: SkillInfo[]): StructuredToolInterfa
   const formatHit = (hit: SkillSearchHit): string => {
     const lines: string[] = []
     const label = hit.sectionPath || hit.sectionId || 'skill body'
-    lines.push(`- ${hit.skillId} / ${label}${hit.sectionId ? ` (${hit.sectionId})` : ''} L${hit.line}`)
+    lines.push(
+      `- ${hit.skillId} / ${label}${hit.sectionId ? ` (${hit.sectionId})` : ''} L${hit.line}`
+    )
     const beforeStart = Math.max(1, hit.line - hit.before.length)
     hit.before.forEach((text, index) => {
       lines.push(`  L${beforeStart + index}: ${text}`)
@@ -40,7 +42,16 @@ export function buildSkillSearchTool(skills: SkillInfo[]): StructuredToolInterfa
   }
 
   return tool(
-    async ({ query, skill, regex, case_sensitive, heading, context_lines, max_results, max_chars }) => {
+    async ({
+      query,
+      skill,
+      regex,
+      case_sensitive,
+      heading,
+      context_lines,
+      max_results,
+      max_chars
+    }) => {
       if (regex) {
         try {
           new RegExp(query, case_sensitive ? 'u' : 'iu')

@@ -916,9 +916,7 @@ const MemorySettings: React.FC = () => {
                 min={EVOLUTION_LIMITS.skillExperienceMaxBytes.min}
                 max={EVOLUTION_LIMITS.skillExperienceMaxBytes.max}
                 unit={translate('memorySettings.evolution.bytesUnit')}
-                onChange={(value) =>
-                  void handleUpdateEvolution({ skillExperienceMaxBytes: value })
-                }
+                onChange={(value) => void handleUpdateEvolution({ skillExperienceMaxBytes: value })}
               />
             </div>
 

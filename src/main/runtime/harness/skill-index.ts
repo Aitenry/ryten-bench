@@ -263,9 +263,7 @@ export function parseSkillDocument(skill: SkillSource): SkillDocument {
     const raw = assignSectionIds(headings)
     // Keep a readable prologue (content before the first heading) accessible from the TOC.
     const firstHeadingLine = headings[0].line
-    const prelude = lines
-      .slice(0, firstHeadingLine - 1)
-      .some((line) => line.trim().length > 0)
+    const prelude = lines.slice(0, firstHeadingLine - 1).some((line) => line.trim().length > 0)
     const withPrelude = prelude
       ? [
           {
@@ -467,9 +465,7 @@ export function searchSkillDocuments(
   const maxChars = Math.max(200, Math.min(20_000, options.maxChars ?? DEFAULT_SKILL_SEARCH_CHARS))
   const contextLines = Math.max(0, Math.min(5, options.contextLines ?? 0))
   const needle = trimmed.toLowerCase()
-  const regex = options.regex
-    ? safeRegex(trimmed, options.caseSensitive === true)
-    : null
+  const regex = options.regex ? safeRegex(trimmed, options.caseSensitive === true) : null
   if (!trimmed || (options.regex && !regex)) {
     return { hits: [], truncated: false, scannedSkills: 0 }
   }
@@ -483,8 +479,7 @@ export function searchSkillDocuments(
   const matchedSkill = (skill: SkillSource): boolean => {
     if (!skillFilter) return true
     return (
-      normalizeSelector(skill.id) === skillFilter ||
-      normalizeSelector(skill.name) === skillFilter
+      normalizeSelector(skill.id) === skillFilter || normalizeSelector(skill.name) === skillFilter
     )
   }
 
@@ -522,7 +517,11 @@ export function searchSkillDocuments(
       for (let i = Math.max(0, index - contextLines); i < index; i += 1) {
         before.push((document.lines[i] ?? '').trim())
       }
-      for (let i = index + 1; i <= Math.min(document.lines.length - 1, index + contextLines); i += 1) {
+      for (
+        let i = index + 1;
+        i <= Math.min(document.lines.length - 1, index + contextLines);
+        i += 1
+      ) {
         after.push((document.lines[i] ?? '').trim())
       }
       const text = truncateText(line.trim(), 320)
@@ -550,9 +549,7 @@ export function searchSkillDocuments(
 }
 
 function extractBullets(document: SkillDocument, section: SkillSection): string[] {
-  const text = document.lines
-    .slice(section.startLine - 1, section.endLine)
-    .join('\n')
+  const text = document.lines.slice(section.startLine - 1, section.endLine).join('\n')
   const bullets: string[] = []
   for (const line of text.split('\n')) {
     const match = BULLET_RE.exec(line)

@@ -20,7 +20,8 @@ export const ${vars.pascal}EnUS: typeof ${vars.pascal}ZhCN = {
       overview: 'Overview',
       records: 'Records',
       pending: 'Pending',
-      loading: 'Loading…'
+      loading: 'Loading…',
+      tableTooSmall: 'Not enough room - widen the window to show the table'
     },
     form: {
       createTitle: 'New record',

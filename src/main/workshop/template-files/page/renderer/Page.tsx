@@ -62,20 +62,20 @@ export default function Page(): React.JSX.Element {
           <Card size="small">
             <Space direction="vertical" style={{ width: '100%' }} size={12}>
               <Typography.Text type="secondary">
-                {saved ? '已保存：' + saved : '还没有保存过内容'}
+                {saved ? 'Saved: ' + saved : 'Nothing saved yet'}
               </Typography.Text>
               <Input.TextArea
                 value={value}
                 onChange={(e) => setValue(e.target.value)}
                 autoSize={{ minRows: 4, maxRows: 12 }}
-                placeholder="写点什么，保存后重启仍然在"
+                placeholder="Write something - it stays after a restart once saved"
               />
               <Space>
                 <Button type="primary" icon={<RiSaveLine size={16} />} loading={busy} onClick={save}>
-                  保存
+                  Save
                 </Button>
                 <Button icon={<RiRefreshLine size={16} />} onClick={() => void load()}>
-                  重新读取
+                  Reload
                 </Button>
               </Space>
             </Space>

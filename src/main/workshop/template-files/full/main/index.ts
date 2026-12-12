@@ -41,7 +41,7 @@ export function install(ctx: MainPluginContext): void {
   ctx.contribute(HARNESS_TOOL_CONTRIBUTION, createToolContribution())
 
   ctx.contribute(PLUGIN_PURGE, {
-    label: '本插件的记录与设置（表 ${vars.itemsToolName} + plugin-state/${vars.id}.json）',
+    label: 'Records and settings of this plugin (table ${vars.itemsToolName} + plugin-state/${vars.id}.json)',
     run: purgePluginData
   })
 }

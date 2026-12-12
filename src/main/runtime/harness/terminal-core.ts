@@ -369,7 +369,12 @@ export class OutputRing {
 export function truncateTail(text: string, maxChars: number): { text: string; truncated: boolean } {
   const limit = Math.max(1, Math.floor(maxChars))
   if (text.length <= limit) return { text, truncated: false }
-  return { text: `…（前 ${text.length - limit} 字符已省略）\n${text.slice(-limit)}`, truncated: true }
+  // The truncation marker is Chinese UI text asserted by tests/terminal-core.test.mts; keep the
+  // runtime string byte-identical via \uXXXX escapes (same convention as the tool-router patterns).
+  return {
+    text: `…（\u524D ${text.length - limit} \u5B57\u7B26\u5DF2\u7701\u7565）\n${text.slice(-limit)}`,
+    truncated: true
+  }
 }
 
 /**

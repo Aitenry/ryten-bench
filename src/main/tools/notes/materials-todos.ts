@@ -36,10 +36,10 @@ export const MATERIALS_TODOS_EDIT_TOOL = 'materials_todos_edit'
 // Search — list/filter to-dos (no command: the tool is the operation)
 // ============================================================================
 
-const SEARCH_DESCRIPTION = `「资料整理 · 待办搜索」按状态 / 优先级 / 分类 / 关键字筛选待办列表，返回 ID 与摘要。
+const SEARCH_DESCRIPTION = `Materials · to-do search — filter the to-do list by status / priority / category / keyword and return ids with summaries.
 
-拿到 todoId 后用 materials_todos_read 查看正文与时间戳。优先级 0=P0 最高 … 7=P7 最低；
-状态 0=待办 / 1=进行中 / 2=已完成。分页用 page / pageSize。`
+After obtaining a todoId, use materials_todos_read for the body and timestamps. Priority 0 = P0 (highest) … 7 = P7 (lowest);
+status 0 = to-do / 1 = in progress / 2 = done. Paginate with page / pageSize.`
 
 const searchSchema = z.object({
   query: z.string().optional().describe('Search text (title / content / category)'),
@@ -90,9 +90,9 @@ export function buildMaterialsTodosSearchTool(): StructuredToolInterface {
 // Read — one to-do in full
 // ============================================================================
 
-const READ_DESCRIPTION = `「资料整理 · 待办详情」查看单条待办的正文与时间戳：todoId。
+const READ_DESCRIPTION = `Materials · to-do detail — read one to-do's body and timestamps: todoId.
 
-列表 / 筛选请用 materials_todos_search。`
+Use materials_todos_search for lists / filtering.`
 
 const readSchema = z.object({
   todoId: z.number().int().positive().optional().describe('Todo ID')
@@ -122,14 +122,14 @@ export function buildMaterialsTodosReadTool(): StructuredToolInterface {
 
 const WRITE_COMMANDS = ['todo.add', 'todo.update', 'todo.delete'] as const
 
-const WRITE_DESCRIPTION = `「资料整理 · 待办写入」新建、更新或删除单条待办。
+const WRITE_DESCRIPTION = `Materials · to-do write — create, update or delete a single to-do.
 
-  todo.add     新建：title, content?, priority?, due_date?(YYYY-MM-DD), category?
-  todo.update  更新：todoId, title?, content?, status?, priority?, due_date?, category?
-  todo.delete  删除：todoId
+  todo.add     create: title, content?, priority?, due_date?(YYYY-MM-DD), category?
+  todo.update  update: todoId, title?, content?, status?, priority?, due_date?, category?
+  todo.delete  delete: todoId
 
-优先级 0=P0 最高 … 7=P7 最低；状态 0=待办 / 1=进行中 / 2=已完成；due_date 为 YYYY-MM-DD，
-传 null 可清空到期日或分类。一次修改多条（状态 / 优先级 / 到期日 / 分类）请用 materials_todos_edit。`
+Priority 0 = P0 (highest) … 7 = P7 (lowest); status 0 = to-do / 1 = in progress / 2 = done; due_date is YYYY-MM-DD,
+and null clears the due date or category. To update several to-dos (status / priority / due date / category) use materials_todos_edit.`
 
 const writeSchema = z.object({
   command: z.enum(WRITE_COMMANDS).describe('Operation to run; see the tool description'),
@@ -202,11 +202,11 @@ export function buildMaterialsTodosWriteTool(): StructuredToolInterface {
 // Edit — batch update several to-dos (no command: one atomic batch operation)
 // ============================================================================
 
-const EDIT_DESCRIPTION = `「资料整理 · 待办批量编辑」一次更新多条待办的共同字段，只改传入的字段。
+const EDIT_DESCRIPTION = `Materials · to-do batch edit — update shared fields on several to-dos at once; only supplied fields change.
 
-参数：ids（必填）, status?, priority?, due_date?, category?
-状态 0=待办 / 1=进行中 / 2=已完成；优先级 0=P0 最高 … 7=P7 最低；due_date 为 YYYY-MM-DD，
-传 null 可清空。单条更新请用 materials_todos_write 的 todo.update。`
+Parameters: ids (required), status?, priority?, due_date?, category?
+Status 0 = to-do / 1 = in progress / 2 = done; priority 0 = P0 (highest) … 7 = P7 (lowest); due_date is YYYY-MM-DD,
+and null clears it. For a single to-do use materials_todos_write with todo.update.`
 
 const editSchema = z.object({
   ids: z.array(z.number().int().positive()).optional().describe('Todo IDs to update'),

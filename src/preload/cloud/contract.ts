@@ -32,6 +32,33 @@ import type {
   LatticeUploadResult
 } from '../../main/lattice/types'
 
+/**
+ * Re-exported so the connected implementation imports its DTOs from this one contract module
+ * instead of repeating the 21-type list (which had already drifted once).
+ */
+export type {
+  HubDetail,
+  HubListResult,
+  LatticeAutoInstallSettingResult,
+  LatticeImportLocalDirResult,
+  LatticeInstallResult,
+  LatticeInstallSummary,
+  LatticeListQuery,
+  LatticeLoginInput,
+  LatticeLoginResult,
+  LatticeMeResult,
+  LatticeRepublishInput,
+  LatticeRepublishResult,
+  LatticeSetBaseUrlResult,
+  LatticeSetPluginRootResult,
+  LatticeStatus,
+  LatticeSyncDetails,
+  LatticeSyncInput,
+  LatticeSyncResult,
+  LatticeUploadProgress,
+  LatticeUploadResult
+} from '../../main/lattice/types'
+
 /** `window.api.lattice`: plugin-center / account / cloud-sync bridge (connected edition only). */
 export interface LatticePreloadApi {
   status(): Promise<LatticeStatus>

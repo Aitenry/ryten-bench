@@ -169,9 +169,7 @@ async function updateWorkspacePath(id: number, nextPath: string): Promise<boolea
       .set({ path: nextPath, updated_at: sql`now()` })
       .where(eq(workspace.id, id))
       .returning({ id: workspace.id })
-    logger.info(
-      `Updated workspace ID=${id} path="${nextPath}", ${updated.length} row(s) affected.`
-    )
+    logger.info(`Updated workspace ID=${id} path="${nextPath}", ${updated.length} row(s) affected.`)
     return updated.length > 0
   })
 }
@@ -277,10 +275,7 @@ async function getAllTopicsPaginated(
       isNull(harness_topic.archived_at)
     )
 
-    const countRows = await db
-      .select({ total: count() })
-      .from(harness_topic)
-      .where(where)
+    const countRows = await db.select({ total: count() }).from(harness_topic).where(where)
     const total = Number(countRows[0]?.total) || 0
 
     const rows = await db
@@ -409,9 +404,7 @@ async function setTopicPinned(id: number, pinned: boolean): Promise<boolean> {
     const updated = await setTopicPinnedTx(db, changeRecorder, id, pinned, {
       record: recordingEnabled
     })
-    logger.info(
-      `Set harness topic ID=${id} pinned=${pinned}, ${updated ? 1 : 0} row(s) affected.`
-    )
+    logger.info(`Set harness topic ID=${id} pinned=${pinned}, ${updated ? 1 : 0} row(s) affected.`)
     return updated
   })
 }
@@ -515,27 +508,38 @@ async function setTopicModel(id: number, model: string | null): Promise<boolean>
 }
 
 /**
- * Fork a conversation: copy one conversation (topic row + all dialogues) into an
- * **independent** new one.
+ * Fork a conversation: copy one conversation (topic row + its messages, per-message usage, and
+ * the compaction checkpoint) into an **independent** new one.
  *
  * What is copied is a data snapshot; afterwards the two proceed separately: the parent continuing
  * to chat will not affect the fork, and messages in the fork are not written back to the parent.
- * - `created_at` is preserved as is ⇒ the fork's history timeline matches the source; the new
- *   conversation's `updated_at` is now (so it sits at the top of the list and the user sees it
- *   immediately);
- * - pin / archive state is not copied (the fork is a new, normal conversation);
- * - the summary compaction checkpoint is not copied: it records the "last dialogue id of the
- *   compacted segment" pointing at a row of the source conversation, which would be wrong in the
- *   new one (better to compact again).
+ * - `created_at` is preserved as is ⇒ the fork's history timeline (and each turn's elapsed time)
+ *   matches the source; the new conversation's `updated_at` is now (so it sits at the top of the
+ *   list and the user sees it immediately);
+ * - usage rows and the compaction checkpoint are remapped onto the copied messages: the branch
+ *   keeps its token/cache statistics and starts from the same summarized context instead of
+ *   re-compacting the full history on its first turn;
+ * - `throughDialogueId` truncates the copy at a message (branching from a message rather than
+ *   forking the whole conversation);
+ * - pin / archive / plan state is not copied (the fork is a new, normal conversation);
+ * - `team_mode` is copied: a branch continues the same collaborative work.
  */
-async function forkTopic(sourceId: number, title: string): Promise<HarnessTopicRow | null> {
+async function forkTopic(
+  sourceId: number,
+  title: string,
+  options?: { throughDialogueId?: number | null }
+): Promise<HarnessTopicRow | null> {
   return withOrm('forkTopic', async (db) => {
     const forked = await forkTopicTx(db, changeRecorder, sourceId, title, {
-      record: recordingEnabled
+      record: recordingEnabled,
+      throughDialogueId: options?.throughDialogueId ?? null
     })
     if (!forked) return null
     logger.info(
-      `Forked harness topic ${sourceId} -> ${forked.id} (${title}), workspace=${forked.workspace_id}`
+      `Forked harness topic ${sourceId} -> ${forked.id} (${title}), workspace=${forked.workspace_id}` +
+        (options?.throughDialogueId != null
+          ? `, through dialogue ${options.throughDialogueId}`
+          : '')
     )
     return forked
   })
@@ -773,10 +777,7 @@ async function searchDialogues(
       .from(harness_dialogue)
       .innerJoin(harness_topic, eq(harness_dialogue.topic_id, harness_topic.id))
       .where(
-        and(
-          eq(harness_topic.workspace_id, workspaceId),
-          ilike(harness_dialogue.content, pattern)
-        )
+        and(eq(harness_topic.workspace_id, workspaceId), ilike(harness_dialogue.content, pattern))
       )
       .orderBy(desc(harness_dialogue.created_at))
       .limit(safeLimit)

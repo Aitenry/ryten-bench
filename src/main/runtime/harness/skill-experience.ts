@@ -1,8 +1,4 @@
-import {
-  extractSkillExperience,
-  parseSkillDocument,
-  type SkillSource
-} from './skill-index.ts'
+import { extractSkillExperience, parseSkillDocument, type SkillSource } from './skill-index.ts'
 
 /**
  * Always-on "learned skill experience" digest.
@@ -62,11 +58,7 @@ function truncate(text: string, maxChars: number): string {
   return text.length <= maxChars ? text : `${text.slice(0, maxChars - 1).trimEnd()}…`
 }
 
-function formatLine(
-  skill: SkillSource,
-  bullets: string[],
-  usage?: SkillExperienceUsage
-): string {
+function formatLine(skill: SkillSource, bullets: string[], usage?: SkillExperienceUsage): string {
   const version = skill.version ? `v${skill.version}` : ''
   const uses = usage?.uses && usage.uses > 0 ? `used ${usage.uses}×` : ''
   const meta = [version, uses].filter(Boolean).join(', ')

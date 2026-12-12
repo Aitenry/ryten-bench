@@ -179,7 +179,7 @@ export function documentLinkPayload(
 /** The `images` columns that participate in the canonical payload. */
 export interface ImagePayloadRow {
   data: string
-}/** Builds the canonical `notes.images` payload: the data URL itself. */
+} /** Builds the canonical `notes.images` payload: the data URL itself. */
 export function imagePayloadFromRow(row: ImagePayloadRow): string {
   return row.data
 }
@@ -254,10 +254,7 @@ export interface MessagePayloadRow {
  * required by the applier contract (it keys the deterministic id and the message order), so a row
  * without one is reported instead of producing an unusable payload.
  */
-export function messagePayloadFromRow(
-  row: MessagePayloadRow,
-  topicSyncId: string
-): MessagePayload {
+export function messagePayloadFromRow(row: MessagePayloadRow, topicSyncId: string): MessagePayload {
   if (typeof row.created_at !== 'string' || row.created_at === '') {
     throw new Error('assistant.messages: a message row has no created_at timestamp')
   }

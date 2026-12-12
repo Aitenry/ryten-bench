@@ -1,7 +1,9 @@
 /**
- * ${vars.title} 的中文词条（面板型插件只有设置页，词条也只有这一组）。
+ * Chinese entries for ${vars.title} (a panel plugin only has a settings page, so this is the only
+ * group of entries).
  *
- * 英文那份必须逐键对齐（少一个键，切到英文就会显示原始键名）。
+ * The English file must stay aligned key for key (one missing key and switching to English shows
+ * the raw key name).
  */
 export const ${vars.pascal}ZhCN = {
   '${vars.id}': {

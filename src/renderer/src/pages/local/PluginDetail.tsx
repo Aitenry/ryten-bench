@@ -9,14 +9,12 @@ import {
   RiSettings3Line
 } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
-import {
-  usePluginRoutes,
-  usePluginSettingsSections
-} from '@renderer/plugin-host/PluginHostContext'
+import { usePluginRoutes, usePluginSettingsSections } from '@renderer/plugin-host/PluginHostContext'
 import { PluginBoundary } from '@renderer/plugin-host/PluginBoundary'
 import PluginIcon from '@renderer/components/system/PluginIcon'
 import { setWindowTitleSource } from '@renderer/window-title'
 import type { PluginListEntry } from '@shared/plugin/types'
+import { ROUTES } from '@renderer/route/paths'
 
 /**
  * Plugin detail page of the **pristine edition** (route `/plugins/:pluginId`).
@@ -102,7 +100,7 @@ const LocalPluginDetail: React.FC = () => {
           : t('settings.plugins.uninstallKeptData')
       )
       setUninstallOpen(false)
-      navigate('/plugins')
+      navigate(ROUTES.plugins)
     } catch (err) {
       console.error('[plugins] Failed to uninstall:', err)
       message.error(t('settings.plugins.uninstallFail'))
@@ -225,7 +223,7 @@ const LocalPluginDetail: React.FC = () => {
         type="text"
         size="small"
         icon={<RiArrowLeftLine size={14} />}
-        onClick={() => navigate('/plugins')}
+        onClick={() => navigate(ROUTES.plugins)}
         style={{ marginBottom: 12, paddingLeft: 0 }}
       >
         {t('settings.plugins.backToRepo')}
@@ -440,7 +438,9 @@ const LocalPluginDetail: React.FC = () => {
                 : t('settings.plugins.purgeUnavailable')}
             </div>
             <div style={{ marginTop: 3, fontSize: 11.5, color: token.colorTextTertiary }}>
-              {canPurgePluginData ? t('settings.plugins.purgeDetail') : t('settings.plugins.purgeUnavailableDetail')}
+              {canPurgePluginData
+                ? t('settings.plugins.purgeDetail')
+                : t('settings.plugins.purgeUnavailableDetail')}
             </div>
           </div>
         </div>

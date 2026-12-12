@@ -113,7 +113,9 @@ function cacheReadOf(usage: Record<string, unknown>): number {
   const inputDetails = objectOf(usage.input_token_details)
   const promptDetails = objectOf(usage.prompt_tokens_details)
   return (
-    (inputDetails ? pickNumber(inputDetails, ['cache_read', 'cacheRead', 'cached_tokens']) : null) ??
+    (inputDetails
+      ? pickNumber(inputDetails, ['cache_read', 'cacheRead', 'cached_tokens'])
+      : null) ??
     (promptDetails ? pickNumber(promptDetails, ['cached_tokens', 'cache_read']) : null) ??
     pickNumber(usage, ['cache_read_input_tokens', 'prompt_cache_hit_tokens', 'cached_tokens']) ??
     0
@@ -126,7 +128,9 @@ function cacheWriteOf(usage: Record<string, unknown>): number {
   return (
     (inputDetails
       ? pickNumber(inputDetails, ['cache_creation', 'cache_write', 'cacheWrite'])
-      : null) ?? pickNumber(usage, ['cache_creation_input_tokens']) ?? 0
+      : null) ??
+    pickNumber(usage, ['cache_creation_input_tokens']) ??
+    0
   )
 }
 

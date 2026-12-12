@@ -59,12 +59,12 @@ export function formatMcpToolResult(
     } else if (block?.type === 'resource') {
       parts.push(`[resource] ${block.resource?.uri ?? 'embedded resource'}`)
     } else if (block?.type) {
-      parts.push(`[${block.type}${block.mimeType ? ` ${block.mimeType}` : ''} 内容未内联]`)
+      parts.push(`[${block.type}${block.mimeType ? ` ${block.mimeType}` : ''} content not inlined]`)
     }
   }
   const text = parts.join('\n').trim()
-  const body = text || `（${rawName} 未返回内容）`
-  return result.isError ? `[MCP 工具报错 · ${serverName}/${rawName}]\n${body}` : body
+  const body = text || `(${rawName} returned no content)`
+  return result.isError ? `[MCP tool error · ${serverName}/${rawName}]\n${body}` : body
 }
 
 /** Minimal interface for calling a tool on an MCP server (both the real Client and test doubles satisfy it) */
@@ -155,7 +155,7 @@ export function buildMcpTool(params: {
       const result = await withTimeout(
         caller.callTool({ name: rawName, arguments: args ?? {} }),
         timeoutMs ?? DEFAULT_MCP_TOOL_TIMEOUT_MS,
-        `工具调用超时：${rawName}（${serverName}）`
+        `Tool call timed out: ${rawName} (${serverName})`
       )
       return formatMcpToolResult(rawName, serverName, result as McpCallToolResult)
     },

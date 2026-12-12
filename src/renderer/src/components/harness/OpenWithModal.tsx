@@ -1,7 +1,7 @@
 /**
  * "Choose an app" dialog for a workspace file whose extension has no default program.
  *
- * Flow (user 2026-12-01: "如果没有就让用户选择"): the explorer opens a binary file with the system
+ * Flow (user 2026-12-01: "if there is none, let the user choose"): the explorer opens a binary file with the system
  * default app; when the registry says there is no association, `openExternal` returns
  * `no-association` and this dialog appears instead of a dead-end error. It lists the apps
  * registered for that extension (Windows `OpenWithList` / `OpenWithProgids`, icons included) and

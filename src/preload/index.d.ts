@@ -272,7 +272,9 @@ interface Api {
     /** Persisted model/window scale (0.3–1.0); resolves with the clamped value. */
     setScale: (scale: number) => Promise<number>
     /** Merge interaction preferences (sources/mode/wake/quiet hours/bubble duration). */
-    setInteractions: (patch: Partial<PetInteractionPreferences>) => Promise<PetInteractionPreferences>
+    setInteractions: (
+      patch: Partial<PetInteractionPreferences>
+    ) => Promise<PetInteractionPreferences>
     /** Restore the default bottom-right position. */
     resetPosition: () => Promise<void>
     /** Read the active package descriptor plus its Three.js ES module source. */

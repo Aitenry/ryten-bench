@@ -128,7 +128,11 @@ const AskQuestionPanel: React.FC<AskQuestionPanelProps> = ({
           ) : null}
         </div>
 
-        <div className="ask-inline-question" style={{ color: token.colorText }} data-ask-question={question.id}>
+        <div
+          className="ask-inline-question"
+          style={{ color: token.colorText }}
+          data-ask-question={question.id}
+        >
           {question.header ? (
             <span style={{ color: token.colorTextSecondary }}>{question.header} · </span>
           ) : null}
@@ -239,7 +243,9 @@ const AskQuestionPanel: React.FC<AskQuestionPanelProps> = ({
             {t('harness.askQuestion.cancelText')}
           </button>
           <span className="ask-inline-hint" style={{ color: token.colorTextTertiary }}>
-            {canSubmitCurrent ? t('harness.askQuestion.cancelHint') : t('harness.askQuestion.required')}
+            {canSubmitCurrent
+              ? t('harness.askQuestion.cancelHint')
+              : t('harness.askQuestion.required')}
           </span>
           <span className="ask-inline-actions">
             {currentIndex > 0 ? (

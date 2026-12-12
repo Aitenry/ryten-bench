@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { draftDir } from './paths'
+import { WORKSHOP_MANIFEST_FILE } from '../../shared/plugin/package'
 
 /**
  * Draft source fingerprint: the **single source of truth** for whether a build output or
@@ -73,7 +74,7 @@ function buildInputs(root: string): string[] {
       }
       if (!entry.isFile()) continue
       // Workshop metadata is maintained by the workshop itself (written after every build); it is not a build input
-      if (rel === 'workshop.json') continue
+      if (rel === WORKSHOP_MANIFEST_FILE) continue
       if (!SOURCE_EXT.has(path.extname(entry.name).toLowerCase())) continue
       out.push(rel)
     }

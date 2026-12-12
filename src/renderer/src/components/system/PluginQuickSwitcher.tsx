@@ -68,8 +68,7 @@ export const PluginQuickSwitcher: React.FC = () => {
       })
       .filter(
         (item) =>
-          q === '' ||
-          `${item.name} ${item.id} ${item.description}`.toLowerCase().includes(q)
+          q === '' || `${item.name} ${item.id} ${item.description}`.toLowerCase().includes(q)
       )
       .sort((a, b) => a.name.localeCompare(b.name))
   }, [plugins, routeByPlugin, badges, query])
@@ -115,7 +114,7 @@ export const PluginQuickSwitcher: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [open])
 
-  // Visible entry point ("More" menu → 插件搜索): the shortcut alone was not discoverable
+  // Visible entry point ("More" menu → plugin search): the shortcut alone was not discoverable
   useEffect(() => {
     const onOpenRequest = (): void => setOpen(true)
     window.addEventListener(PLUGIN_QUICK_SWITCHER_OPEN_EVENT, onOpenRequest)
@@ -181,7 +180,9 @@ export const PluginQuickSwitcher: React.FC = () => {
       title={null}
     >
       <div style={{ display: 'flex', flexDirection: 'column' }}>
-        <div style={{ padding: '12px 14px', borderBottom: `1px solid ${token.colorBorderSecondary}` }}>
+        <div
+          style={{ padding: '12px 14px', borderBottom: `1px solid ${token.colorBorderSecondary}` }}
+        >
           <Input
             autoFocus
             size="large"

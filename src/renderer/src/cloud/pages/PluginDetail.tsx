@@ -42,6 +42,7 @@ import { formatBytes, formatCount } from '@renderer/lattice/format'
 import type { HubDetailV2, HubVersionV2 } from '@renderer/lattice/types'
 import type { PluginListEntry } from '@shared/plugin/types'
 import { isVersionNewer } from '@shared/plugin/version'
+import { ROUTES } from '@renderer/route/paths'
 
 /** Version: semver (allows 1.2.3 / 1.2.3-beta.1); the platform server also validates strictly */
 const VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
@@ -516,7 +517,7 @@ const PluginDetail: React.FC = () => {
         purge ? t('settings.plugins.uninstallDone') : t('settings.plugins.uninstallKeptData')
       )
       setUninstallOpen(false)
-      navigate('/plugins')
+      navigate(ROUTES.plugins)
     } catch (err) {
       message.error(t('settings.plugins.uninstallFail'))
       console.error('[plugins] Failed to uninstall:', err)
@@ -766,7 +767,7 @@ const PluginDetail: React.FC = () => {
         <Button
           size="small"
           icon={<RiArrowLeftLine size={13} />}
-          onClick={() => navigate('/plugins')}
+          onClick={() => navigate(ROUTES.plugins)}
         >
           {t('settings.plugins.backToRepo')}
         </Button>
@@ -904,7 +905,7 @@ const PluginDetail: React.FC = () => {
           >
             <button
               className="plugin-detail-back"
-              onClick={() => navigate('/plugins')}
+              onClick={() => navigate(ROUTES.plugins)}
               aria-label={t('settings.plugins.backToRepo')}
             >
               <RiArrowLeftLine size={13} />

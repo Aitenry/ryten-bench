@@ -5,6 +5,7 @@ import logger from 'electron-log'
 import { DatabaseStore, type FlushSnapshotOptions } from './store'
 import type { SnapshotStats } from '../data-platform/vault/encrypted-fs/index.ts'
 import { getDatabaseEncryptionKey } from './encryption-key'
+import { DATABASE_DIR_NAME } from '../storage/account-data'
 
 // Note: do not change `logger.transports.file.fileName` inside database modules.
 // electron-log is a process-wide singleton; setting it again here (historically to database.log)
@@ -20,7 +21,7 @@ import { getDatabaseEncryptionKey } from './encryption-key'
  * order would pin the constant to another environment's directory.
  */
 export function getDatabaseDir(): string {
-  return path.join(app.getPath('userData'), 'RytenBenchDB')
+  return path.join(app.getPath('userData'), DATABASE_DIR_NAME)
 }
 
 /**

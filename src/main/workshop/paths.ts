@@ -1,5 +1,6 @@
 import * as fs from 'fs'
 import * as path from 'path'
+import { PLUGIN_MANIFEST_FILE, WORKSHOP_MANIFEST_FILE } from '../../shared/plugin/package'
 
 /**
  * Workshop directory conventions and **path safety** (single source of truth).
@@ -46,7 +47,8 @@ export function isWorkshopReady(): boolean {
 
 /** Workshop root (throws when unwired — callers should check `isWorkshopReady()` first) */
 export function workshopRoot(): string {
-  if (!root) throw new Error('插件工坊尚未接线（未注入工坊根目录）')
+  if (!root)
+    throw new Error('The plugin workshop is not wired up (the workshop root was not injected)')
   return root
 }
 
@@ -122,7 +124,7 @@ export function hasPluginsRoot(): boolean {
 export function requirePluginsRoot(): string {
   if (!pluginsRoot) {
     throw new Error(
-      '还没有配置「插件存放路径」：先在 设置 → 助手 → 插件工坊 里选一个文件夹，所有插件都会放在它下面'
+      'The plugin storage path is not configured yet: choose a folder in Settings → Assistant → Workshop first; all plugins will be stored under it'
     )
   }
   return pluginsRoot
@@ -182,21 +184,23 @@ const WINDOWS_DEVICE_NAMES: ReadonlySet<string> = new Set([
 /** Validate a draft id (throws a readable error when invalid) */
 export function assertDraftId(id: unknown): string {
   if (typeof id !== 'string' || id === '') {
-    throw new Error('草稿 id 不能为空')
+    throw new Error('Draft id cannot be empty')
   }
   if (id.length > DRAFT_ID_MAX) {
-    throw new Error(`草稿 id 太长（${id.length} > ${DRAFT_ID_MAX}）：${id}`)
+    throw new Error(`Draft id is too long (${id.length} > ${DRAFT_ID_MAX}): ${id}`)
   }
   if (!DRAFT_ID_RE.test(id)) {
     throw new Error(
-      `草稿 id '${id}' 不合法：只允许小写字母、数字与中划线（如 'pomodoro-timer'），且以字母开头`
+      `Invalid draft id '${id}': only lowercase letters, digits and hyphens are allowed (e.g. 'pomodoro-timer'), and it must start with a letter`
     )
   }
   if (RESERVED_DRAFT_IDS.has(id)) {
-    throw new Error(`草稿 id '${id}' 是宿主保留 id，请换一个名字`)
+    throw new Error(`Draft id '${id}' is a host-reserved id; choose another name`)
   }
   if (WINDOWS_DEVICE_NAMES.has(id)) {
-    throw new Error(`草稿 id '${id}' 是 Windows 保留设备名，请换一个名字（例如 '${id}-app'）`)
+    throw new Error(
+      `Draft id '${id}' is a Windows reserved device name; choose another name (e.g. '${id}-app')`
+    )
   }
   return id
 }
@@ -210,19 +214,21 @@ export function assertDraftId(id: unknown): string {
  */
 export function normalizeDraftRel(rel: unknown): string {
   if (typeof rel !== 'string' || rel.trim() === '') {
-    throw new Error('文件路径不能为空')
+    throw new Error('File path cannot be empty')
   }
   const unified = rel.replace(/\\/g, '/').trim()
   if (unified.startsWith('/') || /^[A-Za-z]:/.test(unified)) {
-    throw new Error(`文件路径必须是草稿内的相对路径，不能是绝对路径：${rel}`)
+    throw new Error(
+      `File path must be relative to the draft; absolute paths are not allowed: ${rel}`
+    )
   }
   const segments = unified.split('/').filter((s) => s !== '' && s !== '.')
-  if (segments.length === 0) throw new Error(`文件路径不合法：${rel}`)
+  if (segments.length === 0) throw new Error(`Invalid file path: ${rel}`)
   for (const segment of segments) {
     if (segment === '..') {
-      throw new Error(`文件路径不允许越出草稿目录：${rel}`)
+      throw new Error(`File path must not escape the draft directory: ${rel}`)
     }
-    if (segment.includes('\0')) throw new Error('文件路径含有非法字符')
+    if (segment.includes('\0')) throw new Error('File path contains illegal characters')
   }
   return segments.join('/')
 }
@@ -237,7 +243,7 @@ export function resolveUnder(base: string, rel: unknown): string {
   const target = path.resolve(base, normalizeDraftRel(rel))
   const normalizedBase = path.resolve(base)
   if (target !== normalizedBase && !target.startsWith(normalizedBase + path.sep)) {
-    throw new Error(`路径越界：${rel}`)
+    throw new Error(`Path escapes the base directory: ${rel}`)
   }
   return target
 }
@@ -268,7 +274,8 @@ export function draftExists(id: string): boolean {
   try {
     const dir = draftDir(id)
     return (
-      fs.existsSync(path.join(dir, 'workshop.json')) || fs.existsSync(path.join(dir, 'plugin.json'))
+      fs.existsSync(path.join(dir, WORKSHOP_MANIFEST_FILE)) ||
+      fs.existsSync(path.join(dir, PLUGIN_MANIFEST_FILE))
     )
   } catch {
     return false

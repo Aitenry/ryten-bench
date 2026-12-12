@@ -51,7 +51,7 @@ export function install(ctx: MainPluginContext): void {
 
   // Only reached when "also delete this plugin's data" is checked during uninstall (the plugin is still loaded at that point)
   ctx.contribute(PLUGIN_PURGE, {
-    label: '保存的内容（plugin-state/${vars.id}.json）',
+    label: 'Saved content (plugin-state/${vars.id}.json)',
     run: () => {
       if (stateFile) fs.rmSync(stateFile, { force: true })
     }

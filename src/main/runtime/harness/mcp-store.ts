@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Persistence of MCP server configuration (the electron-store `mcpServers` key).
  *
  * Why stored separately from harness settings: `HarnessSettings` holds global items such as
@@ -57,7 +57,9 @@ function assertNamespaceAvailable(name: string, excludeId?: string): void {
     (s) => s.id !== excludeId && mcpNamespace(s.name) === ns
   )
   if (conflict) {
-    throw new Error(`服务器名 "${name}" 与 "${conflict.name}" 的工具命名空间相同（${ns}）`)
+    throw new Error(
+      `Server name "${name}" shares its tool namespace with "${conflict.name}" (${ns})`
+    )
   }
 }
 
@@ -120,7 +122,7 @@ export function importMcpServers(raw: unknown): {
 
   for (const [name, value] of Object.entries(table)) {
     if (!value || typeof value !== 'object') {
-      failed.push({ name, reason: '配置项不是对象' })
+      failed.push({ name, reason: 'entry is not an object' })
       continue
     }
     try {

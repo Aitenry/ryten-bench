@@ -39,7 +39,9 @@ export function preloadRouteComponent(loader: LazyLoader): Promise<ComponentType
   const task = loader().then((mod) => {
     const Component = mod?.default
     if (typeof Component !== 'function' && typeof Component !== 'object') {
-      throw new Error('路由懒加载模块没有导出组件（load() 应返回 { default: Component }）')
+      throw new Error(
+        'route lazy-load module does not export a component (load() must return { default: Component })'
+      )
     }
     components.set(loader, Component)
     inflight.delete(loader)

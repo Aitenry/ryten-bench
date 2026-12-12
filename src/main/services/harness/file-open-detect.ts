@@ -20,7 +20,13 @@ export interface FileOpenApp {
 }
 
 /** Shell hosts that take a verb instead of a file argument — not "apps that open this file" */
-const HOST_EXES = new Set(['rundll32.exe', 'dllhost.exe', 'cmd.exe', 'powershell.exe', 'wscript.exe'])
+const HOST_EXES = new Set([
+  'rundll32.exe',
+  'dllhost.exe',
+  'cmd.exe',
+  'powershell.exe',
+  'wscript.exe'
+])
 
 /**
  * Parse the executable out of a shell `open` command string.
@@ -33,9 +39,7 @@ export function parseCommandExe(command: unknown): string | null {
   const trimmed = command.trim()
   if (!trimmed) return null
   const quoted = /^"([^"]+\.exe)"/i.exec(trimmed)
-  const candidate = quoted
-    ? quoted[1]
-    : /^([^\s"]+\.exe)\b/i.exec(trimmed)?.[1] ?? null
+  const candidate = quoted ? quoted[1] : (/^([^\s"]+\.exe)\b/i.exec(trimmed)?.[1] ?? null)
   if (!candidate) return null
   if (HOST_EXES.has(candidate.split(/[\\/]/).pop()?.toLowerCase() ?? '')) return null
   return candidate

@@ -206,8 +206,7 @@ const HarnessUsageMeter: React.FC<HarnessUsageMeterProps> = ({
   // ring and the detail panel, so both update after every call instead of waiting for the stream.
   const contextTokens =
     live?.contextTokens ?? heldLive?.contextTokens ?? summary?.contextTokens ?? null
-  const contextBreakdown =
-    live?.context ?? heldLive?.context ?? summary?.contextBreakdown ?? null
+  const contextBreakdown = live?.context ?? heldLive?.context ?? summary?.contextBreakdown ?? null
   const contextPercent =
     contextTokens !== null && contextWindow !== null && contextWindow > 0
       ? Math.min(100, Math.max(0, Math.round((contextTokens / contextWindow) * 100)))

@@ -53,7 +53,6 @@ export const getToolStatusLabel = (
   return toolName
 }
 
-
 /**
  * Streaming silence window threshold: when there is already visible output, loading is true, and
  * no new chunk arrives for this long, treat it as "the model is still generating but the stream

@@ -3,7 +3,7 @@
  *
  * - idle: falls back to the local vault identity and opens Settings → System data;
  * - one item: `title` + its statistic, clicking it opens the exact work location;
- * - several items: `N 项 · <primary kind>` + the primary stat, clicking opens the panel whose rows
+ * - several items: `N items · <primary kind>` + the primary stat, clicking opens the panel whose rows
  *   navigate to the same places;
  * - failed: an error icon and "view", the panel dismisses the failure once closed.
  *
@@ -29,6 +29,7 @@ import type { ActivityItem, ActivityKind, ActivityTarget } from '@shared/activit
 import ActivityPanel from './ActivityPanel'
 import { formatElapsed, pickPrimaryActivity, progressPercent } from './summary'
 import { useActivityFeed } from './useActivityFeed'
+import { ROUTES, moreTabPath } from '@renderer/route/paths'
 
 type VaultLabelKey =
   | 'shell.activity.vault.uninitialized'
@@ -36,7 +37,7 @@ type VaultLabelKey =
   | 'shell.activity.vault.unlocked'
   | 'shell.activity.vault.keystore'
 
-const MEMORY_PATH = '/more/memory'
+const MEMORY_PATH = moreTabPath('memory')
 
 /**
  * Page that owns a kind of work when the item has no precise target.
@@ -45,9 +46,9 @@ const MEMORY_PATH = '/more/memory'
  * already running), so the chat fallback is the harness page that paints the live turn.
  */
 const KIND_FALLBACK_PATH: Readonly<Record<ActivityKind, string>> = {
-  chat: '/harness',
-  plugin: '/plugins',
-  workspace: '/notes',
+  chat: ROUTES.harness,
+  plugin: ROUTES.plugins,
+  workspace: ROUTES.notes,
   evolution: MEMORY_PATH
 }
 
@@ -134,10 +135,7 @@ const ActivityDock: React.FC = () => {
     void refreshVaultLabel()
   }, [refreshVaultLabel, lockState.locked])
 
-  useEffect(
-    () => subscribeVaultStatusChanged(() => void refreshVaultLabel()),
-    [refreshVaultLabel]
-  )
+  useEffect(() => subscribeVaultStatusChanged(() => void refreshVaultLabel()), [refreshVaultLabel])
 
   const closePanel = useCallback((): void => {
     setOpen(false)

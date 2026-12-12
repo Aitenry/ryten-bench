@@ -171,10 +171,7 @@ export function formatReadResult(
     }
     if (typeof content.blob === 'string' && content.blob.length > 0) {
       const imageUri = content.uri ?? uri
-      if (
-        INLINE_IMAGE_TYPES.has(mimeType) &&
-        content.blob.length <= MAX_RESOURCE_IMAGE_CHARS
-      ) {
+      if (INLINE_IMAGE_TYPES.has(mimeType) && content.blob.length <= MAX_RESOURCE_IMAGE_CHARS) {
         images.push({
           dataUrl: `data:${mimeType};base64,${content.blob}`,
           mimeType,

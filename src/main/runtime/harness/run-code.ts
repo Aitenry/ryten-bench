@@ -32,7 +32,10 @@ export const RUN_CODE_LOG_MAX_CHARS = 20_000
 export const RUN_CODE_MAX_TOOL_CALLS = 200
 
 /** Tools bridged into the sandbox: takes an args object, returns any value (tool layer validates) */
-export type RunCodeBridge = Record<string, (args: Record<string, unknown>) => Promise<unknown> | unknown>
+export type RunCodeBridge = Record<
+  string,
+  (args: Record<string, unknown>) => Promise<unknown> | unknown
+>
 
 export interface RunCodeOutput {
   ok: boolean
@@ -64,7 +67,10 @@ export interface ExecuteRunCodeOptions {
 }
 
 /** Turn any value into displayable text (handles circular references / big objects) */
-export function serializeValue(value: unknown, maxChars: number): { text: string; truncated: boolean } {
+export function serializeValue(
+  value: unknown,
+  maxChars: number
+): { text: string; truncated: boolean } {
   if (value === undefined) return { text: '', truncated: false }
   let text: string
   try {
@@ -113,7 +119,10 @@ function errorText(error: unknown): string {
 export async function executeRunCode(options: ExecuteRunCodeOptions): Promise<RunCodeOutput> {
   const startedAt = Date.now()
   const code = (options.code ?? '').replace(/\r\n/g, '\n')
-  const maxResultChars = Math.max(1, Math.floor(options.maxResultChars ?? RUN_CODE_RESULT_MAX_CHARS))
+  const maxResultChars = Math.max(
+    1,
+    Math.floor(options.maxResultChars ?? RUN_CODE_RESULT_MAX_CHARS)
+  )
   const maxLogChars = Math.max(1, Math.floor(options.maxLogChars ?? RUN_CODE_LOG_MAX_CHARS))
   const maxToolCalls = Math.max(1, Math.floor(options.maxToolCalls ?? RUN_CODE_MAX_TOOL_CALLS))
   const timeoutMs = Math.max(100, Math.floor(options.timeoutMs ?? RUN_CODE_TIMEOUT_MS))
@@ -148,19 +157,24 @@ export async function executeRunCode(options: ExecuteRunCodeOptions): Promise<Ru
   const logLines: string[] = []
   let logChars = 0
   let logsTruncated = false
-  const capture = (level: string) => (...args: unknown[]) => {
-    const line = level === 'log' || level === 'info' ? formatConsoleArgs(args) : `[${level}] ${formatConsoleArgs(args)}`
-    if (logChars + line.length + 1 > maxLogChars) {
-      if (!logsTruncated) {
-        logChars += 1
-        logLines.push(`…（日志超过 ${maxLogChars} 字符，后续省略）`)
-        logsTruncated = true
+  const capture =
+    (level: string) =>
+    (...args: unknown[]) => {
+      const line =
+        level === 'log' || level === 'info'
+          ? formatConsoleArgs(args)
+          : `[${level}] ${formatConsoleArgs(args)}`
+      if (logChars + line.length + 1 > maxLogChars) {
+        if (!logsTruncated) {
+          logChars += 1
+          logLines.push(`… (log exceeded ${maxLogChars} characters; remaining lines omitted)`)
+          logsTruncated = true
+        }
+        return
       }
-      return
+      logChars += line.length + 1
+      logLines.push(line)
     }
-    logChars += line.length + 1
-    logLines.push(line)
-  }
 
   // ── Tool bridge (rejects calls after close; tool-call cap) ──────────────────────────
   let closed = false

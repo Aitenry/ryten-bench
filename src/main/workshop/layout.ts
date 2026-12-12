@@ -174,7 +174,7 @@ function scanScrollRoot(file: string, text: string): LayoutFinding[] {
       line: index + 1,
       excerpt: line.trim(),
       message:
-        '撑满高度的容器又带 overflow-auto：宿主的插件页面容器高度是确定的，这里滚会把标题/页签一起滚出窗口（用户看到的是「整页滚动条」）。改成 flex h-full min-h-0 flex-col overflow-hidden，要滚只让内部的内容块滚（flex-1 min-h-0 overflow-y-auto）'
+        'A full-height container must not also use overflow-auto: the host plugin page container has a fixed height, so scrolling here drags the title/tabs out of the window (the user sees a "full-page scrollbar"). Use flex h-full min-h-0 flex-col overflow-hidden instead and let only the inner content block scroll (flex-1 min-h-0 overflow-y-auto)'
     }
   })
 }
@@ -209,7 +209,7 @@ function scanTabsPane(file: string, text: string): LayoutFinding[] {
       line,
       excerpt: (lines[line - 1] ?? '').trim(),
       message:
-        'antd 6 Tabs 的 styles.content（每个页签各自是一个 .ant-tabs-content）里不能写 display：antd 用 .ant-tabs-content-hidden 这个类隐藏非激活页签，内联 display 优先级更高会让隐藏失效，访问过的页签会全部叠在一起同时画出来（症状「内容都挤在一堆」）。content 只给 position:absolute; inset:0; minHeight:0; overflow:hidden（模板 full 的 pageTabsProps 就是正确写法）'
+        'Do not set display on the antd 6 Tabs styles.content (each tab pane is a separate .ant-tabs-content): antd hides inactive panes with the .ant-tabs-content-hidden class, and an inline display overrides it, so every visited pane stays stacked and painted at once (symptom: "all content crammed together"). For content set only position:absolute; inset:0; minHeight:0; overflow:hidden (pageTabsProps in the full template is the correct form)'
     })
   }
   return out
@@ -225,7 +225,7 @@ function scanTabsContentFlex(file: string, text: string): LayoutFinding[] {
       line: index + 1,
       excerpt: line.trim(),
       message:
-        'antd 6 里每个页签各自是一个 .ant-tabs-content，是 flex 项时它们会一起瓜分高度（访问 6 个页签时当前页只剩 1/6 高，内容被裁）。content 用 position:absolute; inset:0 铺满 body，而不是 flex:1'
+        'In antd 6 each tab pane is a separate .ant-tabs-content; as flex items they split the height together (with 6 visited tabs the current pane keeps only 1/6 of the height and its content is clipped). Make content fill the body with position:absolute; inset:0 instead of flex:1'
     }
   })
 }
@@ -241,7 +241,7 @@ function scanDarkVariant(file: string, text: string): LayoutFinding[] {
       line: index + 1,
       excerpt: line.trim(),
       message:
-        'Tailwind 的 dark: 变体在插件里跟的是**操作系统**配色（plugin.css 里落成 prefers-color-scheme），而应用主题是宿主自己的一套（.dark 类 + antd darkAlgorithm，还可能按时间自动切）——两者对不上，暗色主题会画成浅色。颜色取 antd token（theme.useToken()），或按宿主 useTheme() 的 effectiveTheme 给两份语义色（模板 full 的 renderer/components/ui.tsx 的 usePluginPalette()）'
+        "Tailwind dark: variants in plugins follow the **operating system** color scheme (compiled to prefers-color-scheme in plugin.css), while the app theme is the host's own (.dark class + antd darkAlgorithm, possibly switched by time of day) - they do not match, so dark mode renders light. Take colors from antd tokens (theme.useToken()), or provide two semantic colors from the host useTheme() effectiveTheme (usePluginPalette() in renderer/components/ui.tsx of the full template)"
     }
   })
 }
@@ -268,7 +268,7 @@ function scanModalHeight(file: string, text: string): LayoutFinding[] {
       line: index + 1,
       excerpt: line.trim(),
       message:
-        '这个 Modal 没有高度上限：内容一多，滚动容器就变成铺满视口的 .ant-modal-wrap（窗口右边缘一条「整页」滚动条），标题与底部按钮会被一起滚出视口、点不到。展开 renderer/components/ui.tsx 的 formModalProps（字段多、需要内部滚动）或 createModalProps（短弹窗）'
+        'This Modal has no height cap: with enough content the scroll container becomes a full-viewport .ant-modal-wrap (a "full page" scrollbar along the right edge of the window), and the title and footer buttons scroll out of the viewport and become unreachable. Spread formModalProps from renderer/components/ui.tsx (many fields, needs internal scrolling) or createModalProps (short dialogs) into the Modal'
     })
   })
   return out

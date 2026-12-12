@@ -202,7 +202,7 @@ async function mountSmoke(ctx: Record<string, unknown>): Promise<string | null> 
   const mod = (await first.load()) as { default?: unknown }
   const Component = mod?.default
   if (typeof Component !== 'function' && typeof Component !== 'object') {
-    return `路由 ${first.path} 的懒加载模块没有导出组件（load() 应返回 { default: Component }）`
+    return `Route ${first.path}: the lazy-loaded module does not export a component (load() should return { default: Component })`
   }
 
   const container = document.createElement('div')
@@ -217,9 +217,9 @@ async function mountSmoke(ctx: Record<string, unknown>): Promise<string | null> 
   try {
     root.render(React.createElement(Component, null))
     await sleep(80)
-    return errors.length > 0 ? `渲染期报错：${errors[0]}` : null
+    return errors.length > 0 ? `Render-time error: ${errors[0]}` : null
   } catch (err) {
-    return `渲染失败：${(err as Error).message}`
+    return `Render failed: ${(err as Error).message}`
   } finally {
     window.removeEventListener('error', onError)
     try {
@@ -247,15 +247,15 @@ export async function handleProbeRequest(payload: {
     const hostTable = (globalThis as { __RB_HOST_UI__?: Record<string, unknown> }).__RB_HOST_UI__
     if (!hostTable) {
       status = 'skip'
-      detail = '宿主 UI 表未安装（installHostUi 未执行），跳过探针'
+      detail = 'Host UI table is not installed (installHostUi was not called); skipping the probe'
     } else {
       const response = await fetch(`plugin://${payload.id}/${payload.entry}`)
       if (!response.ok) {
         status = 'skip'
         detail =
           response.status === 403
-            ? '插件当前处于停用状态：探针只能验已启用的插件（先发布/启用再复验）'
-            : `入口取不到：HTTP ${response.status}（插件可能还没安装，探针在发布后自动复验）`
+            ? 'The plugin is currently disabled: the probe can only verify enabled plugins (publish/enable it, then re-verify)'
+            : `Cannot fetch the entry: HTTP ${response.status} (the plugin may not be installed yet; the probe re-verifies automatically after publishing)`
       } else {
         const source = rewriteHostSpecifiers(await response.text(), hostTable)
         const blobUrl = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }))
@@ -264,7 +264,7 @@ export async function handleProbeRequest(payload: {
           const install = pickInstall(mod)
           if (!install) {
             status = 'fail'
-            detail = '渲染入口没有导出 install(ctx)（default 或具名 install）'
+            detail = 'The render entry does not export install(ctx) (default or named install)'
           } else {
             const recorder = createRecordingContext()
             rollback = recorder.rollback
@@ -275,9 +275,9 @@ export async function handleProbeRequest(payload: {
             if (unresolved.length > 0) {
               status = 'fail'
               detail =
-                `注册项里的文案键译不出来：${unresolved.join('、')}。` +
-                `多半是 ctx.use('i18n').addResources 的第一个参数写成了语言——` +
-                `它应该是命名空间 'translation'，语言放在第二个参数的键上。`
+                `Label keys from registrations cannot be resolved: ${unresolved.join(', ')}. ` +
+                `Most likely the first argument of ctx.use('i18n').addResources was the language — ` +
+                `it should be the 'translation' namespace, with the language as a key on the second argument.`
             } else {
               const mountError = await mountSmoke(recorder.ctx)
               if (mountError) {
@@ -293,7 +293,7 @@ export async function handleProbeRequest(payload: {
     }
   } catch (err) {
     status = 'fail'
-    detail = `探针异常：${(err as Error).message}`
+    detail = `Probe error: ${(err as Error).message}`
   } finally {
     rollback?.()
   }

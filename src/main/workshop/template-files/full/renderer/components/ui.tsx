@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Card, Table, theme as antdTheme, type ModalProps, type TableProps } from 'antd'
+import { useTranslation } from '@host/renderer/i18n'
 import { useTheme } from '@host/renderer/hooks/useTheme'
 
 /**
@@ -424,6 +425,7 @@ export function FitTable<T extends object>(props: {
   /** Used only for the initial estimate; the real row height is measured at runtime */
   rowHeight?: number
 }): React.JSX.Element {
+  const { t } = useTranslation()
   const boxRef = useRef<HTMLDivElement | null>(null)
   const [boxHeight, setBoxHeight] = useState(0)
   const [rows, setRows] = useState(1)
@@ -491,7 +493,7 @@ export function FitTable<T extends object>(props: {
       data-fit-small={tooSmall ? 1 : 0}
     >
       {tooSmall ? (
-        <span className="truncate p-1 text-xs opacity-50">空间不足，放大窗口后显示表格</span>
+        <span className="truncate p-1 text-xs opacity-50">{t('${vars.id}.page.tableTooSmall')}</span>
       ) : (
         <Table<T>
           size="small"

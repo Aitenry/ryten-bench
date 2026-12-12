@@ -35,7 +35,7 @@ interface ConversationFooterProps {
  *
  * The cards themselves are mounted/unmounted by their own state, so the slot's height is animated
  * here instead: the input used to jump down/up the instant a goal / plan / task card came or went,
- * which read as a hard cut (user request 2026-11-30: "内容一闪而过，能不能自然一点"). Animating the
+ * which read as a hard cut (user request 2026-11-30: "the content flashes by, can it be more natural"). Animating the
  * box the cards live in makes the welcome block glide instead of snapping.
  */
 const TOP_SLOT_ANIM_MS = 220
@@ -101,10 +101,10 @@ const ConversationFooter: React.FC<ConversationFooterProps> = ({
     topAnimRef.current?.cancel()
     // Clip while the box is shorter than its content; released once the height settles into `auto`
     box.style.overflow = 'hidden'
-    const animation = box.animate(
-      [{ height: `${previous}px` }, { height: `${next}px` }],
-      { duration: TOP_SLOT_ANIM_MS, easing: TOP_SLOT_EASING }
-    )
+    const animation = box.animate([{ height: `${previous}px` }, { height: `${next}px` }], {
+      duration: TOP_SLOT_ANIM_MS,
+      easing: TOP_SLOT_EASING
+    })
     const finish = (): void => {
       // A newer change may have taken over already: let *its* animation own the clipping, otherwise
       // a late cancel callback would release the clip mid-flight

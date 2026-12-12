@@ -31,6 +31,7 @@ import {
   LlmProviderInput
 } from '../database/mapper/provider'
 import { PROVIDER_CHANNELS } from '../../shared/ipc/channels'
+import { MODELS_FETCH_TIMEOUT_MS, PROVIDER_ENDPOINTS } from '../../shared/provider/catalog'
 
 /** Notify all windows that the provider list changed */
 function broadcastProvidersChanged(): void {
@@ -239,10 +240,10 @@ export function registerProviderIpc(): void {
         const models: FetchedModelInfo[] = []
 
         if (providerType === 'ollama') {
-          const url = (baseUrl || 'http://localhost:11434').replace(/\/+$/, '') + '/api/tags'
+          const url = (baseUrl || PROVIDER_ENDPOINTS.ollama).replace(/\/+$/, '') + '/api/tags'
           logger.info(`[FetchModels] Ollama: ${url}`)
           const controller = new AbortController()
-          const timeout = setTimeout(() => controller.abort(), 15000)
+          const timeout = setTimeout(() => controller.abort(), MODELS_FETCH_TIMEOUT_MS)
           const res = await fetch(url, { signal: controller.signal })
           clearTimeout(timeout)
           if (!res.ok) {
@@ -261,12 +262,12 @@ export function registerProviderIpc(): void {
           }
         } else if (providerType === 'google-genai') {
           // Gemini native API: GET /v1beta/models?key=...
-          const base = (baseUrl || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '')
+          const base = (baseUrl || PROVIDER_ENDPOINTS['google-genai']).replace(/\/+$/, '')
           const url = `${base}/v1beta/models` + (apiKey ? `?key=${encodeURIComponent(apiKey)}` : '')
           // Redact (fix: the full URL containing the API key used to be written to the log, leaking the key to disk)
           logger.info(`[FetchModels] Gemini: ${base}/v1beta/models${apiKey ? '?key=***' : ''}`)
           const controller = new AbortController()
-          const timeout = setTimeout(() => controller.abort(), 15000)
+          const timeout = setTimeout(() => controller.abort(), MODELS_FETCH_TIMEOUT_MS)
           const res = await fetch(url, { signal: controller.signal })
           clearTimeout(timeout)
           if (!res.ok) {
@@ -285,13 +286,13 @@ export function registerProviderIpc(): void {
           }
         } else {
           // OpenAI-compatible protocol: GET /v1/models
-          const base = (baseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '')
+          const base = (baseUrl || PROVIDER_ENDPOINTS.openai).replace(/\/+$/, '')
           const url = base.endsWith('/v1') ? `${base}/models` : `${base}/v1/models`
           logger.info(`[FetchModels] OpenAI-compatible: ${url}`)
           const headers: Record<string, string> = { 'Content-Type': 'application/json' }
           if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`
           const controller = new AbortController()
-          const timeout = setTimeout(() => controller.abort(), 15000)
+          const timeout = setTimeout(() => controller.abort(), MODELS_FETCH_TIMEOUT_MS)
           const res = await fetch(url, { headers, signal: controller.signal })
           clearTimeout(timeout)
           if (!res.ok) {

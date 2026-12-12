@@ -361,9 +361,7 @@ export class ScheduleRunsApplier implements DatasetApplier {
     entities: readonly RemoteChange[]
   ): Promise<void> {
     if (dataset !== DATASET) throw new Error(`ScheduleRunsApplier received ${dataset}`)
-    await pruneSnapshotRows(tx, DATASET, entities, (innerTx, row) =>
-      deleteRun(innerTx, row.syncId)
-    )
+    await pruneSnapshotRows(tx, DATASET, entities, (innerTx, row) => deleteRun(innerTx, row.syncId))
     for (const entity of entities) {
       await this.apply(tx, { ...entity, op: 'upsert' })
     }

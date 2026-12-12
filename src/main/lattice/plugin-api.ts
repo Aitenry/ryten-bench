@@ -54,15 +54,12 @@ export function assertLatticePluginPath(pathname: string): void {
     !path.includes('://') &&
     !path.includes('..') &&
     ALLOWED_PREFIXES.some(
-      (prefix) =>
-        path === prefix ||
-        path.startsWith(`${prefix}/`) ||
-        path.startsWith(`${prefix}?`)
+      (prefix) => path === prefix || path.startsWith(`${prefix}/`) || path.startsWith(`${prefix}?`)
     )
   if (!allowed) {
     throw new Error(
-      `插件不能访问 Lattice 路径 '${path || '(empty)'}'：只开放 IM/用户面接口（${ALLOWED_PREFIXES.join('、')}）；` +
-        `/v1/admin/** 与 /v1/hub/** 属于宿主能力，/v1/ws 需要插件自己建立连接`
+      `A plugin cannot access the Lattice path '${path || '(empty)'}': only IM/user-facing endpoints are exposed (${ALLOWED_PREFIXES.join(', ')}); ` +
+        `/v1/admin/** and /v1/hub/** are host capabilities, and /v1/ws requires the plugin to establish its own connection`
     )
   }
 }
@@ -115,7 +112,9 @@ export async function latticePluginRequest<T>(
 ): Promise<T> {
   assertLatticePluginPath(pathname)
   if (!hasLatticeSession()) {
-    throw new Error('尚未登录插件中心：请先在账号区登录，再使用 ctx.lattice.request')
+    throw new Error(
+      'Not logged in to the plugin hub: log in from the account area before using ctx.lattice.request'
+    )
   }
   const requestOptions: LatticeRequestOptions = {
     method: options.method,

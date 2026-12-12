@@ -44,7 +44,11 @@ export interface ToolMediaResult {
 export function isToolMediaResult(value: unknown): value is ToolMediaResult {
   if (!value || typeof value !== 'object') return false
   const candidate = value as Partial<ToolMediaResult>
-  return candidate.__toolMedia === true && typeof candidate.text === 'string' && Array.isArray(candidate.images)
+  return (
+    candidate.__toolMedia === true &&
+    typeof candidate.text === 'string' &&
+    Array.isArray(candidate.images)
+  )
 }
 
 /** Build a media result (the only tool-side entry point, so the marker field cannot be misspelled) */
@@ -65,7 +69,11 @@ export function sniffImageMime(buf: Buffer): ImageMimeType | null {
     if (head === 'GIF87a' || head === 'GIF89a') return 'image/gif'
     if (head.startsWith('GIF8')) return 'image/gif'
   }
-  if (buf.length >= 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') {
+  if (
+    buf.length >= 12 &&
+    buf.toString('ascii', 0, 4) === 'RIFF' &&
+    buf.toString('ascii', 8, 12) === 'WEBP'
+  ) {
     return 'image/webp'
   }
   return null
@@ -99,11 +107,7 @@ export function imageDimensions(
         const marker = buf[offset + 1]
         // SOF0..SOF15 (skip non-SOF markers such as DHT/JPG/DAC)
         const isSof =
-          marker >= 0xc0 &&
-          marker <= 0xcf &&
-          marker !== 0xc4 &&
-          marker !== 0xc8 &&
-          marker !== 0xcc
+          marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc
         if (isSof) {
           const height = buf.readUInt16BE(offset + 5)
           const width = buf.readUInt16BE(offset + 7)

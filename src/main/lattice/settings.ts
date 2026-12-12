@@ -5,15 +5,17 @@ import * as os from 'os'
 import * as path from 'path'
 import logger from 'electron-log'
 import { renameSyncWithRetry } from '../shared/rename-with-retry.ts'
+import { BUILD_CLOUD_BASE_URL } from '../../shared/edition/runtime.ts'
 
 /**
  * Plugin hub settings (`userData/lattice-settings.json`).
  *
  * Base URL priority (high -> low):
- * 1. Environment variable `RB_LATTICE_URL` (for offline tooling / intranet deployments; changes to
- *    the setting do not take effect);
+ * 1. Environment variable `RB_LATTICE_URL` — **development only**: a packaged build ignores it so a
+ *    shell profile cannot silently redirect a user's account traffic;
  * 2. User setting (written to this file by `lattice:set-base-url`);
- * 3. Default `http://127.0.0.1:8080` (dev node).
+ * 3. Build-time `cloud.baseUrl` from `rytenbench.config.json` (connected edition);
+ * 4. Default `http://127.0.0.1:8080` (dev node).
  *
  * The file also stores a **device fingerprint**: platform login requires a stable `device_fp` that
  * identifies a machine (`fingerprint_required=true`). Once generated, the fingerprint follows the
@@ -115,23 +117,26 @@ function writeSettings(next: LatticeSettingsFile): void {
  */
 export function normalizeLatticeBaseUrl(input: string): string {
   const trimmed = String(input ?? '').trim()
-  if (trimmed === '') throw new Error('插件中心地址不能为空')
+  if (trimmed === '') throw new Error('The plugin hub address cannot be empty')
   let url: URL
   try {
     url = new URL(trimmed)
   } catch {
-    throw new Error(`插件中心地址不合法（需要 http:// 或 https:// 开头）：${trimmed}`)
+    throw new Error(`Invalid plugin hub address (expected an http:// or https:// URL): ${trimmed}`)
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    throw new Error(`插件中心地址只支持 http/https：${trimmed}`)
+    throw new Error(`The plugin hub address must use http or https: ${trimmed}`)
   }
   // Remote nodes must use https: the login password and refresh token are sent to this base URL,
   // so plaintext http is wide open. Local debugging (localhost / 127.0.0.1 / ::1) is allowlisted
   // for http.
   const host = url.hostname.toLowerCase()
-  const loopback = host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1'
+  const loopback =
+    host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1'
   if (url.protocol === 'http:' && !loopback) {
-    throw new Error(`插件中心地址必须是 https://（本机调试可用 http://localhost）：${trimmed}`)
+    throw new Error(
+      `The plugin hub address must use https (http://localhost is allowed for local debugging): ${trimmed}`
+    )
   }
   const pathname = url.pathname.replace(/\/+$/, '')
   return `${url.protocol}//${url.host}${pathname}`
@@ -142,6 +147,9 @@ export function normalizeLatticeBaseUrl(input: string): string {
  * kill the hub)
  */
 function envBaseUrl(): string | null {
+  // Packaged builds use the persisted setting or the build-time default; an environment variable
+  // must not be able to redirect account traffic there.
+  if (app.isPackaged) return null
   const raw = process.env.RB_LATTICE_URL
   if (!raw || raw.trim() === '') return null
   try {
@@ -163,7 +171,7 @@ export function isLatticeBaseUrlLockedByEnv(): boolean {
 export function getLatticeBaseUrl(): string {
   const fromEnv = envBaseUrl()
   if (fromEnv) return fromEnv
-  return readSettings().baseUrl ?? DEFAULT_LATTICE_BASE_URL
+  return readSettings().baseUrl ?? BUILD_CLOUD_BASE_URL ?? DEFAULT_LATTICE_BASE_URL
 }
 
 /**

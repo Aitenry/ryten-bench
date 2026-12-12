@@ -5,6 +5,7 @@ import logger from 'electron-log'
 import { getLatticeBaseUrl } from './settings'
 import { normalizeLatticeAvatar, type LatticeUser } from './types'
 import { renameSyncWithRetry } from '../shared/rename-with-retry.ts'
+import { LATTICE_SESSION_FILENAME } from '../storage/account-data.ts'
 
 /**
  * Lattice session (`userData/lattice-session.json`).
@@ -24,7 +25,7 @@ import { renameSyncWithRetry } from '../shared/rename-with-retry.ts'
  * session when the baseUrl recorded in the file differs from the effective one.
  */
 
-const SESSION_FILE = 'lattice-session.json'
+const SESSION_FILE = LATTICE_SESSION_FILENAME
 const SESSION_VERSION = 1
 
 /** On-disk shape (only the refresh token needs encryption; the other fields are not sensitive) */
@@ -206,7 +207,7 @@ export function loadLatticeSession(): boolean {
   let stored: StoredLatticeSession
   try {
     const raw = JSON.parse(fs.readFileSync(sessionPath(), 'utf-8')) as unknown
-    if (typeof raw !== 'object' || raw === null) throw new Error('会话文件格式非法')
+    if (typeof raw !== 'object' || raw === null) throw new Error('Invalid session file format')
     stored = raw as StoredLatticeSession
   } catch (err) {
     const code = (err as NodeJS.ErrnoException | null)?.code

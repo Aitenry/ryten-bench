@@ -35,24 +35,26 @@ function assertPermission(
 ): void {
   if (hasClipboardPermission(permissions, permission)) return
   throw new Error(
-    `插件 '${pluginId}' 没有 ${permission} 权限：在 plugin.json 的 permissions 里声明 "${permission}" 后才能使用 ctx.clipboard 的对应方法`
+    `Plugin '${pluginId}' lacks the ${permission} permission: declare "${permission}" in plugin.json's permissions to use the matching ctx.clipboard method`
   )
 }
 
 /** Convert arbitrary image bytes/MIME to PNG (the format the async clipboard writes reliably) */
 function toPngBytes(bytes: Uint8Array, mime: string | undefined): Buffer {
   const buffer = Buffer.from(bytes)
-  if (!buffer.length) throw new Error('图片内容为空')
+  if (!buffer.length) throw new Error('Image data is empty')
   if (buffer.length > MAX_CLIPBOARD_IMAGE_BYTES) {
-    throw new Error(`图片太大（${Math.round(buffer.length / 1024 / 1024)}MB > ${MAX_CLIPBOARD_IMAGE_BYTES / 1024 / 1024}MB）`)
+    throw new Error(
+      `Image is too large (${Math.round(buffer.length / 1024 / 1024)}MB > ${MAX_CLIPBOARD_IMAGE_BYTES / 1024 / 1024}MB)`
+    )
   }
   if ((mime ?? '').toLowerCase() === 'image/png' || buffer.subarray(0, 8).equals(PNG_SIGNATURE)) {
     return buffer
   }
   const image = nativeImage.createFromBuffer(buffer)
-  if (image.isEmpty()) throw new Error(`不支持的图片格式：${mime || 'unknown'}`)
+  if (image.isEmpty()) throw new Error(`Unsupported image format: ${mime || 'unknown'}`)
   const png = image.toPNG()
-  if (!png.length) throw new Error('图片转换为 PNG 失败')
+  if (!png.length) throw new Error('Failed to convert the image to PNG')
   return png
 }
 
@@ -89,12 +91,11 @@ export function createPluginClipboard(
     async writeText(text: string, options?: PluginClipboardWriteTextOptions): Promise<void> {
       assertPermission(pluginId, permissions, CLIPBOARD_WRITE_PERMISSION)
       const plain = typeof text === 'string' ? text : String(text ?? '')
-      const html = typeof options?.html === 'string' && options.html.length > 0 ? options.html : null
+      const html =
+        typeof options?.html === 'string' && options.html.length > 0 ? options.html : null
       await clipboard.write([
         new ClipboardItem(
-          html
-            ? { 'text/plain': plain, 'text/html': html }
-            : { 'text/plain': plain }
+          html ? { 'text/plain': plain, 'text/html': html } : { 'text/plain': plain }
         )
       ])
     },
@@ -118,16 +119,18 @@ export function createPluginClipboard(
 
     async writeImage(input: PluginClipboardImageInput): Promise<void> {
       assertPermission(pluginId, permissions, CLIPBOARD_WRITE_PERMISSION)
-      if (!input || typeof input !== 'object') throw new Error('writeImage 需要 { bytes } 或 { dataUrl }')
+      if (!input || typeof input !== 'object')
+        throw new Error('writeImage requires { bytes } or { dataUrl }')
       let mime = input.mime
       let bytes = input.bytes
       if (!bytes && input.dataUrl) {
         const parsed = parseImageDataUrl(input.dataUrl)
-        if (!parsed) throw new Error('writeImage 的 dataUrl 无法解析')
+        if (!parsed) throw new Error('writeImage could not parse the dataUrl')
         mime = mime ?? parsed.mime
         bytes = parsed.bytes
       }
-      if (!bytes || bytes.length === 0) throw new Error('writeImage 缺少图片字节（bytes / dataUrl）')
+      if (!bytes || bytes.length === 0)
+        throw new Error('writeImage is missing image bytes (bytes / dataUrl)')
       await clipboard.write([pngClipboardItem(toPngBytes(bytes, mime))])
     },
 

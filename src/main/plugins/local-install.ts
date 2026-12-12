@@ -8,6 +8,7 @@ import {
   resolvePackageRoot,
   type InstalledPackageInfo
 } from './package-install'
+import { PLUGIN_MANIFEST_FILE } from '../../shared/plugin/package'
 
 /**
  * **Install a plugin from local** (requested by the user on 2026-09-26): one entry point, two
@@ -45,11 +46,11 @@ import {
  */
 export async function pickLocalPluginSource(): Promise<string | null> {
   const result = await dialog.showOpenDialog({
-    title: '选择插件压缩包（.zip），或插件文件夹里的 plugin.json',
+    title: 'Select a plugin archive (.zip) or the plugin.json inside a plugin folder',
     properties: ['openFile'],
     filters: [
-      { name: '插件压缩包 (*.zip)', extensions: ['zip'] },
-      { name: '插件文件夹里的 plugin.json', extensions: ['json'] }
+      { name: 'Plugin archive (*.zip)', extensions: ['zip'] },
+      { name: 'plugin.json inside a plugin folder', extensions: ['json'] }
     ]
   })
   return result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0]
@@ -67,19 +68,19 @@ function resolveSource(source: string): string {
   try {
     stat = fs.statSync(source)
   } catch {
-    throw new Error(`路径不存在：${source}`)
+    throw new Error(`Path does not exist: ${source}`)
   }
   if (stat.isDirectory()) {
     return resolvePackageRoot(source)
   }
   if (!stat.isFile()) {
-    throw new Error(`只支持插件压缩包（.zip）或插件文件夹：${source}`)
+    throw new Error(`Only plugin archives (.zip) or plugin folders are supported: ${source}`)
   }
-  if (path.basename(source).toLowerCase() === 'plugin.json') {
+  if (path.basename(source).toLowerCase() === PLUGIN_MANIFEST_FILE) {
     return resolvePackageRoot(path.dirname(source))
   }
   throw new Error(
-    '请选择插件压缩包（.zip），或进入插件文件夹选择其中的 plugin.json（文件夹必须是插件的构建产物目录）'
+    'Select a plugin archive (.zip), or open a plugin folder and select its plugin.json (the folder must be the plugin build output directory)'
   )
 }
 
@@ -89,7 +90,7 @@ export async function installPluginFromLocalPath(source: string): Promise<Instal
   try {
     stat = fs.statSync(source)
   } catch {
-    throw new Error(`路径不存在：${source}`)
+    throw new Error(`Path does not exist: ${source}`)
   }
 
   // zip: extract to a temp directory then install; delete the temp directory afterwards

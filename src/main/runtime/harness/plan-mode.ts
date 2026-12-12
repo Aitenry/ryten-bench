@@ -1,10 +1,7 @@
 import { tool, type StructuredToolInterface } from '../../ai/tools'
 import { z } from 'zod'
 import logger from 'electron-log'
-import {
-  getTopicPlanMode,
-  setTopicPlanMode
-} from '../../database/mapper/harness/harness'
+import { getTopicPlanMode, setTopicPlanMode } from '../../database/mapper/harness/harness'
 import { mainFormat } from '../../i18n'
 import { getAgentToolTexts } from '../../i18n/tool-results-agent'
 import {
@@ -153,10 +150,7 @@ export function buildExitPlanModeTool(topicId: number): StructuredToolInterface 
               kind: PLAN_REVIEW_KIND,
               header: tr.plan.reviewHeader,
               question: trimmed,
-              options: [
-                { label: PLAN_REVIEW_APPROVE },
-                { label: PLAN_REVIEW_KEEP_PLANNING }
-              ]
+              options: [{ label: PLAN_REVIEW_APPROVE }, { label: PLAN_REVIEW_KEEP_PLANNING }]
             }
           ],
           config?.signal
@@ -176,9 +170,7 @@ export function buildExitPlanModeTool(topicId: number): StructuredToolInterface 
       if (selected.includes(PLAN_REVIEW_APPROVE)) {
         // Approval leaves plan mode: the next model request no longer injects the planning guidance / exit tool
         await planModeStore.setActive(topicId, false)
-        return feedback
-          ? mainFormat(tr.plan.approvedWithFeedback, { feedback })
-          : tr.plan.approved
+        return feedback ? mainFormat(tr.plan.approvedWithFeedback, { feedback }) : tr.plan.approved
       }
       // No recognizable answer (dialog closed / empty answer): treat as "keep planning" to avoid a false approval
       return tr.plan.reviewNoAnswer

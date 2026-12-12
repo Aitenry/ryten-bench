@@ -242,19 +242,15 @@ export type ApplyReviewResult =
   | { ok: false; code: 'invalid-path' | 'write-failed' | 'not-pending'; message?: string }
 
 /** Review result of "keep" */
-export type KeepChangesResult =
-  | { ok: true; count: number }
-  | { ok: false; message?: string }
+export type KeepChangesResult = { ok: true; count: number } | { ok: false; message?: string }
 
 /** Pending-list result (an error must be distinguishable from "nothing pending") */
 export type PendingChangesResult =
-  | { ok: true; changes: FileChangeView[] }
-  | { ok: false; message?: string }
+  { ok: true; changes: FileChangeView[] } | { ok: false; message?: string }
 
 /** Per-file history result */
 export type FileChangesResult =
-  | { ok: true; changes: FileChangeView[] }
-  | { ok: false; message?: string }
+  { ok: true; changes: FileChangeView[] } | { ok: false; message?: string }
 
 /** Payload for `workspace-apply-review` (the diff view passes the ids it actually displayed) */
 export interface ApplyReviewInput {

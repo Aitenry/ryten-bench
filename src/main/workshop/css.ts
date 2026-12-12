@@ -273,7 +273,7 @@ export async function compilePluginCss(
     ) => Promise<TailwindCompiler>
   }
   if (!tailwind || typeof tailwind.compile !== 'function') {
-    throw new Error('tailwindcss 的 JS 编译 API 不可用（compile 缺失）')
+    throw new Error('The tailwindcss JS compile API is unavailable (compile is missing)')
   }
 
   const compiler = await tailwind.compile(TAILWIND_ENTRY, {
@@ -300,5 +300,5 @@ function resolveTailwindCss(id: string, loader: ModuleLoader): string {
       // Try the next candidate
     }
   }
-  throw new Error(`找不到 Tailwind 内部样式表：${id}`)
+  throw new Error(`Tailwind internal stylesheet not found: ${id}`)
 }

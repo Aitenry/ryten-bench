@@ -161,7 +161,7 @@ function getMenuWindow(): Promise<BrowserWindow> {
       menuWindow = null
       menuReadyPromise = null
       if (failed && !failed.isDestroyed()) failed.destroy()
-      reject(new Error(`菜单加载失败: ${desc}`))
+      reject(new Error(`Failed to load the tray menu: ${desc}`))
     })
     win.loadFile(trayMenuHtml).catch((err) => {
       logger.error('[Tray] Failed to load tray menu file:', (err as Error)?.message)

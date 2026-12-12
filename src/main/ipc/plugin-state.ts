@@ -26,7 +26,10 @@ import { app } from 'electron'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import logger from 'electron-log'
-import { getDatabaseInstanceWhenAvailable, onDatabaseInstanceChanged } from '../database/instance.ts'
+import {
+  getDatabaseInstanceWhenAvailable,
+  onDatabaseInstanceChanged
+} from '../database/instance.ts'
 import { getOrm } from '../database/orm.ts'
 import {
   clearPluginsStateSync,
@@ -45,10 +48,10 @@ import { setPluginSyncRequester } from '../plugins/context.ts'
 import { isExternalMainLoaded } from '../plugins/host.ts'
 import { scanExternalPlugins } from '../plugins/scanner.ts'
 import { renameSyncWithRetry } from '../shared/rename-with-retry.ts'
+import { PLUGIN_STATE_DIR_NAME } from '../storage/account-data.ts'
 
 /** `plugin-state` directory name under userData (plugins write their settings there themselves). */
-const PLUGIN_STATE_DIR = 'plugin-state'
-
+const PLUGIN_STATE_DIR = PLUGIN_STATE_DIR_NAME
 /** Hooks the plugin IPC layer provides (avoids importing `ipc/plugins.ts` back: a cycle). */
 export interface PluginStateSyncHostHooks {
   /** Subscribes to the `plugin-state-changed` broadcast (install/uninstall/enable/disable). */
@@ -76,7 +79,10 @@ function writePluginStateFile(pluginId: string, data: unknown): boolean {
   try {
     text = JSON.stringify(data)
   } catch (error) {
-    logger.warn(`[PluginStateSync] ${pluginId}: payload is not JSON-serializable, not writing`, error)
+    logger.warn(
+      `[PluginStateSync] ${pluginId}: payload is not JSON-serializable, not writing`,
+      error
+    )
     return false
   }
   const file = pluginStatePath(pluginId)

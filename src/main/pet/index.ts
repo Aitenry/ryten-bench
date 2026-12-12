@@ -33,7 +33,10 @@ import {
   type PetSettings,
   type PetStateSnapshot
 } from '../../shared/pet'
-import { resolvePetInteractionPreferences, type PetInteractionPreferences } from '../../shared/pet-interactions'
+import {
+  resolvePetInteractionPreferences,
+  type PetInteractionPreferences
+} from '../../shared/pet-interactions'
 import {
   deletePetModel,
   importPetModel,
@@ -203,12 +206,8 @@ function movePetToCorner(): Promise<void> {
     y: startY + petWindowSize.height / 2
   }
   const { workArea } = screen.getDisplayNearestPoint(center)
-  const targetX = Math.round(
-    workArea.x + workArea.width - petWindowSize.width - CORNER_MARGIN
-  )
-  const targetY = Math.round(
-    workArea.y + workArea.height - petWindowSize.height - CORNER_MARGIN
-  )
+  const targetX = Math.round(workArea.x + workArea.width - petWindowSize.width - CORNER_MARGIN)
+  const targetY = Math.round(workArea.y + workArea.height - petWindowSize.height - CORNER_MARGIN)
   if (Math.abs(startX - targetX) <= 2 && Math.abs(startY - targetY) <= 2) {
     // Already resting in the corner: leave the window completely untouched.
     patchPetSettings({ x: targetX, y: targetY, size: petWindowSize.width })
@@ -399,9 +398,7 @@ function applyPetInteractions(value: unknown): PetInteractionPreferences {
       : {}
   const current = readPetSettings().interactions ?? {}
   const rawQuiet =
-    raw.quietHours &&
-    typeof raw.quietHours === 'object' &&
-    !Array.isArray(raw.quietHours)
+    raw.quietHours && typeof raw.quietHours === 'object' && !Array.isArray(raw.quietHours)
       ? (raw.quietHours as Record<string, unknown>)
       : {}
   const currentQuiet =
@@ -436,7 +433,8 @@ function resetPetPosition(): void {
 }
 
 /** Persist and apply a new pet scale. Resizes the window around its current center. */
-function applyPetScale(value: unknown): number {  const next = normalizePetScale(value)
+function applyPetScale(value: unknown): number {
+  const next = normalizePetScale(value)
   const nextSize = petWindowSizeForScale(next)
 
   if (!petWindow || petWindow.isDestroyed()) {
@@ -451,10 +449,7 @@ function applyPetScale(value: unknown): number {  const next = normalizePetScale
   const centerY = old.y + old.height / 2
   petScale = next
   petWindowSize = nextSize
-  const position = clampPetPosition(
-    centerX - nextSize.width / 2,
-    centerY - nextSize.height / 2
-  )
+  const position = clampPetPosition(centerX - nextSize.width / 2, centerY - nextSize.height / 2)
   petWindow.setBounds({
     x: position.x,
     y: position.y,
@@ -731,8 +726,7 @@ function startPetFarewellAnimation(): void {
  */
 async function settlePetFarewellAnimation(): Promise<void> {
   if (farewellStartedAt === 0) return
-  const remaining =
-    PET_EXIT_ANIMATION_MS + FAREWELL_GRACE_MS - (Date.now() - farewellStartedAt)
+  const remaining = PET_EXIT_ANIMATION_MS + FAREWELL_GRACE_MS - (Date.now() - farewellStartedAt)
   farewellStartedAt = 0
   if (remaining <= 0) return
   await new Promise<void>((resolve) => {
@@ -841,9 +835,7 @@ export function initPet(): void {
     }
   })
   ipcMain.handle(PET_IPC.setScale, (_event, value: unknown) => applyPetScale(value))
-  ipcMain.handle(PET_IPC.setInteractions, (_event, value: unknown) =>
-    applyPetInteractions(value)
-  )
+  ipcMain.handle(PET_IPC.setInteractions, (_event, value: unknown) => applyPetInteractions(value))
   ipcMain.handle(PET_IPC.resetPosition, () => resetPetPosition())
   ipcMain.handle(PET_IPC.modelsList, () => petModelsSnapshot())
   ipcMain.handle(PET_IPC.modelImport, () => importAndSelectPetModel())
@@ -881,4 +873,3 @@ export function initPet(): void {
 
   logger.info('[Pet] IPC registered')
 }
-

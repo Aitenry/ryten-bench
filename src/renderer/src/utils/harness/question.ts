@@ -55,8 +55,7 @@ export function buildQuestionAnswer(
   draft?: QuestionDraft
 ): QuestionAnswerItem {
   const selected = draft?.selected ?? []
-  const choseOther =
-    questionHasChoices(question) && selected.includes(QUESTION_OTHER_VALUE)
+  const choseOther = questionHasChoices(question) && selected.includes(QUESTION_OTHER_VALUE)
   const custom =
     !questionHasChoices(question) || choseOther ? draft?.custom?.trim() || undefined : undefined
   return {

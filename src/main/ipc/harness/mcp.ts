@@ -164,7 +164,7 @@ export function mcpIpcHandlers(): IpcHandlerMap {
       try {
         parsed = JSON.parse(text)
       } catch (err) {
-        throw new Error(`JSON 解析失败：${err instanceof Error ? err.message : String(err)}`)
+        throw new Error(`Failed to parse JSON: ${err instanceof Error ? err.message : String(err)}`)
       }
       const result = importMcpServers(parsed)
       if (result.imported.length > 0) await reconnectAndBroadcast()
@@ -204,60 +204,51 @@ export function mcpIpcHandlers(): IpcHandlerMap {
   // no browsing entry. Here the same runtime read capability is wrapped into three read-only
   // channels; failures return `{ok:false,error}` instead of throwing (a disconnected server or
   // unsupported resources are expected states, and the page shows the reason in place).
-  handle(
-    'mcp-resources-list',
-    async (payload: { server?: unknown; cursor?: unknown }) => {
-      const server = typeof payload?.server === 'string' ? payload.server.trim() : ''
-      if (!server) return { ok: false, error: 'invalid-server', resources: [] as unknown[] }
-      try {
-        const result = await listMcpResources(
-          server,
-          typeof payload?.cursor === 'string' && payload.cursor ? payload.cursor : undefined
-        )
-        return { ok: true as const, ...result }
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
-        logger.warn('Error in mcp-resources-list:', message)
-        return { ok: false, error: message, resources: [] as unknown[] }
-      }
+  handle('mcp-resources-list', async (payload: { server?: unknown; cursor?: unknown }) => {
+    const server = typeof payload?.server === 'string' ? payload.server.trim() : ''
+    if (!server) return { ok: false, error: 'invalid-server', resources: [] as unknown[] }
+    try {
+      const result = await listMcpResources(
+        server,
+        typeof payload?.cursor === 'string' && payload.cursor ? payload.cursor : undefined
+      )
+      return { ok: true as const, ...result }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      logger.warn('Error in mcp-resources-list:', message)
+      return { ok: false, error: message, resources: [] as unknown[] }
     }
-  )
+  })
 
-  handle(
-    'mcp-resources-templates',
-    async (payload: { server?: unknown; cursor?: unknown }) => {
-      const server = typeof payload?.server === 'string' ? payload.server.trim() : ''
-      if (!server) return { ok: false, error: 'invalid-server', templates: [] as unknown[] }
-      try {
-        const result = await listMcpResourceTemplates(
-          server,
-          typeof payload?.cursor === 'string' && payload.cursor ? payload.cursor : undefined
-        )
-        return { ok: true as const, ...result }
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
-        logger.warn('Error in mcp-resources-templates:', message)
-        return { ok: false, error: message, templates: [] as unknown[] }
-      }
+  handle('mcp-resources-templates', async (payload: { server?: unknown; cursor?: unknown }) => {
+    const server = typeof payload?.server === 'string' ? payload.server.trim() : ''
+    if (!server) return { ok: false, error: 'invalid-server', templates: [] as unknown[] }
+    try {
+      const result = await listMcpResourceTemplates(
+        server,
+        typeof payload?.cursor === 'string' && payload.cursor ? payload.cursor : undefined
+      )
+      return { ok: true as const, ...result }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      logger.warn('Error in mcp-resources-templates:', message)
+      return { ok: false, error: message, templates: [] as unknown[] }
     }
-  )
+  })
 
-  handle(
-    'mcp-resources-read',
-    async (payload: { server?: unknown; uri?: unknown }) => {
-      const server = typeof payload?.server === 'string' ? payload.server.trim() : ''
-      const uri = typeof payload?.uri === 'string' ? payload.uri.trim() : ''
-      if (!server || !uri) return { ok: false, error: 'invalid-request', contents: [] as unknown[] }
-      try {
-        const result = await readMcpResource(server, uri)
-        return { ok: true as const, ...result }
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
-        logger.warn('Error in mcp-resources-read:', message)
-        return { ok: false, error: message, contents: [] as unknown[] }
-      }
+  handle('mcp-resources-read', async (payload: { server?: unknown; uri?: unknown }) => {
+    const server = typeof payload?.server === 'string' ? payload.server.trim() : ''
+    const uri = typeof payload?.uri === 'string' ? payload.uri.trim() : ''
+    if (!server || !uri) return { ok: false, error: 'invalid-request', contents: [] as unknown[] }
+    try {
+      const result = await readMcpResource(server, uri)
+      return { ok: true as const, ...result }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      logger.warn('Error in mcp-resources-read:', message)
+      return { ok: false, error: message, contents: [] as unknown[] }
     }
-  )
+  })
 
   return handlers
 }

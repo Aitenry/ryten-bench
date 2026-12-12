@@ -19,7 +19,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return Promise.race([
     promise,
     new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error(`请求超时（${Math.round(ms / 1000)}s）`)), ms)
+      setTimeout(() => reject(new Error(`Request timed out (${Math.round(ms / 1000)}s)`)), ms)
     )
   ])
 }

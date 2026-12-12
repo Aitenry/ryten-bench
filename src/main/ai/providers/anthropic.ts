@@ -14,6 +14,7 @@ import {
   parseDataUrl,
   ToolCall
 } from '../messages'
+import { PROVIDER_ENDPOINTS } from '../../../shared/provider/catalog'
 import {
   BaseChatModel,
   ModelCallOptions,
@@ -222,7 +223,7 @@ export class ChatAnthropic extends BaseChatModel {
     super()
     if (!fields?.model) throw new Error('ChatAnthropic requires a "model" field')
     this.model = fields.model
-    this.apiUrl = fields.anthropicApiUrl ?? fields.baseURL ?? 'https://api.anthropic.com'
+    this.apiUrl = fields.anthropicApiUrl ?? fields.baseURL ?? PROVIDER_ENDPOINTS.anthropic
     this.apiKey = fields.apiKey ?? process.env.ANTHROPIC_API_KEY
     const configuredMax = typeof fields.maxTokens === 'number' ? fields.maxTokens : undefined
     this.maxTokens =

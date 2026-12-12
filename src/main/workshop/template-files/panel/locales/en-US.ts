@@ -1,6 +1,6 @@
 import type { ${vars.pascal}ZhCN } from './zh-CN'
 
-/** ${vars.title} 的英文词条：逐键对齐 zh-CN（类型就是那么来的）。 */
+/** English entries for ${vars.title}: aligned key for key with zh-CN (that is where the type comes from). */
 export const ${vars.pascal}EnUS: typeof ${vars.pascal}ZhCN = {
   '${vars.id}': {
     settings: { title: ${vars.titleJson} },

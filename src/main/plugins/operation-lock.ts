@@ -80,7 +80,7 @@ export async function withPluginOperation<T>(
 ): Promise<T> {
   const running = active.get(pluginId)
   if (running) {
-    throw new Error(`插件 '${pluginId}' ${running.label}，请稍候再试`)
+    throw new Error(`Plugin '${pluginId}' is ${running.label}; try again after it finishes`)
   }
   active.set(pluginId, { label, startedAt: Date.now() })
   const handle = meta

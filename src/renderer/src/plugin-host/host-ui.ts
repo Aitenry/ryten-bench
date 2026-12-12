@@ -248,6 +248,9 @@ export function installHostUi(): void {
   } catch (err) {
     // Not thrown: the host UI table itself is already usable (the vendor bridge still works); only
     // the host bridge reports a readable error
-    console.warn('[plugin-host] Failed to report host UI export names (host bridge may be unavailable):', err)
+    console.warn(
+      '[plugin-host] Failed to report host UI export names (host bridge may be unavailable):',
+      err
+    )
   }
 }

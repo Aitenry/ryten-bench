@@ -45,7 +45,9 @@ export function buildTodoTools(store: TodoStore, topicId: number): StructuredToo
    * or duplicated line would be repeated state the model cannot tell apart. Unknown statuses are
    * already rejected by the schema.
    */
-  const validate = (todos: { content: string; status?: TodoItem['status']; activeForm?: string }[]): TodoItem[] => {
+  const validate = (
+    todos: { content: string; status?: TodoItem['status']; activeForm?: string }[]
+  ): TodoItem[] => {
     const seen = new Set<string>()
     const validated: TodoItem[] = []
     for (const item of todos) {
@@ -109,14 +111,11 @@ export function buildTodoTools(store: TodoStore, topicId: number): StructuredToo
         })
       }
     ),
-    tool(
-      async () => renderRead(store.get(topicId)),
-      {
-        name: 'read_todos',
-        description:
-          'Read the todo list for the current task. If it still shows an in_progress item that you have actually finished, fix it with write_todos.',
-        schema: z.object({})
-      }
-    )
+    tool(async () => renderRead(store.get(topicId)), {
+      name: 'read_todos',
+      description:
+        'Read the todo list for the current task. If it still shows an in_progress item that you have actually finished, fix it with write_todos.',
+      schema: z.object({})
+    })
   ]
 }

@@ -1,6 +1,7 @@
 import type { ToolCard } from './types'
 import { MAX_EXEC_CHARS, MAX_FILE_CHARS } from '../../runtime/harness/tool-limits'
 import type { ToolResultFacts } from '../../runtime/harness/tool-result-facts'
+import { DETAIL_TOOL_NAMES, PROJECTED_TOOL_NAMES } from '../../../shared/harness/tool-access'
 
 /**
  * Frontend projection of built-in tool results — decides which parts of a tool call leave the main process.
@@ -34,21 +35,9 @@ export const FALLBACK_OUTPUT_CHARS = 2_000
 /** Max card summary text length (chars) */
 const MESSAGE_CHARS = 200
 /** Tools whose result details are stored separately: viewed in the right-side panel after opening the card */
-const DETAIL_TOOLS = new Set(['ls', 'glob', 'grep', 'execute'])
+const DETAIL_TOOLS = new Set<string>(DETAIL_TOOL_NAMES)
 /** Tools that take part in projection (other tools are sent through unchanged) */
-export const PROJECTED_TOOLS = new Set([
-  'read_file',
-  'read_image',
-  'write_file',
-  'edit_file',
-  'apply_patch',
-  'str_replace_editor',
-  'ls',
-  'glob',
-  'grep',
-  'execute',
-  'present'
-])
+export const PROJECTED_TOOLS = new Set<string>(PROJECTED_TOOL_NAMES)
 
 export interface ToolProjection {
   /** Input used for sending/persistence (already trimmed to what the card needs) */

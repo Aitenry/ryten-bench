@@ -86,7 +86,8 @@ export interface NotificationActivity {
  */
 export function resolveNotificationPreferences(raw: unknown): NotificationPreferences {
   const base = DEFAULT_NOTIFICATION_PREFERENCES
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ...base, kinds: { ...base.kinds } }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+    return { ...base, kinds: { ...base.kinds } }
   const source = raw as Record<string, unknown>
   const rawKinds =
     source.kinds && typeof source.kinds === 'object' && !Array.isArray(source.kinds)
@@ -100,7 +101,9 @@ export function resolveNotificationPreferences(raw: unknown): NotificationPrefer
   return {
     enabled: typeof source.enabled === 'boolean' ? source.enabled : base.enabled,
     onlyWhenInactive:
-      typeof source.onlyWhenInactive === 'boolean' ? source.onlyWhenInactive : base.onlyWhenInactive,
+      typeof source.onlyWhenInactive === 'boolean'
+        ? source.onlyWhenInactive
+        : base.onlyWhenInactive,
     kinds
   }
 }
@@ -184,7 +187,8 @@ export function sanitizeNotificationTarget(target: unknown): NotificationTarget 
   }
   if (raw.kind === 'plugin-route') {
     if (typeof raw.pluginId !== 'string' || typeof raw.path !== 'string') return undefined
-    if (!raw.path.startsWith('/') || raw.path.includes('*') || raw.path.includes(':')) return undefined
+    if (!raw.path.startsWith('/') || raw.path.includes('*') || raw.path.includes(':'))
+      return undefined
     return { kind: 'plugin-route', pluginId: raw.pluginId, path: raw.path }
   }
   return undefined

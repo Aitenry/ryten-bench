@@ -7,7 +7,7 @@ export const QUOTE_TEXT_BUTTON_WIDTH = 108
 export const QUOTE_TEXT_BUTTON_HEIGHT = 28
 
 interface QuoteTextButtonProps {
-  /** Visible text ("引用文本" / "Quote text"); also used as the accessible name */
+  /** Visible text (localized, e.g. "Quote text"); also used as the accessible name */
   label: string
   onClick: () => void
   /** Positioning styles for the floating variants (the pill itself is `harness-quote-pill`) */
