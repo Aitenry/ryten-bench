@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef } from 'react'
-import { theme } from 'antd'
+import { theme } from '@renderer/ui'
 import { RiFileTextLine, RiFolderLine } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { App } from 'antd'
+import { App } from '@renderer/ui'
 import { useTranslation } from '@renderer/i18n'
 
 import type { JobOutputView, JobSnapshot } from '../../../../shared/harness/types'

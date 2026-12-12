@@ -1,7 +1,7 @@
 import React, { useMemo, useState, useCallback, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
-import { App, Button, Input, Modal, Popover, Switch, Tooltip, theme } from 'antd'
-import type { InputRef } from 'antd'
+import { App, Button, Input, Modal, Popover, Switch, Tooltip, theme } from '@renderer/ui'
+import type { InputRef } from '@renderer/ui'
 import {
   RiArrowUpLine,
   RiAttachment2,

@@ -6,7 +6,7 @@
  * `scheduled_tasks` / `scheduled_task_runs`) and shares the same storage with the `schedule_*` model tools.
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import { App, Button, Empty, Input, Segmented, Spin, theme } from 'antd'
+import { App, Button, Empty, Input, Segmented, Spin, theme } from '@renderer/ui'
 import { RiAddLine, RiRefreshLine, RiSearchLine } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
 import {

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Button, Checkbox, Input, Space, theme } from 'antd'
-import type { InputRef } from 'antd'
+import { Button, Checkbox, Input, Space, theme } from '@renderer/ui'
+import type { InputRef } from '@renderer/ui'
 import { RiArrowDownLine, RiArrowUpLine, RiCloseLine } from '@remixicon/react'
 import type { Editor } from '@tiptap/react'
 import { useTranslation } from '@renderer/i18n'

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react'
-import { Button } from 'antd'
+import { Button } from '@renderer/ui'
 import { useTranslation } from '@renderer/i18n'
 
 /** Plain-text preview cap for tool output: only the first part is rendered beyond 20,000 characters */

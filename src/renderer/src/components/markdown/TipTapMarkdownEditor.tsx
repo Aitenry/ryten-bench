@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { App, theme, Dropdown, Tooltip } from 'antd'
-import type { GlobalToken } from 'antd'
+import { App, theme, Dropdown, Tooltip } from '@renderer/ui'
+import type { GlobalToken } from '@renderer/ui'
 import { useEditor, EditorContent, useEditorState, type Editor } from '@tiptap/react'
 import { BubbleMenu } from '@tiptap/react/menus'
 import { NodeSelection } from '@tiptap/pm/state'

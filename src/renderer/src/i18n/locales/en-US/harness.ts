@@ -20,7 +20,7 @@ export const harnessEnUS: typeof harnessZhCN = {
       searchPlaceholder: 'Search workspaces and conversations',
       searchDraftPlaceholder: 'Search plugin drafts',
       searchTopicPlaceholder: 'Search conversations',
-      searchTooltip: 'Search workspaces and conversations',
+      searchTooltip: 'Search conversations and messages',
       exitSearch: 'Exit search',
       newWorkspace: 'New workspace',
       mode: {
@@ -67,6 +67,17 @@ export const harnessEnUS: typeof harnessZhCN = {
       searchFailed: 'Search failed, please retry',
       searchUntitledTopic: '(untitled conversation)',
       searchOpenFailed: 'Could not open this conversation (it may have been deleted)',
+      /** Centred conversation search overlay */
+      searchDialog: {
+        placeholder: 'Search conversations and messages',
+        minChars: 'Type one more character to search message content',
+        navigate: 'navigate',
+        open: 'open',
+        close: 'close',
+        noScope: 'No workspaces or plugins to search',
+        noRecent: 'No conversations yet',
+        noMatchInScope: 'No matches in this scope'
+      },
       emptyTopics: 'No conversations yet',
       /** `Show N more` row under an expanded workspace: each click reveals 5 conversations */
       showMoreTopics: 'Show {{count}} more conversations',
@@ -251,6 +262,8 @@ export const harnessEnUS: typeof harnessZhCN = {
       roundsLimit: 'Round limit',
       roundsLimitDefault: 'Default 256',
       editTitle: 'Edit goal',
+      complete: 'Mark complete',
+      completeHint: 'Keep the record and stop automatic continuation',
       enterRun: 'Start',
       lineBreak: 'new line',
       start: 'Start',
@@ -264,12 +277,8 @@ export const harnessEnUS: typeof harnessZhCN = {
       saveFailed: 'Failed to save goal: ',
       actionFailed: 'Goal action failed: '
     },
-    /** Goal-bar overflow menu (pause / resume / mark complete) and the clear confirmation */
+    /** Goal-bar close confirmation (the bar itself offers edit + close only) */
     goalDialog: {
-      title: 'Goal',
-      pause: 'Pause',
-      resume: 'Resume',
-      complete: 'Mark complete',
       clearConfirmTitle: 'Clear this goal?',
       clearConfirmBody:
         'The goal is deleted and automatic continuation stops; the conversation itself is untouched.',

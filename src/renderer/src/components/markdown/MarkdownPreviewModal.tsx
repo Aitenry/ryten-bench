@@ -1,5 +1,5 @@
 import React from 'react'
-import { Empty, Modal, Spin } from 'antd'
+import { Empty, Modal, Spin } from '@renderer/ui'
 import MarkdownView from './MarkdownView'
 import { useTheme } from '@renderer/hooks/useTheme'
 

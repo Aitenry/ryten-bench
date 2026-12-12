@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { theme } from 'antd'
+import { theme } from '@renderer/ui'
 import { useTranslation } from '@renderer/i18n'
 import { useTheme } from '@renderer/hooks/useTheme'
 import type { VaultUnlockFactor } from '@shared/data-platform/api'
@@ -200,7 +200,7 @@ const StartupSplash: React.FC<StartupSplashProps> = ({ onDone }) => {
 
   return (
     <div
-      className={`startup-splash${leaving ? ' is-leaving' : ''}`}
+      className={`startup-splash${leaving ? ' is-leaving' : ''}${gateVisible ? ' is-gated' : ''}`}
       style={splashVars}
       role="status"
       aria-live="polite"
@@ -235,17 +235,14 @@ const StartupSplash: React.FC<StartupSplashProps> = ({ onDone }) => {
           </div>
         </div>
         {gateVisible ? (
-          <div className="startup-splash-gate">
-            <UnlockPanel
-              variant="inline"
-              emblem="shield"
-              plan={plan}
-              title={t('shell.startup.vaultUnlockTitle')}
-              description={t('shell.startup.vaultUnlockDescription')}
-              footnote={null}
-              onVaultUnlock={handleVaultUnlock}
-            />
-          </div>
+          <UnlockPanel
+            variant="overlay"
+            emblem="logo"
+            plan={plan}
+            title={t('shell.startup.vaultUnlockTitle')}
+            description={t('shell.startup.vaultUnlockDescription')}
+            onVaultUnlock={handleVaultUnlock}
+          />
         ) : null}
         {error ? <div className="startup-splash-error">{error}</div> : null}
       </div>

@@ -7,7 +7,7 @@ import React, {
   useImperativeHandle,
   forwardRef
 } from 'react'
-import { Modal } from 'antd'
+import { Modal } from '@renderer/ui'
 import FileExplorer from './FileExplorer'
 import FileEditor, { OpenFile } from './FileEditor'
 import OpenWithModal from './OpenWithModal'

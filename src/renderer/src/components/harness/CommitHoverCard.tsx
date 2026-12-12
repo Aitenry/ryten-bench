@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Popover, theme } from 'antd'
+import { Popover, theme } from '@renderer/ui'
 import { RiArrowDownSLine, RiFolderLine, RiGitCommitLine } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
 import { harnessApi } from '../../api/harness'

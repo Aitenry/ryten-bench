@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react'
-import { Modal, Input, Button, Space, Typography, Tag as AntTag } from 'antd'
+import { Modal, Input, Button, Space, Typography, Tag as AntTag } from '@renderer/ui'
 import type { WikiEditModalProps } from '../../../types/notes'
 import { getTagsArray } from '@renderer/utils/document'
 import { useTranslation } from '@renderer/i18n'

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Input, Modal, theme } from 'antd'
+import { Input, Modal, theme } from '@renderer/ui'
 import { useMessage } from '@renderer/hooks/useMessage'
 import { useTranslation } from '@renderer/i18n'
 import { harnessApi } from '../../../api/harness'

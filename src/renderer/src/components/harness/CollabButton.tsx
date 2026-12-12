@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Button, theme } from 'antd'
+import { Button, theme } from '@renderer/ui'
 import { RiArrowRightSLine, RiTeamLine } from '@remixicon/react'
 import type { TFunction } from 'i18next'
 import { useTranslation } from '@renderer/i18n'

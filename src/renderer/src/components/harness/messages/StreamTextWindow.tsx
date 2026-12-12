@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react'
-import { Button } from 'antd'
+import { Button } from '@renderer/ui'
 import { useTranslation } from '@renderer/i18n'
 
 /** Markdown blocks longer than this render only the tail window by default */

@@ -1,8 +1,7 @@
 import React, { useRef, useEffect, useLayoutEffect, useCallback, useMemo, useState } from 'react'
-import { App, Dropdown, Input, Modal, theme } from 'antd'
+import { App, Dropdown, Input, Modal, theme } from '@renderer/ui'
 import { SkeletonListRows, SkeletonTextLines } from '@renderer/components/system/Skeleton'
 import OverlayScrollArea from '@renderer/components/system/OverlayScrollArea'
-import type { InputRef } from 'antd'
 import {
   RiAddLine,
   RiArchiveLine,
@@ -11,7 +10,6 @@ import {
   RiBrain4Line,
   RiBriefcaseLine,
   RiChat3Line,
-  RiCloseLine,
   RiDatabase2Line,
   RiDeleteBin6Line,
   RiEditLine,
@@ -31,6 +29,8 @@ import ChaseDots from './ChaseDots'
 import SidebarTopicRow, { SidebarArchivedTopicRow } from './SidebarTopicRow'
 import SidebarWorkspaceTree, { SidebarWorkspaceTopicList } from './SidebarWorkspaceTree'
 import TopicRenameDialog from './TopicRenameDialog'
+import { HarnessSearchDialog, type HarnessSearchScope } from './search/HarnessSearchDialog'
+import { formatRelativeTime } from './search/format-relative-time'
 import NewDraftModal from './workshop/NewDraftModal'
 import { requestWorkshopModal } from './workshop/workshop-modal-request'
 import { useDraftActions } from './workshop/useDraftActions'
@@ -39,7 +39,7 @@ import { useTranslation } from '@renderer/i18n'
 import { markStartupContentReady, nextPaint } from '@renderer/startup-readiness'
 import { setWindowTitleSource } from '@renderer/window-title'
 import type { HarnessSettings } from '@renderer/types/settings'
-import type { MenuProps } from 'antd'
+import type { MenuProps } from '@renderer/ui'
 import type { TFunction } from 'i18next'
 import type { HarnessTopicRow, WorkspaceRow } from '../../../../shared/harness/types'
 import type { WorkshopDraftSummary } from '../../../../shared/harness/workshop'
@@ -49,7 +49,7 @@ import type {
   SidebarWorkspaceTopicListModel,
   SidebarWorkspaceTreeColors
 } from './SidebarWorkspaceTree'
-import { harnessApi, type WorkspaceSearchResult } from '../../api/harness'
+import { harnessApi } from '../../api/harness'
 import { useMemoryScope } from '../../utils/harness/memory-scope'
 import { OPEN_TOPIC_EVENT, type OpenTopicDetail } from '../../utils/harness/open-topic-request'
 import { resolveTopicRunStatus } from '../../hooks/harness/useTopicRunStatus'
@@ -364,32 +364,6 @@ function mergeTopicRows(base: HarnessTopicRow[], incoming: HarnessTopicRow[]): H
   return merged
 }
 
-/** Relative conversation time: just now / 12 minutes / 3 hours / 1 day / Sep 10 (rendered muted when the value is null)
- *  Non-component function: the caller passes the translation function t */
-function formatRelativeTime(t: TFunction, value: string | null): string {
-  if (!value) return ''
-  const then = new Date(value).getTime()
-  if (!Number.isFinite(then)) return ''
-  const now = Date.now()
-  const diff = Math.max(0, now - then)
-  const minute = 60_000
-  const hour = 60 * minute
-  const day = 24 * hour
-
-  if (diff < minute) return t('harness.sidebar.timeJustNow')
-  if (diff < hour) return t('harness.sidebar.timeMinutes', { count: Math.floor(diff / minute) })
-  if (diff < day) return t('harness.sidebar.timeHours', { count: Math.floor(diff / hour) })
-  if (diff < 7 * day) return t('harness.sidebar.timeDays', { count: Math.floor(diff / day) })
-
-  const d = new Date(then)
-  const nowDate = new Date(now)
-  const mm = String(d.getMonth() + 1).padStart(2, '0')
-  const dd = String(d.getDate()).padStart(2, '0')
-  return d.getFullYear() === nowDate.getFullYear()
-    ? t('harness.sidebar.timeDate', { month: mm, day: dd })
-    : t('harness.sidebar.timeFullDate', { year: d.getFullYear(), month: mm, day: dd })
-}
-
 const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
   topics,
   topicsWorkspaceId,
@@ -536,6 +510,17 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
   const hydratedRef = useRef(false)
 
   /**
+   * Serialised settings writes for the sidebar selection.
+   *
+   * Mode, workspace and the per-mode conversation are separate patches; firing them in parallel can
+   * let a later invocation land before an earlier one (context switch at the IPC boundary), leaving
+   * a stale `activeMode` on disk — the exact state that makes the next launch restore the wrong
+   * side (e.g. plugin content although a work conversation was selected). One promise chain keeps
+   * the write order identical to the user-action order.
+   */
+  const persistQueueRef = useRef<Promise<void>>(Promise.resolve())
+
+  /**
    * Startup restored "plugin" mode but the plugin's source directory was still missing (the
    * main process restores deleted plugin sources from the plugin hub in the background). Set by
    * `restoreLastContent`; the effect below re-enters plugin mode content once the draft list
@@ -561,38 +546,59 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
       pluginContent?: PluginContent | null
     }): void => {
       if (!hydratedRef.current) return
-      void window.api.systemSettings
-        .update({
-          harness: patch as Parameters<typeof window.api.systemSettings.update>[0]['harness']
-        })
-        .catch((err) => console.error('Failed to persist sidebar selection:', err))
+      persistQueueRef.current = persistQueueRef.current.then(async () => {
+        try {
+          await window.api.systemSettings.update({
+            harness: patch as Parameters<typeof window.api.systemSettings.update>[0]['harness']
+          })
+        } catch (err) {
+          console.error('Failed to persist sidebar selection:', err)
+        }
+      })
     },
     []
   )
 
-  /** Remember work mode's current content (memory + persisted) */
+  /**
+   * Persist a mode's conversation together with `activeMode`.
+   *
+   * Selecting a conversation **in the mode that is already active** does not change React state, so
+   * the mode effect does not run; if the disk still carried another mode (e.g. a previous plugin
+   * session whose mode write was lost), the selection would never correct it and the next launch
+   * would restore the wrong side. The content write therefore carries the mode as well.
+   * `activateMode: false` is only for background cleanup of another side's memory.
+   */
   const rememberWork = useCallback(
-    (next: WorkContent | null): void => {
+    (next: WorkContent | null, options?: { activateMode?: boolean }): void => {
       workContentRef.current = next
-      persistSelection({ workContent: next })
+      persistSelection({
+        workContent: next,
+        ...(options?.activateMode === false ? {} : { activeMode: 'work' as const })
+      })
     },
     [persistSelection]
   )
 
   /** Remember "chat" mode's current content (memory + persisted) */
   const rememberChat = useCallback(
-    (next: ChatContent | null): void => {
+    (next: ChatContent | null, options?: { activateMode?: boolean }): void => {
       chatContentRef.current = next
-      persistSelection({ chatContent: next })
+      persistSelection({
+        chatContent: next,
+        ...(options?.activateMode === false ? {} : { activeMode: 'chat' as const })
+      })
     },
     [persistSelection]
   )
 
   /** Remember plugin mode's current content (memory + persisted) */
   const rememberPlugin = useCallback(
-    (next: PluginContent | null): void => {
+    (next: PluginContent | null, options?: { activateMode?: boolean }): void => {
       pluginContentRef.current = next
-      persistSelection({ pluginContent: next })
+      persistSelection({
+        pluginContent: next,
+        ...(options?.activateMode === false ? {} : { activeMode: 'plugin' as const })
+      })
     },
     [persistSelection]
   )
@@ -902,20 +908,8 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
   const [chatTopicsPage, setChatTopicsPage] = useState(0)
   const [chatTopicsHasMore, setChatTopicsHasMore] = useState(false)
 
-  /* Search */
-  const [searchMode, setSearchMode] = useState(false)
-  const [searchQuery, setSearchQuery] = useState('')
-  const searchInputRef = useRef<InputRef | null>(null)
-  /**
-   * Sidebar search results (mixed "conversation title + message body" for the current workspace):
-   * only inputs of >= 2 characters hit the main process; empty/failed results both give feedback in the list area.
-   */
-  const [searchResults, setSearchResults] = useState<WorkspaceSearchResult | null>(null)
-  const [searchLoading, setSearchLoading] = useState(false)
-  const [searchFailed, setSearchFailed] = useState(false)
-  useEffect(() => {
-    if (searchMode) searchInputRef.current?.focus()
-  }, [searchMode])
+  /* Search: a centred overlay, never an inline input in the header (user direction 2026-12-12) */
+  const [searchOpen, setSearchOpen] = useState(false)
 
   /* Rename modal */
   const [renameOpen, setRenameOpen] = useState(false)
@@ -937,6 +931,13 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
   const [archivedTopics, setArchivedTopics] = useState<HarnessTopicRow[]>([])
   const [archivedOpen, setArchivedOpen] = useState(false)
   const [archivedLoading, setArchivedLoading] = useState(false)
+  /**
+   * Whether the archived list has been fetched at least once. The skeleton is only for the first
+   * load; on later refreshes (workspace change, archive/unarchive) an empty list keeps the
+   * "no archived conversations" line instead of swapping to a skeleton and back — that swap changes
+   * the section height and made the sidebar jump every time a plugin was clicked.
+   */
+  const [archivedLoaded, setArchivedLoaded] = useState(false)
 
   /** Fetch the "archived" list once (after archive / unarchive / delete / rename, refresh through it) */
   const loadArchivedTopics = useCallback(async (): Promise<void> => {
@@ -947,6 +948,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
       console.error('Failed to load archived topics:', err)
     } finally {
       setArchivedLoading(false)
+      setArchivedLoaded(true)
     }
   }, [])
   useEffect(() => {
@@ -1024,14 +1026,17 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
 
   /**
    * Reload whenever the scope changes (switching to another plugin conversation / returning to a work conversation).
-   * Clear before fetching in the expanded state: that is **another directory's** memory, and keeping the previous scope's entries would look like mixed memories.
+   *
+   * Do **not** clear the previous snapshot first: collapsing the memory block to a 5-line skeleton
+   * changes the sidebar's layout height on every conversation switch / plugin click, which makes the
+   * plugin list jump and the scrollbar appear and disappear. The old snapshot stays visible (dimmed
+   * by `memoryLoading`) until the new one arrives, then it is replaced atomically.
    */
   const scopeRef = useRef<string | null>(null)
   useEffect(() => {
     if (scopeRef.current === memoryScope) return
     scopeRef.current = memoryScope
     if (!memoryExpanded) return
-    setMemorySnap(null)
     void loadMnemonSnapshot()
   }, [memoryScope, memoryExpanded, loadMnemonSnapshot])
 
@@ -1325,8 +1330,8 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
       const detail = (e as CustomEvent<{ workspaceId?: number }>).detail
       const nextId = detail?.workspaceId ?? null
       if (memoryExpanded) {
-        // Expanded state: clear the old workspace snapshot before reloading (memory is isolated per workspace, no stale content)
-        setMemorySnap(null)
+        // Keep the previous snapshot while reloading: clearing it collapses the block and shifts
+        // the whole sidebar on every plugin click (the reported jump + scrollbar flash).
         loadMnemonSnapshot()
       } else {
         // Collapsed state: refresh the numbers only, do not clear, so the "memory" row does not flash
@@ -1907,7 +1912,8 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
               onNewHarness()
             } else if (wasRememberedWork) {
               // The current content is on another side, but the deleted one is exactly what the work side remembered: clear it, do not leave a dangling memory
-              rememberWork(null)
+              // (do not switch the active mode to work: the user is still looking at the other side)
+              rememberWork(null, { activateMode: false })
             }
             await loadWorkspaces()
           } catch (err) {
@@ -2235,17 +2241,19 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
     [workspaceTopics]
   )
 
-  const query = searchQuery.trim().toLowerCase()
-
-  /** Workspaces that truly belong to the user (plugin / chat workspaces do not enter this list, see their modes) */
-  const userWorkspaces = workspaces.filter((ws) => !isNonUserWorkspace(ws.id))
-  const visibleWorkspaces = query
-    ? userWorkspaces.filter(
-        (ws) =>
-          ws.name.toLowerCase().includes(query) ||
-          topicsOf(ws.id).some((t) => t.title.toLowerCase().includes(query))
-      )
-    : userWorkspaces
+  /**
+   * Workspaces that truly belong to the user (plugin / chat workspaces do not enter this list, see their modes).
+   *
+   * `isNonUserWorkspace` must stay in the dependency list: the plugin/chat workspace sets load
+   * asynchronously **after** the workspace list. Without it this memo kept the first result (plugin
+   * directories included) forever, so the work tree showed plugin names such as "Global time
+   * zones" or "Music player" as user workspaces after a restart.
+   */
+  const userWorkspaces = useMemo(
+    () => workspaces.filter((ws) => !isNonUserWorkspace(ws.id)),
+    [workspaces, isNonUserWorkspace]
+  )
+  const visibleWorkspaces = userWorkspaces
   /**
    * Conversation order: pinned first, the rest by most recent activity descending.
    *
@@ -2263,25 +2271,13 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
   const visibleTopicsOf = (workspaceId: number): HarnessTopicRow[] => {
     // Archived conversations do not stay in the workspace list: they are collected in the "Archived" group at the bottom of the sidebar (read-only)
     const list = topicsOf(workspaceId).filter((topic) => !topic.archived_at)
-    return sortTopics(query ? list.filter((t) => t.title.toLowerCase().includes(query)) : list)
+    return sortTopics(list)
   }
-  /** Draft list in plugin mode (the search box is shared by all three modes: filter by name/id/its own conversation titles) */
-  const visibleDrafts = query
-    ? drafts.filter((draft) => {
-        if (draft.title.toLowerCase().includes(query) || draft.id.toLowerCase().includes(query)) {
-          return true
-        }
-        const wsId = pluginWorkspaceIdOf(draft)
-        return wsId != null && topicsOf(wsId).some((t) => t.title.toLowerCase().includes(query))
-      })
-    : drafts
+  /** Draft list in plugin mode (searching drafts is handled by the centred search overlay) */
+  const visibleDrafts = drafts
 
-  /** "Chat" mode conversation list (shared search box: filter by conversation title; pinned rows still come first) */
-  const chatVisibleTopics = sortTopics(
-    query
-      ? chatWorkspaceTopics.filter((topic) => topic.title.toLowerCase().includes(query))
-      : chatWorkspaceTopics
-  )
+  /** "Chat" mode conversation list (pinned rows still come first) */
+  const chatVisibleTopics = sortTopics(chatWorkspaceTopics)
 
   /** Draft status row: the latest result of each of build / accept / install */
   const draftStateOf = (draft: WorkshopDraftSummary): { text: string; color: string } => {
@@ -2337,6 +2333,17 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
     /** Whether this plugin's own conversations have one generating (deleting the sources would pull its working directory away) */
     const pluginSessionRunning =
       pluginWsId != null && topicsOf(pluginWsId).some((topic) => loadingTopicIds.has(topic.id))
+    /**
+     * Do not render the "no conversations" placeholder under a plugin row.
+     *
+     * Expanding an empty plugin used to add a 28px "no conversations" line (and a loading skeleton before
+     * it) to the sidebar; with Archived / Memory expanded the conversation viewport is short, so
+     * that single line flipped the overlay scrollbar on and shifted the list every time the plugin
+     * was clicked (the reported jump). Only real conversation rows are rendered now; the chevron
+     * still shows the expanded state and the main area gives the click feedback.
+     */
+    const pluginTopics = pluginWsId != null ? topicListModelOf(pluginWsId) : null
+    const showPluginTopics = Boolean(expanded && pluginTopics && pluginTopics.rows.length > 0)
     return (
       <div key={draft.id} className="mb-0.5">
         <div
@@ -2486,10 +2493,10 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
         </div>
 
         {/* Expanded = this plugin's own conversations (attached under the plugin workspace, rendered by the same list component as the workspace tree) */}
-        {expanded && pluginWsId != null && (
+        {expanded && pluginWsId != null && pluginTopics && showPluginTopics && (
           <SidebarWorkspaceTopicList
             workspaceId={pluginWsId}
-            model={topicListModelOf(pluginWsId)}
+            model={pluginTopics}
             colors={workspaceTreeColors}
             renderTopicRow={renderTopicRow}
             onShowMoreTopics={handleShowMoreTopics}
@@ -2637,10 +2644,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
    */
   const topicListModelOf = (workspaceId: number): SidebarWorkspaceTopicListModel => {
     const all = visibleTopicsOf(workspaceId)
-    const searching = Boolean(query) || serverSearchActive
-    const revealed = searching
-      ? all.length
-      : Math.min(all.length, topicRevealCounts[workspaceId] ?? TOPIC_REVEAL_STEP)
+    const revealed = Math.min(all.length, topicRevealCounts[workspaceId] ?? TOPIC_REVEAL_STEP)
     return {
       rows: all.slice(0, revealed),
       total: workspaceTopicTotals[workspaceId] ?? 0,
@@ -2651,7 +2655,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
         !topicFetchFailedRef.current.has(workspaceId) &&
         (workspaceId === activeWorkspaceId || workspaceTopicsLoading[workspaceId] === true),
       moreLoading: topicMoreLoading[workspaceId] === true,
-      filtering: searching
+      filtering: false
     }
   }
 
@@ -2742,76 +2746,87 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
     }
   }, [])
 
-  /* ── Conversation search (title + body mixed) ────────────────────────────────────────── */
+  /* ── Conversation search (centred overlay, title + body mixed) ───────────────────────── */
 
-  /** Which workspace to search: chat mode uses its own root workspace, work mode uses the currently selected workspace */
-  const searchWorkspaceId =
-    mode === 'chat' ? (chatWorkspaces.rootWorkspaceId ?? null) : topicsWorkspaceId
-  const searchNeedle = searchQuery.trim()
-  /** Only inputs of >= 2 characters query the main process; 1 character keeps the original local title filter (does not bother the backend) */
-  const serverSearchActive = searchMode && mode !== 'plugin' && searchNeedle.length >= 2
+  /**
+   * Scopes of the **current sidebar mode**, shown as tags in the search results:
+   * chat mode → the chat root; work mode → every work workspace; plugin mode → every plugin.
+   * A plugin without a conversation has `workspaceId = null` and contributes no result rows.
+   */
+  const searchScopes = useMemo<HarnessSearchScope[]>(() => {
+    if (mode === 'chat') {
+      const root = chatWorkspaces.rootWorkspaceId
+      return root == null
+        ? []
+        : [
+            {
+              key: 'chat',
+              kind: 'chat' as const,
+              title: t('harness.sidebar.mode.chat'),
+              workspaceId: root
+            }
+          ]
+    }
+    if (mode === 'plugin') {
+      return drafts.map((draft) => ({
+        key: `plugin-${draft.id}`,
+        kind: 'plugin' as const,
+        title: draft.title,
+        workspaceId: pluginWorkspaceIdOf(draft) ?? null
+      }))
+    }
+    return userWorkspaces.map((workspace) => ({
+      key: `workspace-${workspace.id}`,
+      kind: 'workspace' as const,
+      title: workspace.name,
+      workspaceId: workspace.id
+    }))
+  }, [chatWorkspaces.rootWorkspaceId, drafts, mode, pluginWorkspaceIdOf, t, userWorkspaces])
 
+  /**
+   * Ctrl/Cmd+F opens the search from anywhere on the harness page.
+   *
+   * Capture phase + `stopImmediatePropagation`: the message renderer and the TipTap composer register
+   * their own Ctrl+F (in-message find / editor find). The product decision for the harness page is
+   * that Ctrl+F means "find a conversation", so the global overlay wins instead of opening several
+   * find bars at once. Skip while the lock screen is up (the sidebar may still be mounted behind it).
+   */
   useEffect(() => {
-    if (!serverSearchActive) {
-      setSearchResults(null)
-      setSearchFailed(false)
-      setSearchLoading(false)
-      return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return
+      if (event.key.toLowerCase() !== 'f') return
+      if (document.body.classList.contains('lock-screen-active')) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      setSearchOpen(true)
     }
-    let cancelled = false
-    setSearchLoading(true)
-    setSearchFailed(false)
-    // Debounce: consecutive input only queries the last one (body LIKE queries are much heavier than title filtering)
-    const timer = window.setTimeout(() => {
-      void harnessApi.harness
-        .searchWorkspace({
-          query: searchNeedle,
-          workspaceId: searchWorkspaceId ?? undefined,
-          limit: 12
-        })
-        .then((result) => {
-          if (!cancelled) setSearchResults(result)
-        })
-        .catch(() => {
-          if (!cancelled) {
-            setSearchResults(null)
-            setSearchFailed(true)
-          }
-        })
-        .finally(() => {
-          if (!cancelled) setSearchLoading(false)
-        })
-    }, 220)
-    return () => {
-      cancelled = true
-      window.clearTimeout(timer)
-    }
-  }, [serverSearchActive, searchNeedle, searchWorkspaceId])
-
-  /** Collapse search mode (clicking a result / clicking close both come here, so the next open does not carry a stale query) */
-  const resetSearch = useCallback((): void => {
-    setSearchMode(false)
-    setSearchQuery('')
-    setSearchResults(null)
-    setSearchFailed(false)
-    onSetPendingJumpDialogue?.(null)
-  }, [onSetPendingJumpDialogue])
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [])
 
   /**
    * Open a search result: a title hit only switches the conversation; a body hit additionally hands the dialogueId to the message area for locating.
    * Workspace switching / chat mode activation / routing back to the chat page all reuse `handleOpenTopic`.
    */
-  const openSearchResult = useCallback(
-    async (topicId: number, dialogueId?: number): Promise<void> => {
+  const openSearchTopic = useCallback(
+    async (
+      topicId: number,
+      scopeWorkspaceId: number | null,
+      dialogueId?: number
+    ): Promise<void> => {
+      // Close the overlay immediately: the click is the confirmation, and waiting for the topic
+      // fetch would leave the search covering the conversation for a few frames.
+      setSearchOpen(false)
       const topic = await fetchTopicRow(topicId)
       if (!topic) {
         viewMessage('harness-search-open', 'error', t('harness.sidebar.searchOpenFailed'), 3)
         return
       }
-      // The workspace follows the search scope; in edge cases (the chat root workspace is not ready yet) fall back to the topic row's own workspace
-      const workspaceId = searchWorkspaceId ?? activeWorkspaceId ?? topic.workspace_id
-      resetSearch()
-      if (dialogueId != null) onSetPendingJumpDialogue?.(dialogueId)
+      // The scope owns the workspace; fall back to the active workspace / the topic's own row in
+      // the rare case that a scope was built before its workspace resolved.
+      const workspaceId = scopeWorkspaceId ?? activeWorkspaceId ?? topic.workspace_id
+      // Title hits must not inherit a pending message jump from an earlier search selection.
+      onSetPendingJumpDialogue?.(dialogueId ?? null)
       await handleOpenTopic(workspaceId, topic, dialogueId)
     },
     [
@@ -2819,144 +2834,12 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
       fetchTopicRow,
       handleOpenTopic,
       onSetPendingJumpDialogue,
-      resetSearch,
-      searchWorkspaceId,
       t,
       viewMessage
     ]
   )
 
-  /** Highlight the keyword inside a hit snippet (the backend provides plain-text snippets) */
-  const renderSearchSnippet = (snippet: string, needle: string): React.ReactNode => {
-    const lower = snippet.toLowerCase()
-    const at = lower.indexOf(needle.toLowerCase())
-    if (at < 0) return snippet
-    const markStyle: React.CSSProperties = {
-      background: token.colorPrimaryBg,
-      color: colorText,
-      borderRadius: 3,
-      padding: '0 1px'
-    }
-    return (
-      <>
-        {snippet.slice(0, at)}
-        <mark style={markStyle}>{snippet.slice(at, at + needle.length)}</mark>
-        {snippet.slice(at + needle.length)}
-      </>
-    )
-  }
-
-  /**
-   * Search-mode result panel: two groups, conversation-title hits + message-body hits.
-   * Click targets that open and locate carry `data-search-*` hooks for E2E harness assertions.
-   */
-  const renderSearchResults = (): React.ReactNode => {
-    if (searchLoading) return <SkeletonListRows rows={4} />
-    if (searchFailed) {
-      return (
-        <p className="text-xs text-center py-8 px-3" style={{ color: colorTextTertiary }}>
-          {t('harness.sidebar.searchFailed')}
-        </p>
-      )
-    }
-    if (!searchResults || (searchResults.topics.length === 0 && searchResults.hits.length === 0)) {
-      return (
-        <p className="text-xs text-center py-8 px-3" style={{ color: colorTextTertiary }}>
-          {t('harness.sidebar.noMatchResult')}
-        </p>
-      )
-    }
-    const needle = searchResults.query
-    const hoverHandlers = {
-      onMouseEnter: (e: React.MouseEvent<HTMLDivElement>) =>
-        (e.currentTarget.style.background = token.colorFillQuaternary),
-      onMouseLeave: (e: React.MouseEvent<HTMLDivElement>) =>
-        (e.currentTarget.style.background = 'transparent')
-    }
-    const sectionTitle = (text: string): React.ReactNode => (
-      <div
-        className="px-4 pt-2 pb-1"
-        style={{ fontSize: 11, lineHeight: '16px', color: colorTextTertiary }}
-      >
-        {text}
-      </div>
-    )
-    return (
-      <div className="pb-1" data-harness-search-results="1">
-        {searchResults.topics.length > 0 && (
-          <div>
-            {sectionTitle(t('harness.sidebar.searchScopeTopics'))}
-            {searchResults.topics.map((item) => (
-              <div
-                key={`search-topic-${item.id}`}
-                data-search-topic-id={item.id}
-                className="mx-2 my-0.5 rounded-md cursor-pointer"
-                style={{ padding: '6px 8px' }}
-                {...hoverHandlers}
-                onClick={() => void openSearchResult(item.id)}
-              >
-                <div className="flex items-center gap-2">
-                  <span
-                    className="flex-1 min-w-0 truncate"
-                    style={{ fontSize: 13, color: colorText }}
-                  >
-                    {item.title}
-                  </span>
-                  <span className="shrink-0" style={{ fontSize: 11, color: colorTextTertiary }}>
-                    {formatRelativeTime(t, item.updatedAt)}
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-        {searchResults.hits.length > 0 && (
-          <div>
-            {sectionTitle(t('harness.sidebar.searchScopeMessages'))}
-            {searchResults.hits.map((hit) => (
-              <div
-                key={`search-hit-${hit.dialogueId}`}
-                data-search-dialogue-id={hit.dialogueId}
-                data-search-hit-topic-id={hit.topicId}
-                className="mx-2 my-0.5 rounded-md cursor-pointer"
-                style={{ padding: '6px 8px' }}
-                {...hoverHandlers}
-                onClick={() => void openSearchResult(hit.topicId, hit.dialogueId)}
-              >
-                <div className="flex items-center gap-2">
-                  <span
-                    className="flex-1 min-w-0 truncate"
-                    style={{ fontSize: 12, color: colorTextSecondary }}
-                  >
-                    {hit.topicTitle || t('harness.sidebar.searchUntitledTopic')}
-                  </span>
-                  <span className="shrink-0" style={{ fontSize: 11, color: colorTextTertiary }}>
-                    {formatRelativeTime(t, hit.createdAt)}
-                  </span>
-                </div>
-                <div
-                  style={{
-                    marginTop: 2,
-                    fontSize: 12,
-                    lineHeight: 1.5,
-                    color: colorTextSecondary,
-                    display: '-webkit-box',
-                    WebkitLineClamp: 2,
-                    WebkitBoxOrient: 'vertical',
-                    overflow: 'hidden',
-                    wordBreak: 'break-word'
-                  }}
-                >
-                  {renderSearchSnippet(hit.snippet, needle)}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-    )
-  }
-
+  /** Search result in plugin mode: open (or create) that plugin's conversation, same as clicking its row. */
   /** Switch to the "work" side's content: the last work conversation; otherwise fall back to a user workspace's blank conversation */
   const enterWorkModeContent = useCallback(async (): Promise<void> => {
     if (inWorkContent) return
@@ -3267,46 +3150,8 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
         className="flex items-center"
         style={{ minHeight: 40, padding: '0 12px', gap: 4 }}
       >
-        {searchMode ? (
-          <div className="flex items-center gap-1 flex-1">
-            <Input
-              ref={searchInputRef}
-              size="small"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              onKeyDown={(event) => {
-                // Escape closes the inline search (the search bar replaces the header actions, so
-                // the X button was the only way out). Stop propagation so the app-wide lock-screen
-                // shortcut does not fire while the user is typing a query.
-                if (event.key !== 'Escape') return
-                event.preventDefault()
-                event.stopPropagation()
-                resetSearch()
-              }}
-              placeholder={
-                mode === 'plugin'
-                  ? t('harness.sidebar.searchDraftPlaceholder')
-                  : mode === 'chat'
-                    ? t('harness.sidebar.searchTopicPlaceholder')
-                    : t('harness.sidebar.searchPlaceholder')
-              }
-              allowClear
-              variant="borderless"
-              prefix={<RiSearchLine size={14} style={{ color: colorTextTertiary }} />}
-              style={{ flex: 1, background: 'transparent', padding: '0 3px' }}
-            />
-            {iconBtn(
-              t('harness.sidebar.exitSearch'),
-              () => {
-                setSearchMode(false)
-                setSearchQuery('')
-              },
-              <RiCloseLine size={16} />
-            )}
-          </div>
-        ) : (
-          <>
-            {/*
+        <>
+          {/*
               Mode switch: this panel holds three sets of content — "chat" is **a flat conversation list** (that mode has no workspace
               concept and is placed first: user wording 2026-09-29 "chat mode should come first"),
               "work" is workspaces -> conversations, "plugin" is plugin drafts.
@@ -3343,7 +3188,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
             >
               {iconBtn(
                 t('harness.sidebar.searchTooltip'),
-                () => setSearchMode(true),
+                () => setSearchOpen(true),
                 <RiSearchLine size={14} />,
                 true
               )}
@@ -3384,8 +3229,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
                       true
                     )}
             </div>
-          </>
-        )}
+        </>
       </div>
 
       {/* Workspace -> conversation tree / chat mode's flat conversation list / plugin draft list */}
@@ -3399,17 +3243,11 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
         onScroll={handleScroll}
         fadeColor={colorBgContainer}
       >
-        {serverSearchActive ? (
-          renderSearchResults()
-        ) : mode === 'plugin' ? (
+        {mode === 'plugin' ? (
           draftsLoading && drafts.length === 0 ? (
             <SkeletonListRows rows={3} />
           ) : visibleDrafts.length === 0 ? (
-            query ? (
-              <p className="text-xs text-center py-8 px-3" style={{ color: colorTextTertiary }}>
-                {t('harness.sidebar.noMatchResult')}
-              </p>
-            ) : pluginsPath ? (
+            pluginsPath ? (
               <p className="text-xs text-center py-8 px-3" style={{ color: colorTextTertiary }}>
                 {t('harness.sidebar.noDraft')}
               </p>
@@ -3452,7 +3290,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
             </div>
           ) : chatVisibleTopics.length === 0 ? (
             <p className="text-xs text-center py-8" style={{ color: colorTextTertiary }}>
-              {query ? t('harness.sidebar.noMatchTopic') : t('harness.sidebar.emptyTopics')}
+              {t('harness.sidebar.emptyTopics')}
             </p>
           ) : (
             <div className="pb-1">
@@ -3472,7 +3310,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
         ) : (
           <SidebarWorkspaceTree
             groups={visibleWorkspaces.map(workspaceGroupOf)}
-            queryActive={Boolean(query)}
+            queryActive={false}
             revealLabel={revealWorkspaceLabel}
             colors={workspaceTreeColors}
             renderTopicRow={renderTopicRow}
@@ -3503,8 +3341,8 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
             if (next) void loadArchivedTopics()
           }}
           aria-expanded={archivedOpen}
-          className="flex items-center justify-between w-full px-4 py-2 text-left transition-colors"
-          style={{ color: colorTextSecondary }}
+          className="flex items-center justify-between w-full text-left transition-colors"
+          style={{ color: colorTextSecondary, padding: '8px 11px' }}
           onMouseEnter={(e) => (e.currentTarget.style.background = colorFillAlter)}
           onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
         >
@@ -3527,7 +3365,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
             scrollClassName="px-2 pb-2"
             fadeColor={colorBgContainer}
           >
-            {archivedLoading && archivedTopics.length === 0 ? (
+            {archivedLoading && !archivedLoaded ? (
               <div className="px-1 py-2">
                 <SkeletonTextLines lines={3} />
               </div>
@@ -3555,8 +3393,8 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
       >
         <button
           onClick={handleToggleMemory}
-          className="flex items-center justify-between w-full px-4 py-2 text-left transition-colors"
-          style={{ color: colorTextSecondary }}
+          className="flex items-center justify-between w-full text-left transition-colors"
+          style={{ color: colorTextSecondary, padding: '8px 11px' }}
           onMouseEnter={(e) => (e.currentTarget.style.background = colorFillAlter)}
           onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
         >
@@ -3571,11 +3409,18 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
 
         {memoryExpanded && (
           <OverlayScrollArea
-            style={{ maxHeight: 300 }}
+            /* Fixed max height + the old content stays while reloading: the block must not
+               collapse to a skeleton on every conversation/plugin switch (layout jump + scrollbar
+               flash). Dimming is the refresh affordance. */
+            style={{
+              maxHeight: 300,
+              opacity: memoryLoading && memorySnap ? 0.55 : 1,
+              transition: 'opacity 0.12s ease'
+            }}
             scrollClassName="px-3 pb-3"
             fadeColor={colorBgContainer}
           >
-            {memoryLoading ? (
+            {memoryLoading && !memorySnap ? (
               <div className="px-1 py-2">
                 <SkeletonTextLines lines={5} />
               </div>
@@ -3750,10 +3595,18 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
           {t('harness.sidebar.pluginRenameNote', { id: draftRenameTarget?.id ?? '' })}
         </div>
       </Modal>
+
+      {/* Centred conversation search (Ctrl/Cmd+F or the header search icon) */}
+      <HarnessSearchDialog
+        open={searchOpen}
+        scopes={searchScopes}
+        onClose={() => setSearchOpen(false)}
+        onOpenTopic={openSearchTopic}
+      />
     </div>
   )
 }
 
-// memo: while the chat area streams, the parent re-renders frequently; the sidebar's (including the search box) props are all stable references,
-// so it should not re-render along with it
+// memo: while the chat area streams, the parent re-renders frequently; the sidebar's (including the
+// search trigger) props are all stable references, so it should not re-render along with it
 export default React.memo(HarnessSidebar)

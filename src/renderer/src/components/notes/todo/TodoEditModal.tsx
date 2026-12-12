@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react'
-import { Modal, Form, Input, DatePicker, Select } from 'antd'
+import { Modal, Form, Input, DatePicker, Select } from '@renderer/ui'
 import type { TFunction } from 'i18next'
 import dayjs from 'dayjs'
 import { useTranslation } from '@renderer/i18n'
@@ -163,7 +163,10 @@ const TodoEditModal: React.FC<TodoEditModalProps> = ({
 
               <Form.Item name="due_date" label={t('notes.field.dueDate')}>
                 <DatePicker
+                  /* Full-width field, content-width popup: antd stretches the dropdown to the
+                     input width by default, which left a large empty band beside the calendar. */
                   style={{ width: '100%' }}
+                  popupStyle={{ minWidth: 0 }}
                   placeholder={t('common.message.pleaseSelect', {
                     field: t('notes.field.dueDate')
                   })}
@@ -236,6 +239,7 @@ const TodoEditModal: React.FC<TodoEditModalProps> = ({
           <Form.Item name="due_date" label={t('notes.field.dueDate')}>
             <DatePicker
               style={{ width: '100%' }}
+              popupStyle={{ minWidth: 0 }}
               placeholder={t('common.message.pleaseSelect', { field: t('notes.field.dueDate') })}
               format="YYYY-MM-DD"
             />

@@ -17,7 +17,7 @@
  * unmount when folded; this summary stays outside, next to the answer.
  */
 import React, { useMemo, useState } from 'react'
-import { theme } from 'antd'
+import { theme } from '@renderer/ui'
 import { useNavigate } from 'react-router-dom'
 import {
   RiArrowDownSLine,

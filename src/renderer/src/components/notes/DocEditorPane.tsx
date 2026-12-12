@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { theme, Input, Empty, Tag } from 'antd'
+import { theme, Input, Empty, Tag } from '@renderer/ui'
 import { SkeletonDocPane } from '@renderer/components/system/Skeleton'
-import type { InputRef } from 'antd'
+import type { InputRef } from '@renderer/ui'
 import {
   RiCheckLine,
   RiLoader2Line,

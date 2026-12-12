@@ -10,7 +10,7 @@
  * sends typed commands), exactly like the previous General settings section.
  */
 import React, { useCallback, useEffect, useMemo } from 'react'
-import { App, Select, Switch } from 'antd'
+import { App, Select, Switch } from '@renderer/ui'
 import { RiLockLine } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
 import {

@@ -1,5 +1,5 @@
 import React, { useRef, useEffect, useCallback, useState, useMemo } from 'react'
-import { Collapse, Dropdown, theme } from 'antd'
+import { Collapse, Dropdown, theme } from '@renderer/ui'
 import MessageActions from './MessageActions'
 import ProposalActions from './ProposalActions'
 

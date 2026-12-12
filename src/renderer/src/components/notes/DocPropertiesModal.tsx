@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react'
-import { Modal, Input, Button, Tag as AntTag, Typography } from 'antd'
-import { theme } from 'antd'
+import { Modal, Input, Button, Tag as AntTag, Typography } from '@renderer/ui'
+import { theme } from '@renderer/ui'
 import { getTagsArray } from '@renderer/utils/document'
 import { useTranslation } from '@renderer/i18n'
 

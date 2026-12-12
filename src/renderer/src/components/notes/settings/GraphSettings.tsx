@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react'
-import { InputNumber, Switch, Select, Button, Space, Modal } from 'antd'
+import { InputNumber, Switch, Select, Button, Space, Modal } from '@renderer/ui'
 import { SyncOutlined } from '@ant-design/icons'
 import { useMessage } from '@renderer/hooks/useMessage'
 import type { SystemSettings, GraphSettings as GraphSettingsType } from '@renderer/types/settings'

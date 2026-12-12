@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { Collapse, theme } from 'antd'
+import { Collapse, theme } from '@renderer/ui'
 import { RiArrowLeftRightLine } from '@remixicon/react'
 import { ShinyText, ShinyIcon } from '@renderer/components/effects/ShinyText'
 import { useTranslation } from '@renderer/i18n'

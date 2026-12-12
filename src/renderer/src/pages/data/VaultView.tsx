@@ -26,7 +26,7 @@
  * stored in component state, logged or persisted.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, App, Button, Input, Modal, Skeleton, Switch, Tag, Tooltip, theme } from 'antd'
+import { Alert, App, Button, Input, Modal, Skeleton, Switch, Tag, Tooltip, theme } from '@renderer/ui'
 import {
   RiFileCopyLine,
   RiFingerprintLine,

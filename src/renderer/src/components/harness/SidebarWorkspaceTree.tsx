@@ -18,7 +18,7 @@
  * the ones from the inline JSX, so translations and the E2E harness keep working.
  */
 import React, { useState } from 'react'
-import { Dropdown } from 'antd'
+import { Dropdown } from '@renderer/ui'
 import { SkeletonListRows } from '@renderer/components/system/Skeleton'
 import {
   RiAddLine,

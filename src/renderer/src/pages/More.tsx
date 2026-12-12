@@ -1,5 +1,5 @@
 import React from 'react'
-import { theme } from 'antd'
+import { theme } from '@renderer/ui'
 import { Navigate, useParams } from 'react-router-dom'
 import { useTranslation } from '@renderer/i18n'
 import { systemSettingsSections } from '@renderer/components/system/settings/sections'

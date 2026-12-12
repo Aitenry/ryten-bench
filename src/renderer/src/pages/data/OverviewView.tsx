@@ -9,7 +9,7 @@
  * manifest totals (shared chunks would be counted once per backup).
  */
 import React, { useCallback, useEffect } from 'react'
-import { Alert, Button, Skeleton, Tag, Tooltip, theme } from 'antd'
+import { Alert, Button, Skeleton, Tag, Tooltip, theme } from '@renderer/ui'
 import {
   RiArchiveStackLine,
   RiLoopRightLine,

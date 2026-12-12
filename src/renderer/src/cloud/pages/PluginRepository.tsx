@@ -7,8 +7,8 @@
  * pages under `pages/local/`.
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import { App, Button, Dropdown, Modal, Select, Switch, Tooltip, theme } from 'antd'
-import type { MenuProps } from 'antd'
+import { App, Button, Dropdown, Modal, Select, Switch, Tooltip, theme } from '@renderer/ui'
+import type { MenuProps } from '@renderer/ui'
 import { useNavigate } from 'react-router-dom'
 import {
   RiArrowDownSLine,

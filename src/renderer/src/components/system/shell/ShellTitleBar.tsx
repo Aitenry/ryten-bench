@@ -1,6 +1,6 @@
 import React, { useLayoutEffect } from 'react'
-import { Dropdown, theme } from 'antd'
-import type { MenuProps } from 'antd'
+import { Dropdown, theme } from '@renderer/ui'
+import type { MenuProps } from '@renderer/ui'
 import { useTranslation } from '@renderer/i18n'
 import { useTheme } from '@renderer/hooks/useTheme'
 

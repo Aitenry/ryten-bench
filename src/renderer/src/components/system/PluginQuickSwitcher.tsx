@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Input, Modal, theme } from 'antd'
+import { Input, Modal, theme } from '@renderer/ui'
 import { RiSearchLine } from '@remixicon/react'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from '@renderer/i18n'

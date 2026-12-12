@@ -1,5 +1,5 @@
 import React from 'react'
-import { Modal, Progress, Typography, Space, Tag, Button, Row, Col } from 'antd'
+import { Modal, Progress, Typography, Space, Tag, Button, Row, Col } from '@renderer/ui'
 import { LoadingOutlined, MinusOutlined, DatabaseOutlined, LinkOutlined } from '@ant-design/icons'
 import { useTranslation } from '@renderer/i18n'
 import type { BuildProgressProps } from '../../../types/notes'

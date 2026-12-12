@@ -1,5 +1,5 @@
 import React from 'react'
-import { theme } from 'antd'
+import { theme } from '@renderer/ui'
 import { RiDoubleQuotesL } from '@remixicon/react'
 
 /** Fixed pill geometry: the floating position math needs the real footprint. */

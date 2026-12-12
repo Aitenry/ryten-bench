@@ -15,7 +15,7 @@
  * bundled into the local-only edition.
  */
 import React, { useCallback, useMemo, useState } from 'react'
-import { Segmented } from 'antd'
+import { Segmented } from '@renderer/ui'
 import { useTranslation } from '@renderer/i18n'
 import {
   DATA_SECTIONS,

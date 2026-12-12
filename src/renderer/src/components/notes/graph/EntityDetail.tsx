@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react'
-import { Typography, Tag, Descriptions, Empty } from 'antd'
+import { Typography, Tag, Descriptions, Empty } from '@renderer/ui'
 import {
   RiUserLine,
   RiBuildingLine,
@@ -22,7 +22,7 @@ import {
   RiBugLine,
   RiMedalLine
 } from '@remixicon/react'
-import { theme } from 'antd'
+import { theme } from '@renderer/ui'
 import {
   ENTITY_TYPE_COLORS,
   ENTITY_TYPE_LABEL_KEYS,

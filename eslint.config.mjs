@@ -59,7 +59,14 @@ export default defineConfig(
             'usePluginRoutes',
             'usePluginBadges',
             'usePluginSettingsSections',
-            'usePluginProviders'
+            'usePluginProviders',
+            // Design-system provider: the token hook, the `theme` facade and the root-class
+            // installer are the provider's public API and must live next to it.
+            'useToken',
+            'theme',
+            'installUiRootClass',
+            'getDesignTokens',
+            'buildAntdTheme'
           ]
         }
       ],
@@ -91,6 +98,44 @@ export default defineConfig(
       '@typescript-eslint/no-explicit-any': 'off',
       // Simulation scripts render React components inline in the script, so prop-types are unnecessary
       'react/prop-types': 'off'
+    }
+  },
+  {
+    // Single UI boundary: renderer app code imports the project design system, never ant-design
+    // directly. Only three places may keep importing the real packages:
+    // - `src/renderer/src/ui/**`      the design-system implementation (adaptors + token engine);
+    // - `src/renderer/src/plugin-host/**` the host bridge that hands plugins the real antd instance;
+    // - workshop template files        generated plugin code (also excluded from linting entirely).
+    // `@ant-design/icons` stays allowed: the glyphs are unstyled SVG that inherit currentColor.
+    //
+    // Why lint instead of a review rule: this boundary is what keeps a future redesign possible
+    // (one place to change) and prevents "just import antd here" from creeping back in.
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: [
+      'src/renderer/src/ui/**',
+      'src/renderer/src/plugin-host/**',
+      'src/main/workshop/template-files/**'
+    ],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: 'antd',
+              message:
+                'Import UI components from @renderer/ui instead of antd. Only src/renderer/src/ui/** (design-system implementation) and src/renderer/src/plugin-host/** (plugin bridge) may import antd.'
+            }
+          ],
+          patterns: [
+            {
+              group: ['antd/*'],
+              message:
+                'Import UI components from @renderer/ui instead of antd subpaths. Only the design-system layer may import antd internals.'
+            }
+          ]
+        }
+      ]
     }
   },
   eslintConfigPrettier

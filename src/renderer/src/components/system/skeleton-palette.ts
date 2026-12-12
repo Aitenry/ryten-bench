@@ -1,4 +1,4 @@
-import { theme } from 'antd'
+import { theme } from '@renderer/ui'
 import type { CSSProperties } from 'react'
 import { useTheme } from '../../hooks/useTheme'
 

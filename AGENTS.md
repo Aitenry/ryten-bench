@@ -67,6 +67,20 @@ All 3D asset work belongs under `deliverables/`: source scenes and scripts, expo
 `.tmp/` or the repository root as a delivery location for model assets; `.tmp/` is
 disposable runtime cache only.
 
+### UI components live behind `@renderer/ui`
+
+Renderer app code imports components, tokens and services from `@renderer/ui` — never from
+`antd` directly. `antd` and `@ant-design/icons` stay installed for the plugin host bridge
+(`plugin-host/host-ui.ts`) and for workshop plugin templates; those are the only places allowed
+to import the real packages (enforced by `eslint.config.mjs` and
+`tests/ui-boundary.test.mts`).
+
+The design language is defined in exactly two files: `src/renderer/src/ui/tokens.ts` (seeds,
+derived tokens, `--rb-*` variables) and `src/renderer/src/ui/styles/ui.css` (component rules,
+scoped to `body.rb-ui`). Read `docs/ui/01-design-language.md` before changing a visual value and
+`docs/ui/02-architecture-and-batches.md` before adding a component or starting a native
+replacement batch.
+
 ## User engineering profile (standing requirements)
 
 The user's original brief is a standing standard, not a one-off task. Apply it to **every**

@@ -4,9 +4,6 @@
  * The robot itself is the procedural Three.js scene mounted by `Pet3D`; this file only supplies
  * the transparent window surface and interaction layer.
  */
- * Transform layering matters here: several SVG groups already carry positional `transform`\n * attributes (thruster petals). CSS animations therefore run on nested groups so they never overwrite
- * the positioning transform.
- */
 
 html,
 body,
@@ -63,7 +60,6 @@ body {
   display: block;
   width: 100%;
   height: 100%;
-  filter: drop-shadow(0 6px 7px rgba(3, 16, 26, 0.22));
   pointer-events: none;
 }
 

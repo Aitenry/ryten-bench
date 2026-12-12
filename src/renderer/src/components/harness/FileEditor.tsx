@@ -1,5 +1,5 @@
 import React, { useMemo, useCallback, useState, useRef, useLayoutEffect, useEffect } from 'react'
-import { Tooltip, theme as antdTheme } from 'antd'
+import { Tooltip, theme as antdTheme } from '@renderer/ui'
 import {
   RiArrowGoBackLine,
   RiCheckLine,

@@ -20,7 +20,7 @@
  */
 import React, { useCallback, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Button, Input, theme } from 'antd'
+import { Button, Input, theme } from '@renderer/ui'
 import { RiFingerprintLine, RiLock2Line, RiShieldKeyholeLine } from '@remixicon/react'
 import logo from '@renderer/assets/logo.png'
 import { useTranslation } from '@renderer/i18n'

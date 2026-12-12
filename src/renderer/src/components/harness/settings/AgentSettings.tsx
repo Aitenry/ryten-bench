@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
-import { theme, Button, Switch, Modal, Form, Input, Select, Pagination, App } from 'antd'
+import { theme, Button, Switch, Modal, Form, Input, Select, Pagination, App } from '@renderer/ui'
 import {
   PlusOutlined,
   EditOutlined,
@@ -987,137 +987,131 @@ const AgentSettings: React.FC = () => {
         width={640}
         okText={t('common.action.save')}
         cancelText={t('common.action.cancel')}
-        styles={{ body: { padding: 0 } }}
-      >
-        {/*
-          The scroll area shares the same left edge as the modal title (previously `px-5` indented
-          fields 20px more than the title, making the form look squeezed into the middle of the
-          modal); on the right only the 6px scrollbar slot of `app-modal-scroll` remains - the same
-          rule as the plugin settings modal. Height matches other form modals: 560px max, falling
-          back to the viewport height on short windows; only the form area scrolls, so the title and
-          button bar always stay on screen.
-        */}
-        <div
-          className="custom-scrollbar app-modal-scroll"
-          style={{
+        /*
+          Same form-window rules as the MCP server modal: the modal body itself scrolls, with the
+          shared 16×20 padding, so the fields keep the same inset as the title and never touch the
+          modal edge. Only the form area scrolls; the title and button bar stay on screen.
+        */
+        styles={{
+          body: {
             maxHeight: 'min(560px, calc(100vh - 220px))',
             overflowY: 'auto',
-            paddingTop: 16,
-            paddingBottom: 16
-          }}
-        >
-          <Form form={form} className="agent-form" layout="vertical" requiredMark={false}>
-            <div className="flex gap-3 items-end">
-              <Form.Item
-                label={fieldLabel(t('agentSettings.form.chineseName'))}
-                name="rename"
-                style={{ flex: 1 }}
-              >
-                <Input placeholder={t('agentSettings.form.chineseNamePlaceholder')} />
-              </Form.Item>
-              <Form.Item
-                label={fieldLabel(t('agentSettings.form.identifier'), true)}
-                name="name"
-                rules={[
-                  { required: true, message: t('agentSettings.form.identifierRequired') },
-                  {
-                    pattern: SUBAGENT_NAME_PATTERN,
-                    message: t('agentSettings.form.identifierPattern')
-                  }
-                ]}
-                style={{ flex: 1 }}
-              >
-                <Input placeholder={t('agentSettings.form.identifierPlaceholder')} />
-              </Form.Item>
-              <Form.Item
-                label={fieldLabel(t('agentSettings.form.enabled'))}
-                name="enable"
-                valuePropName="checked"
-              >
-                <Switch />
-              </Form.Item>
-            </div>
-
+            padding: '16px 20px'
+          }
+        }}
+        classNames={{ body: 'custom-scrollbar' }}
+      >
+        <Form form={form} className="agent-form" layout="vertical" requiredMark={false}>
+          <div className="flex gap-3 items-end">
             <Form.Item
-              label={fieldLabel(t('agentSettings.form.description'), true)}
-              name="description"
-              rules={[{ required: true, message: t('agentSettings.form.descriptionRequired') }]}
+              label={fieldLabel(t('agentSettings.form.chineseName'))}
+              name="rename"
+              style={{ flex: 1 }}
             >
-              <TextArea rows={3} placeholder={t('agentSettings.form.descriptionPlaceholder')} />
+              <Input placeholder={t('agentSettings.form.chineseNamePlaceholder')} />
             </Form.Item>
-
             <Form.Item
-              label={fieldLabel(t('agentSettings.form.systemPrompt'), true)}
-              name="prompt"
-              rules={[{ required: true, message: t('agentSettings.form.systemPromptRequired') }]}
-            >
-              <TextArea rows={6} placeholder={t('agentSettings.form.systemPromptPlaceholder')} />
-            </Form.Item>
-
-            <Form.Item label={fieldLabel(t('agentSettings.form.tools'))} name="tools">
-              <Select
-                mode="multiple"
-                placeholder={t('agentSettings.form.toolsPlaceholder')}
-                options={toolOptions.map((tool) => ({
-                  value: tool.name,
-                  label: `${tool.label} (${tool.description})`,
-                  // Custom field: extracted in optionRender as the source tag at the end of the row
-                  source: tool.source
-                }))}
-                // Tag "system / plugin / MCP" at the far right of the name: previously the two
-                // kinds of tools were mixed in one list and indistinguishable
-                optionRender={(option) => {
-                  const source = (option.data as { source?: ToolSourceKind } | undefined)?.source
-                  return (
-                    <div className="ryt-tool-option">
-                      <span className="ryt-tool-option__label">{option.label}</span>
-                      <ToolSourceTag source={source} />
-                    </div>
-                  )
-                }}
-                allowClear
-                maxTagCount={4}
-              />
-            </Form.Item>
-
-            <Form.Item
-              label={fieldLabel(t('agentSettings.form.model'))}
-              name="model"
-              tooltip={t('agentSettings.form.modelTooltip')}
-            >
-              <Select
-                placeholder={t('agentSettings.form.modelPlaceholder')}
-                options={providerOptions}
-                allowClear
-                showSearch
-                optionFilterProp="label"
-              />
-            </Form.Item>
-
-            <Form.Item
-              label={fieldLabel(t('agentSettings.form.skills'))}
-              name="skills"
-              tooltip={t('agentSettings.form.skillsTooltip')}
-            >
-              <Select
-                mode="multiple"
-                placeholder={t('agentSettings.form.skillsPlaceholder')}
-                options={skills.map((s) => ({
-                  value: s.id,
-                  label: `${s.name}${s.description ? ` — ${s.description}` : ''}`
-                }))}
-                allowClear
-                disabled={skills.length === 0}
-                notFoundContent={
-                  skills.length === 0
-                    ? t('agentSettings.form.skillsNotConfigured')
-                    : t('agentSettings.form.skillsNoMatch')
+              label={fieldLabel(t('agentSettings.form.identifier'), true)}
+              name="name"
+              rules={[
+                { required: true, message: t('agentSettings.form.identifierRequired') },
+                {
+                  pattern: SUBAGENT_NAME_PATTERN,
+                  message: t('agentSettings.form.identifierPattern')
                 }
-                maxTagCount={4}
-              />
+              ]}
+              style={{ flex: 1 }}
+            >
+              <Input placeholder={t('agentSettings.form.identifierPlaceholder')} />
             </Form.Item>
-          </Form>
-        </div>
+            <Form.Item
+              label={fieldLabel(t('agentSettings.form.enabled'))}
+              name="enable"
+              valuePropName="checked"
+            >
+              <Switch />
+            </Form.Item>
+          </div>
+
+          <Form.Item
+            label={fieldLabel(t('agentSettings.form.description'), true)}
+            name="description"
+            rules={[{ required: true, message: t('agentSettings.form.descriptionRequired') }]}
+          >
+            <TextArea rows={3} placeholder={t('agentSettings.form.descriptionPlaceholder')} />
+          </Form.Item>
+
+          <Form.Item
+            label={fieldLabel(t('agentSettings.form.systemPrompt'), true)}
+            name="prompt"
+            rules={[{ required: true, message: t('agentSettings.form.systemPromptRequired') }]}
+          >
+            <TextArea rows={6} placeholder={t('agentSettings.form.systemPromptPlaceholder')} />
+          </Form.Item>
+
+          <Form.Item label={fieldLabel(t('agentSettings.form.tools'))} name="tools">
+            <Select
+              mode="multiple"
+              placeholder={t('agentSettings.form.toolsPlaceholder')}
+              options={toolOptions.map((tool) => ({
+                value: tool.name,
+                label: `${tool.label} (${tool.description})`,
+                // Custom field: extracted in optionRender as the source tag at the end of the row
+                source: tool.source
+              }))}
+              // Tag "system / plugin / MCP" at the far right of the name: previously the two
+              // kinds of tools were mixed in one list and indistinguishable
+              optionRender={(option) => {
+                const source = (option.data as { source?: ToolSourceKind } | undefined)?.source
+                return (
+                  <div className="ryt-tool-option">
+                    <span className="ryt-tool-option__label">{option.label}</span>
+                    <ToolSourceTag source={source} />
+                  </div>
+                )
+              }}
+              allowClear
+              maxTagCount={4}
+            />
+          </Form.Item>
+
+          <Form.Item
+            label={fieldLabel(t('agentSettings.form.model'))}
+            name="model"
+            tooltip={t('agentSettings.form.modelTooltip')}
+          >
+            <Select
+              placeholder={t('agentSettings.form.modelPlaceholder')}
+              options={providerOptions}
+              allowClear
+              showSearch
+              optionFilterProp="label"
+            />
+          </Form.Item>
+
+          <Form.Item
+            label={fieldLabel(t('agentSettings.form.skills'))}
+            name="skills"
+            tooltip={t('agentSettings.form.skillsTooltip')}
+          >
+            <Select
+              mode="multiple"
+              placeholder={t('agentSettings.form.skillsPlaceholder')}
+              options={skills.map((s) => ({
+                value: s.id,
+                label: `${s.name}${s.description ? ` — ${s.description}` : ''}`
+              }))}
+              allowClear
+              disabled={skills.length === 0}
+              notFoundContent={
+                skills.length === 0
+                  ? t('agentSettings.form.skillsNotConfigured')
+                  : t('agentSettings.form.skillsNoMatch')
+              }
+              maxTagCount={4}
+            />
+          </Form.Item>
+        </Form>
       </Modal>
       {/* Hidden file picker */}
       <input

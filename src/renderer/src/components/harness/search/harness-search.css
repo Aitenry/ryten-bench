@@ -1,0 +1,253 @@
+/* =============================================================================
+ * Centred conversation search (harness)
+ * -----------------------------------------------------------------------------
+ * Full-screen overlay with a frosted mask, a centred flat result list and keyboard hints.
+ * Every row starts with a scope tag (workspace/plugin name), so results from different scopes are
+ * distinguishable without a tree. Colours come from the design-system `--rb-*` variables.
+ * ========================================================================== */
+
+.hs-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 40px 24px;
+  background: rgba(8, 8, 10, 0.55);
+  -webkit-backdrop-filter: blur(18px) saturate(1.15);
+  backdrop-filter: blur(18px) saturate(1.15);
+  animation: hs-fade-in 140ms ease-out;
+}
+
+:root:not(.dark) .hs-overlay {
+  background: rgba(240, 240, 243, 0.55);
+}
+
+.hs-panel {
+  display: flex;
+  flex-direction: column;
+  width: min(720px, calc(100vw - 48px));
+  max-height: min(72vh, 720px);
+  overflow: hidden;
+  border: 1px solid var(--rb-border-secondary);
+  border-radius: var(--rb-radius-lg);
+  background: var(--rb-bg-elevated);
+  box-shadow: var(--rb-shadow-secondary);
+  animation: hs-pop-in 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* ── Search row ─────────────────────────────────────────────────────────── */
+
+.hs-search-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--rb-border-secondary);
+}
+
+.hs-search-icon {
+  flex-shrink: 0;
+  color: var(--rb-text-tertiary);
+}
+
+.hs-input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--rb-text);
+  font-family: inherit;
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.hs-input::placeholder {
+  color: var(--rb-text-quaternary);
+}
+
+.hs-kbd {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border: 1px solid var(--rb-border-secondary);
+  border-radius: 5px;
+  background: var(--rb-fill-quaternary);
+  color: var(--rb-text-quaternary);
+  font-family: inherit;
+  font-size: 10.5px;
+  line-height: 16px;
+}
+
+/* ── Results ────────────────────────────────────────────────────────────── */
+
+.hs-results {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.hs-skeleton {
+  padding: 6px;
+}
+
+.hs-group + .hs-group {
+  margin-top: 2px;
+}
+
+.hs-group-title {
+  padding: 8px 10px 4px;
+  color: var(--rb-text-tertiary);
+  font-size: 11px;
+  line-height: 16px;
+  letter-spacing: 0.02em;
+}
+
+.hs-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  margin: 0;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--rb-radius);
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hs-row[data-active='1'] {
+  background: var(--rb-fill-tertiary);
+}
+
+.hs-row:hover {
+  background: var(--rb-fill-quaternary);
+}
+
+.hs-row[data-active='1']:hover {
+  background: var(--rb-fill-tertiary);
+}
+
+.hs-row-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+/* Scope tag in front of the conversation/message title (workspace or plugin name). */
+.hs-scope-label {
+  flex-shrink: 0;
+  max-width: 132px;
+  overflow: hidden;
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: var(--rb-fill-tertiary);
+  color: var(--rb-text-tertiary);
+  font-size: 10.5px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hs-row-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--rb-text);
+  font-size: 13px;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hs-row-time {
+  flex-shrink: 0;
+  color: var(--rb-text-quaternary);
+  font-size: 11px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.hs-row-snippet {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--rb-text-secondary);
+  font-size: 12px;
+  line-height: 1.55;
+  word-break: break-word;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.hs-row mark {
+  padding: 0 1px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--rb-primary) 26%, transparent);
+  color: inherit;
+}
+
+.hs-empty {
+  padding: 44px 20px;
+  color: var(--rb-text-tertiary);
+  font-size: 12px;
+  line-height: 1.6;
+  text-align: center;
+}
+
+/* ── Footer hints ───────────────────────────────────────────────────────── */
+
+.hs-footer {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-shrink: 0;
+  padding: 8px 14px;
+  border-top: 1px solid var(--rb-border-secondary);
+  color: var(--rb-text-quaternary);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.hs-footer span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* ── Motion ─────────────────────────────────────────────────────────────── */
+
+@keyframes hs-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes hs-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hs-overlay,
+  .hs-panel {
+    animation: none;
+  }
+}

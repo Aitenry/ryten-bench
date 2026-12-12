@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import { Modal, Button, Input, theme } from 'antd'
+import { Modal, Button, Input, theme } from '@renderer/ui'
 import {
   RiErrorWarningLine,
   RiSparkling2Line,

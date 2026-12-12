@@ -1,6 +1,6 @@
 import React, { useCallback, useMemo, useState } from 'react'
-import { App, Dropdown, Modal, theme } from 'antd'
-import type { MenuProps } from 'antd'
+import { App, Dropdown, Modal, theme } from '@renderer/ui'
+import type { MenuProps } from '@renderer/ui'
 import { useNavigate } from 'react-router-dom'
 import {
   RiAccountCircleLine,

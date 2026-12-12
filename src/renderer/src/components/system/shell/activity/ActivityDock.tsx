@@ -12,7 +12,7 @@
  * text ellipsis only.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { theme } from 'antd'
+import { theme } from '@renderer/ui'
 import {
   RiArrowRightSLine,
   RiErrorWarningLine,

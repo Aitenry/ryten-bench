@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { theme, Tooltip, Empty, Dropdown, Modal, Input, App } from 'antd'
+import { theme, Tooltip, Empty, Dropdown, Modal, Input, App } from '@renderer/ui'
 import { SkeletonBlock } from '@renderer/components/system/Skeleton'
-import type { MenuProps } from 'antd'
+import type { MenuProps } from '@renderer/ui'
 import {
   RiFileTextLine,
   RiCheckboxCircleLine,

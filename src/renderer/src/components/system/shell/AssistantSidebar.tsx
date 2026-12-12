@@ -1,5 +1,5 @@
 import React, { useCallback } from 'react'
-import { theme } from 'antd'
+import { theme } from '@renderer/ui'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { useHarness } from '../../../contexts/harness/HarnessContextCore'

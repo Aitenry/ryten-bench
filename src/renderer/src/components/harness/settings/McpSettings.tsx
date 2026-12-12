@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import { App, Button, Form, Input, InputNumber, Modal, Select, Spin, Switch, theme } from 'antd'
+import { App, Button, Form, Input, InputNumber, Modal, Select, Spin, Switch, theme } from '@renderer/ui'
 import { PlusOutlined, UploadOutlined } from '@ant-design/icons'
 import {
   RiAddLine,

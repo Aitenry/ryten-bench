@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { App, theme } from 'antd'
+import { App, theme } from '@renderer/ui'
 import { RiCalendarTodoLine, RiCheckLine, RiCloseLine, RiEditLine } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
 

@@ -8,7 +8,7 @@ import {
   RiTerminalBoxLine
 } from '@remixicon/react'
 import { ShinyIcon } from '@renderer/components/effects/ShinyText'
-import { Image } from 'antd'
+import { Image } from '@renderer/ui'
 
 import {
   useWorkspaceBridge,

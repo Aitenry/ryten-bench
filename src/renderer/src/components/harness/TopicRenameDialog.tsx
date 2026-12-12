@@ -11,7 +11,7 @@
  * (cancel or successful save) clears it through `onClose`.
  */
 import React, { useCallback, useLayoutEffect, useState } from 'react'
-import { Input, Modal } from 'antd'
+import { Input, Modal } from '@renderer/ui'
 import { useMessage } from '@renderer/hooks/useMessage'
 import { useTranslation } from '@renderer/i18n'
 import { harnessApi } from '../../api/harness'

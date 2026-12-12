@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { App, Button, Input, Tooltip } from 'antd'
+import { App, Button, Input, Tooltip } from '@renderer/ui'
 import {
   RiCheckLine,
   RiCloseLine,

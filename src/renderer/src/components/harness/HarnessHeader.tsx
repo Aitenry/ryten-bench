@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Button, theme } from 'antd'
+import { Button, theme } from '@renderer/ui'
 import {
   RiAiAgentLine,
   RiArrowLeftLine,

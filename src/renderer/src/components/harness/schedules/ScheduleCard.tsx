@@ -7,7 +7,7 @@
  * excerpt (clamped to 2 lines).
  */
 import React from 'react'
-import { Button, Dropdown, Tooltip, theme } from 'antd'
+import { Button, Dropdown, Tooltip, theme } from '@renderer/ui'
 import {
   RiDeleteBin6Line,
   RiMore2Fill,

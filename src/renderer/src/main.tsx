@@ -1,12 +1,19 @@
 import './assets/main.css'
+import '@renderer/ui/styles/ui.css'
 
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { App as AntApp } from 'antd'
+import { installUiRootClass } from '@renderer/ui'
 import Root from './Root'
 import { LanguageProvider } from './contexts/LanguageContext'
 import { ThemeProvider } from './contexts/ThemeContext'
 import { installHostUi } from './plugin-host/host-ui'
+
+/**
+ * Mark `<body>` before the first render so the design-language stylesheet (scoped to
+ * `body.rb-ui`) also covers portalled overlays (modal, message, dropdown, tooltip).
+ */
+installUiRootClass()
 
 /**
  * Host UI table (plugin render bundles take `@host/**` and vendor instances such as react/antd
@@ -54,9 +61,7 @@ createRoot(document.getElementById('root')!).render(
     {/* Language sits outermost: both the theme (antd locale) and dayjs follow it */}
     <LanguageProvider>
       <ThemeProvider>
-        <AntApp>
-          <Root />
-        </AntApp>
+        <Root />
       </ThemeProvider>
     </LanguageProvider>
   </StrictMode>

@@ -1,5 +1,5 @@
 import React from 'react'
-import { Image } from 'antd'
+import { Image } from '@renderer/ui'
 import { RiCloseLine } from '@remixicon/react'
 import { ImageCoverLabel } from './ImageCoverLabel'
 import type { Attachment } from '../../types/harness/types'

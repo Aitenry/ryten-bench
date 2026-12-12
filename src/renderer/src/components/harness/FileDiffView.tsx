@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Button, Dropdown, Modal, Tooltip, theme as antdTheme } from 'antd'
+import { Button, Dropdown, Modal, Tooltip, theme as antdTheme } from '@renderer/ui'
 import dayjs from 'dayjs'
 import {
   RiAlertLine,

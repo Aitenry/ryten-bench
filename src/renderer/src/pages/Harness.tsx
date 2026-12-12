@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react'
-import { theme, Button, Spin, App } from 'antd'
+import { theme, Button, Spin, App } from '@renderer/ui'
 import { RiAiAgentLine, RiChatAiLine, RiFoldersLine, RiListSettingsLine } from '@remixicon/react'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { useTranslation } from '@renderer/i18n'
@@ -1008,9 +1008,10 @@ const Harness: React.FC = () => {
   }, [currentTopicId])
 
   /**
-   * Mark the goal complete from the goal bar menu (GUI-H-02): the very same goal update IPC the
-   * model-facing `update_goal` tool uses (`action: 'complete'`), so the state machine stays the
-   * single source of truth. The record is kept; the pending round, if any, is released by main.
+   * Mark the goal complete from the goal bar's edit row (user request 2026-12-13): the same goal
+   * update IPC the model's `update_goal` tool uses (`action: 'complete'`), so the phase machine stays
+   * the single source of truth. The record is kept and automatic continuation stops; the editor is
+   * closed on success because the finished goal leaves the composer stack.
    */
   const completeCurrentGoal = useCallback(async (): Promise<{
     ok: boolean
@@ -1022,16 +1023,16 @@ const Harness: React.FC = () => {
         topicId: currentTopicId,
         action: 'complete'
       })
-      if (result.ok) {
-        setCurrentGoal(result.goal ?? null)
-      } else {
-        message.error(result.error ?? t('harness.goalInline.actionFailed'))
-      }
+      if (!result.ok) return result
+      setCurrentGoal(result.goal ?? null)
+      // If the bar was in edit mode, leave the editor and put back what the composer held before it
+      // opened. Outside edit mode the composer holds the user's own draft, which must survive.
+      if (goalCompose) cancelGoalCompose()
       return result
     } catch (err) {
       return { ok: false, error: (err as Error).message }
     }
-  }, [currentTopicId, message, t])
+  }, [cancelGoalCompose, currentTopicId, goalCompose])
 
   /**
    * Sending while the goal is paused / disarmed starts it again.
@@ -1234,8 +1235,10 @@ const Harness: React.FC = () => {
             selected={goalCompose}
             disabled={planReviewPending}
             onClearGoal={clearCurrentGoal}
-            onPauseGoal={pauseGoalRun}
-            onResumeGoal={startGoalRun}
+            /* The bar's only edit affordance: reopen the objective in the composer, the same flow
+               `/goal` starts (user requirement 2026-12-12: edit + close, no overflow menu) */
+            onEditGoal={() => void beginGoalCompose()}
+            /* Complete is the check icon between edit and close (user request 2026-12-13) */
             onCompleteGoal={completeCurrentGoal}
             /* The compose controls (Enter/Esc hint, rounds limit) live in the goal card, not in the
                chat input (user request 2026-11-30) */

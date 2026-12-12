@@ -8,7 +8,7 @@
  * have none of it and simply show fewer sections.
  */
 import React, { useEffect, useMemo, useState } from 'react'
-import { Dropdown, theme } from 'antd'
+import { Dropdown, theme } from '@renderer/ui'
 import {
   RiArrowDownSLine,
   RiArrowRightSLine,

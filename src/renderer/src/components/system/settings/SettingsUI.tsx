@@ -1,5 +1,5 @@
 import React from 'react'
-import { theme, Tooltip } from 'antd'
+import { theme, Tooltip } from '@renderer/ui'
 import { QuestionCircleOutlined } from '@ant-design/icons'
 
 /* Unified settings page visuals: page header + section cards (title bar + row items

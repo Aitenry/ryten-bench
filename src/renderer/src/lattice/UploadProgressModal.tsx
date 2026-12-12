@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react'
-import { Modal, theme } from 'antd'
+import { Modal, theme } from '@renderer/ui'
 import { RiLoader4Line, RiUploadCloud2Line } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
 import SpinningIcon from '@renderer/components/SpinningIcon'

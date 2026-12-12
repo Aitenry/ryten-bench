@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Dropdown, theme, type MenuProps } from 'antd'
+import { Dropdown, theme, type MenuProps } from '@renderer/ui'
 import dayjs from 'dayjs'
 import {
   RiArrowDownLine,

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { theme } from 'antd'
+import { theme } from '@renderer/ui'
 import type { TFunction } from 'i18next'
 import { useTranslation } from '@renderer/i18n'
 import { tailContentIndices } from '../../utils/harness/harnessHelpers'

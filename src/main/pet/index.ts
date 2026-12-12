@@ -589,9 +589,10 @@ export function createPetWindow(): BrowserWindow | null {
     show: false,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
-      sandbox: false,
-      // Keep the idle animation smooth even while the pet is not the focused window.
-      backgroundThrottling: false
+      sandbox: false
+      // Keep Chromium's default background throttling. An unfocused but visible window is not
+      // "background"; a hidden/minimized/occluded one is. Disabling it here kept the render loop
+      // running at full rate after the tray hid the pet.
     }
   })
   petWindow = win
@@ -659,6 +660,8 @@ export function createPetWindow(): BrowserWindow | null {
     // The drag loop already applies position and size together; touching the
     // window size here mid-drag makes it stutter at display edges.
     if (dragTimer || !petWindow || petWindow.isDestroyed()) return
+    // A hidden window cannot be Aero-snapped or resized; skip the native calls while hidden.
+    if (!petWindow.isVisible()) return
     if (petWindow.isMaximized()) petWindow.unmaximize()
     const [width, height] = petWindow.getSize()
     if (width !== petWindowSize.width || height !== petWindowSize.height) {
@@ -686,6 +689,8 @@ export function showPet(): void {
   if (!win || win.isDestroyed()) return
   patchPetSettings({ visible: true })
   win.showInactive()
+  // `ready-to-show` starts the poll on the first show; a later tray toggle has to restart it.
+  startCursorHitPolling()
 }
 
 export function hidePet(): void {
@@ -693,6 +698,8 @@ export function hidePet(): void {
   if (!petWindow || petWindow.isDestroyed()) return
   stopDragPolling()
   stopCornerMove()
+  // Do not wake the process for a cursor that cannot hit a hidden window.
+  stopCursorHitPolling()
   petWindow.hide()
 }
 

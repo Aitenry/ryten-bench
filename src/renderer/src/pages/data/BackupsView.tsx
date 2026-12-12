@@ -11,7 +11,7 @@
  * other action is disabled while it runs.
  */
 import React, { useCallback, useEffect, useState } from 'react'
-import { App, Alert, Button, Empty, Popconfirm, Skeleton, Tag, Tooltip, theme } from 'antd'
+import { App, Alert, Button, Empty, Popconfirm, Skeleton, Tag, Tooltip, theme } from '@renderer/ui'
 import {
   RiAddLine,
   RiArchiveStackLine,

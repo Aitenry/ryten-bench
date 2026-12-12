@@ -1,55 +1,22 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react'
-import { ConfigProvider, theme } from 'antd'
-import zhCN from 'antd/locale/zh_CN'
-import enUS from 'antd/locale/en_US'
+import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo } from 'react'
 import type { ThemeMode } from '@renderer/types/settings'
 import { normalizeThemeMode, resolveThemeMode, type EffectiveTheme } from '@shared/theme'
-import { useLanguage } from '../hooks/useLanguage'
+import { UiProvider } from '@renderer/ui'
 import { ThemeContext, type ThemeContextType } from './ThemeContextCore'
 
-const { defaultAlgorithm, darkAlgorithm } = theme
-
 /**
- * Primary buttons (`type="primary"`) switch to a **neutral inverted** style instead of antd's
- * default bright-blue solid block.
+ * Theme state owner.
  *
- * User directive of 2026-11-27 (with a screenshot of the "Approve and start execution" button):
- * "Remove every button in the project that uses this style; it's too ugly." Button styling is
- * shared across the whole project, so it is changed on the ConfigProvider Button component token:
- * every `type="primary"` (including the Modal default OK, confirmation dialogs, and the send
- * button) takes effect at once, without editing components one by one and without missing newly
- * added buttons.
+ * This file owns **state and persistence only**; the visual layer lives in `@renderer/ui`
+ * (`UiProvider`): neutral primary buttons, compact geometry, the `--rb-*` tokens and the antd
+ * ConfigProvider that feeds the behaviour layer. Keeping the two apart means the persisted
+ * mode (settings IPC + preload seed) can change without touching the design system, and the
+ * design system can be restyled without touching persistence.
  *
- * Values:
- * - dark: light background, dark text (`#f2f2f2` / `#141414`); hover is brighter, pressed is
- *   dimmer;
- * - light: dark background, white text (`#1f1f1f` / `#ffffff`); hover is darker, pressed is
- *   lighter.
- *
- * `primaryShadow` is also cleared: antd gives primary buttons a primary-colored shadow by default,
- * which shows up as a blue glow on dark surfaces and clashes with the neutral button. `danger`
- * primary buttons still use the error color and are unaffected (destructive actions stay red).
- */
-const NEUTRAL_PRIMARY_BUTTON_DARK = {
-  colorPrimary: '#f2f2f2',
-  colorPrimaryHover: '#ffffff',
-  colorPrimaryActive: '#d9d9d9',
-  primaryColor: '#141414'
-} as const
-
-const NEUTRAL_PRIMARY_BUTTON_LIGHT = {
-  colorPrimary: '#1f1f1f',
-  colorPrimaryHover: '#000000',
-  colorPrimaryActive: '#3d3d3d',
-  primaryColor: '#ffffff'
-} as const
-
-/**
- * Seed for the very first render (startup splash included).
- *
- * The main process resolves the saved theme before creating the window and preload exposes it
- * synchronously, so there is no "light first, then dark" frame. Falling back to the time-based
- * auto rule only covers environments without the preload bridge.
+ * The initial mode is resolved **synchronously from the preload seed** before the first render:
+ * the main process resolves the saved theme before creating the window, so there is no
+ * "light first, then dark" flash frame. The time-based `auto` rule is only a fallback for
+ * environments without the preload bridge.
  */
 const getInitialTheme = (): { mode: ThemeMode; effective: EffectiveTheme } => {
   try {
@@ -67,7 +34,6 @@ const getInitialTheme = (): { mode: ThemeMode; effective: EffectiveTheme } => {
 }
 
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { language } = useLanguage()
   const [initialTheme] = useState(getInitialTheme)
   const [themeMode, setThemeModeState] = useState<ThemeMode>(initialTheme.mode)
   const [effectiveTheme, setEffectiveTheme] = useState<EffectiveTheme>(initialTheme.effective)
@@ -99,9 +65,14 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return () => clearInterval(interval)
   }, [themeMode])
 
-  // Sync Tailwind v4's dark class onto the document root element
+  // Sync Tailwind v4's dark class onto the document root element. The design-system token
+  // block in `ui.css` keys off the same class, so both halves switch in one commit.
+  //
+  // `useLayoutEffect`, not `useEffect`: the `--rb-*` variables live under `.dark`, so applying the
+  // class after paint would flash the light token block for one frame on a dark start. The
+  // preload seed already resolved the mode synchronously, so this runs before the first paint.
   const isDark = effectiveTheme === 'dark'
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (isDark) {
       document.documentElement.classList.add('dark')
     } else {
@@ -140,40 +111,12 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   )
 
   /**
-   * antd theme config: algorithms + neutral primary button styles (see the comments above)
-   */
-  const themeConfig = useMemo(
-    () => ({
-      algorithm: isDark ? darkAlgorithm : defaultAlgorithm,
-      components: {
-        Button: {
-          ...(isDark ? NEUTRAL_PRIMARY_BUTTON_DARK : NEUTRAL_PRIMARY_BUTTON_LIGHT),
-          primaryShadow: 'none'
-        }
-      }
-    }),
-    [isDark]
-  )
-
-  /**
-   * Center all dialogs vertically (user 2026-11-23: "none of the popups on the page are centered").
-   *
-   * antd defaults to `top: 100px`: the taller the window, the closer dialogs hug the top half, and
-   * tall dialogs such as the settings modal get their bottom clipped by the window. `centered` uses
-   * the wrap's inline-block + vertical centering, so the position depends only on window height.
-   * Set once on ConfigProvider so every `Modal` (including confirm from `Modal.useModal()`)
-   * follows. Adding `centered` per component is bound to miss one, and that one sticks to the top.
+   * `UiProvider` owns the locale (it reads the active language itself) and the whole design
+   * system, so switching a language or a theme mode never remounts the app tree.
    */
   return (
     <ThemeContext.Provider value={contextValue}>
-      <ConfigProvider
-        locale={language === 'en-US' ? enUS : zhCN}
-        theme={themeConfig}
-        getPopupContainer={() => document.body}
-        modal={{ centered: true }}
-      >
-        {children}
-      </ConfigProvider>
+      <UiProvider mode={isDark ? 'dark' : 'light'}>{children}</UiProvider>
     </ThemeContext.Provider>
   )
 }

@@ -1,5 +1,5 @@
 import React from 'react'
-import { theme } from 'antd'
+import { theme } from '@renderer/ui'
 import { useTranslation } from '@renderer/i18n'
 import { formatCompactTokens, type ContextBreakdown } from '../../utils/harness/usage'
 

@@ -581,16 +581,6 @@ body.lock-screen-active > :not(#root):not(.lock-screen-overlay) {
   font-size: 12px;
 }
 
-/* Startup gate: the splash keeps its logo above and the shared card sits below it. */
-.startup-splash-gate {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  justify-content: center;
-  width: min(420px, calc(100vw - 48px));
-  margin-top: 26px;
-}
-
 /* ======== Vault settings panel (sibling of the lock screen) ======== */
 
 /**
@@ -2880,6 +2870,12 @@ button.shell-nav-item {
 .startup-splash.is-leaving {
   opacity: 0;
   pointer-events: none;
+}
+
+/* The startup vault gate renders the shared lock-screen overlay (z-index 4000). While it is up the
+   splash must sit below that portal, otherwise its z-index 9999 layer covers the card. */
+.startup-splash.is-gated {
+  z-index: 3900;
 }
 
 /* ======== Background layer: three soft glows (warm gold / brand red / warm white) drift slowly, over a dot grid and floating dust ======== */

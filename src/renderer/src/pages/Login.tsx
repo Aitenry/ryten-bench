@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, App, Button, Checkbox, Form, Input, theme } from 'antd'
-import type { InputRef } from 'antd'
+import { Alert, App, Button, Checkbox, Form, Input, theme } from '@renderer/ui'
+import type { InputRef } from '@renderer/ui'
 import { useNavigate } from 'react-router-dom'
 import {
   RiArrowDownSLine,

@@ -15,7 +15,7 @@
  * main-process `replace` option is not requested.
  */
 import React, { useCallback, useState } from 'react'
-import { App, Button, Empty, Popconfirm, Skeleton, Tag, theme } from 'antd'
+import { App, Button, Empty, Popconfirm, Skeleton, Tag, theme } from '@renderer/ui'
 import {
   RiArrowLeftLine,
   RiDeleteBin6Line,

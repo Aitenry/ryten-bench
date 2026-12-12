@@ -10,7 +10,7 @@ import {
   Modal,
   Tooltip,
   theme
-} from 'antd'
+} from '@renderer/ui'
 import {
   FolderOutlined,
   PlusOutlined,

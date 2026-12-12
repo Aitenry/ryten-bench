@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react'
-import { Badge, Button, Progress, Tag, theme } from 'antd'
+import { Badge, Button, Progress, Tag, theme } from '@renderer/ui'
 import {
   RiCheckDoubleLine,
   RiCheckboxCircleLine,

@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { App, Image, Tooltip, theme } from 'antd'
+import { App, Image, Tooltip, theme } from '@renderer/ui'
 import {
   RiArrowDownSLine,
   RiArrowUpSLine,

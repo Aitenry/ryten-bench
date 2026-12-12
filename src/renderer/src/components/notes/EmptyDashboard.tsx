@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react'
-import { theme, Button } from 'antd'
+import { theme, Button } from '@renderer/ui'
 import {
   RiFileTextLine,
   RiCheckboxCircleLine,

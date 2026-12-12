@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Dropdown, theme } from 'antd'
-import type { MenuProps } from 'antd'
+import { Dropdown, theme } from '@renderer/ui'
+import type { MenuProps } from '@renderer/ui'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import {
   RiAiAgentLine,

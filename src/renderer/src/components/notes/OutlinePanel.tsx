@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { theme, Empty } from 'antd'
+import { theme, Empty } from '@renderer/ui'
 import { RiListCheck2, RiInformationLine } from '@remixicon/react'
 import { useEditorState, type Editor } from '@tiptap/react'
 import { useTranslation } from '@renderer/i18n'

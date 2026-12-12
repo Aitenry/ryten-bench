@@ -1,0 +1,1148 @@
+/* =============================================================================
+ * RytenBench design language — component layer
+ * -----------------------------------------------------------------------------
+ * This stylesheet is the visual half of the UI boundary. It has two jobs:
+ *
+ * 1. Restyle ant-design's behaviour layer (the adaptors still in `ui/components`) so every
+ *    component matches the product language without changing its behaviour.
+ * 2. Provide the shared structural rules (focus, overlays, data surfaces) that antd tokens
+ *    cannot express.
+ *
+ * Rules of engagement:
+ * - Never set a control's height/padding here when an antd token already does it: page-level
+ *   overrides (login, unlock panel, shell) must keep winning.
+ * - Prefix every selector with `body.rb-ui` so portalled overlays (modal, dropdown, message)
+ *   match too, and so the browser build does not restyle plugin DOM outside the app.
+ * - Use `body.rb-ui` + one antd class = specificity (0,2,1): this beats antd's one-class
+ *   cssinjs rules and compound two-class rules, without `!important`.
+ * - Colour comes from `--rb-*` custom properties emitted by `ui/tokens.ts`. No literal palette
+ *   values here (except transparent/currentColor) — the theme switch is the variables' job.
+ * ========================================================================== */
+
+/* ---------------------------------------------------------------------------
+ * Base
+ * ------------------------------------------------------------------------ */
+
+body.rb-ui {
+  background: var(--rb-bg-layout);
+  color: var(--rb-text);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+body.rb-ui ::selection {
+  background: color-mix(in srgb, var(--rb-primary) 26%, transparent);
+}
+
+/*
+ * No blanket `:focus-visible` rule.
+ *
+ * The first cut of this stylesheet outlined every focusable element under `body.rb-ui`, which
+ * drew a 2px box around the notes/Markdown editor (a `contenteditable` that deliberately sets
+ * `outline: none`). Focus affordances belong to the component: antd controls, buttons, the modal
+ * close button and the slider handle get their own ring below, and the app's custom controls
+ * (`main.css`, `git-detail.css`, …) already define theirs. A global outline is both visually
+ * wrong on editors and impossible to override without a specificity fight.
+ */
+
+/* Reduced motion: the app is dense and animated by default; respect the OS preference. */
+@media (prefers-reduced-motion: reduce) {
+  body.rb-ui *,
+  body.rb-ui *::before,
+  body.rb-ui *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+ * Buttons
+ * ------------------------------------------------------------------------ */
+
+body.rb-ui .ant-btn {
+  font-weight: 500;
+  box-shadow: none;
+  transition:
+    background-color var(--rb-motion-fast, 0.1s) ease,
+    border-color var(--rb-motion-fast, 0.1s) ease,
+    color var(--rb-motion-fast, 0.1s) ease;
+}
+
+/* Solid primary / danger: neutral inverted surface, no coloured glow. */
+body.rb-ui .ant-btn.ant-btn-color-primary.ant-btn-variant-solid {
+  background: var(--rb-control-on);
+  border-color: transparent;
+  color: var(--rb-control-on-fg);
+}
+
+body.rb-ui .ant-btn.ant-btn-color-primary.ant-btn-variant-solid:not(:disabled):hover {
+  background: var(--rb-control-on-hover);
+  border-color: transparent;
+  color: var(--rb-control-on-fg);
+}
+
+body.rb-ui .ant-btn.ant-btn-color-primary.ant-btn-variant-solid:not(:disabled):active {
+  background: var(--rb-control-on-active);
+  border-color: transparent;
+}
+
+/* Default (outlined) buttons: hairline border, quiet hover fill. */
+body.rb-ui .ant-btn.ant-btn-color-default.ant-btn-variant-outlined {
+  border-color: var(--rb-border);
+  background: transparent;
+}
+
+body.rb-ui .ant-btn.ant-btn-color-default.ant-btn-variant-outlined:not(:disabled):hover {
+  border-color: var(--rb-border-strong);
+  background: var(--rb-fill-quaternary);
+}
+
+/* Text buttons: no chrome until hovered. (Filtered by colour so danger/link text keeps its hue.) */
+body.rb-ui .ant-btn.ant-btn-color-default.ant-btn-variant-text {
+  color: var(--rb-text-secondary);
+}
+
+body.rb-ui .ant-btn.ant-btn-color-default.ant-btn-variant-text:not(:disabled):hover {
+  background: var(--rb-fill-tertiary);
+  color: var(--rb-text);
+}
+
+/* Link buttons keep the semantic link colour. */
+body.rb-ui .ant-btn.ant-btn-color-default.ant-btn-variant-link {
+  color: var(--rb-link);
+}
+
+/* Keyboard focus: a neutral ring, not antd's coloured glow. */
+body.rb-ui .ant-btn:focus-visible {
+  outline: 2px solid var(--rb-focus-ring);
+  outline-offset: 1px;
+}
+
+body.rb-ui .ant-btn:disabled {
+  color: var(--rb-text-quaternary);
+}
+
+body.rb-ui .ant-btn.ant-btn-dangerous.ant-btn-variant-solid {
+  background: var(--rb-error);
+  border-color: transparent;
+  color: #fff;
+}
+
+body.rb-ui .ant-btn.ant-btn-dangerous.ant-btn-variant-solid:not(:disabled):hover {
+  background: color-mix(in srgb, var(--rb-error) 84%, #fff);
+  border-color: transparent;
+}
+
+/* ---------------------------------------------------------------------------
+ * Text inputs (Input / InputNumber / Picker share the outlined control surface)
+ * ------------------------------------------------------------------------ */
+
+body.rb-ui .ant-input,
+body.rb-ui .ant-input-affix-wrapper,
+body.rb-ui .ant-input-number,
+body.rb-ui .ant-picker,
+body.rb-ui .ant-select.ant-select-outlined {
+  border-color: var(--rb-border-secondary);
+  background: var(--rb-fill-quaternary);
+  transition:
+    border-color 0.12s ease,
+    box-shadow 0.12s ease,
+    background-color 0.12s ease;
+}
+
+body.rb-ui .ant-input:hover,
+body.rb-ui .ant-input-affix-wrapper:hover,
+body.rb-ui .ant-input-number:hover,
+body.rb-ui .ant-picker:hover,
+body.rb-ui .ant-select.ant-select-outlined:hover {
+  border-color: var(--rb-border);
+}
+
+body.rb-ui .ant-input:focus,
+body.rb-ui .ant-input-focused,
+body.rb-ui .ant-input-affix-wrapper:focus-within,
+body.rb-ui .ant-input-number:focus-within,
+body.rb-ui .ant-picker-focused,
+body.rb-ui .ant-select.ant-select-outlined.ant-select-focused {
+  border-color: var(--rb-border-strong);
+  box-shadow: 0 0 0 2px var(--rb-focus-ring);
+  background: var(--rb-fill-tertiary);
+}
+
+body.rb-ui .ant-input::placeholder,
+body.rb-ui .ant-input-number-input::placeholder,
+body.rb-ui .ant-picker input::placeholder,
+body.rb-ui .ant-select .ant-select-placeholder {
+  color: var(--rb-text-quaternary);
+}
+
+body.rb-ui .ant-input-affix-wrapper .ant-input-prefix,
+body.rb-ui .ant-input-affix-wrapper .ant-input-suffix {
+  color: var(--rb-text-tertiary);
+}
+
+/*
+ * The affix wrapper (password / prefix / clear-icon inputs) owns the control surface. The inner
+ * <input> also matches the `.ant-input` rule above, so without this it painted the quaternary fill
+ * a second time: a visibly lighter rectangle inside the wrapper (vault unlock passphrase input).
+ */
+body.rb-ui .ant-input-affix-wrapper .ant-input {
+  background: transparent;
+}
+
+body.rb-ui .ant-input-affix-wrapper .ant-input:hover,
+body.rb-ui .ant-input-affix-wrapper .ant-input:focus {
+  background: transparent;
+}
+
+body.rb-ui .ant-input-data-count,
+body.rb-ui .ant-input-textarea .ant-input-data-count {
+  color: var(--rb-text-quaternary);
+  font-size: 11px;
+}
+
+/*
+ * Borderless inputs keep their own variant: no box, no outline.
+ *
+ * antd's borderless variant still paints a 1px `activeBorderColor` (blue) `:focus-visible`
+ * outline — inside a decorated wrapper such as the document-properties tag field that reads as a
+ * stray blue rectangle. Borderless means borderless; the caret and the surrounding control carry
+ * the focus affordance (same rule as the notes editor).
+ */
+body.rb-ui .ant-input-borderless:focus,
+body.rb-ui .ant-input-borderless:focus-visible,
+body.rb-ui .ant-input-borderless:has(input:focus-visible),
+body.rb-ui .ant-input-affix-wrapper-borderless:focus,
+body.rb-ui .ant-input-affix-wrapper-borderless:focus-within,
+body.rb-ui .ant-input-affix-wrapper-borderless:focus-visible,
+body.rb-ui .ant-input-affix-wrapper-borderless:has(input:focus-visible) {
+  outline: none;
+  box-shadow: none;
+  background: transparent;
+}
+
+/* ---------------------------------------------------------------------------
+ * Select
+ * ------------------------------------------------------------------------ */
+
+body.rb-ui .ant-select-dropdown {
+  padding: 4px;
+  border: 1px solid var(--rb-border-secondary);
+  border-radius: 10px;
+  background: var(--rb-popup-bg);
+  box-shadow: var(--rb-shadow-secondary);
+}
+
+body.rb-ui .ant-select-dropdown .ant-select-item {
+  min-height: 28px;
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 12.5px;
+}
+
+body.rb-ui .ant-select-dropdown .ant-select-item.ant-select-item-option-active:not(.ant-select-item-option-disabled) {
+  background: var(--rb-fill-tertiary);
+}
+
+body.rb-ui .ant-select-dropdown .ant-select-item.ant-select-item-option-selected:not(.ant-select-item-option-disabled) {
+  background: var(--rb-fill-secondary);
+  color: var(--rb-text);
+  font-weight: 500;
+}
+
+body.rb-ui .ant-select .ant-select-selection-item,
+body.rb-ui .ant-select .ant-select-selection-placeholder {
+  color: var(--rb-text);
+}
+
+body.rb-ui .ant-select .ant-select-selection-placeholder {
+  color: var(--rb-text-quaternary);
+}
+
+body.rb-ui .ant-select .ant-select-arrow {
+  color: var(--rb-text-tertiary);
+}
+
+/* Multiple-select tags are compact pills, matching Tag. */
+body.rb-ui .ant-select-multiple .ant-select-selection-item {
+  border-radius: 999px;
+  background: var(--rb-fill-tertiary);
+  border-color: transparent;
+  font-size: 11.5px;
+}
+
+/* ---------------------------------------------------------------------------
+ * Dropdown / context menus
+ * ------------------------------------------------------------------------ */
+
+body.rb-ui .ant-dropdown .ant-dropdown-menu {
+  padding: 4px;
+  border: 1px solid var(--rb-border-secondary);
+  border-radius: 10px;
+  background: var(--rb-popup-bg);
+  box-shadow: var(--rb-shadow-secondary);
+}
+
+body.rb-ui .ant-dropdown .ant-dropdown-menu-item,
+body.rb-ui .ant-dropdown .ant-dropdown-menu-submenu-title {
+  min-height: 30px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  gap: 8px;
+}
+
+body.rb-ui .ant-dropdown .ant-dropdown-menu-item:hover,
+body.rb-ui .ant-dropdown .ant-dropdown-menu-submenu-title:hover {
+  background: var(--rb-fill-tertiary);
+}
+
+body.rb-ui .ant-dropdown .ant-dropdown-menu-item-icon,
+body.rb-ui .ant-dropdown .ant-dropdown-menu-submenu-title .anticon {
+  color: var(--rb-text-tertiary);
+}
+
+body.rb-ui .ant-dropdown .ant-dropdown-menu-item-danger {
+  color: var(--rb-error);
+}
+
+body.rb-ui .ant-dropdown .ant-dropdown-menu-item-divider,
+body.rb-ui .ant-dropdown .ant-dropdown-menu-item-group-title {
+  border-color: var(--rb-border-secondary);
+  color: var(--rb-text-quaternary);
+  font-size: 11px;
+}
+
+/* antd v6 submenu title misses `align-items: center` (see docs/ui/01-design-language.md). */
+body.rb-ui .ant-dropdown .ant-dropdown-menu-submenu-title {
+  align-items: center;
+}
+
+/* ---------------------------------------------------------------------------
+ * Tooltip / Popover / Popconfirm
+ * ------------------------------------------------------------------------ */
+
+body.rb-ui .ant-tooltip .ant-tooltip-container {
+  border: 1px solid var(--rb-border-secondary);
+  border-radius: 8px;
+  background: var(--rb-tooltip-bg);
+  color: var(--rb-tooltip-fg);
+  padding: 5px 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  box-shadow: var(--rb-shadow-secondary);
+}
+
+body.rb-ui .ant-tooltip .ant-tooltip-arrow {
+  background: transparent;
+}
+
+body.rb-ui .ant-tooltip .ant-tooltip-arrow::before {
+  background: var(--rb-tooltip-bg);
+}
+
+body.rb-ui .ant-popover .ant-popover-container,
+body.rb-ui .ant-popover .ant-popover-inner {
+  border: 1px solid var(--rb-border-secondary);
+  border-radius: 10px;
+  background: var(--rb-popup-bg);
+  box-shadow: var(--rb-shadow-secondary);
+}
+
+body.rb-ui .ant-popover .ant-popover-title {
+  font-size: 13px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--rb-border-secondary);
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+}
+
+body.rb-ui .ant-popover .ant-popover-inner-content {
+  font-size: 12.5px;
+  color: var(--rb-text-secondary);
+}
+
+body.rb-ui .ant-popconfirm .ant-popconfirm-inner-content {
+  font-size: 12.5px;
+}
+
+/* ---------------------------------------------------------------------------
+ * Modal / Drawer
+ * ------------------------------------------------------------------------ */
+
+body.rb-ui .ant-modal .ant-modal-container {
+  border: 1px solid var(--rb-border-secondary);
+  border-radius: 12px;
+  background: var(--rb-bg-elevated);
+  box-shadow: var(--rb-shadow-secondary);
+  padding: 0;
+  overflow: hidden;
+}
+
+body.rb-ui .ant-modal .ant-modal-header {
+  padding: 16px 20px 0;
+  border-bottom: none;
+  background: transparent;
+}
+
+body.rb-ui .ant-modal .ant-modal-title {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--rb-text);
+}
+
+body.rb-ui .ant-modal .ant-modal-body {
+  padding: 14px 20px;
+  font-size: 12.5px;
+  color: var(--rb-text-secondary);
+}
+
+body.rb-ui .ant-modal .ant-modal-footer {
+  margin-top: 0;
+  padding: 12px 20px 16px;
+  border-top: 1px solid var(--rb-border-secondary);
+  background: transparent;
+}
+
+body.rb-ui .ant-modal .ant-modal-close {
+  top: 13px;
+  inset-inline-end: 13px;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  color: var(--rb-text-tertiary);
+}
+
+body.rb-ui .ant-modal .ant-modal-close:hover {
+  background: var(--rb-fill-tertiary);
+  color: var(--rb-text);
+}
+
+body.rb-ui .ant-modal .ant-modal-close:focus-visible {
+  outline: 2px solid var(--rb-focus-ring);
+  outline-offset: 1px;
+  box-shadow: none;
+}
+
+body.rb-ui .ant-modal-mask {
+  background: var(--rb-mask);
+}
+
+/* Confirm dialogs are compact: keep the confirm body's own padding, no footer divider. */
+body.rb-ui .ant-modal-confirm .ant-modal-body {
+  padding: 8px 20px 4px;
+}
+
+body.rb-ui .ant-drawer .ant-drawer-section,
+body.rb-ui .ant-drawer .ant-drawer-content {
+  background: var(--rb-bg-elevated);
+}
+
+body.rb-ui .ant-drawer .ant-drawer-header {
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--rb-border-secondary);
+}
+
+body.rb-ui .ant-drawer .ant-drawer-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+body.rb-ui .ant-drawer .ant-drawer-body {
+  padding: 18px;
+  font-size: 12.5px;
+}
+
+body.rb-ui .ant-drawer .ant-drawer-footer {
+  border-top: 1px solid var(--rb-border-secondary);
+  padding: 12px 18px;
+}
+
+/* ---------------------------------------------------------------------------
+ * Message / Notification
+ * ------------------------------------------------------------------------ */
+
+body.rb-ui .ant-message .ant-message-notice {
+  border: 1px solid var(--rb-border-secondary);
+  border-radius: 10px;
+  background: var(--rb-bg-elevated);
+  box-shadow: var(--rb-shadow-secondary);
+  font-size: 12.5px;
+}
+
+body.rb-ui .ant-notification .ant-notification-notice {
+  border: 1px solid var(--rb-border-secondary);
+  border-radius: 12px;
+  background: var(--rb-bg-elevated);
+  box-shadow: var(--rb-shadow-secondary);
+}
+
+body.rb-ui .ant-notification .ant-notification-notice-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+body.rb-ui .ant-notification .ant-notification-notice-description {
+  font-size: 12px;
+  color: var(--rb-text-secondary);
+}
+
+/* ---------------------------------------------------------------------------
+ * Selection controls
+ * ------------------------------------------------------------------------ */
+
+body.rb-ui .ant-switch {
+  background: var(--rb-control-off);
+  box-shadow: none;
+}
+
+body.rb-ui .ant-switch.ant-switch-checked {
+  background: var(--rb-control-on);
+}
+
+body.rb-ui .ant-switch .ant-switch-handle::before {
+  background: var(--rb-bg-container);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.24);
+}
+
+body.rb-ui .ant-switch.ant-switch-checked .ant-switch-handle::before {
+  background: var(--rb-control-on-fg);
+}
+
+body.rb-ui .ant-switch.ant-switch-disabled {
+  opacity: 0.45;
+}
+
+body.rb-ui .ant-checkbox .ant-checkbox-inner {
+  border-radius: 5px;
+  border-color: var(--rb-border);
+  background: transparent;
+}
+
+body.rb-ui .ant-checkbox:hover .ant-checkbox-inner {
+  border-color: var(--rb-border-strong);
+}
+
+body.rb-ui .ant-checkbox-checked .ant-checkbox-inner {
+  background: var(--rb-control-on);
+  border-color: var(--rb-control-on);
+}
+
+body.rb-ui .ant-checkbox-checked .ant-checkbox-inner::after {
+  border-color: var(--rb-control-on-fg);
+}
+
+body.rb-ui .ant-checkbox-wrapper:hover .ant-checkbox-inner,
+body.rb-ui .ant-checkbox:hover .ant-checkbox-inner {
+  border-color: var(--rb-border-strong);
+}
+
+body.rb-ui .ant-checkbox-wrapper-checked:hover .ant-checkbox-checked .ant-checkbox-inner {
+  border-color: var(--rb-control-on);
+}
+
+body.rb-ui .ant-radio .ant-radio-inner {
+  border-color: var(--rb-border);
+  background: transparent;
+}
+
+body.rb-ui .ant-radio:hover .ant-radio-inner {
+  border-color: var(--rb-border-strong);
+}
+
+body.rb-ui .ant-radio-checked .ant-radio-inner {
+  border-color: var(--rb-control-on);
+}
+
+body.rb-ui .ant-radio-checked .ant-radio-inner::after {
+  background: var(--rb-control-on);
+}
+
+body.rb-ui .ant-radio-button-wrapper {
+  border-color: var(--rb-border-secondary);
+  color: var(--rb-text-secondary);
+}
+
+body.rb-ui .ant-radio-button-wrapper-checked:not(.ant-radio-button-wrapper-disabled) {
+  background: var(--rb-control-on);
+  border-color: var(--rb-control-on);
+  color: var(--rb-control-on-fg);
+}
+
+body.rb-ui .ant-radio-button-wrapper-checked:not(.ant-radio-button-wrapper-disabled):hover {
+  background: var(--rb-control-on-hover);
+  border-color: var(--rb-control-on-hover);
+  color: var(--rb-control-on-fg);
+}
+
+/* ---------------------------------------------------------------------------
+ * Segmented
+ * ------------------------------------------------------------------------ */
+
+body.rb-ui .ant-segmented {
+  border-radius: 9px;
+  padding: 2px;
+}
+
+body.rb-ui .ant-segmented .ant-segmented-item {
+  border-radius: 7px;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
+}
+
+body.rb-ui .ant-segmented .ant-segmented-item.ant-segmented-item-selected {
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+}
+
+body.rb-ui .ant-segmented .ant-segmented-item-label {
+  font-size: 12.5px;
+  line-height: 24px;
+  min-height: 24px;
+  padding: 0 10px;
+}
+
+body.rb-ui .ant-segmented.ant-segmented-sm .ant-segmented-item-label {
+  min-height: 20px;
+  line-height: 20px;
+  font-size: 11.5px;
+}
+
+/* ---------------------------------------------------------------------------
+ * Slider
+ * ------------------------------------------------------------------------ */
+
+body.rb-ui .ant-slider .ant-slider-rail {
+  background: var(--rb-fill-secondary);
+}
+
+body.rb-ui .ant-slider .ant-slider-track {
+  background: var(--rb-control-on);
+}
+
+body.rb-ui .ant-slider .ant-slider-handle::after {
+  background: var(--rb-control-on);
+  box-shadow: 0 0 0 2px var(--rb-control-on);
+}
+
+body.rb-ui .ant-slider:hover .ant-slider-handle::after {
+  box-shadow:
+    0 0 0 2px var(--rb-control-on),
+    0 0 0 6px var(--rb-focus-ring);
+}
+
+body.rb-ui .ant-slider .ant-slider-handle:focus-visible::after {
+  box-shadow:
+    0 0 0 2px var(--rb-control-on),
+    0 0 0 6px var(--rb-focus-ring-strong);
+}
+
+/* ---------------------------------------------------------------------------
+ * Tags / Badges / Avatars
+ * ------------------------------------------------------------------------ */
+
+body.rb-ui .ant-tag {
+  border-radius: 999px;
+  border: 1px solid transparent;
+  margin-inline-end: 6px;
+  padding-inline: 8px;
+  font-size: 11.5px;
+  line-height: 18px;
+  font-weight: 500;
+}
+
+body.rb-ui .ant-tag.ant-tag-filled {
+  border-color: transparent;
+}
+
+body.rb-ui .ant-tag .ant-tag-close-icon {
+  margin-inline-start: 4px;
+  opacity: 0.6;
+}
+
+body.rb-ui .ant-badge .ant-badge-count {
+  font-size: 10px;
+  min-width: 16px;
+  height: 16px;
+  line-height: 16px;
+  padding-inline: 4px;
+  box-shadow: 0 0 0 1px var(--rb-bg-container);
+}
+
+body.rb-ui .ant-avatar {
+  background: var(--rb-fill-tertiary);
+  color: var(--rb-text-secondary);
+}
+
+/* ---------------------------------------------------------------------------
+ * Table
+ * ------------------------------------------------------------------------ */
+
+body.rb-ui .ant-table {
+  background: transparent;
+  font-size: 12.5px;
+}
+
+body.rb-ui .ant-table .ant-table-thead > tr > th {
+  background: transparent;
+  color: var(--rb-text-tertiary);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  border-bottom: 1px solid var(--rb-border-secondary);
+}
+
+body.rb-ui .ant-table .ant-table-tbody > tr > td {
+  border-bottom: 1px solid var(--rb-border-secondary);
+}
+
+body.rb-ui .ant-table .ant-table-tbody > tr:last-child > td {
+  border-bottom: none;
+}
+
+body.rb-ui .ant-table .ant-table-tbody > tr.ant-table-row:hover > td {
+  background: var(--rb-fill-quaternary);
+}
+
+body.rb-ui .ant-table .ant-table-placeholder .ant-table-cell {
+  border-bottom: none;
+}
+
+/* ---------------------------------------------------------------------------
+ * Tabs
+ * ------------------------------------------------------------------------ */
+
+body.rb-ui .ant-tabs .ant-tabs-tab {
+  padding: 7px 2px;
+}
+
+body.rb-ui .ant-tabs .ant-tabs-tab .ant-tabs-tab-btn {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+body.rb-ui .ant-tabs .ant-tabs-ink-bar {
+  height: 2px;
+  border-radius: 2px;
+}
+
+body.rb-ui .ant-tabs .ant-tabs-nav {
+  margin-bottom: 12px;
+}
+
+/* ---------------------------------------------------------------------------
+ * Collapse
+ * ------------------------------------------------------------------------ */
+
+body.rb-ui .ant-collapse {
+  border: none;
+  background: transparent;
+}
+
+body.rb-ui .ant-collapse .ant-collapse-item {
+  border-bottom: none;
+}
+
+body.rb-ui .ant-collapse .ant-collapse-header {
+  border-radius: 8px;
+  transition: background-color 0.12s ease;
+}
+
+body.rb-ui .ant-collapse .ant-collapse-header:hover {
+  background: var(--rb-fill-quaternary);
+}
+
+body.rb-ui .ant-collapse .ant-collapse-expand-icon {
+  color: var(--rb-text-tertiary);
+}
+
+body.rb-ui .ant-collapse .ant-collapse-content {
+  background: transparent;
+  border-top: none;
+}
+
+body.rb-ui .ant-collapse .ant-collapse-content-box {
+  color: var(--rb-text-secondary);
+  font-size: 12.5px;
+}
+
+/* ---------------------------------------------------------------------------
+ * Pagination
+ * ------------------------------------------------------------------------ */
+
+body.rb-ui .ant-pagination .ant-pagination-item {
+  border-radius: 6px;
+  border-color: transparent;
+  font-size: 12px;
+}
+
+body.rb-ui .ant-pagination .ant-pagination-item:not(.ant-pagination-item-active):hover {
+  background: var(--rb-fill-tertiary);
+}
+
+body.rb-ui .ant-pagination .ant-pagination-item-active {
+  border-color: transparent;
+}
+
+body.rb-ui .ant-pagination .ant-pagination-item-active a {
+  color: var(--rb-control-on-fg);
+}
+
+body.rb-ui .ant-pagination .ant-pagination-prev .ant-pagination-item-link,
+body.rb-ui .ant-pagination .ant-pagination-next .ant-pagination-item-link {
+  border-radius: 6px;
+  border-color: transparent;
+}
+
+/* ---------------------------------------------------------------------------
+ * Descriptions
+ * ------------------------------------------------------------------------ */
+
+body.rb-ui .ant-descriptions .ant-descriptions-item-label {
+  color: var(--rb-text-tertiary);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+body.rb-ui .ant-descriptions .ant-descriptions-item-content {
+  color: var(--rb-text);
+  font-size: 12.5px;
+}
+
+body.rb-ui .ant-descriptions .ant-descriptions-row > th,
+body.rb-ui .ant-descriptions .ant-descriptions-row > td {
+  padding-bottom: 8px;
+}
+
+/* ---------------------------------------------------------------------------
+ * Feedback: Alert / Progress / Skeleton / Spin / Empty / Result
+ * ------------------------------------------------------------------------ */
+
+body.rb-ui .ant-alert {
+  border: 1px solid var(--rb-border-secondary);
+  border-radius: 10px;
+}
+
+body.rb-ui .ant-alert .ant-alert-title {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+body.rb-ui .ant-alert .ant-alert-description {
+  font-size: 12px;
+  color: var(--rb-text-secondary);
+}
+
+body.rb-ui .ant-progress .ant-progress-indicator {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--rb-text-tertiary);
+}
+
+body.rb-ui .ant-skeleton .ant-skeleton-title,
+body.rb-ui .ant-skeleton .ant-skeleton-paragraph > li {
+  background: var(--rb-skeleton);
+  border-radius: 5px;
+}
+
+body.rb-ui .ant-skeleton.ant-skeleton-active .ant-skeleton-title,
+body.rb-ui .ant-skeleton.ant-skeleton-active .ant-skeleton-paragraph > li {
+  background: linear-gradient(
+    90deg,
+    var(--rb-skeleton) 25%,
+    var(--rb-skeleton-highlight) 37%,
+    var(--rb-skeleton) 63%
+  );
+  background-size: 400% 100%;
+}
+
+body.rb-ui .ant-spin .ant-spin-dot-item {
+  background: var(--rb-text-secondary);
+}
+
+body.rb-ui .ant-spin .ant-spin-text {
+  color: var(--rb-text-tertiary);
+  font-size: 12px;
+}
+
+body.rb-ui .ant-empty {
+  margin-block: 18px;
+}
+
+body.rb-ui .ant-empty .ant-empty-description {
+  color: var(--rb-text-tertiary);
+  font-size: 12px;
+}
+
+body.rb-ui .ant-empty .ant-empty-image {
+  opacity: 0.5;
+}
+
+body.rb-ui .ant-empty .ant-empty-image svg {
+  filter: grayscale(1);
+}
+
+/* ---------------------------------------------------------------------------
+ * Form
+ * ------------------------------------------------------------------------ */
+
+body.rb-ui .ant-form .ant-form-item .ant-form-item-label > label {
+  font-size: 12px;
+  color: var(--rb-text-secondary);
+  font-weight: 500;
+}
+
+body.rb-ui .ant-form .ant-form-item .ant-form-item-label > label.ant-form-item-required::before {
+  color: var(--rb-error);
+}
+
+body.rb-ui .ant-form .ant-form-item .ant-form-item-explain-error {
+  font-size: 11.5px;
+  margin-top: 4px;
+}
+
+body.rb-ui .ant-form .ant-form-item-extra {
+  font-size: 11.5px;
+  color: var(--rb-text-quaternary);
+  margin-top: 4px;
+}
+
+/* ---------------------------------------------------------------------------
+ * Date / time pickers
+ * ------------------------------------------------------------------------ */
+
+body.rb-ui .ant-picker-dropdown {
+  border: 1px solid var(--rb-border-secondary);
+  border-radius: 10px;
+  background: var(--rb-popup-bg);
+  box-shadow: var(--rb-shadow-secondary);
+}
+
+body.rb-ui .ant-picker-dropdown .ant-picker-panel-container {
+  border-radius: 10px;
+  background: transparent;
+  box-shadow: none;
+}
+
+/* Time-only pickers fill the dropdown (see the time-panel block below); date panels keep their
+   intrinsic calendar width instead of stretching to a wide input. */
+body.rb-ui .ant-picker-dropdown .ant-picker-time-panel-container {
+  width: 100%;
+}
+
+body.rb-ui .ant-picker-dropdown .ant-picker-header {
+  border-bottom: 1px solid var(--rb-border-secondary);
+  color: var(--rb-text);
+}
+
+body.rb-ui .ant-picker-dropdown .ant-picker-cell .ant-picker-cell-inner {
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+body.rb-ui .ant-picker-dropdown .ant-picker-cell-in-view.ant-picker-cell-today .ant-picker-cell-inner::before {
+  border-color: var(--rb-border-strong);
+  border-radius: 6px;
+}
+
+body.rb-ui .ant-picker-dropdown .ant-picker-cell-in-view.ant-picker-cell-selected .ant-picker-cell-inner,
+body.rb-ui .ant-picker-dropdown .ant-picker-cell-in-view.ant-picker-cell-range-start .ant-picker-cell-inner,
+body.rb-ui .ant-picker-dropdown .ant-picker-cell-in-view.ant-picker-cell-range-end .ant-picker-cell-inner {
+  background: var(--rb-control-on);
+  color: var(--rb-control-on-fg);
+}
+
+/*
+ * Time panel.
+ *
+ * The stock panel is two 56px columns plus a 43px footer inside a dropdown that is at least as
+ * wide as the input; the panel therefore sat left-aligned with an empty band on the right, the
+ * footer buttons hugged the edges and the full-height list cells looked like a raw list. The
+ * rules below make the panel fill the dropdown, give each column a hairline, centre the numbers
+ * in 28px pill cells and turn the footer into a compact toolbar.
+ */
+body.rb-ui .ant-picker-dropdown .ant-picker-time-panel-container .ant-picker-panel-layout,
+body.rb-ui .ant-picker-dropdown .ant-picker-time-panel-container .ant-picker-panel-layout > div,
+body.rb-ui .ant-picker-dropdown .ant-picker-time-panel-container .ant-picker-panel {
+  width: 100%;
+}
+
+body.rb-ui .ant-picker-dropdown .ant-picker-time-panel-container .ant-picker-panel-layout > div {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+body.rb-ui .ant-picker-dropdown .ant-picker-time-panel-container .ant-picker-time-panel {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 6px 4px 2px;
+}
+
+body.rb-ui .ant-picker-dropdown .ant-picker-time-panel-container .ant-picker-time-panel .ant-picker-content {
+  display: flex;
+  width: 100%;
+}
+
+body.rb-ui .ant-picker-dropdown .ant-picker-time-panel-container .ant-picker-time-panel-column {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+  padding: 0 2px;
+  border-inline-end: none;
+  /* antd sets `scrollbar-width: thin` + `scrollbar-color`; in Chromium those standard properties
+     disable the `::-webkit-scrollbar` rules below. Reset them so the 3px thumb actually paints. */
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+
+body.rb-ui .ant-picker-dropdown .ant-picker-time-panel-column:not(:first-child) {
+  border-inline-start: 1px solid var(--rb-border-secondary);
+}
+
+body.rb-ui .ant-picker-dropdown .ant-picker-time-panel-column::-webkit-scrollbar {
+  width: 3px;
+}
+
+body.rb-ui .ant-picker-dropdown .ant-picker-time-panel-column::-webkit-scrollbar-thumb {
+  background-color: var(--rb-fill-tertiary);
+}
+
+body.rb-ui .ant-picker-dropdown .ant-picker-time-panel-cell {
+  margin: 0 4px;
+}
+
+body.rb-ui .ant-picker-dropdown .ant-picker-time-panel-cell .ant-picker-time-panel-cell-inner {
+  width: auto;
+  height: 28px;
+  line-height: 28px;
+  padding: 0;
+  border-radius: 6px;
+  text-align: center;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+body.rb-ui .ant-picker-dropdown .ant-picker-time-panel-cell:hover .ant-picker-time-panel-cell-inner {
+  background: var(--rb-fill-quaternary);
+}
+
+body.rb-ui .ant-picker-dropdown .ant-picker-time-panel-cell.ant-picker-time-panel-cell-selected .ant-picker-time-panel-cell-inner {
+  background: var(--rb-fill-tertiary);
+  color: var(--rb-text);
+  font-weight: 600;
+}
+
+body.rb-ui .ant-picker-dropdown .ant-picker-footer {
+  padding: 6px 8px;
+  border-top: 1px solid var(--rb-border-secondary);
+}
+
+body.rb-ui .ant-picker-dropdown .ant-picker-ranges {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+body.rb-ui .ant-picker-dropdown .ant-picker-now,
+body.rb-ui .ant-picker-dropdown .ant-picker-ok {
+  display: flex;
+  align-items: center;
+  line-height: 1;
+}
+
+body.rb-ui .ant-picker-dropdown .ant-picker-now-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  color: var(--rb-link);
+  font-size: 12px;
+}
+
+body.rb-ui .ant-picker-dropdown .ant-picker-now-btn:hover {
+  background: var(--rb-fill-tertiary);
+}
+
+body.rb-ui .ant-picker-dropdown .ant-picker-ok .ant-btn {
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 24px;
+}
+
+/* ---------------------------------------------------------------------------
+ * Tree
+ * ------------------------------------------------------------------------ */
+
+body.rb-ui .ant-tree .ant-tree-treenode {
+  padding: 1px 0;
+  border-radius: 6px;
+}
+
+body.rb-ui .ant-tree .ant-tree-node-content-wrapper {
+  border-radius: 6px;
+  transition: background-color 0.12s ease;
+}
+
+body.rb-ui .ant-tree .ant-tree-node-content-wrapper:hover {
+  background: var(--rb-fill-quaternary);
+}
+
+body.rb-ui .ant-tree .ant-tree-node-content-wrapper.ant-tree-node-selected {
+  background: var(--rb-fill-tertiary);
+  color: var(--rb-text);
+}
+
+body.rb-ui .ant-tree .ant-tree-switcher {
+  color: var(--rb-text-quaternary);
+}
+
+/* ---------------------------------------------------------------------------
+ * Image preview
+ * ------------------------------------------------------------------------ */
+
+body.rb-ui .ant-image-preview-root .ant-image-preview-mask {
+  background: var(--rb-mask);
+}
+
+body.rb-ui .ant-image-preview-root .ant-image-preview-img {
+  border-radius: 10px;
+}
+
+/* ---------------------------------------------------------------------------
+ * Card
+ * ------------------------------------------------------------------------ */
+
+body.rb-ui .ant-card {
+  border: 1px solid var(--rb-border-secondary);
+  border-radius: var(--rb-radius-lg);
+  background: var(--rb-bg-container);
+}
+
+body.rb-ui .ant-card .ant-card-head {
+  border-bottom: 1px solid var(--rb-border-secondary);
+  font-weight: 600;
+}
+
+body.rb-ui .ant-card .ant-card-head-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* ---------------------------------------------------------------------------
+ * Scroll areas inside overlays keep the app's thin scrollbar (shared with main.css)
+ * ------------------------------------------------------------------------ */
+
+body.rb-ui .ant-modal-body.app-modal-scroll {
+  padding-right: var(--app-modal-scroll-gutter, 6px);
+}

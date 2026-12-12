@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { theme } from 'antd'
+import { theme } from '@renderer/ui'
 import { RiQuestionAnswerLine } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
 import type { PendingQuestionView } from '../../../../shared/harness/types'

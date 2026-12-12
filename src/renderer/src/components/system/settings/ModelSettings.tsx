@@ -19,7 +19,7 @@ import {
   Checkbox,
   Collapse,
   type TreeDataNode
-} from 'antd'
+} from '@renderer/ui'
 import { SkeletonSettingRows } from '@renderer/components/system/Skeleton'
 import {
   PlusOutlined,

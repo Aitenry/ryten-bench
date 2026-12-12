@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Tooltip } from 'antd'
+import { Tooltip } from '@renderer/ui'
 
 /** Monospace digits: counters use monospace glyphs so the row does not jitter as the digit count changes */
 export const MONO_FONT = "'JetBrains Mono', 'Cascadia Code', Consolas, 'Courier New', monospace"

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react'
-import { theme } from 'antd'
+import { theme } from '@renderer/ui'
 import {
   RiCompass3Line,
   RiFolder3Line,

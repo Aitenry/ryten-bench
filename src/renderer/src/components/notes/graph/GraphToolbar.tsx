@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react'
-import { Button, Space, Input, Flex, Typography, Select, Modal, Tag } from 'antd'
+import { Button, Space, Input, Flex, Typography, Select, Modal, Tag } from '@renderer/ui'
 import { SyncOutlined, SearchOutlined } from '@ant-design/icons'
 import { RiApps2AddLine } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'

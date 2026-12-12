@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Input, Modal } from 'antd'
+import { Input, Modal } from '@renderer/ui'
 import { useTranslation } from '@renderer/i18n'
 
 interface ImageCaptionModalProps {

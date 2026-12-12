@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import * as echarts from 'echarts'
 import type { EChartsOption } from 'echarts'
-import { Button, theme } from 'antd'
+import { Button, theme } from '@renderer/ui'
 import { RiEyeLine, RiEyeOffLine } from '@remixicon/react'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { useTranslation } from '@renderer/i18n'

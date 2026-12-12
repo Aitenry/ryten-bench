@@ -20,6 +20,7 @@ import {
 } from '../data-platform/app/settings-sync'
 import { changeRecorder, notifyLocalChange, recordingEnabled } from '../data-platform/live'
 import { SETTINGS_CHANNELS } from '../../shared/ipc/channels'
+import { harnessPatchToPersist } from './settings-harness-patch'
 
 /** Current active workspace (read after settings are persisted; null/empty string when not configured) */
 function workspaceChangedPayload(): AppWorkspaceChangedPayload {
@@ -187,7 +188,10 @@ export function registerSettingsIpc(): void {
         nextHarness = { ...previousHarness, ...nextUpdates.harness }
         await validateWorkspacePatch(nextHarness, previousHarness, nextUpdates.harness)
         await migrateChangedStoragePaths(previousHarness, nextHarness)
-        nextUpdates.harness = nextHarness
+        // Persist only the fields this caller sent (with validation fallbacks). Writing the whole
+        // snapshot would resurrect stale sibling fields when another update landed while the
+        // validation above was awaiting the database — e.g. a stale `activeMode: "plugin"`.
+        nextUpdates.harness = harnessPatchToPersist(nextUpdates.harness, nextHarness)
       }
 
       for (const [key, value] of Object.entries(nextUpdates)) {

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Popover, theme } from 'antd'
+import { Popover, theme } from '@renderer/ui'
 import { useTranslation } from '@renderer/i18n'
 import { harnessApi } from '../../api/harness'
 import type { TurnUsageView } from '../../../../shared/harness/types'

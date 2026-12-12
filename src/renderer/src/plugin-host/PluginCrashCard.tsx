@@ -1,5 +1,5 @@
 import React from 'react'
-import { Button, theme } from 'antd'
+import { Button, theme } from '@renderer/ui'
 import { RiErrorWarningLine } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
 import { usePlugins } from './PluginHostContext'

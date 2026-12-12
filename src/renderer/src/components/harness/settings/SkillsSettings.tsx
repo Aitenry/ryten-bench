@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
-import { App, theme, Button, Input, Modal, Spin } from 'antd'
+import { App, theme, Button, Input, Modal, Spin } from '@renderer/ui'
 import {
   DeleteOutlined,
   EditOutlined,

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { theme } from 'antd'
+import { theme } from '@renderer/ui'
 import { RiArrowRightSLine, RiTerminalBoxLine } from '@remixicon/react'
 import dayjs from 'dayjs'
 import type { TFunction } from 'i18next'

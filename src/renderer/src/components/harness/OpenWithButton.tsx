@@ -12,7 +12,7 @@
  * the main process; macOS/Linux return only the default row, so the menu degrades gracefully.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { App, Dropdown, theme } from 'antd'
+import { App, Dropdown, theme } from '@renderer/ui'
 import { RiArrowDownSLine, RiArrowRightSLine } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
 import { harnessApi, type FileOpenTargetView } from '../../api/harness'

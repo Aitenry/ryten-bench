@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import { Button, Empty, Flex, Modal, theme } from 'antd'
+import { Button, Empty, Flex, Modal, theme } from '@renderer/ui'
 import { SkeletonGraph } from '@renderer/components/system/Skeleton'
 import { PlayCircleOutlined } from '@ant-design/icons'
 import { useMessage } from '@renderer/hooks/useMessage'

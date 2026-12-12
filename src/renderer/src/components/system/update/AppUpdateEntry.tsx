@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { theme } from 'antd'
+import { theme } from '@renderer/ui'
 import { createPortal } from 'react-dom'
 import { RiCheckLine, RiCloseLine, RiLoader4Line, RiRestartLine } from '@remixicon/react'
 import logo from '@renderer/assets/logo.png'

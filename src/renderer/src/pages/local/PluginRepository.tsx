@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import { App, Button, Empty, Input, Modal, Switch, theme } from 'antd'
+import { App, Button, Empty, Input, Modal, Switch, theme } from '@renderer/ui'
 import { useNavigate } from 'react-router-dom'
 import {
   RiAddLine,

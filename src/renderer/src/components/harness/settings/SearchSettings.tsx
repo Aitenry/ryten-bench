@@ -11,7 +11,7 @@
  *   same provider, show a reuse hint.
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import { Alert, App, Button, Input, Modal, Radio, Spin, Switch, Tag, theme } from 'antd'
+import { Alert, App, Button, Input, Modal, Radio, Spin, Switch, Tag, theme } from '@renderer/ui'
 import deepseekIcon from '@renderer/assets/brands/deepseek.png'
 import tavilyIcon from '@renderer/assets/brands/tavily.png'
 import { useTranslation } from '@renderer/i18n'

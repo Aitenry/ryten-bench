@@ -18,7 +18,7 @@
  * ones from the inline JSX, so translations and the test harness keep working.
  */
 import React from 'react'
-import { Dropdown } from 'antd'
+import { Dropdown } from '@renderer/ui'
 import {
   RiArchiveLine,
   RiCodeLine,
@@ -35,7 +35,7 @@ import {
 import ChaseDots from './ChaseDots'
 import TopicStatusDot from './TopicStatusDot'
 import { useTranslation } from '@renderer/i18n'
-import type { MenuProps } from 'antd'
+import type { MenuProps } from '@renderer/ui'
 import type { TFunction } from 'i18next'
 import type { HarnessTopicRow } from '../../../../shared/harness/types'
 import type { TopicRunStatus } from '../../hooks/harness/useTopicRunStatus'

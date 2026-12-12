@@ -1,5 +1,5 @@
 import React, { useCallback, useRef, useState } from 'react'
-import { App } from 'antd'
+import { App } from '@renderer/ui'
 import { useTranslation } from '@renderer/i18n'
 import HarnessInput from './HarnessInput'
 import ConversationFooter from './ConversationFooter'

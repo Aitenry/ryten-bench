@@ -1,5 +1,5 @@
 import React from 'react'
-import { theme } from 'antd'
+import { theme } from '@renderer/ui'
 import { RiCheckLine, RiCloseLine, RiLoader4Line, RiShieldKeyholeLine } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
 

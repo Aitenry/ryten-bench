@@ -29,7 +29,7 @@ export const harnessZhCN = {
       searchPlaceholder: '搜索工作区与会话',
       searchDraftPlaceholder: '搜索插件草稿',
       searchTopicPlaceholder: '搜索会话',
-      searchTooltip: '搜索工作区与会话',
+      searchTooltip: '搜索会话与消息',
       exitSearch: '退出搜索',
       newWorkspace: '新建工作区',
       mode: {
@@ -74,6 +74,17 @@ export const harnessZhCN = {
       searchFailed: '搜索失败，请重试',
       searchUntitledTopic: '（无标题会话）',
       searchOpenFailed: '打开这条会话失败（可能已被删除）',
+      /** Centred conversation search overlay */
+      searchDialog: {
+        placeholder: '搜索会话与消息',
+        minChars: '再输入一个字符即可搜索消息内容',
+        navigate: '选择',
+        open: '打开',
+        close: '关闭',
+        noScope: '没有可搜索的工作区或插件',
+        noRecent: '暂无会话',
+        noMatchInScope: '当前范围无匹配结果'
+      },
       emptyTopics: '暂无会话',
       /** `Show N more` row under an expanded workspace: each click reveals 5 conversations */
       showMoreTopics: '展开其余 {{count}} 个会话',
@@ -261,6 +272,8 @@ export const harnessZhCN = {
       roundsLimit: '轮次上限',
       roundsLimitDefault: '默认 256',
       editTitle: '编辑目标',
+      complete: '标记完成',
+      completeHint: '保留记录并停止自动续跑',
       enterRun: '开始执行',
       lineBreak: '换行',
       start: '开始执行',
@@ -274,12 +287,8 @@ export const harnessZhCN = {
       saveFailed: '保存目标失败：',
       actionFailed: '操作目标失败：'
     },
-    /** Goal-bar overflow menu (pause / resume / mark complete) and the clear confirmation */
+    /** Goal-bar close confirmation (the bar itself offers edit + close only) */
     goalDialog: {
-      title: '目标',
-      pause: '暂停',
-      resume: '继续',
-      complete: '标记完成',
       clearConfirmTitle: '清除这个目标？',
       clearConfirmBody: '目标会被删除，自动续跑随之停止；会话内容不受影响。',
       clearConfirmOk: '清除',

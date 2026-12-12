@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
-import { Switch, Segmented, Select, Slider, Button, Popconfirm } from 'antd'
+import { Switch, Segmented, Select, Slider, Button, Popconfirm } from '@renderer/ui'
 import {
   BgColorsOutlined,
   NotificationOutlined,

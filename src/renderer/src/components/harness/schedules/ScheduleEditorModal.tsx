@@ -18,7 +18,7 @@ import {
   Select,
   TimePicker,
   theme
-} from 'antd'
+} from '@renderer/ui'
 import dayjs, { type Dayjs } from 'dayjs'
 import { useTranslation } from '@renderer/i18n'
 import {
@@ -528,31 +528,45 @@ const ScheduleEditorModal: React.FC<Props> = ({ open, task, onClose, onSaved }) 
         {t('schedulesPage.editorDesc')}
       </div>
 
-      {/* Name: first form field, required */}
-      <div style={fieldStyle}>
-        <div style={labelStyle}>
-          {t('schedulesPage.fieldTitle')}
-          <span style={requiredMarkStyle}>*</span>
+      {/*
+        Name + mode share one row (user direction 2026-12-12: "put these two on one line"): the
+        name takes the remaining width, the three-position mode switch keeps its natural width.
+        Both keep the vertical label-above-control rhythm used by the rest of the form.
+      */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'flex-start',
+          flexWrap: 'wrap',
+          gap: 12,
+          marginTop: 14
+        }}
+      >
+        <div style={{ flex: '1 1 260px', minWidth: 0 }}>
+          <div style={labelStyle}>
+            {t('schedulesPage.fieldTitle')}
+            <span style={requiredMarkStyle}>*</span>
+          </div>
+          <Input
+            value={title}
+            maxLength={120}
+            onChange={(event) => setTitle(event.target.value)}
+            placeholder={t('schedulesPage.titlePlaceholder')}
+          />
         </div>
-        <Input
-          value={title}
-          maxLength={120}
-          onChange={(event) => setTitle(event.target.value)}
-          placeholder={t('schedulesPage.titlePlaceholder')}
-        />
-      </div>
 
-      <div style={fieldStyle}>
-        <div style={labelStyle}>{t('schedulesPage.fieldMode')}</div>
-        <Segmented
-          value={mode}
-          onChange={(value) => handleModeChange(value as Mode)}
-          options={[
-            { value: 'chat', label: t('schedulesPage.modeChat') },
-            { value: 'work', label: t('schedulesPage.modeWork') },
-            { value: 'plugin', label: t('schedulesPage.modePlugin') }
-          ]}
-        />
+        <div style={{ flex: '0 0 auto' }}>
+          <div style={labelStyle}>{t('schedulesPage.fieldMode')}</div>
+          <Segmented
+            value={mode}
+            onChange={(value) => handleModeChange(value as Mode)}
+            options={[
+              { value: 'chat', label: t('schedulesPage.modeChat') },
+              { value: 'work', label: t('schedulesPage.modeWork') },
+              { value: 'plugin', label: t('schedulesPage.modePlugin') }
+            ]}
+          />
+        </div>
       </div>
 
       <div style={fieldStyle}>

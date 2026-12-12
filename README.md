@@ -132,8 +132,11 @@ from the hub or from a local package, and both paths end in the same host instal
   rendered as their own rounds in the transcript. Typing `/` as the first character of the
   composer opens the **command menu** (a grouped "Add" list: icon, title, command alias and
   description): **Goal** turns the composer into an objective
-  input with a **round-limit** field (empty = the default 256), and the goal bar's `⋯` menu
-  pauses, resumes, completes or clears the objective.
+  input with a **round-limit** field (empty = the default 256). The goal bar reads tag, phase pill,
+  round count, then the objective, with three icon actions on the right: a pencil that reopens the
+  objective in that same editor, a check that marks the goal complete (the record is kept and
+  automatic continuation stops), and a close icon that clears the goal. Pause / resume are the
+  composer's primary button (empty composer).
 - **Plan mode** — the same command menu's **Plan** entry toggles a per-topic mode (persisted
   across restarts). While it is active the system prompt asks the model to explore and design
   first, then submit the completed plan through an `exit_plan_mode` tool; the plan opens in a

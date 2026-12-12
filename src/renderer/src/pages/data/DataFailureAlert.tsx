@@ -6,7 +6,7 @@
  * for ("shows the error code when it fails").
  */
 import React from 'react'
-import { Alert, Button } from 'antd'
+import { Alert, Button } from '@renderer/ui'
 import { useTranslation } from '@renderer/i18n'
 import type { DataPlatformFailure } from '@shared/data-platform/api'
 import { errorMessageKey } from './errors'

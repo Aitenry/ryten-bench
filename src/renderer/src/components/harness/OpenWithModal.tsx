@@ -11,7 +11,7 @@
  * default, so the row could not do anything.
  */
 import React, { useCallback, useEffect, useState } from 'react'
-import { App, Modal, Spin, theme } from 'antd'
+import { App, Modal, Spin, theme } from '@renderer/ui'
 import { useTranslation } from '@renderer/i18n'
 import { harnessApi, type FileOpenTargetView } from '../../api/harness'
 

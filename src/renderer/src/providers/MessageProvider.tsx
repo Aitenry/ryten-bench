@@ -1,5 +1,5 @@
 import React from 'react'
-import { message } from 'antd'
+import { message } from '@renderer/ui'
 import { MessageContext, MessageContextType } from '../contexts/MessageContext'
 import type { MessageProviderProps } from '@renderer/types/components'
 

@@ -6,7 +6,7 @@
  * lot of history — nothing is cleaned up automatically.
  */
 import React, { useCallback, useEffect, useState } from 'react'
-import { Button, Modal, theme } from 'antd'
+import { Button, Modal, theme } from '@renderer/ui'
 import { RiArrowRightSLine } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
 import { harnessApi, type ScheduleRunView, type ScheduleView } from '../../../api/harness'

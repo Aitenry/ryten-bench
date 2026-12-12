@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react'
-import { theme } from 'antd'
+import { theme } from '@renderer/ui'
 import { useMessage } from '@renderer/hooks/useMessage'
 import type { SystemSettings } from '@renderer/types/settings'
 import { useTranslation } from '@renderer/i18n'

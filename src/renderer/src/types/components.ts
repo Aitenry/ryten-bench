@@ -1,5 +1,5 @@
 import type React from 'react'
-import type { MessageInstance } from 'antd/es/message/interface'
+import type { MessageInstance } from '@renderer/ui'
 
 /**
  * Component props / context types shared by core.

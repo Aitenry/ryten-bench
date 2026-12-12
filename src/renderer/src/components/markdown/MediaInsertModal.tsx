@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { App, Button, Input, Modal, Segmented, Space, Typography } from 'antd'
+import { App, Button, Input, Modal, Segmented, Space, Typography } from '@renderer/ui'
 import { RiUpload2Line } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
 

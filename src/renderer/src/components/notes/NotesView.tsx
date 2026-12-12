@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { theme, App } from 'antd'
+import { theme, App } from '@renderer/ui'
 import type { Editor } from '@tiptap/react'
 import { useMessage } from '@renderer/hooks/useMessage'
 import { useTranslation } from '@renderer/i18n'

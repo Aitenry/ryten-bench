@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { Modal, Empty, theme } from 'antd'
+import { Modal, Empty, theme } from '@renderer/ui'
 import { SkeletonListRows } from '@renderer/components/system/Skeleton'
 import { RiBook2Line, RiFolder2Line } from '@remixicon/react'
 import { useMessage } from '@renderer/hooks/useMessage'

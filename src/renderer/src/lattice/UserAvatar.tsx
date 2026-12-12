@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { Avatar, theme } from 'antd'
+import { Avatar, theme } from '@renderer/ui'
 import { initialOf, normalizeAvatarSrc } from './format'
 
 /**

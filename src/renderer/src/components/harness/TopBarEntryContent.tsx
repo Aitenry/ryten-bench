@@ -1,5 +1,5 @@
 import React from 'react'
-import { theme } from 'antd'
+import { theme } from '@renderer/ui'
 import { RiArrowRightSLine } from '@remixicon/react'
 import Spinner from './Spinner'
 

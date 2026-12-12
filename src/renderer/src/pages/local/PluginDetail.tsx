@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import { App, Button, Checkbox, Modal, Switch, theme } from 'antd'
+import { App, Button, Checkbox, Modal, Switch, theme } from '@renderer/ui'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
   RiArrowLeftLine,

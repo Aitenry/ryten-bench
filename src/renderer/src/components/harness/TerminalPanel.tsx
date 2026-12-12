@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { theme } from 'antd'
+import { theme } from '@renderer/ui'
 import { RiTerminalBoxLine } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
 import { harnessApi, type PtySessionView } from '../../api/harness'

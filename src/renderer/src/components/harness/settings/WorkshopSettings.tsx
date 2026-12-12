@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react'
-import { App, Button, Checkbox, Drawer, Dropdown, Empty, Input, Tag, theme } from 'antd'
-import type { MenuProps } from 'antd'
+import { App, Button, Checkbox, Drawer, Dropdown, Empty, Input, Tag, theme } from '@renderer/ui'
+import type { MenuProps } from '@renderer/ui'
 import {
   RiAddLine,
   RiCheckboxCircleLine,

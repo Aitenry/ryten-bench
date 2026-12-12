@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { theme, Tooltip, App } from 'antd'
+import { theme, Tooltip, App } from '@renderer/ui'
 import {
   RiFileCopyLine,
   RiCheckLine,

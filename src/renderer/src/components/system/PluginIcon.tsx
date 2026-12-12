@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { theme } from 'antd'
+import { theme } from '@renderer/ui'
 import { RiPuzzleLine } from '@remixicon/react'
 import { declaredIconGlyph } from '@renderer/plugin-host/declared-icons'
 

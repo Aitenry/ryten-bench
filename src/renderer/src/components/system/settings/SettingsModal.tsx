@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useCallback, useSyncExternalStore } from 'react'
-import { Modal, theme } from 'antd'
+import { Modal, theme } from '@renderer/ui'
 import { RiSettings3Line, RiBrainAi3Line, RiComputerLine } from '@remixicon/react'
 import GeneralSettings from './GeneralSettings'
 import SystemInfo from './SystemInfo'

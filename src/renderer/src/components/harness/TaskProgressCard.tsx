@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react'
-import { theme } from 'antd'
+import { theme } from '@renderer/ui'
 import { RiListCheck2, RiArrowDownSLine, RiCheckboxCircleFill } from '@remixicon/react'
 import { Trans } from '@renderer/i18n'
 

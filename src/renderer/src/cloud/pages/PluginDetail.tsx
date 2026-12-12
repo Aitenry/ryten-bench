@@ -7,8 +7,8 @@
  * pages under `pages/local/`.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { App, Button, Checkbox, Input, Modal, Table, Tooltip, theme } from 'antd'
-import type { TableProps } from 'antd'
+import { App, Button, Checkbox, Input, Modal, Table, Tooltip, theme } from '@renderer/ui'
+import type { TableProps } from '@renderer/ui'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
   RiArrowLeftLine,

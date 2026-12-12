@@ -1,5 +1,5 @@
 import React, { useCallback, useLayoutEffect, useRef, useState } from 'react'
-import { theme } from 'antd'
+import { theme } from '@renderer/ui'
 import { RiArrowDownWideLine, RiArrowUpWideLine } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
 

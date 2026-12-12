@@ -5,7 +5,7 @@
  * block (`.activity-item-body`), and the right-hand statistic never truncates.
  */
 import React, { useCallback } from 'react'
-import { theme } from 'antd'
+import { theme } from '@renderer/ui'
 import {
   RiChat3Line,
   RiCloseLine,
