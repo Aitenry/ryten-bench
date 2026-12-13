@@ -25,6 +25,7 @@ import { RiFingerprintLine, RiLock2Line, RiShieldKeyholeLine } from '@remixicon/
 import logo from '@renderer/assets/logo.png'
 import { useTranslation } from '@renderer/i18n'
 import { useTheme } from '@renderer/hooks/useTheme'
+import StarLightBorder from '@renderer/components/effects/StarLightBorder'
 import type { VaultUnlockFactor } from '@shared/data-platform/api'
 import { PrfError, assertPrf } from '@renderer/vault/webauthn-prf'
 import { prfErrorKey, type UnlockPlan } from './unlock-plan'
@@ -172,12 +173,13 @@ const UnlockPanel: React.FC<UnlockPanelProps> = ({
               type="primary"
               block
               size="large"
-              className="unlock-panel-submit"
+              className={`unlock-panel-submit star-light-host${pending === 'prf' ? ' is-busy' : ''}`}
               icon={<RiFingerprintLine size={16} />}
-              loading={pending === 'prf'}
-              disabled={busy}
+              disabled={busy && pending !== 'prf'}
+              aria-busy={pending === 'prf'}
               onClick={() => void submitFingerprint()}
             >
+              {pending === 'prf' && <StarLightBorder radius={12} />}
               {pending === 'prf' ? t('data.vault.prfUnlocking') : t('data.vault.prfUnlock')}
             </Button>
             <div className="unlock-panel-prf-hint" style={{ color: token.colorTextTertiary }}>
@@ -221,11 +223,12 @@ const UnlockPanel: React.FC<UnlockPanelProps> = ({
           type="primary"
           block
           size="large"
-          className="unlock-panel-submit"
-          loading={pending === 'vault'}
-          disabled={busy || vaultValue.trim().length === 0}
+          className={`unlock-panel-submit star-light-host${pending === 'vault' ? ' is-busy' : ''}`}
+          disabled={(busy && pending !== 'vault') || vaultValue.trim().length === 0}
+          aria-busy={pending === 'vault'}
           onClick={() => void submitVaultFactor()}
         >
+          {pending === 'vault' && <StarLightBorder radius={12} />}
           {pending === 'vault' ? t('data.vault.unlocking') : t('data.vault.unlock')}
         </Button>
 

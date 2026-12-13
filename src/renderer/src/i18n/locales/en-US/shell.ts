@@ -103,7 +103,6 @@ export const enUSShell: typeof zhCNShell = {
     modalBody: 'Restart the app to finish installing. This window will reopen.',
     statusReady: 'Download complete',
     statusInstalling: 'Installing update…',
-    later: 'Later',
     restart: 'Restart now',
     restartingModalTitle: 'Restarting…',
     restartingBody:

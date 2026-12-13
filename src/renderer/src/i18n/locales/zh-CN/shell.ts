@@ -106,7 +106,6 @@ export const zhCNShell = {
     modalBody: '重启应用即可完成安装，当前窗口会重新打开。',
     statusReady: '下载完成',
     statusInstalling: '正在安装更新…',
-    later: '稍后',
     restart: '立即重启',
     restartingModalTitle: '正在重启…',
     restartingBody:

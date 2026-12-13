@@ -2,10 +2,10 @@ import React from 'react'
 import { Button, theme } from '@renderer/ui'
 import { RiTerminalBoxLine } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
+import StarLightBorder from '@renderer/components/effects/StarLightBorder'
 
 import type { JobSnapshot } from '../../../../shared/harness/types'
 import TopBarEntryContent from './TopBarEntryContent'
-import TopBarEntryBeam from './TopBarEntryBeam'
 
 /**
  * "Background jobs" entry in the top bar (execute run_in_background=true).
@@ -53,7 +53,7 @@ const BackgroundJobsButton: React.FC<BackgroundJobsButtonProps> = ({ jobs, open,
       onClick={onToggle}
       style={{ height: 28, padding: '0 10px 0 4px', borderRadius: 8, flexShrink: 0 }}
     >
-      {activeCount > 0 && <TopBarEntryBeam />}
+      {activeCount > 0 && <StarLightBorder hostSelector=".harness-topbar-entry" />}
       <TopBarEntryContent
         open={open}
         icon={<RiTerminalBoxLine size={15} style={{ color: token.colorTextSecondary }} />}

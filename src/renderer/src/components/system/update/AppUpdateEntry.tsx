@@ -7,11 +7,18 @@ import { useTranslation } from '@renderer/i18n'
 import { useAppUpdate } from '@renderer/hooks/useAppUpdate'
 import { useTheme } from '@renderer/hooks/useTheme'
 import SpinningIcon from '@renderer/components/SpinningIcon'
+import StarLightBorder from '@renderer/components/effects/StarLightBorder'
 import type { AppUpdateStage } from '@shared/update/types'
 
 interface AppUpdateEntryProps {
   /** Version of the running app (from the main process), used in the restart prompt. */
   currentVersion?: string
+}
+
+/** The dialog's primary action is the inverse of the panel (light on dark, dark on light). */
+const DIALOG_ACTION = {
+  dark: { fill: '#f0f0f2', ink: '#18181b' },
+  light: { fill: '#1f1f23', ink: '#ffffff' }
 }
 
 const AppUpdateEntry: React.FC<AppUpdateEntryProps> = ({ currentVersion }) => {
@@ -167,6 +174,7 @@ const AppUpdateEntry: React.FC<AppUpdateEntryProps> = ({ currentVersion }) => {
   const readyTitle = contentUpdate
     ? t('shell.update.contentReadyTitle', { version: versionLabel })
     : t('shell.update.readyTitle', { version: versionLabel })
+  const action = isDark ? DIALOG_ACTION.dark : DIALOG_ACTION.light
 
   /* Custom dialog palette: a quiet frosted card in the app's own language, not an antd Modal.
      The primary action is the inverse of the surface (light on dark / dark on light), matching the
@@ -182,8 +190,8 @@ const AppUpdateEntry: React.FC<AppUpdateEntryProps> = ({ currentVersion }) => {
     '--app-update-dialog-muted': token.colorTextSecondary,
     '--app-update-dialog-faint': token.colorTextTertiary,
     '--app-update-dialog-chip': isDark ? 'rgba(255, 255, 255, 0.045)' : 'rgba(15, 23, 42, 0.035)',
-    '--app-update-dialog-primary': isDark ? '#f0f0f2' : '#1f1f23',
-    '--app-update-dialog-primary-fg': isDark ? '#18181b' : '#ffffff',
+    '--app-update-dialog-primary': action.fill,
+    '--app-update-dialog-primary-fg': action.ink,
     '--app-update-dialog-highlight': isDark
       ? 'rgba(255, 255, 255, 0.18)'
       : 'rgba(255, 255, 255, 0.9)',
@@ -374,29 +382,15 @@ const AppUpdateEntry: React.FC<AppUpdateEntryProps> = ({ currentVersion }) => {
                 {!restarting && <span className="app-update-dialog-status-percent">100%</span>}
               </div>
 
-              <div className="app-update-dialog-actions">
-                <button
-                  type="button"
-                  className="app-update-dialog-later"
-                  disabled={restarting}
-                  onClick={dismissModal}
-                >
-                  {t('shell.update.later')}
-                </button>
-                <button
-                  type="button"
-                  className="app-update-dialog-confirm"
-                  disabled={restarting}
-                  onClick={handleRestart}
-                >
-                  {restarting ? (
-                    <span className="app-update-dialog-spinner" aria-hidden="true" />
-                  ) : (
-                    <RiRestartLine size={14} aria-hidden="true" />
-                  )}
-                  {restarting ? t('shell.update.restartingAction') : t('shell.update.restart')}
-                </button>
-              </div>
+              <button
+                type="button"
+                className="app-update-dialog-confirm star-light-host"
+                disabled={restarting}
+                onClick={handleRestart}
+              >
+                {restarting && <StarLightBorder radius={9} />}
+                {restarting ? t('shell.update.restartingAction') : t('shell.update.restart')}
+              </button>
             </div>
           </div>,
           document.body

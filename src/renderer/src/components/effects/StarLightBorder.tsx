@@ -1,22 +1,40 @@
 import React, { useEffect, useRef } from 'react'
 
 /**
- * Star light that travels the exact outline of a running top-bar entry.
+ * Star light that travels the exact outline of a control.
  *
  * Port of the ReactBits "Star Border" light (canvas, `reactbits.dev/animations/star-border`):
  * a bright head with a soft bloom and a fading trail, drawn on a 1px track at a constant
- * arc-length speed. Adapted for the 28px entry: smaller bloom, no stardust, no hover lap, and it
- * only runs while the entry has running work.
+ * arc-length speed. Shared by the running top-bar entries and the update dialog's restart
+ * action, so both busy states speak the same visual language.
  *
- * The canvas sits behind the button content (`z-index: -1` inside the button's isolated stacking
- * context), so the light covers the border and the text stays untouched.
+ * The host must isolate its stacking context (`position: relative; isolation: isolate`) and this
+ * canvas paints at `z-index: -1`, behind the host content: the light covers the host border and
+ * the label stays untouched. `prefers-reduced-motion` hides the canvas in CSS.
  */
 const BLEED = 20
 const DURATION = 4
+const DEFAULT_RADIUS = 8
 const TRAIL_LENGTH = 0.3
 const THICKNESS = 1
-const RADIUS = 8
 const GLOW = 0.6
+
+type Rgb = readonly [number, number, number]
+
+interface StarLightBorderProps {
+  /** Host corner radius in px; must match the host's border-radius. */
+  radius?: number
+  /**
+   * Light colour as RGB. Defaults to the page ink: white in dark mode, near-black in light mode.
+   * Brighter hues are composited additively (a real bloom), darker hues overlay normally.
+   */
+  hue?: Rgb
+  /**
+   * Selector for the bordered host; defaults to the shared `.star-light-host` class, which also
+   * isolates the host's stacking context. Pass another marker only for hosts that cannot carry it.
+   */
+  hostSelector?: string
+}
 
 interface Segment {
   length: number
@@ -76,13 +94,20 @@ const pointAt = (shape: Outline, distance: number): { x: number; y: number } => 
   return { x: 0, y: 0 }
 }
 
-const TopBarEntryBeam: React.FC = () => {
+/** Page ink for the default light: white on dark surfaces, near-black on light surfaces. */
+const pageInk = (): Rgb =>
+  document.documentElement.classList.contains('dark') ? [255, 255, 255] : [24, 24, 27]
+
+const StarLightBorder: React.FC<StarLightBorderProps> = ({
+  radius = DEFAULT_RADIUS,
+  hue,
+  hostSelector = '.star-light-host'
+}) => {
   const canvasRef = useRef<HTMLCanvasElement>(null)
 
   useEffect(() => {
     const canvas = canvasRef.current
-    // The button is the host; `closest` also survives a future content wrapper around the canvas.
-    const host = canvas?.closest<HTMLElement>('.harness-topbar-entry') ?? canvas?.parentElement
+    const host = canvas?.closest<HTMLElement>(hostSelector) ?? canvas?.parentElement ?? null
     const context = canvas?.getContext('2d')
     if (!canvas || !host || !context) return undefined
 
@@ -106,10 +131,10 @@ const TopBarEntryBeam: React.FC = () => {
     }
 
     const paint = (): void => {
-      const dark = document.documentElement.classList.contains('dark')
-      const hue = dark ? [255, 255, 255] : [24, 24, 27]
+      const color = hue ?? pageInk()
+      const additive = (color[0] + color[1] + color[2]) / 3 >= 128
       const rgba = (alpha: number): string =>
-        `rgba(${hue[0]}, ${hue[1]}, ${hue[2]}, ${clamp(alpha, 0, 1).toFixed(3)})`
+        `rgba(${color[0]}, ${color[1]}, ${color[2]}, ${clamp(alpha, 0, 1).toFixed(3)})`
 
       context.setTransform(1, 0, 0, 1, 0, 0)
       context.clearRect(0, 0, canvas.width, canvas.height)
@@ -118,17 +143,17 @@ const TopBarEntryBeam: React.FC = () => {
       // The canvas starts BLEED above the padding box, which is one border inside the box we trace.
       const offset = (BLEED - THICKNESS) * dpr
       context.setTransform(dpr, 0, 0, dpr, offset, offset)
-      context.globalCompositeOperation = dark ? 'lighter' : 'source-over'
+      context.globalCompositeOperation = additive ? 'lighter' : 'source-over'
       context.lineCap = 'butt'
 
       const shape = outlineOf(
         Math.max(1, width - THICKNESS),
         Math.max(1, height - THICKNESS),
-        RADIUS - THICKNESS / 2
+        radius - THICKNESS / 2
       )
       const length = shape.total * TRAIL_LENGTH
       const steps = clamp(Math.ceil(length / 2), 2, 90)
-      const glowAlpha = (fade: number): number => fade * (dark ? 0.2 : 0.1) * GLOW
+      const glowAlpha = (fade: number): number => fade * (additive ? 0.2 : 0.1) * GLOW
 
       let previous = pointAt(shape, phase)
       for (let index = 1; index <= steps; index += 1) {
@@ -155,7 +180,7 @@ const TopBarEntryBeam: React.FC = () => {
 
       const head = pointAt(shape, phase)
       const reach = 10 + 12 * GLOW
-      const strength = (dark ? 0.4 : 0.1) * GLOW
+      const strength = (additive ? 0.4 : 0.1) * GLOW
       const bloom = context.createRadialGradient(head.x, head.y, 0, head.x, head.y, reach)
       bloom.addColorStop(0, rgba(strength))
       bloom.addColorStop(0.2, rgba(strength * 0.4))
@@ -169,7 +194,7 @@ const TopBarEntryBeam: React.FC = () => {
       frame = 0
       const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000))
       last = now
-      const total = outlineOf(Math.max(1, width - THICKNESS), Math.max(1, height - THICKNESS), RADIUS)
+      const total = outlineOf(Math.max(1, width - THICKNESS), Math.max(1, height - THICKNESS), radius)
         .total
       phase = wrap(phase + (total / DURATION) * dt, total)
       paint()
@@ -211,9 +236,16 @@ const TopBarEntryBeam: React.FC = () => {
       intersection.disconnect()
       document.removeEventListener('visibilitychange', onVisibility)
     }
-  }, [])
+  }, [hostSelector, hue, radius])
 
-  return <canvas ref={canvasRef} className="harness-topbar-beam" aria-hidden="true" />
+  return (
+    <canvas
+      ref={canvasRef}
+      className="star-light-border"
+      style={{ '--star-light-bleed': `${BLEED}px` } as React.CSSProperties}
+      aria-hidden="true"
+    />
+  )
 }
 
-export default TopBarEntryBeam
+export default StarLightBorder

@@ -3,6 +3,7 @@ import { Button, theme } from '@renderer/ui'
 import { RiArrowRightSLine, RiTeamLine } from '@remixicon/react'
 import type { TFunction } from 'i18next'
 import { useTranslation } from '@renderer/i18n'
+import StarLightBorder from '@renderer/components/effects/StarLightBorder'
 
 import type {
   SubagentSessionRow,
@@ -12,7 +13,6 @@ import type {
 import { harnessApi } from '../../api/harness'
 import { HARNESS_MENU_MAX_HEIGHT, HARNESS_MENU_WIDTH } from './menuSizing'
 import TopBarEntryContent from './TopBarEntryContent'
-import TopBarEntryBeam from './TopBarEntryBeam'
 
 /**
  * "Collaboration" entry in the top bar — merges "background subagents" and the "shared task board"
@@ -549,7 +549,7 @@ const CollabButton: React.FC<CollabButtonProps> = ({
           if (next) void refresh()
         }}
       >
-        {runningAgents > 0 && <TopBarEntryBeam />}
+        {runningAgents > 0 && <StarLightBorder hostSelector=".harness-topbar-entry" />}
         <TopBarEntryContent
           open={open}
           icon={<RiTeamLine size={15} style={{ color: token.colorTextSecondary }} />}

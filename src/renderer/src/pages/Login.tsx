@@ -16,6 +16,7 @@ import logo from '@renderer/assets/logo.png'
 import { useTranslation } from '@renderer/i18n'
 import { useLattice } from '@renderer/lattice/useLattice'
 import { resolveLoginReturn } from '@renderer/utils/login-return'
+import StarLightBorder from '@renderer/components/effects/StarLightBorder'
 
 /**
  * Standalone login page (`/login`).
@@ -81,6 +82,9 @@ const Login: React.FC = () => {
   const [serverOpen, setServerOpen] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const submittingRef = useRef(false)
+  const submitDisabled = !available
+  const connecting = ready === false && available
 
   const usernameRef = useRef<InputRef>(null)
   const passwordRef = useRef<InputRef>(null)
@@ -129,6 +133,10 @@ const Login: React.FC = () => {
 
   const handleFinish = useCallback(
     async (values: LoginFormValues): Promise<void> => {
+      // The busy button is pointer-inert, but Enter in a field still submits the form: guard the
+      // request so one click can never start two logins.
+      if (submittingRef.current || submitDisabled || connecting) return
+      submittingRef.current = true
       setError(null)
       setSubmitting(true)
       try {
@@ -148,10 +156,11 @@ const Login: React.FC = () => {
       } catch (err) {
         setError(err instanceof Error ? err.message : t('login.failure'))
       } finally {
+        submittingRef.current = false
         setSubmitting(false)
       }
     },
-    [login, message, leaveLogin, remember, serverUrl, t]
+    [login, message, leaveLogin, remember, serverUrl, t, submitDisabled, connecting]
   )
 
   /** Inline style variables: map antd tokens to CSS variables for the stylesheet (the light and
@@ -199,9 +208,6 @@ const Login: React.FC = () => {
     ],
     [t]
   )
-
-  const submitDisabled = !available
-  const connecting = ready === false && available
 
   return (
     <div className="login-page" style={loginVars}>
@@ -340,14 +346,15 @@ const Login: React.FC = () => {
               )}
 
               <Button
-                className="login-submit"
+                className={`login-submit star-light-host${submitting || connecting ? ' is-busy' : ''}`}
                 type="primary"
                 size="large"
                 htmlType="submit"
                 block
-                loading={submitting || connecting}
                 disabled={submitDisabled}
+                aria-busy={submitting || connecting}
               >
+                {(submitting || connecting) && <StarLightBorder radius={10} />}
                 {submitting ? t('login.submitting') : t('login.submit')}
               </Button>
             </Form>
