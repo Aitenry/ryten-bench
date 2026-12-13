@@ -1253,9 +1253,10 @@ body.home-resizing * {
   border-radius: 8px;
   background: rgba(128, 128, 128, 0.06);
   font-family: inherit;
-  /* The running-state beam is an absolutely positioned SVG inside the button. */
+  /* The running-state star light is a canvas behind the content; isolate it to this button. */
   position: relative;
   overflow: visible;
+  isolation: isolate;
   transition:
     background 0.15s ease,
     border-color 0.15s ease;
@@ -1281,100 +1282,27 @@ body.home-resizing * {
 }
 
 /**
- * Running state of the top-bar entries: a single-hue light runs around the whole 1px border.
+ * Star light for running top-bar entries: canvas port of the ReactBits "Star Border" effect.
  *
- * User decisions 2026-12-13: no spinner in the icon slot ("let the whole border have a light
- * turning"), constant speed ("no jumping"), one colour with a smooth blend ("one colour, the
- * gradient has to blend; right now it looks broken apart"). The light is therefore an SVG stroke
- * dash, which is linear in arc length, and the tail is a stack of same-hue dashes instead of
- * colour bands.
+ * `TopBarEntryBeam` draws a bright head with a fading trail along the 1px border at a constant
+ * arc-length speed. The button isolates its stacking context, so this negative z-index canvas
+ * paints above the button background/border and below the content; the light covers the border
+ * itself instead of drawing a second ring next to it.
  *
- * The count text stays the accessible signal; the light is decorative status only, and
- * prefers-reduced-motion leaves a static tinted ring with no moving light.
+ * prefers-reduced-motion removes the moving light entirely (the count text stays the status).
  */
 .harness-topbar-beam {
   position: absolute;
-  inset: -1px;
-  width: calc(100% + 2px);
-  height: calc(100% + 2px);
-  overflow: visible;
+  top: -20px;
+  left: -20px;
+  width: calc(100% + 40px);
+  height: calc(100% + 40px);
+  z-index: -1;
   pointer-events: none;
-  /* Light theme: one violet hue, bright head, dim ring; `.dark` below swaps in the lighter stops. */
-  --harness-beam-color: #6d28d9;
-  --harness-beam-head: #4c1d95;
-  --harness-beam-base: rgba(109, 40, 217, 0.3);
-  --harness-beam-bloom: rgba(124, 58, 237, 0.28);
-}
-
-.dark .harness-topbar-beam {
-  --harness-beam-color: #8b5cf6;
-  --harness-beam-head: #c4b5fd;
-  --harness-beam-base: rgba(139, 92, 246, 0.22);
-  --harness-beam-bloom: rgba(139, 92, 246, 0.5);
-}
-
-/* The viewport sits on the border box and the rect half a pixel inside it, so the 1px stroke
-   covers the button's own border instead of drawing a second ring next to it. */
-.harness-topbar-beam rect {
-  x: 0.5px;
-  y: 0.5px;
-  width: calc(100% - 1px);
-  height: calc(100% - 1px);
-  rx: 7.5px;
-  fill: none;
-  stroke-linecap: round;
-}
-
-.harness-beam-base {
-  stroke: var(--harness-beam-base);
-  stroke-width: 1;
-}
-
-.harness-beam-tail,
-.harness-beam-bloom,
-.harness-beam-head {
-  animation: harness-beam-dash 2.4s linear infinite;
-}
-
-/* One hue, many overlapping dashes: the tail fades by accumulated opacity instead of by colour
-   bands. The dash length is also its phase lag, so every layer ends on the head. */
-.harness-beam-tail {
-  stroke: var(--harness-beam-color);
-  stroke-width: 1;
-}
-
-.harness-beam-bloom {
-  stroke: var(--harness-beam-bloom);
-  stroke-width: 4;
-  stroke-dasharray: 7 93;
-  filter: blur(3px);
-  animation-delay: -2.232s;
-}
-
-.harness-beam-head {
-  stroke: var(--harness-beam-head);
-  stroke-width: 1.5;
-  stroke-dasharray: 2.5 97.5;
-  animation-delay: -2.34s;
-}
-
-/* The open state already draws a blue outline; keep the ring but drop the second glow. */
-.harness-topbar-entry[data-open='1'] .harness-beam-bloom {
-  display: none;
-}
-
-@keyframes harness-beam-dash {
-  to {
-    stroke-dashoffset: -100;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .harness-topbar-beam rect {
-    animation: none;
-  }
-
-  .harness-topbar-beam rect:not(.harness-beam-base) {
+  .harness-topbar-beam {
     display: none;
   }
 }
