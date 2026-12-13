@@ -46,6 +46,7 @@ const BackgroundJobsButton: React.FC<BackgroundJobsButtonProps> = ({ jobs, open,
       className="harness-topbar-entry"
       data-background-jobs-button
       data-background-jobs-open={open ? '1' : '0'}
+      data-running={activeCount > 0 ? '1' : '0'}
       data-open={open ? '1' : '0'}
       aria-expanded={open}
       title={t('harness.backgroundJobs.title')}
@@ -55,7 +56,6 @@ const BackgroundJobsButton: React.FC<BackgroundJobsButtonProps> = ({ jobs, open,
       <TopBarEntryContent
         open={open}
         icon={<RiTerminalBoxLine size={15} style={{ color: token.colorTextSecondary }} />}
-        spinning={activeCount > 0}
         title={t('harness.backgroundJobs.title')}
         summary={summary}
       />

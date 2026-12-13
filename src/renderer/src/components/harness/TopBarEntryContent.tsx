@@ -1,14 +1,11 @@
 import React from 'react'
 import { theme } from '@renderer/ui'
 import { RiArrowRightSLine } from '@remixicon/react'
-import Spinner from './Spinner'
 
 interface TopBarEntryContentProps {
   /** Whether the button's menu is open (rotates the chevron; the outer active style is CSS) */
   open: boolean
   icon: React.ReactNode
-  /** Whether the entry has running work (shows a spinner instead of the static icon) */
-  spinning?: boolean
   /** Entry name, e.g. "Background jobs" / "Subagents" */
   title: string
   /** Right-hand count/status text, e.g. "1 running" */
@@ -20,14 +17,13 @@ interface TopBarEntryContentProps {
  * a bordered chevron square, the entry icon, the title, and a "· count" summary. Keeping the
  * markup in one place guarantees the buttons stay pixel-identical (user request 2026-11-29).
  *
- * The icon slot is a fixed 15×15 box and the spinner is an HTML wrapper (not the SVG itself):
- * spinning the inline SVG made it rotate around the SVG origin and visibly drift; rotating a
- * fixed-size block keeps it spinning in place.
+ * The icon slot always shows the entry's own icon. Running work is signalled by the animated
+ * border in `main.css` (`[data-running='1']`), not by swapping the icon for a spinner: user
+ * decision 2026-12-13, "the light travels around the whole border instead".
  */
 const TopBarEntryContent: React.FC<TopBarEntryContentProps> = ({
   open,
   icon,
-  spinning = false,
   title,
   summary
 }) => {
@@ -67,7 +63,7 @@ const TopBarEntryContent: React.FC<TopBarEntryContentProps> = ({
           justifyContent: 'center'
         }}
       >
-        {spinning ? <Spinner size={15} color={token.colorPrimary} /> : icon}
+        {icon}
       </span>
       <span style={{ fontSize: 12, color: token.colorTextSecondary }}>{title}</span>
       {/*
