@@ -5,6 +5,7 @@ import { useTranslation } from '@renderer/i18n'
 
 import type { JobSnapshot } from '../../../../shared/harness/types'
 import TopBarEntryContent from './TopBarEntryContent'
+import TopBarEntryBeam from './TopBarEntryBeam'
 
 /**
  * "Background jobs" entry in the top bar (execute run_in_background=true).
@@ -46,13 +47,13 @@ const BackgroundJobsButton: React.FC<BackgroundJobsButtonProps> = ({ jobs, open,
       className="harness-topbar-entry"
       data-background-jobs-button
       data-background-jobs-open={open ? '1' : '0'}
-      data-running={activeCount > 0 ? '1' : '0'}
       data-open={open ? '1' : '0'}
       aria-expanded={open}
       title={t('harness.backgroundJobs.title')}
       onClick={onToggle}
       style={{ height: 28, padding: '0 10px 0 4px', borderRadius: 8, flexShrink: 0 }}
     >
+      {activeCount > 0 && <TopBarEntryBeam />}
       <TopBarEntryContent
         open={open}
         icon={<RiTerminalBoxLine size={15} style={{ color: token.colorTextSecondary }} />}

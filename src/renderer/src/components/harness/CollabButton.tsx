@@ -12,6 +12,7 @@ import type {
 import { harnessApi } from '../../api/harness'
 import { HARNESS_MENU_MAX_HEIGHT, HARNESS_MENU_WIDTH } from './menuSizing'
 import TopBarEntryContent from './TopBarEntryContent'
+import TopBarEntryBeam from './TopBarEntryBeam'
 
 /**
  * "Collaboration" entry in the top bar — merges "background subagents" and the "shared task board"
@@ -539,7 +540,6 @@ const CollabButton: React.FC<CollabButtonProps> = ({
         disabled={currentTopicId == null}
         className="harness-topbar-entry"
         data-collab-button="1"
-        data-running={runningAgents > 0 ? '1' : '0'}
         data-open={open ? '1' : '0'}
         aria-expanded={open}
         style={{ height: 28, padding: '0 10px 0 4px', borderRadius: 8, flexShrink: 0 }}
@@ -549,6 +549,7 @@ const CollabButton: React.FC<CollabButtonProps> = ({
           if (next) void refresh()
         }}
       >
+        {runningAgents > 0 && <TopBarEntryBeam />}
         <TopBarEntryContent
           open={open}
           icon={<RiTeamLine size={15} style={{ color: token.colorTextSecondary }} />}

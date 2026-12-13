@@ -1253,6 +1253,9 @@ body.home-resizing * {
   border-radius: 8px;
   background: rgba(128, 128, 128, 0.06);
   font-family: inherit;
+  /* The running-state beam is an absolutely positioned SVG inside the button. */
+  position: relative;
+  overflow: visible;
   transition:
     background 0.15s ease,
     border-color 0.15s ease;
@@ -1278,110 +1281,101 @@ body.home-resizing * {
 }
 
 /**
- * Running state of the top-bar entries: a light travels around the whole 1px border.
+ * Running state of the top-bar entries: a single-hue light runs around the whole 1px border.
  *
- * User decision 2026-12-13: the spinner that used to sit in the icon slot is gone. An entry with
- * running work (background jobs, subagents) keeps its own icon, and the border carries the motion
- * ("instead of the spinning icon, let the whole border have a light turning"). The count text
- * stays the accessible signal; the aurora palette is decorative status only, and
- * prefers-reduced-motion freezes the light in place.
+ * User decisions 2026-12-13: no spinner in the icon slot ("let the whole border have a light
+ * turning"), constant speed ("no jumping"), one colour with a smooth blend ("one colour, the
+ * gradient has to blend; right now it looks broken apart"). The light is therefore an SVG stroke
+ * dash, which is linear in arc length, and the tail is a stack of same-hue dashes instead of
+ * colour bands.
+ *
+ * The count text stays the accessible signal; the light is decorative status only, and
+ * prefers-reduced-motion leaves a static tinted ring with no moving light.
  */
-@property --harness-beam-angle {
-  syntax: '<angle>';
-  inherits: true;
-  initial-value: 0deg;
-}
-
-.shell-topbar .ant-btn.harness-topbar-entry[data-running='1'] {
-  position: relative;
-  overflow: visible;
-  /* Light theme stops; the `.dark` block below swaps in the brighter palette. */
-  --harness-beam-1: rgba(99, 102, 241, 0.42);
-  --harness-beam-2: rgba(56, 189, 248, 0.2);
-  --harness-beam-3: rgba(139, 92, 246, 0.24);
-  --harness-beam-4: rgba(56, 189, 248, 0.28);
-  --harness-beam-5: rgba(139, 92, 246, 0.5);
-  --harness-beam-6: rgba(139, 92, 246, 0.78);
-  --harness-beam-7: rgba(109, 40, 217, 0.95);
-  --harness-beam-8: rgba(76, 29, 149, 1);
-  --harness-beam-bloom: 0.35;
-}
-
-.dark .shell-topbar .ant-btn.harness-topbar-entry[data-running='1'] {
-  --harness-beam-1: rgba(99, 102, 241, 0.22);
-  --harness-beam-2: rgba(56, 189, 248, 0.09);
-  --harness-beam-3: rgba(139, 92, 246, 0.11);
-  --harness-beam-4: rgba(56, 189, 248, 0.15);
-  --harness-beam-5: rgba(139, 92, 246, 0.33);
-  --harness-beam-6: rgba(167, 139, 250, 0.66);
-  --harness-beam-7: rgba(196, 181, 253, 0.97);
-  --harness-beam-8: rgba(255, 255, 255, 1);
-  --harness-beam-bloom: 0.7;
-}
-
-.shell-topbar .ant-btn.harness-topbar-entry[data-running='1']::before,
-.shell-topbar .ant-btn.harness-topbar-entry[data-running='1']::after {
-  content: '';
+.harness-topbar-beam {
   position: absolute;
-  background: conic-gradient(
-    from var(--harness-beam-angle),
-    var(--harness-beam-1) 0deg,
-    var(--harness-beam-2) 55deg,
-    var(--harness-beam-3) 115deg,
-    var(--harness-beam-4) 170deg,
-    var(--harness-beam-5) 230deg,
-    var(--harness-beam-6) 290deg,
-    var(--harness-beam-7) 338deg,
-    var(--harness-beam-8) 354deg,
-    var(--harness-beam-1) 360deg
-  );
-  -webkit-mask:
-    linear-gradient(#000 0 0) content-box,
-    linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask:
-    linear-gradient(#000 0 0) content-box,
-    linear-gradient(#000 0 0);
-  mask-composite: exclude;
-  pointer-events: none;
-  animation: harness-beam-turn 2.4s linear infinite;
-}
-
-/* Crisp 1px ring over the border itself. */
-.shell-topbar .ant-btn.harness-topbar-entry[data-running='1']::before {
   inset: -1px;
-  border-radius: 8px;
-  padding: 1px;
+  width: calc(100% + 2px);
+  height: calc(100% + 2px);
+  overflow: visible;
+  pointer-events: none;
+  /* Light theme: one violet hue, bright head, dim ring; `.dark` below swaps in the lighter stops. */
+  --harness-beam-color: #6d28d9;
+  --harness-beam-head: #4c1d95;
+  --harness-beam-base: rgba(109, 40, 217, 0.3);
+  --harness-beam-bloom: rgba(124, 58, 237, 0.28);
 }
 
-/* Soft bloom just outside the border, so the light reads as light and not as a second border. */
-.shell-topbar .ant-btn.harness-topbar-entry[data-running='1']::after {
-  inset: -2px;
-  border-radius: 9px;
-  padding: 3px;
+.dark .harness-topbar-beam {
+  --harness-beam-color: #8b5cf6;
+  --harness-beam-head: #c4b5fd;
+  --harness-beam-base: rgba(139, 92, 246, 0.22);
+  --harness-beam-bloom: rgba(139, 92, 246, 0.5);
+}
+
+/* The viewport sits on the border box and the rect half a pixel inside it, so the 1px stroke
+   covers the button's own border instead of drawing a second ring next to it. */
+.harness-topbar-beam rect {
+  x: 0.5px;
+  y: 0.5px;
+  width: calc(100% - 1px);
+  height: calc(100% - 1px);
+  rx: 7.5px;
+  fill: none;
+  stroke-linecap: round;
+}
+
+.harness-beam-base {
+  stroke: var(--harness-beam-base);
+  stroke-width: 1;
+}
+
+.harness-beam-tail,
+.harness-beam-bloom,
+.harness-beam-head {
+  animation: harness-beam-dash 2.4s linear infinite;
+}
+
+/* One hue, many overlapping dashes: the tail fades by accumulated opacity instead of by colour
+   bands. The dash length is also its phase lag, so every layer ends on the head. */
+.harness-beam-tail {
+  stroke: var(--harness-beam-color);
+  stroke-width: 1;
+}
+
+.harness-beam-bloom {
+  stroke: var(--harness-beam-bloom);
+  stroke-width: 4;
+  stroke-dasharray: 7 93;
   filter: blur(3px);
-  opacity: var(--harness-beam-bloom);
+  animation-delay: -2.232s;
+}
+
+.harness-beam-head {
+  stroke: var(--harness-beam-head);
+  stroke-width: 1.5;
+  stroke-dasharray: 2.5 97.5;
+  animation-delay: -2.34s;
 }
 
 /* The open state already draws a blue outline; keep the ring but drop the second glow. */
-.shell-topbar .ant-btn.harness-topbar-entry[data-running='1'][data-open='1']::after {
-  opacity: 0;
+.harness-topbar-entry[data-open='1'] .harness-beam-bloom {
+  display: none;
 }
 
-@keyframes harness-beam-turn {
+@keyframes harness-beam-dash {
   to {
-    --harness-beam-angle: 360deg;
+    stroke-dashoffset: -100;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .shell-topbar .ant-btn.harness-topbar-entry[data-running='1']::before,
-  .shell-topbar .ant-btn.harness-topbar-entry[data-running='1']::after {
+  .harness-topbar-beam rect {
     animation: none;
   }
 
-  .shell-topbar .ant-btn.harness-topbar-entry[data-running='1']::after {
-    opacity: 0.25;
+  .harness-topbar-beam rect:not(.harness-beam-base) {
+    display: none;
   }
 }
 
