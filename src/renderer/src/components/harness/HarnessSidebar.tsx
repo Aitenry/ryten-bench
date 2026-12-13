@@ -3341,8 +3341,8 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
             if (next) void loadArchivedTopics()
           }}
           aria-expanded={archivedOpen}
-          className="flex items-center justify-between w-full text-left transition-colors"
-          style={{ color: colorTextSecondary, padding: '8px 11px' }}
+          className="flex items-center justify-between w-full text-left transition-colors px-3 py-2"
+          style={{ color: colorTextSecondary }}
           onMouseEnter={(e) => (e.currentTarget.style.background = colorFillAlter)}
           onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
         >
@@ -3393,8 +3393,8 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
       >
         <button
           onClick={handleToggleMemory}
-          className="flex items-center justify-between w-full text-left transition-colors"
-          style={{ color: colorTextSecondary, padding: '8px 11px' }}
+          className="flex items-center justify-between w-full text-left transition-colors px-3 py-2"
+          style={{ color: colorTextSecondary }}
           onMouseEnter={(e) => (e.currentTarget.style.background = colorFillAlter)}
           onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
         >
