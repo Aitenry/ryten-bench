@@ -1,0 +1,7 @@
+{
+  "format": "three-model",
+  "id": "nono",
+  "name": "超能nono",
+  "version": 2,
+  "entry": "model.js"
+}
