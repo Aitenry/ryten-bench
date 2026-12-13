@@ -276,9 +276,30 @@ export interface HttpRequestOptions {
   /** Already-serialized request body (string) */
   body?: string
   signal?: AbortSignal
-  /** Optimistic timeout (ms); when omitted, only signal controls it */
+  /**
+   * Deadline for the server to return response headers (ms). `0` disables it.
+   *
+   * This is not a whole-request deadline: the timer is cleared as soon as headers arrive, so a
+   * long-lived streaming body is governed by the stream idle watchdog instead
+   * ({@link DEFAULT_STREAM_IDLE_TIMEOUT_MS}).
+   */
   timeoutMs?: number
 }
+
+/**
+ * Default deadline for response headers when the provider does not configure `timeout`.
+ *
+ * Production incident 2026-12-13: a rate-limited gateway accepted the connection and never
+ * answered, and with no deadline the model promise stayed pending for 55 minutes (the turn could
+ * not be stopped or settled). A bounded header wait turns that into a normal retryable timeout.
+ */
+export const DEFAULT_REQUEST_HEADERS_TIMEOUT_MS = 120_000
+
+/**
+ * Default idle tolerance for a streaming response body: if no bytes arrive for this long the
+ * stream is failed as a retryable network error instead of waiting forever.
+ */
+export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 180_000
 
 /**
  * Send one HTTP request and ensure 2xx; on failure throws an error carrying the status code.
@@ -288,10 +309,22 @@ export interface HttpRequestOptions {
  * user cancellation stays AbortError (the upper layer finishes silently).
  */
 export async function httpRequest(url: string, options: HttpRequestOptions): Promise<Response> {
-  const signals: AbortSignal[] = []
-  if (options.signal) signals.push(options.signal)
-  const timeoutMs = options.timeoutMs
-  if (timeoutMs && timeoutMs > 0) signals.push(AbortSignal.timeout(timeoutMs))
+  const timeoutMs =
+    options.timeoutMs === 0 ? 0 : (options.timeoutMs ?? DEFAULT_REQUEST_HEADERS_TIMEOUT_MS)
+  // Manual controller (not AbortSignal.timeout): the timer must be cleared once headers arrive,
+  // otherwise a long streaming answer would be killed mid-body by the "timeout".
+  const timeoutController = timeoutMs > 0 ? new AbortController() : null
+  const timer = timeoutController
+    ? setTimeout(() => {
+        timeoutController.abort(
+          new DOMException(`Request timed out after ${timeoutMs} ms`, 'TimeoutError')
+        )
+      }, timeoutMs)
+    : null
+  timer?.unref?.()
+  const signals = [options.signal, timeoutController?.signal].filter(
+    (candidate): candidate is AbortSignal => Boolean(candidate)
+  )
   const signal = signals.length > 1 ? AbortSignal.any(signals) : signals[0]
 
   let response: Response
@@ -303,6 +336,9 @@ export async function httpRequest(url: string, options: HttpRequestOptions): Pro
       signal
     })
   } catch (err) {
+    if (timeoutController?.signal.aborted && !options.signal?.aborted) {
+      throw new ModelNetworkError(`Request timed out after ${timeoutMs} ms`)
+    }
     if (isAbortError(err)) throw err
     if (isTimeoutError(err)) {
       throw new ModelNetworkError(`Request timed out after ${timeoutMs} ms`)
@@ -315,6 +351,8 @@ export async function httpRequest(url: string, options: HttpRequestOptions): Pro
       `Network request failed: ${message}${causeText ? ` (${causeText})` : ''}`,
       err
     )
+  } finally {
+    if (timer) clearTimeout(timer)
   }
 
   if (!response.ok) {
@@ -322,6 +360,40 @@ export async function httpRequest(url: string, options: HttpRequestOptions): Pro
     throw new ModelHttpError(response.status, response.statusText, bodyText)
   }
   return response
+}
+
+/**
+ * Read the next body chunk, failing with a retryable network error when the peer stays silent for
+ * longer than `idleTimeoutMs`.
+ *
+ * The losing read promise gets a rejection handler so a later abort/cancel cannot surface as an
+ * unhandled rejection.
+ */
+async function readWithIdleTimeout<T>(
+  read: () => Promise<{ done: boolean; value?: T }>,
+  idleTimeoutMs: number
+): Promise<{ done: boolean; value?: T }> {
+  if (!(idleTimeoutMs > 0)) return await read()
+  const pending = read()
+  pending.catch(() => {})
+  let timer: ReturnType<typeof setTimeout> | null = null
+  try {
+    return await Promise.race([
+      pending,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(
+            new ModelNetworkError(
+              `Model stream idle for ${Math.round(idleTimeoutMs / 1000)}s (no data received)`
+            )
+          )
+        }, idleTimeoutMs)
+        timer.unref?.()
+      })
+    ])
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
 }
 
 /** Read the response body text (doesn't throw on failure) */
@@ -350,7 +422,9 @@ export interface SseEvent {
 export async function* parseSseStream(
   response: Response,
   signal?: AbortSignal,
-  onRawChunk?: (text: string) => void
+  onRawChunk?: (text: string) => void,
+  /** Idle watchdog for the body (no bytes for this long fails the stream; 0 disables it) */
+  idleTimeoutMs: number = DEFAULT_STREAM_IDLE_TIMEOUT_MS
 ): AsyncGenerator<SseEvent> {
   if (!response.body) throw new ModelNetworkError('Response has no body')
   const reader = response.body.getReader()
@@ -419,7 +493,7 @@ export async function* parseSseStream(
         err.name = 'AbortError'
         throw err
       }
-      const { done, value } = await reader.read()
+      const { done, value } = await readWithIdleTimeout(() => reader.read(), idleTimeoutMs)
       const decoded = decoder.decode(value ?? new Uint8Array(), { stream: !done })
       if (decoded) onRawChunk?.(decoded)
       buffer += decoded
@@ -460,7 +534,9 @@ export async function* parseSseStream(
 export async function* parseJsonLinesStream(
   response: Response,
   signal?: AbortSignal,
-  onRawChunk?: (text: string) => void
+  onRawChunk?: (text: string) => void,
+  /** Idle watchdog for the body (no bytes for this long fails the stream; 0 disables it) */
+  idleTimeoutMs: number = DEFAULT_STREAM_IDLE_TIMEOUT_MS
 ): AsyncGenerator<unknown> {
   if (!response.body) throw new ModelNetworkError('Response has no body')
   const reader = response.body.getReader()
@@ -473,7 +549,7 @@ export async function* parseJsonLinesStream(
         err.name = 'AbortError'
         throw err
       }
-      const { done, value } = await reader.read()
+      const { done, value } = await readWithIdleTimeout(() => reader.read(), idleTimeoutMs)
       const decoded = decoder.decode(value ?? new Uint8Array(), { stream: !done })
       if (decoded) onRawChunk?.(decoded)
       buffer += decoded

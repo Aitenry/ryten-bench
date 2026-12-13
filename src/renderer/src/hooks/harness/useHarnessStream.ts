@@ -6,6 +6,7 @@ import { createTurnGuard } from '@renderer/utils/harness/turn-guard'
 import { applyChunkToMessages } from '../../utils/harness/applyChunk'
 import {
   TURN_RECONCILE_POLL_MS,
+  TURN_STATE_QUERY_TIMEOUT_MS,
   nextTurnReconcile,
   pickPersistedTurn
 } from '../../utils/harness/turn-reconcile'
@@ -799,7 +800,14 @@ export function useHarnessStream(options: UseHarnessStreamOptions): UseHarnessSt
         try {
           for (const topicId of topicIds) {
             if (!loadingSince.has(topicId)) loadingSince.set(topicId, Date.now())
-            const state = await harnessApi.harness.getTurnState(topicId).catch(() => null)
+            // Bound the probe: an unanswered IPC call must not keep `busy` set forever (that would
+            // silently disable the watchdog for every topic).
+            const state = await Promise.race([
+              harnessApi.harness.getTurnState(topicId).catch(() => null),
+              new Promise<null>((resolve) => {
+                setTimeout(() => resolve(null), TURN_STATE_QUERY_TIMEOUT_MS)
+              })
+            ])
             // No answer is not evidence of a dead turn: keep waiting
             if (!state) continue
             // Last proof of life for this turn: a live stream keeps bumping `lastChunkAt`, so data

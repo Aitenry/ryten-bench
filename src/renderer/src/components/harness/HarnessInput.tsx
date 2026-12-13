@@ -1777,6 +1777,11 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
         }
       },
       onUpdate: ({ editor }) => {
+        // A stale editor instance (the previous topic's composer being torn down, or its queued
+        // clearContent) must not write into the composer of the topic that is now open. That late
+        // empty update was resetting the freshly restored draft to '' right after it was loaded.
+        if (editor.isDestroyed) return
+        if (editorRef.current && editorRef.current !== editor) return
         // textSerializers: hardBreak outputs a newline and fileRef outputs its path, so the sent text
         // matches what is on screen. Note: the v3 serializer argument is a `{ node }` object, not
         // the node itself.

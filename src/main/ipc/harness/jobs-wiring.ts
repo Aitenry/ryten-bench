@@ -13,6 +13,7 @@
 import { BrowserWindow } from 'electron'
 import { safeSend } from '../../safe-send'
 import { jobsRegistry } from '../../runtime/harness/jobs'
+import { persistJobsNow, restorePersistedJobs } from '../../services/harness/jobs-persistence'
 import type { EffectScope } from '../register'
 import type { HarnessHandlerRegistrar } from './goal-wiring'
 
@@ -34,12 +35,18 @@ export interface JobsWiringOptions {
 export function wireHarnessJobsChannels(scope: EffectScope, options: JobsWiringOptions): void {
   const { handle, jobsUpdated } = options
 
+  // Jobs left running by a previous process are shown as killed with an explanatory detail (the
+  // app cannot safely verify their PIDs after a crash). See services/harness/jobs-persistence.ts.
+  restorePersistedJobs()
+
   // Background task changed → broadcast to all windows (task status refreshes live)
   scope.effect(() => {
     jobsRegistry.onChange = (topicId, jobs) => {
       for (const win of BrowserWindow.getAllWindows()) {
         if (!win.isDestroyed()) safeSend(win.webContents, jobsUpdated, { topicId, jobs })
       }
+      // Keep the crash-recovery snapshot in sync with the running set.
+      persistJobsNow()
     }
     return () => {
       jobsRegistry.onChange = undefined

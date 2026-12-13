@@ -195,6 +195,56 @@ export class JobsRegistry {
     return [...this.jobs.values()].filter((j) => j.topicId === topicId).map((j) => this.snapshot(j))
   }
 
+  /** Every non-terminal job with its owner topic (persisted for crash recovery). */
+  snapshotRunning(): Array<JobSnapshot & { topicId: number }> {
+    const running: Array<JobSnapshot & { topicId: number }> = []
+    for (const record of this.jobs.values()) {
+      if (record.status !== 'running' && record.status !== 'stopping') continue
+      running.push({ ...this.snapshot(record), topicId: record.topicId })
+    }
+    return running
+  }
+
+  /**
+   * Re-register jobs that were still running when the previous process died.
+   *
+   * The OS processes may or may not still be alive (a PID cannot be verified after a crash without
+   * risking PID reuse), so they are shown as killed with an explicit detail instead of silently
+   * disappearing: the user and the model can see what happened and clean up any port.
+   */
+  restoreOrphans(entries: Array<JobSnapshot & { topicId: number }>, detail: string): number {
+    let restored = 0
+    for (const entry of entries) {
+      if (!entry?.id || this.jobs.has(entry.id)) continue
+      if (!Number.isInteger(entry.topicId) || entry.topicId <= 0) continue
+      this.jobs.set(entry.id, {
+        id: entry.id,
+        kind: entry.kind || 'exec',
+        label: entry.label || entry.id,
+        status: 'killed',
+        detail,
+        startedAt: entry.startedAt || Date.now(),
+        finishedAt: Date.now(),
+        topicId: entry.topicId,
+        outputFrames: [],
+        bufferedChars: 0,
+        frameSeparator: '\n',
+        cursor: 0,
+        reported: true,
+        settleResolvers: []
+      })
+      const match = /^(.+)-(\d+)$/.exec(entry.id)
+      if (match) {
+        const n = Number(match[2])
+        if (Number.isFinite(n) && n > (this.counters.get(match[1]) ?? 0)) {
+          this.counters.set(match[1], n)
+        }
+      }
+      restored += 1
+    }
+    return restored
+  }
+
   get(id: string): JobSnapshot | undefined {
     const record = this.jobs.get(id)
     return record ? this.snapshot(record) : undefined
@@ -268,8 +318,19 @@ export class JobsRegistry {
     const deadline = Date.now() + timeoutMs
     while (!terminal(record) && Date.now() < deadline && !signal?.aborted) {
       await new Promise<void>((resolve) => {
-        record.settleResolvers.push(resolve)
-        setTimeout(resolve, Math.min(250, Math.max(10, deadline - Date.now())))
+        // The resolver must remove itself when the poll timeout wins: the old implementation pushed
+        // a fresh resolver every 250 ms and never removed it, so a long-running job accumulated one
+        // closure per poll for its whole lifetime (unbounded memory).
+        let done = false
+        const finish = (): void => {
+          if (done) return
+          done = true
+          const index = record.settleResolvers.indexOf(finish)
+          if (index >= 0) record.settleResolvers.splice(index, 1)
+          resolve()
+        }
+        record.settleResolvers.push(finish)
+        setTimeout(finish, Math.min(250, Math.max(10, deadline - Date.now())))
       })
     }
     if (!terminal(record)) {

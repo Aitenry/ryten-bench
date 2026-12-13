@@ -61,7 +61,8 @@ export interface CloseOutSources {
  * easy to trace why the card was not closed)
  */
 export type CloseOutDecision =
-  { close: true } | { close: false; reason: 'pending-question' | 'goal-continues' }
+  | { close: true }
+  | { close: false; reason: 'pending-question' | 'goal-continues' | 'deadline' }
 
 /**
  * Close-out decision (pure logic + two async queries, no side effects; the fixture

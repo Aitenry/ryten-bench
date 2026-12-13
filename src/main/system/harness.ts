@@ -31,8 +31,10 @@ import { todoStore } from '../runtime/harness/todo'
 import { goalStore } from '../runtime/harness/goal'
 import { installTodoPersistence } from '../services/harness/todo-persistence'
 import { harnessQueue } from '../services/harness/queue-store'
+import { persistQueueNow } from '../services/harness/queue-persistence'
 import { goalRoundDriver } from '../services/harness/goal-driver'
 import { jobsRegistry } from '../runtime/harness/jobs'
+import { clearPersistedJobs } from '../services/harness/jobs-persistence'
 import { subagentSessions } from '../runtime/harness/subagent-sessions'
 import { buildResumedSubagentRuntime } from '../runtime/harness/subagent-resume'
 import { teamModeStore } from '../runtime/harness/team-mode'
@@ -433,11 +435,15 @@ export function resetHarnessAccountState(): void {
   goalStore.reset()
   teamModeStore.reset()
   harnessQueue.reset()
+  // Account data space switched: the persisted queue belonged to the previous account.
+  persistQueueNow()
   goalRoundDriver.reset()
   // Background commands belong to a topicId; after an account switch the same id may belong to
   // another session: if not cleared, "the new account's top bar still shows the previous
   // account's dev server"
   jobsRegistry.clearAll()
+  // Every job was just terminated: the crash-recovery snapshot must not resurrect them next start.
+  clearPersistedJobs()
   // Background subagent sessions are indexed by topicId too (including the session event stream):
   // they must be cleared after an account switch, otherwise ids bleed through
   subagentSessions.clearAll()
@@ -455,18 +461,33 @@ export function dumpHarnessMemory(reason: string, exitCode: number): void {
 }
 
 /** Release before quit: neither Mnemon sessions nor MCP stdio subprocesses may be left in the system */
-export function closeHarnessResources(): void {
-  // A debounced task-list write must reach storage before the database closes; firing the flush
-  // here gives it the remainder of the quit sequence to land (a failed write only loses the
-  // last few hundred milliseconds, never the turn).
-  void todoStore.flush()
+export async function closeHarnessResources(): Promise<void> {
+  // A debounced task-list write must reach storage before resources go away; awaited here so the
+  // quit sequence cannot race it.
+  await flushHarnessStateBeforeQuit()
   // Background execute runs real system processes (dev server / watcher): not cancelling them at
   // quit would leave orphan processes
   jobsRegistry.clearAll()
+  clearPersistedJobs()
   // Background subagent sessions: abort in-flight runs at quit so closures stop writing to
   // destroyed windows/tasks
   subagentSessions.clearAll()
   teamStore.clearAll()
   closeAllMnemon()
   void closeAllMcp()
+}
+
+/**
+ * Persist debounced harness state that lives outside the database (task list).
+ *
+ * Must run **before** `flushAndCloseDatabase()`: the old quit order closed the database first and
+ * fired `todoStore.flush()` afterwards without awaiting it, so the last task-list write always
+ * landed on a closed database and was lost.
+ */
+export async function flushHarnessStateBeforeQuit(): Promise<void> {
+  try {
+    await todoStore.flush()
+  } catch (err) {
+    logger.warn('[Harness] Failed to flush the task list before quit:', err)
+  }
 }

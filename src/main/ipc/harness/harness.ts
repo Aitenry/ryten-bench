@@ -159,9 +159,16 @@ import {
 } from '../../services/harness/renderer-memory'
 import { activateChatTopic } from '../../services/harness/chat/activation'
 import { hasPersistableFailure, sanitizeFailedBlocks } from '../../runtime/harness/partial-turn'
+import { abortableStream } from '../../runtime/harness/stream-abort'
+import { withDeadline } from '../../runtime/harness/deadline'
 import { SKILL_FILE } from '../../../shared/plugin/package'
 import { configureHarnessSandbox } from './sandbox-wiring'
 import { wireHarnessQueueBroadcasts } from './queue-wiring'
+import {
+  clearComposerDraft,
+  getComposerDraft,
+  setComposerDraft
+} from '../../services/harness/composer-drafts'
 import { wireHarnessApprovalBroadcasts } from './approval-wiring'
 import { wireHarnessRuntime } from './runtime-wiring'
 import { wireHarnessGoalChannels } from './goal-wiring'
@@ -1284,8 +1291,13 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
     }
   )
 
+  /** Whether the "cancelled by user" line was already emitted from inside the chunk loop */
+  let cancelLogged = false
   try {
-    for await (const chunk of stream) {
+    // Abort-aware iteration: a plain `for await` only notices the stop signal after a chunk
+    // arrives, so a stalled model request left the turn running forever and every later send was
+    // queued (then lost on restart). See runtime/harness/stream-abort.ts.
+    for await (const chunk of abortableStream(stream, abortController.signal)) {
       // Abort immediately when the renderer is gone (crash/window close); no more chunks to a dead frame
       if (!isSenderAlive(event.sender)) {
         senderDead = true
@@ -1294,6 +1306,7 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
       }
       if (abortController.signal.aborted) {
         logger.info('[Harness] Stream cancelled by user')
+        cancelLogged = true
         break
       }
       // Stream failed: remember why so the turn can be persisted as interrupted (content and
@@ -1687,41 +1700,29 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
       logger.error('Error in harness stream:', error)
       const errMsg = error instanceof Error ? error.message : String(error)
       safeSend(event.sender, HARNESS_EVENTS.streamError, { error: errMsg, topicId, turnId })
-      // On abnormal stream interruption do not save an incomplete AI reply; jump straight to cleanup
-      releaseAbortController()
-      stopMemSampling()
-      safeSend(event.sender, HARNESS_EVENTS.streamDone, {
-        topicId,
-        turnId,
-        userDialogueId: userDialogueId ?? undefined
-      })
-      const failedRows: SettledTurnRows = {
-        topicId,
-        userDialogueId,
-        assistantDialogueId: null,
-        segments: []
-      }
-      rememberSettledTurnRows(options?.messageId, failedRows)
-      rememberSettledTurnRows(options?.userMessageId, failedRows)
-      // This early return skips the normal close-out step below: pause any item the interrupted
-      // stream left "in progress" so the card does not keep a spinner nothing is driving.
-      try {
-        const paused = closeOutInProgress(todoStore, topicId, 'pause')
-        if (paused) {
-          logger.info(
-            `[Harness] Stream failed: paused ${paused.closed} in-progress todo items -> ${paused.completed}/${paused.total} completed`
-          )
-        }
-      } catch (err) {
-        logger.warn('[Harness] Failed to pause the todo list after a stream failure:', err)
-      }
-      return { topicId, cancelled: false, turnId }
+      /**
+       * Keep what the user already saw.
+       *
+       * This used to `return` straight to cleanup, so a thrown stream error (as opposed to the
+       * `chunk.streamError` path) persisted nothing: the streamed text and every completed tool
+       * card vanished on reload, with no explanation. Mark the turn failed and fall through to the
+       * shared close-out, which sanitizes the partial blocks and stores them with an error block
+       * (runtime/harness/partial-turn.ts) — the same policy the explicit failure path uses.
+       */
+      acc.failed = true
+      turnFailureMessage = errMsg
     }
   } finally {
     // Remove the invalidation watch after the stream ends (normal/cancelled/errored/renderer gone)
     event.sender.removeListener('render-process-gone', onSenderGone)
     event.sender.removeListener('destroyed', onSenderGone)
     stopMemSampling()
+  }
+
+  // The abort-aware iterator ends without another chunk, so the in-loop check above is never
+  // reached on a stalled stream: log the cancellation here once (diagnostics + regression tests).
+  if (abortController.signal.aborted && !cancelLogged) {
+    logger.info('[Harness] Stream cancelled by user')
   }
 
   // 3.9 Final value of this turn's answer boundary: the stream has stopped appending (including stopped/errored/invalid-frame paths),
@@ -1739,7 +1740,14 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
   //    Send the new dialogue row id back to the frontend after persisting: messages during streaming use temporary ids, and only with the DB row id
   //    can the frontend attach the usage row (linked by dialogue_id) to this message on the spot without reloading the topic.
   //    Without interjections there is exactly one segment here, fully consistent with the old behavior.
-  await flushSegment()
+  // Bounded: a slow/blocked database write must not keep the turn "active" forever (the write
+  // itself keeps running; we only stop waiting). See runtime/harness/deadline.ts.
+  await withDeadline(flushSegment(), 15_000, () => {
+    assistantPersistError = new Error('Timed out while saving the assistant message')
+    logger.warn(
+      '[Harness] Saving the assistant message timed out; continuing the close-out (the write may still land)'
+    )
+  })
   if (assistantPersistError) {
     // The reply was already streamed to the user, so add an explicit error here: this turn may disappear after a refresh
     safeSend(event.sender, HARNESS_EVENTS.streamError, {
@@ -1766,12 +1774,18 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
   if (assistantDialogueId != null) {
     // Persist real usage (skipped when the model returned no usage_metadata; no fake all-zero data).
     // One usage row links to one segment: with multiple segments it hangs on the last one (turn tokens accumulate and cannot be split per segment)
-    await persistTurnUsage({
-      dialogueId: assistantDialogueId,
-      topicId,
-      providerId: options?.providerId,
-      records: usageRecords
-    })
+    await withDeadline(
+      persistTurnUsage({
+        dialogueId: assistantDialogueId,
+        topicId,
+        providerId: options?.providerId,
+        records: usageRecords
+      }),
+      10_000,
+      () => {
+        logger.warn('[Harness] Persisting the turn usage timed out; continuing the close-out')
+      }
+    )
   }
 
   // 4.5 Close out the task list: when no one will take this list over after the turn ends, settle items still in_progress.
@@ -1800,12 +1814,19 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
     // task: keep its in-progress checklist items pending instead of claiming they are done.
     const planPausedGoalRound =
       options?.turnMeta?.source === 'goal-round' && planModeStore.isActive(topicId)
-    const decision = await decideCloseOutOnTurnEnd({
-      interrupted,
-      isGoalRound: options?.turnMeta?.source === 'goal-round',
-      goalWillContinue: () => goalStore.willContinue(topicId),
-      hasPendingQuestion: () => questionService.getPending(topicId) != null
-    })
+    const decision = await withDeadline(
+      decideCloseOutOnTurnEnd({
+        interrupted,
+        isGoalRound: options?.turnMeta?.source === 'goal-round',
+        goalWillContinue: () => goalStore.willContinue(topicId),
+        hasPendingQuestion: () => questionService.getPending(topicId) != null
+      }),
+      5_000,
+      () => ({
+        close: false,
+        reason: 'deadline' as const
+      })
+    )
     // Record the two final-marker facts along the way (same source of truth as the close-out decision, no extra DB reads):
     // the renderer learns from them whether this is the last turn and whether the goal wrapped up, with no inference elsewhere
     if (options?.turnMeta?.source === 'goal-round') {
@@ -2662,6 +2683,23 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
   handle('harness-queue-list', (topicId: number) => harnessQueue.view(topicId))
 
   /**
+   * Composer drafts (durable store in the main process).
+   *
+   * localStorage is NOT crash-safe (Chromium batches LevelDB commits): a kill -9 right after typing
+   * lost the draft even though the renderer had just read it back. These three channels mirror the
+   * composer text to `userData/composer-drafts.json` on every change.
+   */
+  handle('harness-composer-draft-get', (key: string) => getComposerDraft(key))
+  handle('harness-composer-draft-set', (key: string, text: string) => {
+    setComposerDraft(key, text)
+    return true
+  })
+  handle('harness-composer-draft-clear', (key: string) => {
+    clearComposerDraft(key)
+    return true
+  })
+
+  /**
    * Current turn state of a topic (the renderer asks before sending).
    *
    * The main process is the single source of truth for whether a turn is running: the renderer's own loading state lags for turns such as
@@ -2692,6 +2730,40 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
     'harness-queue-steer',
     async (payload: { topicId: number; itemId: string }): Promise<{ accepted: boolean }> => {
       const { topicId, itemId } = payload
+      // No running turn (e.g. entries restored after a restart): "steer" becomes "send now" and
+      // starts a regular turn. Moving the entry into the injection buffer would strand it forever —
+      // injections are only consumed at a tool node boundary of a running turn.
+      if (!harnessQueue.isTurnActive(topicId)) {
+        const pending = harnessQueue.takeById(topicId, itemId)
+        if (!pending) return { accepted: false }
+        const sender = primarySender()
+        if (!sender) {
+          harnessQueue.restore([pending])
+          return { accepted: false }
+        }
+        logger.info(
+          `[HarnessQueue] Sending queued message as a new turn (topic=${topicId}): ${pending.text.slice(0, 40)}`
+        )
+        const options = lastTurnOptionsByTopic.get(topicId) ?? { topicId }
+        void launchTurn(
+          { sender },
+          pending.text,
+          {
+            ...options,
+            topicId,
+            reuseUserDialogueId: undefined,
+            messageId: undefined,
+            userMessageId: undefined,
+            images: pending.images,
+            documents: pending.documents,
+            turnMeta: { source: 'queue', queueItemId: pending.id }
+          },
+          trackStreamTurn
+        ).catch((err) =>
+          logger.warn('[HarnessQueue] Failed to send the queued message as a turn:', err)
+        )
+        return { accepted: true }
+      }
       const item = harnessQueue.steer(topicId, itemId)
       if (!item) return { accepted: false }
       // Pure injection: the entry enters the pending-injection buffer and is merged into the model context at the next tool node boundary;

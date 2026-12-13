@@ -34,6 +34,15 @@ import { getMemoryScope, setMemoryScope } from '../../utils/harness/memory-scope
 import { isChatScope } from '../../../../shared/harness/memory-scope'
 import { resolveDialogueId } from '../../utils/harness/dialogue-id'
 import { resolveExchangeDeleteTargets } from '../../utils/harness/delete-targets'
+import {
+  clearBlankDraft,
+  clearDraft as clearComposerDraft,
+  flushDrafts,
+  loadBlankDraft,
+  loadDraft as loadComposerDraft,
+  saveBlankDraft,
+  saveDraft as saveComposerDraft
+} from '../../utils/harness/composer-draft-store'
 import { useTopicRunStatus } from './useTopicRunStatus'
 import { useHarnessStream } from './useHarnessStream'
 import { ROUTES } from '@renderer/route/paths'
@@ -257,7 +266,27 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
   const { viewMessage } = useMessage()
   const { t } = useTranslation()
   const [messages, setMessages] = useState<Message[]>([])
-  const [inputValue, setInputValue] = useState('')
+  const [inputValue, setInputValueState] = useState('')
+  const inputValueTraceRef = useRef('')
+  inputValueTraceRef.current = inputValue
+  /**
+   * While a just-restored draft is settling, a transient empty update from the editor must not
+   * erase it (the composer can emit `''` right after a topic switch). This window only *ignores*
+   * empty writes while the current text is non-empty; a later user clear / send is unaffected.
+   */
+  const ignoreEmptyInputUntilRef = useRef(0)
+  const setInputValue = useCallback<React.Dispatch<React.SetStateAction<string>>>((value) => {
+    const resolved =
+      typeof value === 'function' ? (value as (previous: string) => string)(inputValueTraceRef.current) : value
+    if (
+      resolved === '' &&
+      Date.now() < ignoreEmptyInputUntilRef.current &&
+      inputValueTraceRef.current.trim()
+    ) {
+      return
+    }
+    setInputValueState(value)
+  }, [])
   /**
    * Counter for "put the focus in the input" requests (see the harness-focus-input listener
    * below). The input focuses based on it — content is untouched, so the user can type right
@@ -354,6 +383,60 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
 
   const [currentTopicId, setCurrentTopicId] = useState<number | null>(null)
   const currentTopicIdRef = useRef<number | null>(null)
+  /** Latest composer text, readable from async callbacks (a failed send restores it). */
+  const inputValueLiveRef = useRef(inputValue)
+  inputValueLiveRef.current = inputValue
+  /**
+   * Monotonic token for "which topic is being opened". A slow database/history read for topic B
+   * must not overwrite the screen after the user has already switched to topic A — a real race that
+   * replaced messages and the composer draft with the previous topic's data.
+   */
+  const topicLoadSeqRef = useRef(0)
+  /**
+   * Composer draft persistence: mirror what the user typed into localStorage per topic, so closing
+   * or crashing the app does not silently drop unsent text (the session cache is memory-only).
+   * Restored when the topic is opened (see handleSelectTopic) and cleared on send.
+   */
+  useEffect(() => {
+    const topicId = currentTopicIdRef.current
+    // Only mirror **non-empty** text. An empty value is ambiguous: it can be the user deleting the
+    // text, but it is also what transient resets set while a topic/conversation is loading — and
+    // clearing the durable draft there destroyed exactly the draft this feature is meant to keep
+    // (GUI test: restored draft was wiped ~300ms after it was loaded). Sends clear the draft
+    // explicitly; a manually cleared composer may come back on the next open, which is the safer
+    // failure mode for a crash-recovery feature.
+    if (!inputValue.trim()) return
+    if (topicId == null) saveBlankDraft(inputValue)
+    else saveComposerDraft(topicId, inputValue)
+  }, [inputValue])
+
+  // Flush the debounced draft write when the window is unloading (closing the app mid-typing).
+  useEffect(() => {
+    const flush = (): void => flushDrafts()
+    window.addEventListener('beforeunload', flush)
+    window.addEventListener('pagehide', flush)
+    const onVisibilityChange = (): void => {
+      if (document.visibilityState === 'hidden') flush()
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      window.removeEventListener('beforeunload', flush)
+      window.removeEventListener('pagehide', flush)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
+  }, [])
+
+  // Restore the blank-session draft once at mount (the app may open on the welcome screen).
+  useEffect(() => {
+    if (currentTopicIdRef.current != null) return
+    void loadBlankDraft().then((draft) => {
+      if (!draft) return
+      if (currentTopicIdRef.current != null) return
+      if (inputValueLiveRef.current.trim()) return
+      setInputValue(draft)
+    })
+  }, [])
+
   /**
    * Quotes attached to the next message (each rendered as an inline chip in the composer).
    *
@@ -774,7 +857,14 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
     currentTopicArchivedRef.current = false
     setCurrentTopicArchived(false)
     messagesBelongToTopicRef.current = null
+    // Restore what was typed in a previous blank session (no topic row yet → its own draft slot).
     setInputValue('')
+    void loadBlankDraft().then((draft) => {
+      if (!draft) return
+      if (currentTopicIdRef.current != null) return
+      if (inputValueLiveRef.current.trim()) return
+      setInputValue(draft)
+    })
     setAttachments([])
     // A quote belongs to the conversation it was selected from; the new session starts clean
     setPendingQuotes([])
@@ -961,6 +1051,9 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
   const handleSelectTopic = useCallback(
     async (topic: HarnessTopicRow, options?: { focusDialogueId?: number }): Promise<void> => {
       // Do not block switching while loading; free switching is allowed
+      // Every open claims a token; an older load that resolves later must not write its topic's
+      // messages/draft into the conversation the user is looking at now.
+      const loadSeq = ++topicLoadSeqRef.current
 
       // The user opened this session = the just-completed green dot can go away (user requirement,
       // 2026-11-23: the green dot disappears when the user clicks the session; the yellow dot is
@@ -1086,6 +1179,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
          * With no live session (the normal path) this reduces to the loaded page, unchanged.
          */
         const liveSession = sessionsRef.current.get(topic.id)
+        if (loadSeq !== topicLoadSeqRef.current || currentTopicIdRef.current !== topic.id) return
         const mergedMessages = mergeLoadedHistory(
           loadedMessages,
           liveSession
@@ -1108,14 +1202,20 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
         setMessagesHasMore(hasMore)
       } catch (err) {
         console.error('Failed to load dialogues:', err)
+        if (loadSeq !== topicLoadSeqRef.current || currentTopicIdRef.current !== topic.id) return
         // A live turn survives a failed history read: show its tail instead of a blank screen
         const liveSession = sessionsRef.current.get(topic.id)
         setMessages(liveSession ? liveSession.messages : [])
       }
 
+      if (loadSeq !== topicLoadSeqRef.current || currentTopicIdRef.current !== topic.id) return
       messagesBelongToTopicRef.current = topic.id
 
-      setInputValue('')
+      // Restore a draft persisted before the app was closed/crashed (the in-memory session cache
+      // starts empty on a fresh process). See utils/harness/composer-draft-store.ts.
+      const restoredDraft = await loadComposerDraft(topic.id)
+      if (restoredDraft) ignoreEmptyInputUntilRef.current = Date.now() + 1000
+      setInputValue(restoredDraft)
       setAttachments([])
     },
     [saveSessionToCache, restoreSessionFromCache, acknowledgeTopic, markTopicArchived]
@@ -1469,15 +1569,24 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
       // after enqueueing while generating / automatic queue continuation) need it; on an in-bubble
       // edit resend (replaceIndex != null) the input is empty, so leave it alone.
       if (replaceIndex == null) {
+        // A send is an explicit clear: it must never be swallowed by the draft-restore guard.
+        ignoreEmptyInputUntilRef.current = 0
         // Sending clears the composer unconditionally: the previous guard compared a possibly stale
         // React `inputValue` with the draft, so a send preceded by typing could leave the text (and
         // file chips) in the box while only the quotes were cleared (user report 2026-12-12).
         setInputValue('')
         setAttachments([])
+        // A blank session's draft is consumed by its first send.
+        clearBlankDraft()
         // Also invalidate the cached draft: a cache entry written before this send would otherwise
         // restore the old text (with `@path` mentions) the next time the topic is opened.
         const sentTopicId = currentTopicIdRef.current
-        if (sentTopicId != null) clearSessionDraft(sentTopicId)
+        if (sentTopicId != null) {
+          clearSessionDraft(sentTopicId)
+          // The persisted draft must die with the send too, otherwise a restart resurrects a
+          // message that was already delivered.
+          clearComposerDraft(sentTopicId)
+        }
       }
 
       try {
@@ -1662,9 +1771,10 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
           setMessages((prev) =>
             prev.filter((msg) => msg.id !== aiMessageId && msg.id !== userMessage.id)
           )
-          isLoadingMapRef.current.delete(topicId)
-          syncLoadingTopics()
-          if (currentTopicIdRef.current === topicId) setIsLoading(false)
+          // A turn IS still running here (that is why the message was queued): keep its loading
+          // state, otherwise its stop button and the sidebar spinner disappear while it keeps
+          // generating. The message is not lost — say where it went.
+          viewMessage('harness-queued', 'info', t('harness.queue.queuedNotice'), 3)
           return
         }
 
@@ -1672,6 +1782,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
         startStreamListener(topicId, aiMessageId)
       } catch (error) {
         console.error('Error sending message:', error)
+        const failedTopicId = currentTopicIdRef.current
         const errorMessage: Message = {
           id: aiMessageId,
           role: 'assistant',
@@ -1682,10 +1793,29 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
         }
         setMessages((prev) => prev.map((msg) => (msg.id === aiMessageId ? errorMessage : msg)))
 
-        // Clear the loading state
-        const topicId = currentTopicIdRef.current
-        if (topicId != null) {
-          isLoadingMapRef.current.delete(topicId)
+        // The composer was cleared optimistically at the top of the send. A failed send must give
+        // the text back instead of silently eating it (only when the user has not typed again).
+        if (replaceIndex == null) {
+          const restoreText = draftText ?? userMessage.content
+          if (restoreText && !inputValueLiveRef.current.trim()) {
+            setInputValue(restoreText)
+            setAttachments(turnAttachments)
+            if (failedTopicId != null) saveComposerDraft(failedTopicId, restoreText)
+          }
+        }
+
+        // Clear the loading state and keep the session cache consistent: the cache still held the
+        // optimistic `loading: true` bubble, which came back as a permanent spinner after a topic
+        // switch (the watchdog ignores topics without listeners).
+        if (failedTopicId != null) {
+          const session = sessionsRef.current.get(failedTopicId)
+          if (session) {
+            sessionsRef.current.set(failedTopicId, {
+              ...session,
+              messages: session.messages.map((msg) => (msg.id === aiMessageId ? errorMessage : msg))
+            })
+          }
+          isLoadingMapRef.current.delete(failedTopicId)
           syncLoadingTopics()
           setIsLoading(false)
         }
@@ -1771,6 +1901,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
               // The message joined the steering queue: clear the composer unconditionally (the
               // draft now also lives in the queue row, so keeping it in the input was the bug).
               setInputValue('')
+              clearComposerDraft(topicId)
               const sentIds = new Set(quotes.map((item) => item.id))
               setPendingQuotes((prev) => prev.filter((item) => !sentIds.has(item.id)))
               clearSessionDraft(topicId)
@@ -1877,22 +2008,26 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
     const topicId = currentTopicIdRef.current
     if (topicId == null) return
     try {
-      await harnessApi.harness.removeQueuedMessage(topicId, itemId)
+      const removed = await harnessApi.harness.removeQueuedMessage(topicId, itemId)
+      if (!removed) viewMessage('harness-queue-remove', 'error', t('harness.queue.removeFailed'), 3)
     } catch (err) {
       console.error('Failed to remove queued message:', err)
+      viewMessage('harness-queue-remove', 'error', t('harness.queue.removeFailed'), 3)
     }
-  }, [])
+  }, [t, viewMessage])
 
   /** Rewrite the text of a queued message */
   const handleUpdateQueued = useCallback(async (itemId: string, text: string): Promise<void> => {
     const topicId = currentTopicIdRef.current
     if (topicId == null || !text.trim()) return
     try {
-      await harnessApi.harness.updateQueuedMessage(topicId, itemId, text)
+      const updated = await harnessApi.harness.updateQueuedMessage(topicId, itemId, text)
+      if (!updated) viewMessage('harness-queue-update', 'error', t('harness.queue.editFailed'), 3)
     } catch (err) {
       console.error('Failed to update queued message:', err)
+      viewMessage('harness-queue-update', 'error', t('harness.queue.editFailed'), 3)
     }
-  }, [])
+  }, [t, viewMessage])
 
   /**
    * Steer now: merge this queued message into the **running** turn (effective at the next tool
@@ -1903,11 +2038,17 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
     const topicId = currentTopicIdRef.current
     if (topicId == null) return
     try {
-      await harnessApi.harness.steerQueuedMessage(topicId, itemId)
+      const result = await harnessApi.harness.steerQueuedMessage(topicId, itemId)
+      // `accepted:false` means the entry disappeared or the turn state changed between render and
+      // click: say so instead of leaving the row on screen with no reaction.
+      if (!result?.accepted) {
+        viewMessage('harness-queue-steer', 'warning', t('harness.queue.steerFailed'), 3)
+      }
     } catch (err) {
       console.error('Failed to steer queued message:', err)
+      viewMessage('harness-queue-steer', 'error', t('harness.queue.steerFailed'), 3)
     }
-  }, [])
+  }, [t, viewMessage])
 
   /** Enter **in-bubble** editing (content stays in the bubble; the chat input is not involved) */
   const handleStartEditMessage = useCallback((msgIndex: number): void => {
@@ -2086,12 +2227,21 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
     [handleSend]
   )
 
-  const handleStop = useCallback((): void => {
+  const handleStop = useCallback(async (): Promise<void> => {
     // Target the conversation on screen: messages queued and the goal state live under this id,
     // and the main process's "last streamed topic" is empty between two automatic goal rounds.
-    harnessApi.harness.cancelStream(currentTopicIdRef.current)
-
     const topicId = currentTopicIdRef.current
+    try {
+      // Wait for the main process to accept the stop: the old fire-and-forget call cleared the
+      // loading state even when the IPC failed, so the UI said "stopped" while the turn kept
+      // running (and every later send was queued).
+      await harnessApi.harness.cancelStream(topicId)
+    } catch (err) {
+      console.error('Failed to stop the turn:', err)
+      viewMessage('harness-stop', 'error', t('harness.handlers.stopFailed'), 3)
+      return
+    }
+
     if (topicId != null) {
       isLoadingMapRef.current.delete(topicId)
       syncLoadingTopics()
@@ -2113,7 +2263,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
     }
 
     setMessages((prev) => prev.map((msg) => (msg.loading ? { ...msg, loading: false } : msg)))
-  }, [syncLoadingTopics])
+  }, [syncLoadingTopics, t, viewMessage])
 
   const groupedProviderOptions = useMemo(() => {
     const grouped = new Map<

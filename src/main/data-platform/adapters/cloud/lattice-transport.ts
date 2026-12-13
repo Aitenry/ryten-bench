@@ -425,9 +425,14 @@ export class LatticeDataTransport implements CloudTransport {
     let conflicts: PushConflict[] = []
     if (conflictsValue !== undefined && conflictsValue !== null) {
       if (!Array.isArray(conflictsValue)) throw malformed('push body.conflicts must be an array')
-      conflicts = conflictsValue.map((entry, index) =>
-        parseConflict(entry, `push body.conflicts[${index}]`, byOpId)
-      )
+      conflicts = conflictsValue
+        .map((entry, index) => parseConflict(entry, `push body.conflicts[${index}]`, byOpId))
+        // A conflict naming an op_id that is not part of this push is stale server state (for
+        // example a row left over from an earlier rejected batch). It used to fail the whole
+        // response as "malformed", so the sync loop retried the same push every interval forever
+        // and never advanced (seen every 5 minutes in main.log). Nothing local can be resolved for
+        // it, so ignore it and keep the rest of the batch.
+        .filter((conflict): conflict is PushConflict => conflict !== null)
     }
     return {
       acked: optionalStringArray(record, 'acked'),
@@ -692,16 +697,19 @@ function toWireChange(change: PushChange): Record<string, unknown> {
  * the fields the merge policy needs. The flat form is accepted when it also carries `hlc` and
  * `payload`; otherwise the server is reported as malformed with an explicit message, because
  * guessing the account HLC could resolve an LWW conflict the wrong way.
+ *
+ * Returns `null` for a conflict that names no change of this push (stale server state): the caller
+ * ignores it instead of failing the whole response.
  */
 function parseConflict(
   raw: unknown,
   context: string,
   byOpId: ReadonlyMap<string, PushChange>
-): PushConflict {
+): PushConflict | null {
   const record = asRecord(raw, context)
   const opId = requiredString(record, context, 'op_id', 'opId')
   const local = byOpId.get(opId)
-  if (!local) throw malformed(`${context} names an unknown op_id: ${opId}`)
+  if (!local) return null
   const entityId = optionalString(record, context, 'entity_id', 'entityId') ?? local.entityId
   if (entityId !== local.entityId) {
     throw malformed(`${context} names a different entity than the pushed change: ${entityId}`)

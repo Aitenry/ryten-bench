@@ -17,6 +17,7 @@ import { deleteCompactionByTopic } from '../../database/mapper/harness/compactio
 import { settingsStore } from '../../context'
 import { mainFormat, mainMessages } from '../../i18n'
 import { harnessQueue } from '../../services/harness/queue-store'
+import { persistQueueNow } from '../../services/harness/queue-persistence'
 import { settledTurnRows } from '../../services/harness/settled-turn-rows'
 import { clearTopicCache } from '../../services/harness/preload-cache'
 import type { HarnessSettings } from '../../types/settings'
@@ -380,6 +381,9 @@ export function harnessTopicIpcHandlers(): IpcHandlerMap {
       // Clear the topic's interjection queue (including the pending-injection buffer: that
       // interjection disappeared along with the topic)
       harnessQueue.clear(id)
+      // `clear` deliberately does not broadcast; mirror the now-empty queue to disk as well, or a
+      // deleted conversation's message would come back after a restart.
+      persistQueueNow()
       // Pending questions / approvals for the topic are settled as "cancelled / rejected".
       // Otherwise, once this session is deleted, that call would never get an answer (the tool
       // card stays in "running…" and the main process keeps a hanging promise) — questions and

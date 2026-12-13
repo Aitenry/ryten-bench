@@ -255,17 +255,16 @@ const QueueDock: React.FC<QueueDockProps> = ({
                       />
                     </Tooltip>
                     <Tooltip
-                      title={running ? t('harness.queue.steer') : t('harness.queue.steerUnavailable')}
+                      title={running ? t('harness.queue.steer') : t('harness.queue.sendNow')}
                     >
                       <Button
                         type="text"
                         size="small"
-                        aria-label={
-                          running ? t('harness.queue.steer') : t('harness.queue.steerUnavailable')
-                        }
-                        // Steering is only possible while generating: when idle this entry goes out
-                        // naturally as a new turn
-                        disabled={!running || rowBusy}
+                        aria-label={running ? t('harness.queue.steer') : t('harness.queue.sendNow')}
+                        // While generating: merge into the running turn. When idle (e.g. entries
+                        // restored after a restart): send it as a new turn — otherwise a queued
+                        // message restored from disk would have no way to go out.
+                        disabled={rowBusy}
                         icon={<RiArrowUpLine size={13} />}
                         onClick={() =>
                           void runAction(

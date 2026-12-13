@@ -108,7 +108,9 @@ export const zhCNAgentToolTexts = {
     /** Default reason written to the snapshot detail when job_kill gives no reason */
     userKillReason: '（用户请求终止）',
     /** Cancellation reason passed to the runner when the topic is deleted */
-    topicDeletedReason: '话题已删除'
+    topicDeletedReason: '话题已删除',
+    /** Detail shown for a job that was still running when the previous process died */
+    restoredOrphan: '（应用重启前仍在运行，进程可能尚未结束；如需清理请检查端口/进程）'
   },
 
   /** The task tool and subagent execution (subagent.ts) */
@@ -245,7 +247,9 @@ export const enUSAgentToolTexts: typeof zhCNAgentToolTexts = {
     terminalNoOutput: '(job already {{status}})',
     noNewOutput: '(no new output from job {{id}} yet)',
     userKillReason: '(termination requested by the user)',
-    topicDeletedReason: 'Topic deleted'
+    topicDeletedReason: 'Topic deleted',
+    restoredOrphan:
+      '(Still running when the app restarted; the process may still be alive — check its port/process)'
   },
 
   subagent: {

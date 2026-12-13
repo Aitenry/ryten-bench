@@ -60,6 +60,8 @@ export async function* runStream(
     `[Harness] Stream options: topicId=${options?.topicId ?? 'none'}, images=${options?.images?.length ?? 0}, documents=${options?.documents?.length ?? 0}`
   )
   const signal = options?.signal
+  /** Abort listener registered inside the try; removed on the normal and error paths */
+  let onAbort: (() => void) | null = null
 
   try {
     // Plan mode is persisted per topic: the Runtime's prompt / tool list are assembled
@@ -143,6 +145,22 @@ export async function* runStream(
     const queue: StructuredMessage[] = []
     let waiting: (() => void) | null = null
     let producersAlive = 3
+
+    /**
+     * Wake the consumer loop (one waiter at a time).
+     *
+     * Also used on abort: without it the loop stayed parked on `await new Promise(...)` after a
+     * stop, the generator never ended, `Promise.allSettled(producers)` was awaited forever and the
+     * turn's usage was never reported (every stopped turn leaked a generator plus three producers).
+     */
+    const wakeWaiting = (): void => {
+      const waiter = waiting
+      waiting = null
+      waiter?.()
+    }
+    const abortWake = (): void => wakeWaiting()
+    onAbort = abortWake
+    signal?.addEventListener('abort', abortWake, { once: true })
     // Count only real output (content/reasoning/tools/sub-agents); transitional signals such as
     // retry progress are excluded, so "retries exhausted with no content ever produced" still
     // takes the zero-output failure-text path
@@ -151,18 +169,12 @@ export async function* runStream(
     const enqueue = (item: StructuredMessage): void => {
       if (item.content || item.reasoning_content || item.tool || item.subAgent) emittedCount++
       queue.push(item)
-      if (waiting) {
-        waiting()
-        waiting = null
-      }
+      wakeWaiting()
     }
 
     const markDone = (): void => {
       producersAlive--
-      if (waiting) {
-        waiting()
-        waiting = null
-      }
+      wakeWaiting()
     }
 
     /** Safely get tool call output, catching rejections triggered by abort */
@@ -241,8 +253,16 @@ export async function* runStream(
       }
     }
 
-    // Wait for all producers to finish (catching potential errors)
-    await Promise.allSettled([msgProducer, toolProducer, subAgentProducer])
+    // Wait for all producers, but never forever: a producer stuck in a non-abort-aware await (tool
+    // output / image conversion) must not keep the turn generator alive after a stop.
+    await Promise.race([
+      Promise.allSettled([msgProducer, toolProducer, subAgentProducer]),
+      new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 5_000)
+        timer.unref?.()
+      })
+    ])
+    if (onAbort) signal?.removeEventListener('abort', onAbort)
 
     // Forward graph execution failures (reached only when the model node's in-place retry / fallback
     // model have both failed). Always a streamError, never assistant content: the failure text used
@@ -262,6 +282,7 @@ export async function* runStream(
     // harness_dialogue_usage after the assistant message is persisted
     deps.onUsage?.(runtime.usage)
   } catch (error) {
+    if (onAbort) signal?.removeEventListener('abort', onAbort)
     logger.error('Error in sendMessageStream:', error)
     // A failure before/while assembling the context is still a failed turn: report it as a
     // streamError (persisted with an error block), not as a normal assistant answer.

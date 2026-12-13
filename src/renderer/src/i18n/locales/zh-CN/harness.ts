@@ -377,7 +377,11 @@ export const harnessZhCN = {
       cancelEdit: '取消',
       remove: '删除',
       editFailed: '排队消息修改失败',
+      removeFailed: '删除排队消息失败',
+      steerFailed: '发送排队消息失败（可能已被处理）',
       steer: '立即插话（并入当前这轮）',
+      sendNow: '立即发送（作为新一轮）',
+      queuedNotice: '当前回合还在进行，消息已加入队列，结束后会自动发送',
       steerUnavailable: '当前没有生成中的回合，这条会在下一轮发出',
       attachmentCount: '[{{count}} 个附件] '
     },
@@ -1008,6 +1012,7 @@ export const harnessZhCN = {
       branchListHint: '已创建分支会话，可在左侧会话列表打开',
       branchFailed: '分支失败',
       sendFailed: '抱歉，发生了错误，请稍后重试。',
+      stopFailed: '停止失败，回合仍在运行，请重试',
       deleteMessageFailed: '删除这轮对话失败，请稍后重试。',
       deleteMessagePending: '这轮对话还在收尾，保存完成后再删除。'
     }

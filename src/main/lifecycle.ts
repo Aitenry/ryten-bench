@@ -8,7 +8,11 @@ import { sealProfileForQuit } from './data-platform/vault/profile-vault-runtime'
 import { listContributions } from './plugins/contributions'
 import { APP_BEFORE_QUIT, type AppHook } from './plugins/app-hooks'
 import { cancelDeferredSealForQuit } from './lock/service'
-import { closeHarnessResources, stopHarness } from './system/harness'
+import {
+  closeHarnessResources,
+  flushHarnessStateBeforeQuit,
+  stopHarness
+} from './system/harness'
 import { stopNotes } from './system/notes'
 import {
   QUIT_FINAL_SNAPSHOT_TIMEOUT_MS,
@@ -176,6 +180,10 @@ async function performQuitTeardown(): Promise<void> {
   } catch (error) {
     logger.warn('[Lifecycle] Unexpected error while sealing the profile before quit:', error)
   }
+  // Persist debounced harness state (task list) BEFORE the database closes: the old order closed
+  // the database first and fired the task-list flush afterwards without awaiting it, so the last
+  // write always failed silently.
+  await flushHarnessStateBeforeQuit()
   await flushAndCloseDatabase()
   try {
     // Release plugin resources before quit (the `app.before-quit` contribution point, e.g.
@@ -191,7 +199,7 @@ async function performQuitTeardown(): Promise<void> {
 /** Pre-quit cleanup: system features (AI assistant / notes) + hooks contributed by third-party plugins (`app.before-quit`) */
 async function runBeforeQuitHooks(): Promise<void> {
   try {
-    closeHarnessResources()
+    await closeHarnessResources()
   } catch (err) {
     logger.warn('[Lifecycle] Failed to release AI assistant resources:', err)
   }

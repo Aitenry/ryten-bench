@@ -852,9 +852,8 @@ export const harnessApi = {
      * goal rounds — a stop pressed right then must still reach the right topic (the queued-message
      * and goal state are keyed by it).
      */
-    cancelStream: (topicId?: number | null) => {
-      void invoke('harness:harness-cancel-stream', topicId ?? undefined)
-    },
+    cancelStream: (topicId?: number | null) =>
+      invoke('harness:harness-cancel-stream', topicId ?? undefined) as Promise<void>,
     selectSkillsDirectory: () =>
       invoke('harness:harness-select-skills-directory') as Promise<string | null>,
     selectWorkspace: () => invoke('harness:harness-select-workspace') as Promise<string | null>,

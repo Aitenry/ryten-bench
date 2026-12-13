@@ -375,7 +375,11 @@ export const harnessEnUS: typeof harnessZhCN = {
       cancelEdit: 'Cancel',
       remove: 'Remove',
       editFailed: 'Failed to edit the queued message',
+      removeFailed: 'Failed to remove the queued message',
+      steerFailed: 'Failed to send the queued message (it may already be handled)',
       steer: 'Interject now (merge into this turn)',
+      sendNow: 'Send now (as a new turn)',
+      queuedNotice: 'A turn is still running — the message is queued and will be sent when it ends',
       steerUnavailable: 'No running turn — this message will be sent as the next turn',
       attachmentCount: '[{{count}} attachment(s)] '
     },
@@ -984,6 +988,7 @@ export const harnessEnUS: typeof harnessZhCN = {
       branchListHint: 'Branch conversation created. Open it from the list on the left',
       branchFailed: 'Failed to branch',
       sendFailed: 'Sorry, something went wrong. Please try again later.',
+      stopFailed: 'Could not stop the turn — it is still running, please try again',
       deleteMessageFailed: 'Failed to delete this exchange. Please try again.',
       deleteMessagePending:
         'This exchange is still finishing. Delete it again once it has been saved.'

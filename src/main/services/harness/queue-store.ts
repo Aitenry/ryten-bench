@@ -11,8 +11,9 @@
  * - injections: buffer of messages already marked "steer", waiting to be merged into the model at
  *   the next tool node boundary (FIFO).
  *
- * The queue is in-memory state (same lifetime as the in-flight stream): steering messages that were
- * never sent are not retained across an app restart.
+ * The store itself is in-memory, but the IPC layer mirrors it to `userData/harness-queue.json`
+ * (services/harness/queue-persistence.ts) and restores it on startup, so a message written while a
+ * turn was running survives a crash/restart instead of being silently lost.
  *
  * Stop semantics: pressing stop abandons the running turn, so messages queued **before** it stay
  * queued until the user's next send, while a message written **after** the stop is a new
@@ -257,6 +258,83 @@ class HarnessQueueStore {
     const item = list.shift()!
     this.emitChanged(topicId)
     return item
+  }
+
+  /**
+   * Remove (and return) one specific entry.
+   *
+   * Used by the idle "send now" action: with no running turn there is no injection boundary, so the
+   * entry is taken out of the queue and started as a regular turn instead of being moved into the
+   * injection buffer (where it would wait forever).
+   */
+  takeById(topicId: number, itemId: string): QueuedMessage | null {
+    const list = this.pending.get(topicId)
+    if (!list) return null
+    const index = list.findIndex((item) => item.id === itemId)
+    if (index < 0) return null
+    const [item] = list.splice(index, 1)
+    this.emitChanged(topicId)
+    return item
+  }
+
+  /**
+   * Re-hydrate entries persisted on disk (see services/harness/queue-persistence.ts).
+   *
+   * The queue survives a crash/restart so a message the user wrote while a turn was running is not
+   * silently lost. Entries keep their original id/createdAt when present; invalid rows are skipped.
+   * No per-entry log line (a restore is one event), one change broadcast per affected topic.
+   */
+  restore(
+    items: Array<{
+      id?: string
+      topicId: number
+      text: string
+      createdAt?: number
+      images?: string[]
+      documents?: Array<{ fileName: string; filePath: string }>
+    }>
+  ): number {
+    const touched = new Set<number>()
+    let restored = 0
+    for (const item of items) {
+      if (!Number.isInteger(item?.topicId) || item.topicId <= 0) continue
+      if (typeof item.text !== 'string' || !item.text.trim()) continue
+      this.listOf(item.topicId).push({
+        id: typeof item.id === 'string' && item.id ? item.id : this.nextId(),
+        topicId: item.topicId,
+        // A restored entry has no live renderer frame; delivery receipts fall back to the main window.
+        senderId: 0,
+        text: item.text,
+        images: item.images,
+        documents: item.documents,
+        createdAt: typeof item.createdAt === 'number' ? item.createdAt : Date.now()
+      })
+      touched.add(item.topicId)
+      restored += 1
+    }
+    if (restored > 0) {
+      logger.info(`[HarnessQueue] Restored ${restored} queued message(s) from disk`)
+      for (const topicId of touched) this.emitChanged(topicId)
+    }
+    return restored
+  }
+
+  /**
+   * Full snapshot of every topic's queue (text + attachments), used to persist the queue.
+   * Returned entries are copies: the caller may serialize them without exposing live state.
+   */
+  snapshotAll(): QueuedMessage[] {
+    const all: QueuedMessage[] = []
+    for (const list of this.pending.values()) {
+      for (const item of list) {
+        all.push({
+          ...item,
+          images: item.images ? [...item.images] : undefined,
+          documents: item.documents ? item.documents.map((doc) => ({ ...doc })) : undefined
+        })
+      }
+    }
+    return all
   }
 
   /**

@@ -20,6 +20,16 @@
 export const TURN_RECONCILE_POLL_MS = 4000
 
 /**
+ * Hard limit for one `harness-turn-state` round-trip inside the watchdog.
+ *
+ * The watchdog used to await the IPC call without a bound: a main process that never answered (or
+ * answered very late) kept its `busy` flag set and silently skipped every later sweep, so the only
+ * recovery path for a lost stream stalled for good. A timed-out probe counts as "no answer" (keep
+ * waiting) and the next sweep is not blocked.
+ */
+export const TURN_STATE_QUERY_TIMEOUT_MS = 10_000
+
+/**
  * How long a topic must have been continuously marked "generating" before reconciliation may act.
  *
  * Purpose: a goal round chain and a queued-message chain end one turn and begin the next with only

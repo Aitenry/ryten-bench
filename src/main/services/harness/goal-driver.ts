@@ -34,7 +34,17 @@ export type DriveTurnFn = (params: {
   topicId: number
   question: string
   turnMeta: TurnMeta
-}) => Promise<{ topicId: number; cancelled: boolean }>
+}) => Promise<{
+  topicId: number
+  cancelled: boolean
+  /**
+   * Set when the round ended in a phase failure (missing model, persistence failure, …) instead of
+   * producing a reply. The driver must stop auto-continuation: retrying a broken provider on every
+   * remaining round burns the whole budget in seconds and floods the conversation with goal-round
+   * user rows.
+   */
+  error?: string
+}>
 
 export class GoalRoundDriver {
   private readonly running = new Set<number>()
@@ -173,6 +183,14 @@ Objective: ${updated.objective}
     const armSeqAtDispatch = goalStore.armSequence(topicId)
     try {
       const result = await drive({ topicId, question, turnMeta })
+      if (result.error) {
+        logger.warn(
+          `[GoalDriver] Auto round failed (${result.error}); disarming the goal instead of burning the remaining rounds`
+        )
+        goalStore.disarm(topicId)
+        goalStore.publish(topicId)
+        return false
+      }
       if (result.cancelled) {
         if (goalStore.armSequence(topicId) === armSeqAtDispatch) {
           // User cancelled the auto round: stop auto-continuation (armed → disarmed), goal stays active
