@@ -34,6 +34,7 @@ import {
   RiArrowUpSLine
 } from '@remixicon/react'
 import { extractTextFromChildren } from '@renderer/utils/markdown'
+import { FIND_OWNER_PROPS, closestFindOwner, isFindShortcut } from '@renderer/utils/find-shortcut'
 import { useMessage } from '@renderer/hooks/useMessage'
 import { useTranslation } from '@renderer/i18n'
 import './markdown-body.css'
@@ -364,6 +365,7 @@ const MarkdownView = React.memo(
   }: MarkdownViewInternalProps): React.ReactNode => {
     const { t } = useTranslation()
     const contentRef = useRef<HTMLDivElement>(null)
+    const rootRef = useRef<HTMLDivElement>(null)
     // YAML front matter is metadata, not body content. Opt-in only (`MarkdownPreviewModal`), so
     // assistant/plugin Markdown that merely starts with `---` is not silently omitted (N-01).
     const body = useMemo(
@@ -477,14 +479,17 @@ const MarkdownView = React.memo(
     // Ctrl+F keyboard shortcut
     useEffect(() => {
       const handleKeyDown = (e: KeyboardEvent): void => {
-        if ((e.ctrlKey || e.metaKey) && e.key === 'f') {
-          e.preventDefault()
-          setSearchVisible(true)
-          setTimeout(() => {
-            searchInputRef.current?.focus()
-            searchInputRef.current?.select()
-          }, 0)
-        }
+        if (e.defaultPrevented || !isFindShortcut(e)) return
+        // Yield to a different local find surface that owns the focus (e.g. an editor in the
+        // same route or a stacked preview). This view handles the page-level fallback.
+        const owner = closestFindOwner(e.target)
+        if (owner && owner !== rootRef.current) return
+        e.preventDefault()
+        setSearchVisible(true)
+        setTimeout(() => {
+          searchInputRef.current?.focus()
+          searchInputRef.current?.select()
+        }, 0)
       }
       window.addEventListener('keydown', handleKeyDown)
       return () => window.removeEventListener('keydown', handleKeyDown)
@@ -627,7 +632,7 @@ const MarkdownView = React.memo(
     }, [isDarkMode, headingFlatIds])
 
     return (
-      <div className="flex h-full">
+      <div className="flex h-full" ref={rootRef} {...FIND_OWNER_PROPS}>
         <TableOfContents headings={headings} isDarkMode={isDarkMode} onNavigate={handleNavigate} />
         <div className="flex-1 flex flex-col min-w-0 relative">
           {searchVisible && (

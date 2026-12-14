@@ -8,6 +8,7 @@ import { loadLanguageExtension } from '../../utils/harness/fileLang'
 import { editorTheme, type EditorPaletteInput } from '../../utils/harness/cmTheme'
 import { editorPhrases } from '../../utils/harness/cmPhrases'
 import { rytenFoldGutter } from '../../utils/harness/cmFoldGutter'
+import { FIND_OWNER_PROPS } from '../../utils/find-shortcut'
 import EditorScrollbars from './EditorScrollbars'
 
 /**
@@ -241,7 +242,7 @@ const CodeEditor: React.FC<CodeEditorProps> = ({
 
   return (
     /* The outer element only provides a positioning context for the floating scrollbars: the editor itself still fills it */
-    <div className="relative h-full min-h-0">
+    <div className="relative h-full min-h-0" {...FIND_OWNER_PROPS}>
       <CodeMirror
         ref={cmRef}
         className="cm-file-editor-host"

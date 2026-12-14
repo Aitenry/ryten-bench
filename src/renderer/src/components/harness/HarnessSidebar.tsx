@@ -53,7 +53,8 @@ import { harnessApi } from '../../api/harness'
 import { useMemoryScope } from '../../utils/harness/memory-scope'
 import { OPEN_TOPIC_EVENT, type OpenTopicDetail } from '../../utils/harness/open-topic-request'
 import { resolveTopicRunStatus } from '../../hooks/harness/useTopicRunStatus'
-import { ROUTES, moreTabPath } from '@renderer/route/paths'
+import { ROUTES, isHarnessHash, moreTabPath } from '@renderer/route/paths'
+import { shouldOpenConversationFind } from '@renderer/utils/find-shortcut'
 
 interface HarnessSidebarProps {
   /** Conversation list for the current workspace (live + paged, maintained by useHarness) */
@@ -2197,7 +2198,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
       if (event.repeat) return
       if (!(event.ctrlKey || event.metaKey)) return
       // The app uses hash routing (`#/harness`): the URL pathname is always `/`, only the hash matters
-      if (!window.location.hash.startsWith('#/harness')) return
+      if (!isHarnessHash(window.location.hash)) return
       if (currentTopicId == null) return
       const topic = findTopicById(currentTopicId)
       if (!topic) return
@@ -2784,24 +2785,36 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
   }, [chatWorkspaces.rootWorkspaceId, drafts, mode, pluginWorkspaceIdOf, t, userWorkspaces])
 
   /**
-   * Ctrl/Cmd+F opens the search from anywhere on the harness page.
+   * Ctrl/Cmd+F opens conversation search on the harness page when no local find surface owns it.
    *
-   * Capture phase + `stopImmediatePropagation`: the message renderer and the TipTap composer register
-   * their own Ctrl+F (in-message find / editor find). The product decision for the harness page is
-   * that Ctrl+F means "find a conversation", so the global overlay wins instead of opening several
-   * find bars at once. Skip while the lock screen is up (the sidebar may still be mounted behind it).
+   * This is a bubble-phase fallback, not a capture-phase hijack: editors and markdown views mark
+   * their roots with `data-find-owner` and keep their own Ctrl/Cmd+F (CodeMirror search panel,
+   * TipTap find bar, MarkdownView search bar), and other routes never open the conversation
+   * overlay. Events already handled (`defaultPrevented`) and the lock screen are skipped too.
    */
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return
-      if (event.key.toLowerCase() !== 'f') return
-      if (document.body.classList.contains('lock-screen-active')) return
+      // Real keydown events target the focused element; synthetic events dispatched on
+      // window/document (or body) fall back to the active element so a focused local find
+      // surface still owns Ctrl/Cmd+F.
+      const target =
+        event.target instanceof Element && event.target !== document.body
+          ? event.target
+          : document.activeElement
+      if (
+        !shouldOpenConversationFind(event, {
+          hash: window.location.hash,
+          lockScreenActive: document.body.classList.contains('lock-screen-active'),
+          target
+        })
+      ) {
+        return
+      }
       event.preventDefault()
-      event.stopImmediatePropagation()
       setSearchOpen(true)
     }
-    window.addEventListener('keydown', onKeyDown, true)
-    return () => window.removeEventListener('keydown', onKeyDown, true)
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
 
   /**

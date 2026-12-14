@@ -53,6 +53,7 @@ import type { MediaInsertKind, MediaInsertPayload } from './MediaInsertModal'
 import EditorFindBar from './EditorFindBar'
 import ImageCaptionModal from './ImageCaptionModal'
 import { useTranslation, Trans } from '@renderer/i18n'
+import { FIND_OWNER_PROPS, isFindShortcut } from '@renderer/utils/find-shortcut'
 import 'katex/dist/katex.min.css'
 import './tiptap-content.css'
 
@@ -588,7 +589,8 @@ const TipTapMarkdownEditor: React.FC<TipTapMarkdownEditorProps> = ({
         if (ed && !ed.isDestroyed) onSaveRef.current?.(getMarkdownSafe(ed))
         return
       }
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+      if (isFindShortcut(e)) {
+        if (e.defaultPrevented) return
         if (sourceMode) return
         const ed = editorRef.current
         if (!ed || ed.isDestroyed || !ed.isFocused) return
@@ -624,7 +626,7 @@ const TipTapMarkdownEditor: React.FC<TipTapMarkdownEditorProps> = ({
   } as React.CSSProperties
 
   return (
-    <div className={`tiptap-editor-root ${className ?? ''}`} style={cssVars}>
+    <div className={`tiptap-editor-root ${className ?? ''}`} style={cssVars} {...FIND_OWNER_PROPS}>
       {editor && !readOnly && showToolbar && (
         <EditorToolbar
           editor={editor}

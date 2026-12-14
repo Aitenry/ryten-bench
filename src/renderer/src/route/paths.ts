@@ -25,3 +25,18 @@ export function pluginDetailPath(pluginId: string): string {
 export function moreTabPath(tab: string): string {
   return `${ROUTES.more}/${encodeURIComponent(tab)}`
 }
+
+/**
+ * Whether a hash-router location hash points at the harness (conversation) route.
+ *
+ * Non-React handlers (keyboard shortcuts registered on `window`) have no access to the router
+ * location and read `window.location.hash` directly; keep the prefix rule here so they share
+ * one definition with the route table.
+ */
+export function isHarnessHash(hash: string): boolean {
+  const base = `#${ROUTES.harness}`
+  if (hash === base) return true
+  if (!hash.startsWith(base)) return false
+  const next = hash.charAt(base.length)
+  return next === '/' || next === '?' || next === '#'
+}
