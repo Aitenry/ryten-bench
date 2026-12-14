@@ -83,11 +83,41 @@ export function editorTheme(input: EditorPaletteInput): Extension {
   const gutterBg = 'transparent'
   const lineNumber = dark ? '#858585' : '#9a9a9a'
   const lineNumberActive = dark ? '#c6c6c6' : '#3b3b3b'
-  const panelBg = dark ? '#232323' : '#fbfaf8'
+  const panelBg = dark ? '#1f1f1f' : '#ffffff'
   const tooltipBg = dark ? '#2a2a2a' : '#ffffff'
   const insertedBg = dark ? 'rgba(120,200,120,0.13)' : 'rgba(60,150,90,0.10)'
   const deletedBg = dark ? 'rgba(230,110,95,0.13)' : 'rgba(190,70,55,0.08)'
   const changedGutter = dark ? 'rgba(224,138,112,0.55)' : 'rgba(168,68,42,0.45)'
+  const themeVar = (name: string, fallback: string): string => `var(--rb-${name}, ${fallback})`
+  const panelSurface = themeVar('bg-elevated', panelBg)
+  const panelText = themeVar('text', foreground)
+  const panelTextSecondary = themeVar('text-secondary', foreground)
+  const panelTextTertiary = themeVar('text-tertiary', muted)
+  const hairline = themeVar('border-secondary', border)
+  const controlBorder = themeVar('border', dark ? 'rgba(255,255,255,0.15)' : 'rgba(17,17,19,0.16)')
+  const strongBorder = themeVar(
+    'border-strong',
+    dark ? 'rgba(255,255,255,0.24)' : 'rgba(17,17,19,0.26)'
+  )
+  const focusRing = themeVar('focus-ring', dark ? 'rgba(242,242,242,0.34)' : 'rgba(17,17,19,0.24)')
+  const fillQuaternary = themeVar(
+    'fill-quaternary',
+    dark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.02)'
+  )
+  const fillTertiary = themeVar(
+    'fill-tertiary',
+    dark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.04)'
+  )
+  const fillSecondary = themeVar(
+    'fill-secondary',
+    dark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.06)'
+  )
+  const controlOn = themeVar('control-on', dark ? '#f2f2f2' : '#1f1f1f')
+  const controlOnHover = themeVar('control-on-hover', dark ? '#ffffff' : '#000000')
+  /** Data-URI check mark for the custom neutral checkbox (stroke follows the inverted fill). */
+  const checkboxCheck = `url("data:image/svg+xml,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M2.5 6.2 5 8.6 9.5 3.6" fill="none" stroke="${dark ? '#141414' : '#ffffff'}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+  )}")`
 
   const theme = EditorView.theme(
     {
@@ -155,25 +185,194 @@ export function editorTheme(input: EditorPaletteInput): Extension {
         borderRadius: '2px'
       },
       '.cm-nonmatchingBracket': { color: c.invalid },
-      // Panel (search/replace) and popups
-      '.cm-panels': { backgroundColor: panelBg, color: foreground },
-      '.cm-panels.cm-panels-top': { borderBottom: `1px solid ${border}` },
-      '.cm-panels.cm-panels-bottom': { borderTop: `1px solid ${border}` },
-      '.cm-panel.cm-search': { padding: '6px 8px', fontSize: '12px' },
-      '.cm-panel.cm-search input, .cm-panel.cm-search button, .cm-textfield': {
+      // Panel (search/replace) and popups: same neutral hairline language as the app shell.
+      // Controls use the `--rb-*` design tokens with palette fallbacks so both app themes stay
+      // in sync without duplicating token values here.
+      '.cm-panels': { backgroundColor: panelSurface, color: panelText },
+      '.cm-panels.cm-panels-top': { borderBottom: `1px solid ${hairline}` },
+      '.cm-panels.cm-panels-bottom': { borderTop: `1px solid ${hairline}` },
+      '.cm-panel.cm-search': {
+        display: 'flex',
+        flexWrap: 'wrap',
+        alignItems: 'center',
+        gap: '4px',
+        padding: '8px 44px 8px 10px',
+        fontSize: '12px',
+        lineHeight: '1.4',
+        boxSizing: 'border-box'
+      },
+      // The generated panel separates search and replace rows with a <br>. A full-width zero-height
+      // flex item between the two groups forces the break while keeping natural wrapping on narrow
+      // panels (a <br> itself is not sized reliably as a flex item in Chromium).
+      '.cm-panel.cm-search br': { display: 'none' },
+      '.cm-panel.cm-search::before': {
+        content: '""',
+        flex: '0 0 100%',
+        width: '100%',
+        height: 0,
+        order: 1,
+        margin: 0,
+        lineHeight: 0,
+        fontSize: 0
+      },
+      // Read-only editors have no replace row: drop the empty break line.
+      '.cm-panel.cm-search:not(:has(.cm-textfield[name="replace"]))::before': {
+        display: 'none'
+      },
+      '.cm-panel.cm-search [name="replace"], .cm-panel.cm-search [name="replaceAll"]': {
+        order: 2
+      },
+      '.cm-panel.cm-search .cm-textfield': {
+        flex: '0 1 190px',
+        minWidth: '110px',
+        maxWidth: '100%',
+        height: '26px',
+        margin: 0,
+        padding: '0 8px',
+        border: `1px solid ${hairline}`,
+        borderRadius: '6px',
+        backgroundColor: fillQuaternary,
+        color: panelText,
         fontFamily: 'inherit',
         fontSize: '12px',
-        backgroundColor: background,
-        color: foreground,
-        border: `1px solid ${border}`,
-        borderRadius: '4px',
-        padding: '2px 6px',
-        outline: 'none'
+        outline: 'none',
+        boxSizing: 'border-box',
+        transition: 'border-color 0.12s ease, background-color 0.12s ease, box-shadow 0.12s ease'
       },
-      '.cm-panel.cm-search button': { cursor: 'pointer' },
-      '.cm-panel.cm-search button:hover': { borderColor: accent },
-      '.cm-panel.cm-search label': { display: 'inline-flex', alignItems: 'center', gap: '3px' },
-      '.cm-panel.cm-search [name=close]': { color: muted, fontSize: '16px' },
+      '.cm-panel.cm-search .cm-textfield:hover': { borderColor: controlBorder },
+      '.cm-panel.cm-search .cm-textfield:focus': {
+        borderColor: strongBorder,
+        backgroundColor: fillTertiary,
+        boxShadow: `0 0 0 2px ${focusRing}`
+      },
+      '.cm-panel.cm-search .cm-textfield::placeholder': { color: panelTextTertiary },
+      '.cm-panel.cm-search button': {
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        flex: '0 0 auto',
+        height: '26px',
+        margin: 0,
+        padding: '0 10px',
+        border: `1px solid ${hairline}`,
+        borderRadius: '6px',
+        backgroundColor: 'transparent',
+        backgroundImage: 'none',
+        boxShadow: 'none',
+        color: panelTextSecondary,
+        fontFamily: 'inherit',
+        fontSize: '12px',
+        fontWeight: 500,
+        lineHeight: 1,
+        whiteSpace: 'nowrap',
+        cursor: 'pointer',
+        transition: 'background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease'
+      },
+      '.cm-panel.cm-search button:hover': {
+        borderColor: controlBorder,
+        backgroundColor: fillTertiary,
+        color: panelText
+      },
+      '.cm-panel.cm-search button:active': {
+        backgroundColor: fillSecondary,
+        backgroundImage: 'none'
+      },
+      '.cm-panel.cm-search button:focus-visible': {
+        outline: `2px solid ${focusRing}`,
+        outlineOffset: '1px'
+      },
+      '.cm-panel.cm-search label': {
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: '5px',
+        height: '26px',
+        margin: 0,
+        padding: '0 2px',
+        color: panelTextSecondary,
+        fontSize: '12px',
+        whiteSpace: 'nowrap',
+        cursor: 'pointer',
+        userSelect: 'none'
+      },
+      '.cm-panel.cm-search label:hover': { color: panelText },
+      '.cm-panel.cm-search input[type="checkbox"]': {
+        appearance: 'none',
+        WebkitAppearance: 'none',
+        flex: '0 0 auto',
+        width: '16px',
+        height: '16px',
+        margin: 0,
+        padding: 0,
+        border: `1px solid ${controlBorder}`,
+        borderRadius: '5px',
+        backgroundColor: 'transparent',
+        backgroundImage: 'none',
+        backgroundRepeat: 'no-repeat',
+        backgroundPosition: 'center',
+        backgroundSize: '11px 11px',
+        boxSizing: 'border-box',
+        cursor: 'pointer',
+        outline: 'none',
+        transition: 'background-color 0.12s ease, border-color 0.12s ease'
+      },
+      '.cm-panel.cm-search input[type="checkbox"]:hover': { borderColor: strongBorder },
+      '.cm-panel.cm-search input[type="checkbox"]:focus-visible': {
+        outline: `2px solid ${focusRing}`,
+        outlineOffset: '1px'
+      },
+      '.cm-panel.cm-search input[type="checkbox"]:checked': {
+        borderColor: controlOn,
+        backgroundColor: controlOn,
+        backgroundImage: checkboxCheck
+      },
+      '.cm-panel.cm-search input[type="checkbox"]:checked:hover': {
+        borderColor: controlOnHover,
+        backgroundColor: controlOnHover
+      },
+      '.cm-panel.cm-search [name="close"]': {
+        position: 'absolute',
+        top: '8px',
+        right: '9px',
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        width: '26px',
+        height: '26px',
+        margin: 0,
+        padding: 0,
+        border: '1px solid transparent',
+        borderRadius: '6px',
+        backgroundColor: 'transparent',
+        backgroundImage: 'none',
+        color: panelTextTertiary,
+        fontFamily: 'inherit',
+        // Hide the generated "×" glyph (its bearings are font-dependent and look off-center) and
+        // draw a geometric cross instead, centered from the button box.
+        fontSize: 0,
+        lineHeight: 0,
+        cursor: 'pointer'
+      },
+      '.cm-panel.cm-search [name="close"]::before, .cm-panel.cm-search [name="close"]::after': {
+        content: '""',
+        position: 'absolute',
+        top: '50%',
+        left: '50%',
+        width: '12px',
+        height: '1.5px',
+        borderRadius: '1px',
+        backgroundColor: 'currentColor'
+      },
+      '.cm-panel.cm-search [name="close"]::before': {
+        transform: 'translate(-50%, -50%) rotate(45deg)'
+      },
+      '.cm-panel.cm-search [name="close"]::after': {
+        transform: 'translate(-50%, -50%) rotate(-45deg)'
+      },
+      '.cm-panel.cm-search [name="close"]:hover': {
+        borderColor: 'transparent',
+        backgroundColor: fillTertiary,
+        color: panelText
+      },
       '.cm-tooltip': {
         backgroundColor: tooltipBg,
         border: `1px solid ${border}`,
