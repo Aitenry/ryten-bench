@@ -11,6 +11,7 @@ import type {
   TeamTaskView
 } from '../../../../shared/harness/types'
 import { harnessApi } from '../../api/harness'
+import { topBarEntryAriaLabel } from '../../utils/harness/topBarEntry'
 import { HARNESS_MENU_MAX_HEIGHT, HARNESS_MENU_WIDTH } from './menuSizing'
 import TopBarEntryContent from './TopBarEntryContent'
 
@@ -225,6 +226,8 @@ const CollabButton: React.FC<CollabButtonProps> = ({
 
   const hasAny = agents.length > 0 || tasks.length > 0
   if (!hasAny) return null
+
+  const entryLabel = topBarEntryAriaLabel(collabEntry.title, collabEntry.summary)
 
   /** Compact relative time for task rows ("just now" / "12 min ago" / "3 h ago" / "2 d ago") */
   const relativeTime = (at: number): string => {
@@ -538,18 +541,20 @@ const CollabButton: React.FC<CollabButtonProps> = ({
         type="text"
         size="small"
         disabled={currentTopicId == null}
-        className="harness-topbar-entry"
+        className="harness-topbar-entry star-light-host star-light-button"
         data-collab-button="1"
         data-open={open ? '1' : '0'}
         aria-expanded={open}
-        style={{ height: 28, padding: '0 10px 0 4px', borderRadius: 8, flexShrink: 0 }}
+        aria-label={entryLabel}
+        title={entryLabel}
+        style={{ padding: 'var(--harness-topbar-entry-padding, 0 10px 0 4px)', flexShrink: 0 }}
         onClick={() => {
           const next = !open
           onOpenChange(next)
           if (next) void refresh()
         }}
       >
-        {runningAgents > 0 && <StarLightBorder hostSelector=".harness-topbar-entry" />}
+        {runningAgents > 0 && <StarLightBorder />}
         <TopBarEntryContent
           open={open}
           icon={<RiTeamLine size={15} style={{ color: token.colorTextSecondary }} />}

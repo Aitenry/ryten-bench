@@ -1,20 +1,25 @@
-import React, { useEffect, useRef } from 'react'
+import React, { useLayoutEffect, useRef } from 'react'
 
 /**
  * Star light that travels the exact outline of a control.
  *
  * Port of the ReactBits "Star Border" light (canvas, `reactbits.dev/animations/star-border`):
  * a bright head with a soft bloom and a fading trail, drawn on a 1px track at a constant
- * arc-length speed. Shared by the running top-bar entries and the update dialog's restart
- * action, so both busy states speak the same visual language.
+ * arc-length speed. Shared by every star-light button (top-bar entries, login, vault unlock and
+ * the update dialog's restart action), so all busy states speak the same visual language.
  *
- * The host must isolate its stacking context (`position: relative; isolation: isolate`) and this
- * canvas paints at `z-index: -1`, behind the host content: the light covers the host border and
- * the label stays untouched. `prefers-reduced-motion` hides the canvas in CSS.
+ * The host carries `.star-light-host` (stacking isolation, `overflow: visible`) and the shared
+ * `.star-light-button` chrome; this canvas paints at `z-index: -1`, behind the host content: the
+ * light covers the host border and the label stays untouched. The corner radius is read from the
+ * host's computed border-radius, so the track can never drift from the button outline.
+ * `prefers-reduced-motion` hides the canvas in CSS.
+ *
+ * The canvas CSS box is laid out in JS from the host's border-box rect (absolute children would
+ * otherwise resolve against the host's padding box, scaling the bitmap and pulling the light
+ * inside the bottom/right borders); the traced path follows the border centerline.
  */
 const BLEED = 20
 const DURATION = 4
-const DEFAULT_RADIUS = 8
 const TRAIL_LENGTH = 0.3
 const THICKNESS = 1
 const GLOW = 0.6
@@ -22,18 +27,11 @@ const GLOW = 0.6
 type Rgb = readonly [number, number, number]
 
 interface StarLightBorderProps {
-  /** Host corner radius in px; must match the host's border-radius. */
-  radius?: number
   /**
    * Light colour as RGB. Defaults to the page ink: white in dark mode, near-black in light mode.
    * Brighter hues are composited additively (a real bloom), darker hues overlay normally.
    */
   hue?: Rgb
-  /**
-   * Selector for the bordered host; defaults to the shared `.star-light-host` class, which also
-   * isolates the host's stacking context. Pass another marker only for hosts that cannot carry it.
-   */
-  hostSelector?: string
 }
 
 interface Segment {
@@ -98,16 +96,12 @@ const pointAt = (shape: Outline, distance: number): { x: number; y: number } => 
 const pageInk = (): Rgb =>
   document.documentElement.classList.contains('dark') ? [255, 255, 255] : [24, 24, 27]
 
-const StarLightBorder: React.FC<StarLightBorderProps> = ({
-  radius = DEFAULT_RADIUS,
-  hue,
-  hostSelector = '.star-light-host'
-}) => {
+const StarLightBorder: React.FC<StarLightBorderProps> = ({ hue }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const canvas = canvasRef.current
-    const host = canvas?.closest<HTMLElement>(hostSelector) ?? canvas?.parentElement ?? null
+    const host = canvas?.closest<HTMLElement>('.star-light-host') ?? canvas?.parentElement ?? null
     const context = canvas?.getContext('2d')
     if (!canvas || !host || !context) return undefined
 
@@ -120,14 +114,43 @@ const StarLightBorder: React.FC<StarLightBorderProps> = ({
     let frame = 0
     let last = performance.now()
     let visible = true
+    let shape = outlineOf(1, 1, 0)
+    let offsetX = BLEED
+    let offsetY = BLEED
 
     const measure = (): void => {
       const rect = host.getBoundingClientRect()
-      width = rect.width
-      height = rect.height
+      const style = getComputedStyle(host)
+      const borderLeft = parseFloat(style.borderLeftWidth) || 0
+      const borderTop = parseFloat(style.borderTopWidth) || 0
+      const borderRight = parseFloat(style.borderRightWidth) || 0
+      const borderBottom = parseFloat(style.borderBottomWidth) || 0
+      const borderMax = Math.max(borderLeft, borderTop, borderRight, borderBottom)
+
+      width = Math.max(1, rect.width)
+      height = Math.max(1, rect.height)
+      // Cover the border box plus the bloom margin. `left`/`top` are resolved against the host's
+      // padding box, so add the border width to reach the border box before applying the bleed.
+      const canvasWidth = width + BLEED * 2
+      const canvasHeight = height + BLEED * 2
+      canvas.style.left = `${-(BLEED + borderLeft)}px`
+      canvas.style.top = `${-(BLEED + borderTop)}px`
+      canvas.style.width = `${canvasWidth}px`
+      canvas.style.height = `${canvasHeight}px`
       dpr = Math.min(window.devicePixelRatio || 1, 2)
-      canvas.width = Math.max(1, Math.round((width + BLEED * 2) * dpr))
-      canvas.height = Math.max(1, Math.round((height + BLEED * 2) * dpr))
+      canvas.width = Math.max(1, Math.round(canvasWidth * dpr))
+      canvas.height = Math.max(1, Math.round(canvasHeight * dpr))
+
+      // Trace the border's centerline: a 1px stroke then lands exactly on the host's 1px border
+      // instead of hugging the outer edge on two sides and the inner edge on the other two.
+      const hostRadius = parseFloat(style.borderTopLeftRadius) || 0
+      shape = outlineOf(
+        Math.max(1, width - (borderLeft + borderRight) / 2),
+        Math.max(1, height - (borderTop + borderBottom) / 2),
+        hostRadius - borderMax / 2
+      )
+      offsetX = BLEED + borderLeft / 2
+      offsetY = BLEED + borderTop / 2
     }
 
     const paint = (): void => {
@@ -140,17 +163,12 @@ const StarLightBorder: React.FC<StarLightBorderProps> = ({
       context.clearRect(0, 0, canvas.width, canvas.height)
       if (width < 2 || height < 2) return
 
-      // The canvas starts BLEED above the padding box, which is one border inside the box we trace.
-      const offset = (BLEED - THICKNESS) * dpr
-      context.setTransform(dpr, 0, 0, dpr, offset, offset)
+      // Canvas (0, 0) is BLEED outside the host border box; the path origin is the left/top
+      // border centerline.
+      context.setTransform(dpr, 0, 0, dpr, offsetX * dpr, offsetY * dpr)
       context.globalCompositeOperation = additive ? 'lighter' : 'source-over'
       context.lineCap = 'butt'
 
-      const shape = outlineOf(
-        Math.max(1, width - THICKNESS),
-        Math.max(1, height - THICKNESS),
-        radius - THICKNESS / 2
-      )
       const length = shape.total * TRAIL_LENGTH
       const steps = clamp(Math.ceil(length / 2), 2, 90)
       const glowAlpha = (fade: number): number => fade * (additive ? 0.2 : 0.1) * GLOW
@@ -194,8 +212,7 @@ const StarLightBorder: React.FC<StarLightBorderProps> = ({
       frame = 0
       const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000))
       last = now
-      const total = outlineOf(Math.max(1, width - THICKNESS), Math.max(1, height - THICKNESS), radius)
-        .total
+      const total = shape.total
       phase = wrap(phase + (total / DURATION) * dt, total)
       paint()
       if (visible) frame = requestAnimationFrame(tick)
@@ -236,16 +253,9 @@ const StarLightBorder: React.FC<StarLightBorderProps> = ({
       intersection.disconnect()
       document.removeEventListener('visibilitychange', onVisibility)
     }
-  }, [hostSelector, hue, radius])
+  }, [hue])
 
-  return (
-    <canvas
-      ref={canvasRef}
-      className="star-light-border"
-      style={{ '--star-light-bleed': `${BLEED}px` } as React.CSSProperties}
-      aria-hidden="true"
-    />
-  )
+  return <canvas ref={canvasRef} className="star-light-border" aria-hidden="true" />
 }
 
 export default StarLightBorder

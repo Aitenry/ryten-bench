@@ -164,19 +164,24 @@ const HarnessHeader: React.FC<HarnessHeaderProps> = ({
   }
 
   return (
-    <div style={{ position: 'relative', flexShrink: 0, zIndex: 40 }}>
+    <div className="harness-topbar" style={{ position: 'relative', flexShrink: 0, zIndex: 40 }}>
       <div
         className="shell-topbar justify-between px-3"
+        data-topbar-breadcrumb={subagentBreadcrumb ? '1' : '0'}
         style={{
           /* Same height as the first row of every right-hand panel (HARNESS_TOP_BAR_HEIGHT),
              otherwise the message area starts above the right panel's body (user report
              2026-12-08). The border is included in the height so all top bars end on one line. */
           height: HARNESS_TOP_BAR_HEIGHT,
           boxSizing: 'border-box',
+          /* Keep a minimum gap between the breadcrumb and the right-hand entries: when the
+             breadcrumb's ellipsis shrinks to fit, flex justify-between alone leaves no space once
+             the two clusters fill the row. */
+          gap: 12,
           borderBottom: `1px solid ${colorBorderSecondary}`
         }}
       >
-        <div className="flex items-center gap-2.5 min-w-0">
+        <div className="flex items-center gap-2.5 min-w-0" style={{ overflow: 'hidden' }}>
           {subagentBreadcrumb ? (
             <>
               <Button
@@ -262,7 +267,7 @@ const HarnessHeader: React.FC<HarnessHeaderProps> = ({
             </>
           ) : null}
         </div>
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2.5" style={{ flexShrink: 0 }}>
           {/* "Background jobs" sits right after the subagent/collab entry (user request
               2026-11-29: move it out of the left cluster, next to the subagent entry) */}
           <CollabButton

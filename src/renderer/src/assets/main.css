@@ -533,10 +533,10 @@ body.lock-screen-active > :not(#root):not(.lock-screen-overlay) {
 }
 
 .unlock-panel-submit {
-  height: 46px;
-  border-radius: 12px;
-  font-size: 14px;
-  font-weight: 600;
+  --star-light-button-height: 46px;
+  --star-light-button-padding: 0 15px;
+  --star-light-button-font-size: 14px;
+  --star-light-button-font-weight: 600;
 }
 
 .unlock-panel-input.ant-input-affix-wrapper {
@@ -1238,47 +1238,125 @@ body.home-resizing * {
 }
 
 /**
- * Top-bar entries that sit side by side ("1 subagent" count / background jobs).
- *
- * They must read as one pair (user request 2026-11-29: the subagent entry should look exactly
- * like the background-jobs entry), so geometry, hover and the open/active chrome live here
- * instead of in each component; only the icons and counts differ.
+ * Conversation top bar as a size container: the two top-bar menu entries (collaboration /
+ * background jobs) adapt to the width actually available to the conversation column (not just the
+ * window), so a narrow column — small window, sidebar, or open right-hand panel — never lets the
+ * labelled entries cover the subagent breadcrumb. In the subagent view the entries collapse to
+ * their icons as soon as the breadcrumb needs the room; on the main conversation (no breadcrumb)
+ * they keep their title / summary until the column itself gets very narrow. Button aria-label /
+ * title carry the full wording in the compact state (user request 2026-12-15).
  */
-.shell-topbar .ant-btn.harness-topbar-entry {
+.harness-topbar {
+  container-type: inline-size;
+  container-name: harness-topbar;
+}
+
+.harness-topbar-entry-label {
   display: inline-flex;
   align-items: center;
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid rgba(128, 128, 128, 0.22);
-  border-radius: 8px;
-  background: rgba(128, 128, 128, 0.06);
+  gap: 8px;
+}
+
+@container harness-topbar (max-width: 960px) {
+  .shell-topbar[data-topbar-breadcrumb='1'] .harness-topbar-entry-label {
+    display: none;
+  }
+
+  .shell-topbar[data-topbar-breadcrumb='1'] .harness-topbar-entry {
+    --harness-topbar-entry-padding: 0 6px;
+  }
+}
+
+@container harness-topbar (max-width: 600px) {
+  .harness-topbar-entry-label {
+    display: none;
+  }
+
+  .harness-topbar-entry {
+    --harness-topbar-entry-padding: 0 6px;
+  }
+}
+
+/**
+ * Shared chrome for every star-light button.
+ *
+ * The background-jobs entry is the canonical look (user request 2026-12-15): all controls that
+ * carry the star-light border — both top-bar entries, the login submit, the vault unlock actions
+ * and the update dialog's restart action — use this exact 28px, 8px-radius, 1px hairline,
+ * subtle-fill, 12px secondary-text chip so the running light reads the same everywhere.
+ * Antd text-button rules in `ui.css` are more specific than one class, so the antd host shares
+ * this rule through its full variant selector.
+ */
+.star-light-button,
+body.rb-ui .ant-btn.ant-btn-color-default.ant-btn-variant-text.star-light-button {
+  --star-light-button-line: rgba(128, 128, 128, 0.28);
+  --star-light-button-line-hover: rgba(128, 128, 128, 0.4);
+  --star-light-button-line-disabled: rgba(128, 128, 128, 0.18);
+  --star-light-button-fill: rgba(128, 128, 128, 0.14);
+  --star-light-button-fill-hover: rgba(128, 128, 128, 0.2);
+  --star-light-button-fill-disabled: rgba(128, 128, 128, 0.08);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  height: var(--star-light-button-height, 28px);
+  padding: var(--star-light-button-padding, 0 10px);
+  border: 1px solid var(--star-light-button-line);
+  border-radius: var(--star-light-button-radius, 8px);
+  background: var(--star-light-button-fill);
+  color: var(--rb-text-secondary, rgba(128, 128, 128, 0.85));
   font-family: inherit;
-  /* The running-state star light is a canvas behind the content; isolate it to this button. */
-  position: relative;
-  overflow: visible;
-  isolation: isolate;
+  font-size: var(--star-light-button-font-size, 12px);
+  font-weight: var(--star-light-button-font-weight, 500);
+  line-height: 1;
+  white-space: nowrap;
+  box-shadow: none;
+  cursor: pointer;
   transition:
     background 0.15s ease,
     border-color 0.15s ease;
 }
 
-.shell-topbar .ant-btn.harness-topbar-entry:not(:disabled):hover {
-  border-color: rgba(128, 128, 128, 0.32);
-  background: rgba(128, 128, 128, 0.1);
+.star-light-button:not([data-open='1']):not(:disabled):hover,
+body.rb-ui .ant-btn.ant-btn-color-default.ant-btn-variant-text.star-light-button:not([data-open='1']):not(:disabled):hover {
+  border-color: var(--star-light-button-line-hover);
+  background: var(--star-light-button-fill-hover);
+  color: var(--rb-text-secondary, rgba(128, 128, 128, 0.85));
 }
 
-/* Open state (tray / popover visible): same blue ring for both entries */
-.shell-topbar .ant-btn.harness-topbar-entry[data-open='1'] {
+.star-light-button:disabled,
+body.rb-ui .ant-btn.ant-btn-color-default.ant-btn-variant-text.star-light-button:disabled {
+  border-color: var(--star-light-button-line-disabled);
+  background: var(--star-light-button-fill-disabled);
+  color: var(--rb-text-tertiary, rgba(128, 128, 128, 0.6));
+  opacity: 1;
+  cursor: not-allowed;
+}
+
+/* A busy button stays on the canonical surface even when it is natively disabled to reject clicks:
+   the running flow is the active status, not a disabled state. */
+.star-light-button.is-busy:disabled {
+  border-color: var(--star-light-button-line);
+  background: var(--star-light-button-fill);
+  color: var(--rb-text-secondary, rgba(128, 128, 128, 0.85));
+  opacity: 1;
+}
+
+.star-light-button:focus-visible,
+body.rb-ui .ant-btn.ant-btn-color-default.ant-btn-variant-text.star-light-button:focus-visible {
+  outline: 2px solid rgba(22, 119, 255, 0.65);
+  outline-offset: 1px;
+}
+
+/* Open state (tray / popover visible): blue ring for the top-bar entries. The extra variant
+   classes keep it above the shared base/hover rule without `!important`. */
+body.rb-ui
+  .shell-topbar
+  .ant-btn.ant-btn-color-default.ant-btn-variant-text.harness-topbar-entry.star-light-button[data-open='1'] {
   border-color: rgba(22, 119, 255, 0.65);
   background: rgba(22, 119, 255, 0.08);
   outline: 2px solid rgba(22, 119, 255, 0.5);
   outline-offset: 1px;
-}
-
-.shell-topbar .ant-btn.harness-topbar-entry:disabled {
-  border-color: rgba(128, 128, 128, 0.12);
-  background: transparent;
-  opacity: 0.55;
 }
 
 /**
@@ -1289,16 +1367,18 @@ body.home-resizing * {
  * host isolates its stacking context, so this negative z-index canvas paints above the host
  * background/border and below its content: the light covers the border itself instead of drawing
  * a second ring next to it. Shared by the running top-bar entries and the update dialog's restart
- * action; `--star-light-bleed` is the bloom margin around the host, supplied by the component.
+ * action. The component sizes the canvas CSS box to the host's border box plus its bloom margin
+ * (absolute children resolve percentages and offsets against the host's padding box, so CSS alone
+ * cannot align the track to the border).
  *
  * prefers-reduced-motion removes the moving light entirely (text stays the status signal).
  */
 .star-light-border {
   position: absolute;
-  top: calc(var(--star-light-bleed, 20px) * -1);
-  left: calc(var(--star-light-bleed, 20px) * -1);
-  width: calc(100% + var(--star-light-bleed, 20px) * 2);
-  height: calc(100% + var(--star-light-bleed, 20px) * 2);
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
   z-index: -1;
   pointer-events: none;
 }
@@ -1424,7 +1504,6 @@ body.home-resizing * {
   animation: harness-bg-pulse 1.6s ease-in-out infinite;
 }
 
-.harness-topbar-entry:focus-visible,
 .harness-bg-task-head:focus-visible,
 .harness-bg-stop:focus-visible,
 .harness-bg-follow:focus-visible {
@@ -2258,37 +2337,15 @@ body.home-resizing * {
   letter-spacing: 0.02em;
 }
 
-/* One primary action: no secondary "Later" and no icon — the inverse button owns the row. While
-   restarting, the star light along its border is the loading animation, so the button never dims. */
+/* One action owns the row. Its surface, border and label come from `.star-light-button` (the
+   background-jobs chip); only width and spacing stay dialog-specific. While restarting, the star
+   light along its border is the loading animation, so the button never dims. */
 .app-update-dialog-confirm {
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  --star-light-button-height: 34px;
+  --star-light-button-padding: 0 15px;
+  --star-light-button-font-weight: 600;
   width: 100%;
-  height: 34px;
   margin-top: 22px;
-  padding: 0 15px;
-  border: 1px solid transparent;
-  border-radius: 9px;
-  background: var(--app-update-dialog-primary, #f0f0f2);
-  color: var(--app-update-dialog-primary-fg, #18181b);
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1;
-  cursor: pointer;
-  transition:
-    background 0.16s ease,
-    color 0.16s ease,
-    box-shadow 0.16s ease,
-    transform 0.16s ease;
-}
-.app-update-dialog-confirm:hover:not(:disabled) {
-  transform: translateY(-1px);
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.18);
-}
-.app-update-dialog-confirm:active:not(:disabled) {
-  transform: translateY(0);
 }
 .app-update-dialog-confirm:disabled {
   cursor: progress;
@@ -3605,14 +3662,11 @@ button.shell-nav-item {
   margin: 2px 0 16px;
 }
 .login-submit {
-  height: 42px;
-  border-radius: 10px;
-  font-size: 13px;
-  font-weight: 600;
+  --star-light-button-height: 42px;
+  --star-light-button-padding: 0 15px;
+  --star-light-button-font-size: 13px;
+  --star-light-button-font-weight: 600;
   letter-spacing: 0.01em;
-  /* Primary buttons are unified to a neutral inverted color (see ThemeContext's Button token);
-     the shadow is de-blued to match, otherwise a dark button over a blue glow looks dirty */
-  box-shadow: 0 10px 20px -12px rgba(0, 0, 0, 0.45);
 }
 /* "Server address" is a secondary action to the right of "Remember me": it expands in place and the input drops to the next line */
 .login-advanced-toggle {

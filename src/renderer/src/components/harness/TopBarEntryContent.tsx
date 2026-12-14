@@ -20,6 +20,10 @@ interface TopBarEntryContentProps {
  * The icon slot always shows the entry's own icon. Running work is signalled by the animated
  * border in `main.css` (`[data-running='1']`), not by swapping the icon for a spinner: user
  * decision 2026-12-13, "the light travels around the whole border instead".
+ *
+ * The title, separator and summary live in one `.harness-topbar-entry-label` group: `main.css`
+ * hides that group when the conversation top bar is narrow (container query), leaving only the
+ * chevron and the entry icon (user request 2026-12-15, both top-bar entries).
  */
 const TopBarEntryContent: React.FC<TopBarEntryContentProps> = ({
   open,
@@ -65,16 +69,18 @@ const TopBarEntryContent: React.FC<TopBarEntryContentProps> = ({
       >
         {icon}
       </span>
-      <span style={{ fontSize: 12, color: token.colorTextSecondary }}>{title}</span>
-      {/*
-       * The separator and the count must use the SAME font size as the title. They used to be
-       * 11px / 11.5px flex items: flexbox centres each item's line box, and the different
-       * line-box heights (+ subpixel glyph rounding) left the "· count" block visibly a pixel
-       * higher than the title instead of vertically centred with it (user report 2026-12-08).
-       * Colour, not size, carries the hierarchy here.
-       */}
-      <span style={{ fontSize: 12, color: token.colorTextTertiary }}>·</span>
-      <span style={{ fontSize: 12, color: token.colorTextTertiary }}>{summary}</span>
+      <span className="harness-topbar-entry-label">
+        <span style={{ fontSize: 12, color: token.colorTextSecondary }}>{title}</span>
+        {/*
+         * The separator and the count must use the SAME font size as the title. They used to be
+         * 11px / 11.5px flex items: flexbox centres each item's line box, and the different
+         * line-box heights (+ subpixel glyph rounding) left the "· count" block visibly a pixel
+         * higher than the title instead of vertically centred with it (user report 2026-12-08).
+         * Colour, not size, carries the hierarchy here.
+         */}
+        <span style={{ fontSize: 12, color: token.colorTextTertiary }}>·</span>
+        <span style={{ fontSize: 12, color: token.colorTextTertiary }}>{summary}</span>
+      </span>
     </span>
   )
 }

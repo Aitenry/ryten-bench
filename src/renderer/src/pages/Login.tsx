@@ -346,15 +346,15 @@ const Login: React.FC = () => {
               )}
 
               <Button
-                className={`login-submit star-light-host${submitting || connecting ? ' is-busy' : ''}`}
-                type="primary"
-                size="large"
+                className={`login-submit star-light-host star-light-button${submitting || connecting ? ' is-busy' : ''}`}
+                type="text"
+                size="small"
                 htmlType="submit"
                 block
                 disabled={submitDisabled}
                 aria-busy={submitting || connecting}
               >
-                {(submitting || connecting) && <StarLightBorder radius={10} />}
+                {(submitting || connecting) && <StarLightBorder />}
                 {submitting ? t('login.submitting') : t('login.submit')}
               </Button>
             </Form>

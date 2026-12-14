@@ -170,16 +170,16 @@ const UnlockPanel: React.FC<UnlockPanelProps> = ({
         {offersFingerprint ? (
           <div className="unlock-panel-prf">
             <Button
-              type="primary"
+              type="text"
               block
-              size="large"
-              className={`unlock-panel-submit star-light-host${pending === 'prf' ? ' is-busy' : ''}`}
+              size="small"
+              className={`unlock-panel-submit star-light-host star-light-button${pending === 'prf' ? ' is-busy' : ''}`}
               icon={<RiFingerprintLine size={16} />}
               disabled={busy && pending !== 'prf'}
               aria-busy={pending === 'prf'}
               onClick={() => void submitFingerprint()}
             >
-              {pending === 'prf' && <StarLightBorder radius={12} />}
+              {pending === 'prf' && <StarLightBorder />}
               {pending === 'prf' ? t('data.vault.prfUnlocking') : t('data.vault.prfUnlock')}
             </Button>
             <div className="unlock-panel-prf-hint" style={{ color: token.colorTextTertiary }}>
@@ -220,15 +220,15 @@ const UnlockPanel: React.FC<UnlockPanelProps> = ({
         />
 
         <Button
-          type="primary"
+          type="text"
           block
-          size="large"
-          className={`unlock-panel-submit star-light-host${pending === 'vault' ? ' is-busy' : ''}`}
+          size="small"
+          className={`unlock-panel-submit star-light-host star-light-button${pending === 'vault' ? ' is-busy' : ''}`}
           disabled={(busy && pending !== 'vault') || vaultValue.trim().length === 0}
           aria-busy={pending === 'vault'}
           onClick={() => void submitVaultFactor()}
         >
-          {pending === 'vault' && <StarLightBorder radius={12} />}
+          {pending === 'vault' && <StarLightBorder />}
           {pending === 'vault' ? t('data.vault.unlocking') : t('data.vault.unlock')}
         </Button>
 

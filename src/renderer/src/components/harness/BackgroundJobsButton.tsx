@@ -5,6 +5,7 @@ import { useTranslation } from '@renderer/i18n'
 import StarLightBorder from '@renderer/components/effects/StarLightBorder'
 
 import type { JobSnapshot } from '../../../../shared/harness/types'
+import { topBarEntryAriaLabel } from '../../utils/harness/topBarEntry'
 import TopBarEntryContent from './TopBarEntryContent'
 
 /**
@@ -39,21 +40,23 @@ const BackgroundJobsButton: React.FC<BackgroundJobsButtonProps> = ({ jobs, open,
     activeCount > 0
       ? t('harness.backgroundJobs.runningCount', { count: activeCount })
       : t('harness.backgroundJobs.totalCount', { count: jobs.length })
+  const entryLabel = topBarEntryAriaLabel(t('harness.backgroundJobs.title'), summary)
 
   return (
     <Button
       type="text"
       size="small"
-      className="harness-topbar-entry"
+      className="harness-topbar-entry star-light-host star-light-button"
       data-background-jobs-button
       data-background-jobs-open={open ? '1' : '0'}
       data-open={open ? '1' : '0'}
       aria-expanded={open}
-      title={t('harness.backgroundJobs.title')}
+      aria-label={entryLabel}
+      title={entryLabel}
       onClick={onToggle}
-      style={{ height: 28, padding: '0 10px 0 4px', borderRadius: 8, flexShrink: 0 }}
+      style={{ padding: 'var(--harness-topbar-entry-padding, 0 10px 0 4px)', flexShrink: 0 }}
     >
-      {activeCount > 0 && <StarLightBorder hostSelector=".harness-topbar-entry" />}
+      {activeCount > 0 && <StarLightBorder />}
       <TopBarEntryContent
         open={open}
         icon={<RiTerminalBoxLine size={15} style={{ color: token.colorTextSecondary }} />}

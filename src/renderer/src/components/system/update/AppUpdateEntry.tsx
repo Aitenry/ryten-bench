@@ -15,12 +15,6 @@ interface AppUpdateEntryProps {
   currentVersion?: string
 }
 
-/** The dialog's primary action is the inverse of the panel (light on dark, dark on light). */
-const DIALOG_ACTION = {
-  dark: { fill: '#f0f0f2', ink: '#18181b' },
-  light: { fill: '#1f1f23', ink: '#ffffff' }
-}
-
 const AppUpdateEntry: React.FC<AppUpdateEntryProps> = ({ currentVersion }) => {
   const { token } = theme.useToken()
   const { effectiveTheme } = useTheme()
@@ -174,11 +168,8 @@ const AppUpdateEntry: React.FC<AppUpdateEntryProps> = ({ currentVersion }) => {
   const readyTitle = contentUpdate
     ? t('shell.update.contentReadyTitle', { version: versionLabel })
     : t('shell.update.readyTitle', { version: versionLabel })
-  const action = isDark ? DIALOG_ACTION.dark : DIALOG_ACTION.light
-
   /* Custom dialog palette: a quiet frosted card in the app's own language, not an antd Modal.
-     The primary action is the inverse of the surface (light on dark / dark on light), matching the
-     shell's white mode thumb instead of introducing a generic blue CTA. */
+     The action uses the shared star-light button chrome (the running background-jobs entry). */
   const surface = isDark ? 'rgba(24, 25, 29, 0.97)' : 'rgba(255, 255, 255, 0.97)'
   const dialogVars = {
     '--app-update-panel': surface,
@@ -190,8 +181,6 @@ const AppUpdateEntry: React.FC<AppUpdateEntryProps> = ({ currentVersion }) => {
     '--app-update-dialog-muted': token.colorTextSecondary,
     '--app-update-dialog-faint': token.colorTextTertiary,
     '--app-update-dialog-chip': isDark ? 'rgba(255, 255, 255, 0.045)' : 'rgba(15, 23, 42, 0.035)',
-    '--app-update-dialog-primary': action.fill,
-    '--app-update-dialog-primary-fg': action.ink,
     '--app-update-dialog-highlight': isDark
       ? 'rgba(255, 255, 255, 0.18)'
       : 'rgba(255, 255, 255, 0.9)',
@@ -384,11 +373,12 @@ const AppUpdateEntry: React.FC<AppUpdateEntryProps> = ({ currentVersion }) => {
 
               <button
                 type="button"
-                className="app-update-dialog-confirm star-light-host"
+                className={`app-update-dialog-confirm star-light-host star-light-button${restarting ? ' is-busy' : ''}`}
                 disabled={restarting}
+                aria-busy={restarting}
                 onClick={handleRestart}
               >
-                {restarting && <StarLightBorder radius={9} />}
+                {restarting && <StarLightBorder />}
                 {restarting ? t('shell.update.restartingAction') : t('shell.update.restart')}
               </button>
             </div>
