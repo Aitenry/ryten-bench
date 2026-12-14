@@ -740,6 +740,7 @@ body.rb-ui .ant-tabs .ant-tabs-nav {
 
 body.rb-ui .ant-collapse {
   border: none;
+  border-radius: var(--rb-radius);
   background: transparent;
 }
 
@@ -747,8 +748,25 @@ body.rb-ui .ant-collapse .ant-collapse-item {
   border-bottom: none;
 }
 
+/*
+ * antd shapes a single-item Collapse through `:first-child` / `:last-child` compound rules
+ * (`.ant-collapse > .ant-collapse-item:last-child > .ant-collapse-header`), whose specificity
+ * beats the plain header rule and leaves the header with `border-radius: 0 0 12px 12px`. Hover
+ * then paints a square-topped fill inside a rounded container: the top corners show a darker
+ * single-layer sliver and the highlight no longer hugs the card radius. Pin the same token
+ * radius on the root, every item and every header (including the first/last-child compounds) so
+ * the hover fill fits the rounded surface in single- and multi-item collapses alike.
+ */
+body.rb-ui .ant-collapse > .ant-collapse-item,
+body.rb-ui .ant-collapse > .ant-collapse-item > .ant-collapse-header,
+body.rb-ui .ant-collapse > .ant-collapse-item:first-child,
+body.rb-ui .ant-collapse > .ant-collapse-item:last-child,
+body.rb-ui .ant-collapse > .ant-collapse-item:first-child > .ant-collapse-header,
+body.rb-ui .ant-collapse > .ant-collapse-item:last-child > .ant-collapse-header {
+  border-radius: var(--rb-radius);
+}
+
 body.rb-ui .ant-collapse .ant-collapse-header {
-  border-radius: 8px;
   transition: background-color 0.12s ease;
 }
 
