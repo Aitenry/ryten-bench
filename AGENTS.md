@@ -99,9 +99,11 @@ request — bug fix, refactor, feature or cleanup — unless the user explicitly
 5. **Tests, scripts and docs are local-only.** `tests/`, `scripts/`, `docs/` and `docker/` stay
    gitignored and out of CI/release; the release gate is the local `pnpm verify`
    (typecheck + lint:errors + full offline suite).
-6. **Verify every batch.** Run `pnpm typecheck`, `pnpm lint:errors`, the full
-   `node scripts/run-all-tests.mjs`, and `pnpm build`; report exact pass counts rather than
-   general claims.
+6. **Verify proportionally; full suite only on commit.** After each modification, run only
+   the tests directly related to the changed code (plus directly dependent tests) and any
+   scoped typecheck/lint checks the change warrants. Run the full gate — `pnpm typecheck`,
+   `pnpm lint:errors`, the full `node scripts/run-all-tests.mjs`, and `pnpm build` — only
+   when committing code. Report exact pass counts rather than general claims.
 7. **Update the metrics after each batch**: files/lines, duplication clusters, IPC literal
    drift, layer violations, code-facing Chinese, import cycles, lint warnings.
 8. **Report the remainder honestly.** Do not claim completion without fresh evidence; list
