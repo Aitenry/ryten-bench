@@ -20,6 +20,8 @@ interface LibraryDropdownProps {
   onClick?: MenuProps['onClick']
   placement?: 'bottomLeft' | 'bottomRight'
   minWidth?: number
+  /** Match the popup width to the trigger's rendered width (used by the library switcher). */
+  matchAnchorWidth?: boolean
   popupClassName?: string
   children: React.ReactElement
 }
@@ -29,6 +31,7 @@ interface PopupPosition {
   bottom?: number
   left?: number
   right?: number
+  width?: number
 }
 
 /**
@@ -42,6 +45,7 @@ const LibraryDropdown: React.FC<LibraryDropdownProps> = ({
   onClick,
   placement = 'bottomRight',
   minWidth = 210,
+  matchAnchorWidth = false,
   popupClassName,
   children
 }) => {
@@ -57,13 +61,15 @@ const LibraryDropdown: React.FC<LibraryDropdownProps> = ({
     const next: PopupPosition = {}
     if (openBelow) next.top = rect.bottom + 6
     else next.bottom = Math.max(8, window.innerHeight - rect.top + 6)
+    const effectiveWidth = matchAnchorWidth ? Math.max(rect.width, minWidth) : minWidth
+    if (matchAnchorWidth) next.width = effectiveWidth
     if (placement === 'bottomLeft') {
-      next.left = Math.max(8, Math.min(rect.left, window.innerWidth - minWidth - 8))
+      next.left = Math.max(8, Math.min(rect.left, window.innerWidth - effectiveWidth - 8))
     } else {
       next.right = Math.max(8, window.innerWidth - rect.right)
     }
     setPosition(next)
-  }, [placement, minWidth])
+  }, [placement, minWidth, matchAnchorWidth])
 
   useEffect(() => {
     if (!open) return
@@ -148,7 +154,11 @@ const LibraryDropdown: React.FC<LibraryDropdownProps> = ({
           <div
             ref={popupRef}
             className={`notes-lib-menu-pop${popupClassName ? ` ${popupClassName}` : ''}`}
-            style={{ ...position, minWidth }}
+            style={{
+              ...position,
+              minWidth: matchAnchorWidth ? undefined : minWidth,
+              width: matchAnchorWidth ? position.width : undefined
+            }}
             role="menu"
             onClick={(event) => event.stopPropagation()}
           >

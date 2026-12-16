@@ -6,8 +6,7 @@
  * per library (same tradeoff as other embedded-tree datasets: a concurrent folder edit resolves at
  * library granularity). Placements (`notes.library-entries`) are a separate per-item dataset.
  *
- * Missing referenced cover images are resolved through the content-addressed `images` table; a
- * missing image falls back to null instead of failing the library update.
+ * Folders have no cover image; their metadata is name, summary and tags.
  */
 import { sql } from 'drizzle-orm'
 import type { DatasetId } from '../../../../../shared/data-platform/datasets.ts'
@@ -37,7 +36,6 @@ export interface LibraryFolderPayload {
   name: string
   summary: string | null
   tags: string[]
-  coverImageId: string | null
   order: number
 }
 
@@ -109,14 +107,12 @@ export function parseLibraryPayload(payload: string): LibraryPayload {
     if (typeof folder.order !== 'number' || !Number.isInteger(folder.order)) {
       throw new Error('notes.libraries payload: folder order must be an integer')
     }
-    const coverImageId = optionalString(folder.coverImageId, 'folder coverImageId')
     folders.push({
       id: folder.id,
       parentId: folder.parentId as string | null,
       name: folder.name,
       summary: optionalString(folder.summary, 'folder summary'),
       tags: stringArray(folder.tags, 'folder tags'),
-      coverImageId,
       order: folder.order
     })
   }
@@ -141,12 +137,6 @@ export function parseLibraryPayload(payload: string): LibraryPayload {
     order: record.order,
     folders
   }
-}
-
-async function resolveImageId(tx: PgliteTransaction, imageId: string | null): Promise<string | null> {
-  if (!imageId) return null
-  const rows = await tx.execute(sql`select id from images where id = ${imageId} limit 1`)
-  return rows.rows.length > 0 ? imageId : null
 }
 
 function tagsText(tags: string[]): string | null {
@@ -182,7 +172,6 @@ async function reconcileFolders(
   const localByPayloadId = new Map<string, number>()
   const keptIds = new Set<number>()
   for (const folder of folders) {
-    const cover = await resolveImageId(tx, folder.coverImageId)
     const tags = tagsText(folder.tags)
     const mappedId = localBySync.get(folder.id)
     let localId: number
@@ -193,15 +182,14 @@ async function reconcileFolders(
         set name = ${folder.name},
             summary = ${folder.summary},
             tags = ${tags},
-            image_id = ${cover},
             sort_order = ${folder.order},
             updated_at = now()
         where id = ${localId}
       `)
     } else {
       const inserted = await tx.execute(sql`
-        insert into library_folders (library_id, parent_id, name, summary, tags, image_id, sort_order)
-        values (${libraryId}, null, ${folder.name}, ${folder.summary}, ${tags}, ${cover}, ${folder.order})
+        insert into library_folders (library_id, parent_id, name, summary, tags, sort_order)
+        values (${libraryId}, null, ${folder.name}, ${folder.summary}, ${tags}, ${folder.order})
         returning id
       `)
       localId = Number((inserted.rows as Array<{ id: number }>)[0].id)

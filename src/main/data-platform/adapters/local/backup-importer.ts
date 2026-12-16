@@ -229,8 +229,8 @@ function errorMessage(error: unknown): string {
 /**
  * Restore order within one import call: referenced datasets before the datasets that reference them.
  *
- * Images, topics and libraries go first (`documents_content.image_id` / `todo_items.image_id` /
- * `library_folders.image_id` foreign keys, a message's topic FK, and placement references), then
+ * Images, topics and libraries go first (`documents_content.image_id` / `todo_items.image_id`
+ * foreign keys, a message's topic FK, and placement references), then
  * documents/todos/messages/schedules, then library placements and assistant usage, and finally
  * todo dependencies and schedule runs.
  * Datasets written through their appliers tolerate a missing reference by deferring it, but ordering
@@ -297,9 +297,9 @@ export class PgliteBackupImporter {
     // One transaction per dataset: the notes domains are independent, and a large restore does not
     // need one giant transaction. Every dataset is internally all-or-nothing.
     //
-    // Images go first: `documents_content.image_id`, `todo_items.image_id` and
-    // `library_folders.image_id` are foreign keys into `images`, so a backup restored in its stored
-    // order (which may list libraries before images) would otherwise fail.
+    // Images go first: `documents_content.image_id` and `todo_items.image_id` are foreign keys
+    // into `images`, so a backup restored in its stored order (which may list libraries before
+    // images) would otherwise fail.
     // otherwise drop a cover/document image reference because the referenced row does not exist
     // yet. The result order inside the reply is irrelevant to callers (they key by dataset id).
     const ordered = [...prepared].sort(
@@ -765,7 +765,7 @@ export class PgliteBackupImporter {
       where m.dataset = 'notes.libraries' and m.local_id ~ '^[0-9]+$'
     `)
     const folderResult = await tx.execute(sql`
-      select f.id, f.library_id, f.parent_id, f.name, f.summary, f.tags, f.image_id, f.sort_order,
+      select f.id, f.library_id, f.parent_id, f.name, f.summary, f.tags, f.sort_order,
              m.sync_id as sync_id
       from library_folders f
       left join data_entity_map m

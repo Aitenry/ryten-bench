@@ -7,7 +7,8 @@ const MAX_CACHE_ENTRIES = 300
 const cache = new Map<string, string | null>()
 
 /**
- * Bound cover payloads returned by `notes:library-snapshot` for cards/folder previews.
+ * Bound cover payloads returned by `notes:library-snapshot` for document/todo cards and the
+ * folder previews that reuse their covers.
  * Original images stay untouched in the database and are only loaded in full by the document
  * editor; library cards receive a cached thumbnail whose longest edge is at most 480px.
  */
@@ -47,10 +48,6 @@ export function toCoverThumbnail(dataUrl: string | null | undefined): string | n
 export function shrinkLibrarySnapshot(snapshot: LibrarySnapshot): LibrarySnapshot {
   return {
     ...snapshot,
-    folders: snapshot.folders.map((folder) => ({
-      ...folder,
-      image: toCoverThumbnail(folder.image)
-    })),
     entries: snapshot.entries.map((entry) => ({
       ...entry,
       cover: toCoverThumbnail(entry.cover)

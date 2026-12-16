@@ -13,10 +13,12 @@
 //   placement plus summary/tags, read/list include location, and todo.move reuses placeEntry.
 import { mainFormat, mainPlural } from '../../i18n'
 import { getTodoToolTexts } from '../../i18n/tool-results-todos'
+import { getCoverToolTexts } from '../../i18n/tool-results-cover'
 import { getItemLocation, getItemLocations } from '../../database/mapper/notes/library'
 import { tagsFromColumn } from '../../database/mapper/notes/document-transaction'
 import { moveItemToPlacement, resolvePlacementInput } from './library-tool-helpers'
 import { normalizeTagsInput } from './materials-shared'
+import { resolveCoverInput } from './materials-cover'
 
 const MIN_PRIORITY = 0
 const MAX_PRIORITY = 7
@@ -162,6 +164,7 @@ export async function getTodoHandler(params: { todoId: number }): Promise<string
     extras.push(mainFormat(tr.todos.locationLabel, { path: location.path_label }))
   }
   if (todo.summary) extras.push(mainFormat(tr.todos.summaryLabel, { summary: todo.summary }))
+  if (todo.image_id) extras.push(getCoverToolTexts().cover.hasCover)
   const tagList = tagsFromColumn(todo.tags)
   if (tagList.length > 0) {
     extras.push(
@@ -189,6 +192,7 @@ export async function addTodoHandler(params: {
   content?: string
   summary?: string
   tags?: string | string[]
+  cover?: string | null
   priority?: number
   due_date?: string | null
   libraryId?: number
@@ -196,7 +200,10 @@ export async function addTodoHandler(params: {
   folderPath?: string
 }): Promise<string> {
   const tr = getTodoToolTexts()
+  const coverText = getCoverToolTexts().cover
   if (!params.title?.trim()) return tr.todos.titleRequired
+  const cover = await resolveCoverInput(params.cover, { required: true })
+  if (!cover.ok) return cover.message
   const priority = params.priority ?? 2
   if (!validPriority(priority)) return tr.todos.invalidPriority
   if (params.due_date && !validDueDate(params.due_date)) return tr.todos.invalidDueDate
@@ -216,12 +223,13 @@ export async function addTodoHandler(params: {
     content: params.content || '',
     summary: params.summary?.trim() || null,
     tags: normalizeTagsInput(params.tags) ?? null,
+    image: cover.provided ? cover.dataUrl : null,
     due_date: params.due_date || null,
     priority
   })
   const rows = await getTodoItemById(newId)
   const todo = rows[0]
-  return [
+  const lines = [
     mainFormat(tr.todos.created, {
       id: todo.id,
       title: todo.title,
@@ -229,7 +237,9 @@ export async function addTodoHandler(params: {
       due: todo.due_date ? mainFormat(tr.todos.createdDue, { dueDate: todo.due_date }) : ''
     }),
     mainFormat(tr.todos.locationLabel, { path: resolved.placement.pathLabel })
-  ].join('\n')
+  ]
+  if (cover.provided && cover.dataUrl) lines.push(coverText.attached)
+  return lines.join('\n')
 }
 
 export async function updateTodoHandler(params: {
@@ -238,11 +248,13 @@ export async function updateTodoHandler(params: {
   content?: string
   summary?: string | null
   tags?: string | string[] | null
+  cover?: string | null
   status?: number
   priority?: number
   due_date?: string | null
 }): Promise<string> {
   const tr = getTodoToolTexts()
+  const coverText = getCoverToolTexts().cover
   if (params.title !== undefined && !params.title.trim()) return tr.todos.titleRequired
   if (params.priority !== undefined && !validPriority(params.priority)) {
     return tr.todos.invalidPriority
@@ -250,6 +262,12 @@ export async function updateTodoHandler(params: {
   if (params.status !== undefined && !validStatus(params.status)) return tr.todos.invalidStatus
   if (typeof params.due_date === 'string' && !validDueDate(params.due_date)) {
     return tr.todos.invalidDueDate
+  }
+  let coverDataUrl: string | null | undefined
+  if (params.cover !== undefined) {
+    const cover = await resolveCoverInput(params.cover)
+    if (!cover.ok) return cover.message
+    if (cover.provided) coverDataUrl = cover.dataUrl
   }
 
   const { updateTodoItem, getTodoItemById } = await import('../../database/mapper/notes/todo')
@@ -265,14 +283,17 @@ export async function updateTodoHandler(params: {
   if (params.status !== undefined) updates.status = params.status
   if (params.priority !== undefined) updates.priority = params.priority
   if (params.due_date !== undefined) updates.due_date = params.due_date || null
+  if (coverDataUrl !== undefined) updates.image = coverDataUrl
   if (Object.keys(updates).length === 0) return tr.todos.noFieldsToUpdate
 
   updates.updated_at = new Date().toISOString()
   await updateTodoItem(params.todoId, updates as Parameters<typeof updateTodoItem>[1])
-  return mainFormat(tr.todos.updated, {
+  const updatedLine = mainFormat(tr.todos.updated, {
     id: params.todoId,
     title: params.title ?? existing.title
   })
+  if (coverDataUrl === undefined) return updatedLine
+  return `${updatedLine}\n${coverDataUrl ? coverText.attached : coverText.cleared}`
 }
 
 export async function moveTodoHandler(params: {

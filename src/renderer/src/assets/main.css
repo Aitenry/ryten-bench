@@ -1031,6 +1031,9 @@ body.lock-screen-active > :not(#root):not(.lock-screen-overlay) {
 .notes-col-resizer {
   width: 6px;
   flex-shrink: 0;
+  /* Overlay the 6px hit area on the column boundary instead of consuming layout width:
+     the divider line stays on the boundary and both adjacent columns keep equal insets. */
+  margin: 0 -3px;
   cursor: col-resize;
   position: relative;
   z-index: 5;
@@ -1229,7 +1232,7 @@ body.lock-screen-active > :not(#root):not(.lock-screen-overlay) {
 }
 
 .notes-lib-sidebar__top {
-  padding: 10px 10px 4px;
+  padding: 10px 8px 4px;
   flex-shrink: 0;
 }
 
@@ -1488,7 +1491,9 @@ body.lock-screen-active > :not(#root):not(.lock-screen-overlay) {
   display: flex;
   align-items: center;
   gap: 9px;
-  min-width: 240px;
+  flex: 1;
+  width: 100%;
+  min-width: 0;
   padding: 2px 0;
 }
 
@@ -1523,6 +1528,9 @@ body.lock-screen-active > :not(#root):not(.lock-screen-overlay) {
 .notes-lib-switch-row__meta {
   font-size: 11px;
   color: var(--rb-text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .notes-lib-switch-row__check {
@@ -1774,6 +1782,7 @@ body.lock-screen-active > :not(#root):not(.lock-screen-overlay) {
 .notes-folder-card__label {
   position: absolute;
   left: 16px;
+  right: 16px;
   bottom: 14px;
   z-index: 5;
   display: flex;
@@ -1789,7 +1798,16 @@ body.lock-screen-active > :not(#root):not(.lock-screen-overlay) {
   transform: translateY(var(--folder-lift));
 }
 
+.notes-folder-card__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
 .notes-folder-card__title {
+  flex: 1;
+  min-width: 0;
   font-size: 15px;
   line-height: 22px;
   font-weight: 600;
@@ -1803,6 +1821,45 @@ body.lock-screen-active > :not(#root):not(.lock-screen-overlay) {
   font-size: 12px;
   line-height: 18px;
   color: var(--rb-text-tertiary);
+}
+
+.notes-folder-card__summary {
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--rb-text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.notes-folder-card__tags {
+  display: flex;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-left: auto;
+  overflow: hidden;
+  flex-shrink: 0;
+  max-width: 62%;
+}
+
+.notes-folder-card__tag {
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  font-size: 10px;
+  line-height: 1;
+  padding: 0 6px 0.17em;
+  border-radius: 5px;
+  background: var(--rb-fill-tertiary);
+  color: var(--rb-text-secondary);
+  max-width: 74px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .notes-folder-card__actions {
@@ -1942,9 +1999,12 @@ body.lock-screen-active > :not(#root):not(.lock-screen-overlay) {
 }
 
 .notes-paper-preview__tag {
+  display: inline-flex;
+  align-items: center;
+  height: 12px;
   font-size: 8px;
-  line-height: 12px;
-  padding: 0 5px;
+  line-height: 1;
+  padding: 0 5px 0.17em;
   border-radius: 4px;
   background: var(--rb-fill-tertiary);
   color: var(--rb-text-tertiary);
@@ -2105,9 +2165,12 @@ body.lock-screen-active > :not(#root):not(.lock-screen-overlay) {
 }
 
 .notes-note-card__tag {
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
   font-size: 10.5px;
-  line-height: 16px;
-  padding: 0 7px;
+  line-height: 1;
+  padding: 0 7px 0.17em;
   border-radius: 6px;
   background: var(--rb-fill-tertiary);
   color: var(--rb-text-secondary);
@@ -2176,6 +2239,9 @@ body.lock-screen-active > :not(#root):not(.lock-screen-overlay) {
   position: absolute;
   top: 10px;
   right: 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   opacity: 0;
   transition: opacity 150ms ease;
 }
@@ -2265,6 +2331,8 @@ body.lock-screen-active > :not(#root):not(.lock-screen-overlay) {
 .notes-lib-list__actions {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
+  gap: 2px;
 }
 
 .notes-lib-list__more {
@@ -2826,7 +2894,7 @@ body.lock-screen-active > :not(#root):not(.lock-screen-overlay) {
   align-items: center;
   gap: 5px;
   max-width: 100%;
-  padding: 2px 8px;
+  padding: 2px 8px calc(2px + 0.17em);
   border-radius: 999px;
   background: var(--rb-fill-tertiary);
   color: var(--rb-text-secondary);
@@ -4677,15 +4745,19 @@ body.rb-ui
   transform: translateY(-0.5px);
 }
 .app-update-dialog-content-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
   margin-left: 2px;
-  padding: 1px 5px;
+  padding: 0 5px 0.17em;
   border: 1px solid var(--app-update-dialog-border, rgba(255, 255, 255, 0.1));
   border-radius: 4px;
   background: var(--app-update-dialog-chip, rgba(255, 255, 255, 0.045));
   color: var(--app-update-dialog-muted, #b0b0b8);
   font-size: 9.5px;
-  line-height: 1.4;
+  line-height: 1;
   letter-spacing: 0.02em;
+  vertical-align: middle;
   white-space: nowrap;
 }
 

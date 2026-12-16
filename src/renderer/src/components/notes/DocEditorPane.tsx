@@ -516,8 +516,7 @@ const DocEditorPane: React.FC<DocEditorPaneProps> = ({
                     style={{
                       margin: 0,
                       fontSize: 11,
-                      lineHeight: '18px',
-                      padding: '0 8px',
+                      paddingInline: 8,
                       borderRadius: 9,
                       background: token.colorPrimaryBg,
                       color: token.colorPrimary

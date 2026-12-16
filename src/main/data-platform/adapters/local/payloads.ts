@@ -14,7 +14,7 @@
  *   updatedAt, startedAt, completedAt }` — built by the mapper's `todoPayloadFromRow`, so nullable
  *   `priority`/`status` become 0 exactly like a recorded local edit;
  * - libraries: `{ name, summary, order, folders: [{ id, parentId, name, summary, tags,
- *   coverImageId, order }] }` — the folder tree is embedded, with folder ids mapped under
+ *   order }] }` — the folder tree is embedded, with folder ids mapped under
  *   `notes.libraries` via a `folder:` local-id prefix and sibling order `(order, portable id)`;
  * - library-entries: `{ kind, itemId, libraryId, folderId, order }` — one per document/todo
  *   placement; entity id is the deterministic UUIDv5 of `(kind, itemId)` (see
@@ -97,7 +97,6 @@ export interface LibraryFolderSourceRow {
   name: string
   summary: string | null
   tags: string | null
-  image_id: string | null
   sort_order: number | null
 }
 
@@ -126,7 +125,6 @@ export function libraryFolderPayloads(
       name: row.name,
       summary: row.summary,
       tags: tagsFromColumn(row.tags),
-      coverImageId: row.image_id,
       order: row.sort_order ?? 0
     }
   })

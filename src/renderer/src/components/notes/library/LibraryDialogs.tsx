@@ -4,7 +4,6 @@ import { RiBook2Line, RiCheckLine, RiDeleteBinLine, RiEditLine } from '@remixico
 import { useTranslation } from '@renderer/i18n'
 import type { LibraryRow } from '../../../../../shared/notes/types'
 import TagsField from '../TagsField'
-import CoverUploader from '../CoverUploader'
 
 const { Text } = Typography
 
@@ -279,17 +278,15 @@ export const ManageLibrariesDialog: React.FC<ManageLibrariesDialogProps> = ({
 
 interface FolderDialogProps {
   open: boolean
-  mode: 'create' | 'rename'
+  mode: 'create' | 'edit'
   initialName?: string
   initialSummary?: string
   initialTags?: string[]
-  initialImage?: string | null
   onCancel: () => void
   onSave: (values: {
     name: string
     summary: string | null
     tags: string[]
-    image: string | null
   }) => Promise<void> | void
 }
 
@@ -299,7 +296,6 @@ export const FolderDialog: React.FC<FolderDialogProps> = ({
   initialName = '',
   initialSummary = '',
   initialTags = [],
-  initialImage = null,
   onCancel,
   onSave
 }) => {
@@ -308,7 +304,6 @@ export const FolderDialog: React.FC<FolderDialogProps> = ({
   const [name, setName] = useState(initialName)
   const [summary, setSummary] = useState(initialSummary)
   const [tags, setTags] = useState<string[]>(initialTags)
-  const [image, setImage] = useState<string | null>(initialImage)
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
@@ -316,17 +311,16 @@ export const FolderDialog: React.FC<FolderDialogProps> = ({
       setName(initialName)
       setSummary(initialSummary)
       setTags(initialTags)
-      setImage(initialImage)
       setSaving(false)
     }
-  }, [open, initialName, initialSummary, initialTags, initialImage])
+  }, [open, initialName, initialSummary, initialTags])
 
   const submit = async (): Promise<void> => {
     const trimmed = name.trim()
     if (!trimmed || saving) return
     setSaving(true)
     try {
-      await onSave({ name: trimmed, summary: summary.trim() || null, tags, image })
+      await onSave({ name: trimmed, summary: summary.trim() || null, tags })
     } finally {
       setSaving(false)
     }
@@ -335,7 +329,7 @@ export const FolderDialog: React.FC<FolderDialogProps> = ({
   return (
     <Modal
       open={open}
-      title={mode === 'create' ? t('notes.library.newFolder') : t('notes.library.renameFolder')}
+      title={mode === 'create' ? t('notes.library.newFolder') : t('notes.library.editFolder')}
       onCancel={onCancel}
       onOk={() => void submit()}
       okText={mode === 'create' ? t('notes.library.createFolder') : t('common.action.save')}
@@ -347,7 +341,7 @@ export const FolderDialog: React.FC<FolderDialogProps> = ({
     >
       <Space direction="vertical" size={10} style={{ width: '100%' }}>
         <div style={{ fontSize: 12.5, color: token.colorTextSecondary, lineHeight: 1.6 }}>
-          {mode === 'create' ? t('notes.library.newFolderDesc') : t('notes.library.renameFolderDesc')}
+          {mode === 'create' ? t('notes.library.newFolderDesc') : t('notes.library.editFolderDesc')}
         </div>
         <Text strong>{t('notes.library.folderName')}</Text>
         <Input
@@ -367,7 +361,6 @@ export const FolderDialog: React.FC<FolderDialogProps> = ({
           onChange={(event) => setSummary(event.target.value)}
         />
         <TagsField value={tags} onChange={setTags} />
-        <CoverUploader value={image} onChange={setImage} />
       </Space>
     </Modal>
   )

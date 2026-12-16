@@ -63,7 +63,7 @@
   display: inline-flex;
   align-items: center;
   height: 18px;
-  padding: 0 7px;
+  padding: 0 7px 0.17em;
   border-radius: 999px;
   font-size: 9.5px;
   line-height: 1;

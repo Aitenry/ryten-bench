@@ -1,6 +1,7 @@
 import { app, BrowserWindow, ipcMain, nativeImage, nativeTheme, screen, Tray } from 'electron'
 import logger from 'electron-log'
 import { join } from 'path'
+import trayIconIco from '../../../resources/tray.ico?asset'
 import tray16Icon from '../../../resources/tray-16.png?asset'
 import tray32Icon from '../../../resources/tray-32.png?asset'
 import trayMenuHtml from '../resource/tray-menu.html?asset'
@@ -285,21 +286,8 @@ function handleMenuClick(id: string): void {
 export function createTray(): void {
   if (tray) return
   try {
-    const image = nativeImage.createEmpty()
-    // Multiple resolutions: the Windows taskbar picks 1x(16) / 2x(32) automatically based on DPI
-    image.addRepresentation({
-      scaleFactor: 1,
-      width: 16,
-      height: 16,
-      buffer: nativeImage.createFromPath(tray16Icon).toPNG()
-    })
-    image.addRepresentation({
-      scaleFactor: 2,
-      width: 32,
-      height: 32,
-      buffer: nativeImage.createFromPath(tray32Icon).toPNG()
-    })
-    tray = new Tray(image)
+    const trayImage = buildTrayImage()
+    tray = new Tray(trayImage)
     tray.setToolTip(mainMessages().tray.tooltip)
     tray.on('click', () => {
       hideTrayMenu()
@@ -314,6 +302,35 @@ export function createTray(): void {
     logger.error('[Tray] Failed to create system tray:', error)
     tray = null
   }
+}
+
+/**
+ * Windows tray icon source.
+ *
+ * Electron's Windows tray path calls `NativeImage::GetHICON(GetSystemMetrics(SM_CXSMICON))`:
+ * for a NativeImage it converts `AsBitmap()` (the 1x bitmap) and Windows then scales that 16px
+ * HICON up to 20/24/32px at 125/150/200% DPI — blurry. For a `.ico` **path**, GetHICON instead
+ * calls LoadImage(IMAGE_ICON, size, size), which picks the exact frame from the multi-resolution
+ * `tray.ico` (16/20/24/28/32/36/40/48/56/64/128/256) for the current system small-icon size.
+ * Non-Windows platforms keep the NativeImage with 1x/2x PNG representations.
+ */
+function buildTrayImage(): string | Electron.NativeImage {
+  if (process.platform === 'win32') return trayIconIco
+  const image = nativeImage.createEmpty()
+  // Multiple resolutions for platforms that consume the NativeImage scale representations.
+  image.addRepresentation({
+    scaleFactor: 1,
+    width: 16,
+    height: 16,
+    buffer: nativeImage.createFromPath(tray16Icon).toPNG()
+  })
+  image.addRepresentation({
+    scaleFactor: 2,
+    width: 32,
+    height: 32,
+    buffer: nativeImage.createFromPath(tray32Icon).toPNG()
+  })
+  return image
 }
 
 /** Whether the tray is available (if creation failed, closing the window must quit instead of hiding) */

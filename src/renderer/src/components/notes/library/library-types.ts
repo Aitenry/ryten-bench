@@ -190,7 +190,7 @@ export function folderChain(folders: LibraryFolderRow[], folderId: number | null
 
 /**
  * Folder front-paper preview: the first descendant document in pre-order if any; otherwise the
- * folder's own name/summary/tags/cover. Follows name → description → tags → cover → skeleton bars.
+ * folder's own name/summary/tags. Folders have no cover image of their own.
  */
 export function buildFolderPreview(
   folder: LibraryFolderRow,
@@ -207,7 +207,6 @@ export function buildFolderPreview(
     }
   }
   return {
-    cover: folder.image ?? null,
     title: folder.name,
     text: folder.summary ?? undefined,
     tags: parseLibraryTags(folder.tags)

@@ -27,6 +27,7 @@ import {
   updateTodoHandler
 } from './todos'
 import { missingParamText, tagsInputSchema } from './materials-shared'
+import { COVER_FIELD_DESCRIPTION, COVER_TOOL_NOTE } from './materials-cover'
 
 export const MATERIALS_TODOS_SEARCH_TOOL = 'materials_todos_search'
 export const MATERIALS_TODOS_READ_TOOL = 'materials_todos_read'
@@ -138,14 +139,16 @@ const WRITE_COMMANDS = ['todo.add', 'todo.update', 'todo.move', 'todo.delete'] a
 
 const WRITE_DESCRIPTION = `Materials · to-do write — create a to-do in a library folder, update it, move it, or delete it.
 
-  todo.add     create: title, content?, summary?, tags? (string array or JSON array string), priority?, due_date?(YYYY-MM-DD),
+  todo.add     create: title, cover (REQUIRED), content?, summary?, tags? (string array or JSON array string), priority?, due_date?(YYYY-MM-DD),
                libraryId?, folderId? or folderPath? (location defaults to the default library root; folderPath uses "/" between names)
-  todo.update  update: todoId, title?, content?, summary?, tags?, status?, priority?, due_date?
+  todo.update  update: todoId, title?, content?, summary?, tags?, status?, priority?, due_date?, cover?
   todo.move    move to another folder/library: todoId, libraryId?, folderId? or folderPath? (at least one target; libraryId alone = library root)
   todo.delete  delete: todoId
 
 Priority 0 = P0 (highest) … 7 = P7 (lowest); status 0 = to-do / 1 = in progress / 2 = done; due_date is YYYY-MM-DD,
-and null clears the due date. To update several to-dos (status / priority / due date) use materials_todos_edit.`
+and null clears the due date. To update several to-dos (status / priority / due date) use materials_todos_edit.
+
+${COVER_TOOL_NOTE}`
 
 const writeSchema = z.object({
   command: z.enum(WRITE_COMMANDS).describe('Operation to run; see the tool description'),
@@ -157,6 +160,11 @@ const writeSchema = z.object({
     .describe('[todo.update/todo.move/todo.delete] Todo ID'),
   title: z.string().optional().describe('[todo.add/todo.update] Title'),
   content: z.string().optional().describe('[todo.add/todo.update] Full body content (Markdown)'),
+  cover: z
+    .string()
+    .nullable()
+    .optional()
+    .describe(`[todo.add/todo.update] ${COVER_FIELD_DESCRIPTION}`),
   summary: z.string().nullable().optional().describe('[todo.add/todo.update] Short card summary'),
   tags: tagsInputSchema
     .nullable()
@@ -208,6 +216,7 @@ async function dispatchWrite(params: WriteParams): Promise<string> {
           content: params.content,
           summary: params.summary ?? undefined,
           tags: params.tags ?? undefined,
+          cover: params.cover,
           priority: params.priority,
           due_date: params.due_date,
           libraryId: params.libraryId,
@@ -224,6 +233,7 @@ async function dispatchWrite(params: WriteParams): Promise<string> {
           content: params.content,
           summary: params.summary,
           tags: params.tags,
+          cover: params.cover,
           status: params.status,
           priority: params.priority,
           due_date: params.due_date

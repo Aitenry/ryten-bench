@@ -12,8 +12,6 @@ import { sql } from 'drizzle-orm'
 import type { Orm } from '../../orm'
 import type { ChangeRecorder } from '../../../data-platform/app/change-recorder.ts'
 import { notifyLocalChange } from '../../../data-platform/local-change.ts'
-import { saveImageInTransaction, deleteImageInTransaction } from './image-transaction.ts'
-import { saveImageRow } from './image-write.ts'
 import { cleanupDeletedDocumentIndex, deleteDocInTx } from './document-transaction.ts'
 import { deleteTodoInTx } from './todo-transaction.ts'
 import {
@@ -82,12 +80,9 @@ export interface LibraryFolderRow {
   name: string
   summary: string | null
   tags: string | null
-  image_id: string | null
   sort_order: number
   created_at: string | null
   updated_at: string | null
-  /** Cover image data URL (folder cover). */
-  image: string | null
 }
 
 export interface LibraryItemRow {
@@ -141,7 +136,6 @@ export interface FolderInput {
   name: string
   summary?: string | null
   tags?: string | null
-  image?: string | null
   sortOrder?: number
 }
 
@@ -149,7 +143,6 @@ export interface FolderUpdates {
   name?: string
   summary?: string | null
   tags?: string | null
-  image?: string | null
   parentId?: number | null
   sortOrder?: number
 }
@@ -341,13 +334,10 @@ export async function getLibrarySnapshot(
         f.name,
         f.summary,
         f.tags,
-        f.image_id,
         COALESCE(f.sort_order, 0) AS sort_order,
         f.created_at::text AS created_at,
-        f.updated_at::text AS updated_at,
-        img.data AS image
+        f.updated_at::text AS updated_at
       FROM library_folders f
-      LEFT JOIN images img ON img.id = f.image_id
       WHERE f.library_id = ${libraryId}
       ORDER BY COALESCE(f.sort_order, 0) ASC, f.id ASC`
     )
@@ -501,32 +491,6 @@ export async function updateLibrary(
   return updated
 }
 
-async function saveFolderImageId(
-  tx: ExecuteHandle,
-  ctx: LibraryWriteContext | undefined,
-  image: string | null,
-  record: boolean
-): Promise<string | null> {
-  if (ctx?.recorder) {
-    return saveImageInTransaction(tx as never, ctx.recorder, image, { record })
-  }
-  return saveImageRow(tx as never, image)
-}
-
-async function cleanupFolderImage(
-  tx: ExecuteHandle,
-  ctx: LibraryWriteContext | undefined,
-  imageId: string | null,
-  record: boolean
-): Promise<void> {
-  if (!imageId || !ctx?.recorder) return
-  try {
-    await deleteImageInTransaction(tx as never, ctx.recorder, imageId, { record })
-  } catch {
-    // A referenced image is kept by the image transaction; cleanup is best-effort.
-  }
-}
-
 /**
  * Delete a library and all content it owns (documents, todos, folders and placements).
  * The last remaining library cannot be deleted.
@@ -619,14 +583,10 @@ export async function addFolder(
       )[0]
       sortOrder = row?.max_order == null ? 0 : toNumber(row.max_order) + 1
     }
-    const imageId =
-      input.image !== undefined
-        ? await saveFolderImageId(tx as never, ctx, input.image ?? null, recorded)
-        : null
     const inserted = rowsOf<{ id: number }>(
       await tx.execute(
-        sql`INSERT INTO library_folders (library_id, parent_id, name, summary, tags, image_id, sort_order)
-            VALUES (${input.libraryId}, ${input.parentId}, ${name}, ${input.summary?.trim() || null}, ${input.tags ?? null}, ${imageId}, ${sortOrder})
+        sql`INSERT INTO library_folders (library_id, parent_id, name, summary, tags, sort_order)
+            VALUES (${input.libraryId}, ${input.parentId}, ${name}, ${input.summary?.trim() || null}, ${input.tags ?? null}, ${sortOrder})
             RETURNING id`
       )
     )[0]
@@ -669,11 +629,10 @@ export async function updateFolder(
       name: string
       summary: string | null
       tags: string | null
-      image_id: string | null
       sort_order: number
     }>(
       await tx.execute(
-        sql`SELECT id, library_id, parent_id, name, summary, tags, image_id, COALESCE(sort_order, 0) AS sort_order
+        sql`SELECT id, library_id, parent_id, name, summary, tags, COALESCE(sort_order, 0) AS sort_order
             FROM library_folders WHERE id = ${id} LIMIT 1`
       )
     )[0]
@@ -684,10 +643,6 @@ export async function updateFolder(
       updates.summary !== undefined ? updates.summary?.trim() || null : current.summary
     const nextTags = updates.tags !== undefined ? updates.tags : current.tags
     const nextSort = updates.sortOrder !== undefined ? updates.sortOrder : toNumber(current.sort_order)
-    const nextImage =
-      updates.image !== undefined
-        ? await saveFolderImageId(tx as never, ctx, updates.image ?? null, recorded)
-        : current.image_id
     let nextParent = current.parent_id
     if (updates.parentId !== undefined && updates.parentId !== current.parent_id) {
       await assertFolderInLibrary(tx, updates.parentId, toNumber(current.library_id))
@@ -704,7 +659,6 @@ export async function updateFolder(
           SET name = ${nextName},
               summary = ${nextSummary},
               tags = ${nextTags},
-              image_id = ${nextImage},
               parent_id = ${nextParent},
               sort_order = ${nextSort},
               updated_at = now()
@@ -746,10 +700,9 @@ export async function deleteFolder(
       id: number
       library_id: number
       parent_id: number | null
-      image_id: string | null
     }>(
       await tx.execute(
-        sql`SELECT id, library_id, parent_id, image_id FROM library_folders WHERE id = ${id} LIMIT 1`
+        sql`SELECT id, library_id, parent_id FROM library_folders WHERE id = ${id} LIMIT 1`
       )
     )[0]
     if (!folder) return { ok: false, docIds: [] as number[] }
@@ -760,11 +713,6 @@ export async function deleteFolder(
         const folderList = sql.join(
           folderIds.map((folderId) => sql`${folderId}`),
           sql`, `
-        )
-        const folderImages = rowsOf<{ image_id: string | null }>(
-          await tx.execute(
-            sql`SELECT image_id FROM library_folders WHERE id IN (${folderList}) AND image_id IS NOT NULL`
-          )
         )
         const entries = rowsOf<{ document_id: number | null; todo_id: number | null }>(
           await tx.execute(
@@ -792,9 +740,6 @@ export async function deleteFolder(
             )
         `)
         await tx.execute(sql`DELETE FROM library_folders WHERE id IN (${folderList})`)
-        for (const row of folderImages) {
-          await cleanupFolderImage(tx as never, ctx, row.image_id, record)
-        }
         if (ctx?.recorder) {
           await recordLibraryEntityTx(tx as never, ctx.recorder, libraryId, record)
         }
@@ -817,7 +762,6 @@ export async function deleteFolder(
       WHERE dataset = 'notes.libraries' AND local_id = ${`folder:${id}`}
     `)
     await tx.execute(sql`DELETE FROM library_folders WHERE id = ${id}`)
-    await cleanupFolderImage(tx as never, ctx, folder.image_id, record)
     if (ctx?.recorder) {
       for (const entryId of movedEntryIds) {
         await recordLibraryEntryUpsertTx(tx as never, ctx.recorder, entryId, record)

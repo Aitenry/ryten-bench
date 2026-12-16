@@ -74,11 +74,10 @@ export async function recordLibraryEntityTx(
     name: string
     summary: string | null
     tags: string | null
-    image_id: string | null
     sort_order: number | null
   }>(
     await tx.execute(sql`
-      SELECT id, parent_id, name, summary, tags, image_id, COALESCE(sort_order, 0) AS sort_order
+      SELECT id, parent_id, name, summary, tags, COALESCE(sort_order, 0) AS sort_order
       FROM library_folders WHERE library_id = ${libraryId}
     `)
   )
@@ -113,7 +112,6 @@ export async function recordLibraryEntityTx(
         name: folder.name,
         summary: folder.summary,
         tags: tagsFromColumn(folder.tags),
-        coverImageId: folder.image_id,
         order: toNumber(folder.sort_order)
       }
     })

@@ -14,6 +14,7 @@ import type {
 import TodoEditModal, { type TodoFormValues } from './todo/TodoEditModal'
 import BreadcrumbBar, { type BreadcrumbItem } from './BreadcrumbBar'
 import DocEditorPane, { type DocMeta } from './DocEditorPane'
+import DocPropertiesModal from './DocPropertiesModal'
 import TodoPane from './TodoPane'
 import LibraryHome from './library/LibraryHome'
 import LibrarySidebar from './library/LibrarySidebar'
@@ -50,7 +51,7 @@ type ItemSelection = { kind: 'doc'; docId: number } | { kind: 'todo'; todoId: nu
 
 type FolderDialogState =
   | { mode: 'create'; parentId: number | null }
-  | { mode: 'rename'; folder: LibraryFolderRow }
+  | { mode: 'edit'; folder: LibraryFolderRow }
 
 async function fetchAllTodos(): Promise<TodoItemRow[]> {
   const result = await fetchAllTodoPages((limit, offset) => notesApi.todoItems.getAll(limit, offset))
@@ -92,6 +93,13 @@ const NotesView: React.FC = () => {
   const [deleteFolderTarget, setDeleteFolderTarget] = useState<LibraryFolderRow | null>(null)
   const [folderDialog, setFolderDialog] = useState<FolderDialogState | null>(null)
   const [editTodo, setEditTodo] = useState<TodoItemRow | null>(null)
+  const [editDocProps, setEditDocProps] = useState<{
+    docId: number
+    title: string
+    summary: string | null
+    tags: string | null
+    image: string | null
+  } | null>(null)
   const [todoRefreshKey, setTodoRefreshKey] = useState(0)
 
   /* ── Doc editor wiring ── */
@@ -498,7 +506,6 @@ const NotesView: React.FC = () => {
       name: string
       summary: string | null
       tags: string[]
-      image: string | null
     }): Promise<void> => {
       const libraryId = activeLibraryIdRef.current
       if (!folderDialog || libraryId == null) return
@@ -510,8 +517,7 @@ const NotesView: React.FC = () => {
             parentId: folderDialog.parentId,
             name: values.name,
             summary: values.summary,
-            tags,
-            image: values.image
+            tags
           })
           await refreshActiveData(libraryId)
           setSelection(null)
@@ -521,8 +527,7 @@ const NotesView: React.FC = () => {
           await notesApi.library.updateFolder(folderDialog.folder.id, {
             name: values.name,
             summary: values.summary,
-            tags,
-            image: values.image
+            tags
           })
           await refreshActiveData(libraryId)
           viewMessage('folder-rename', 'success', t('notes.library.folderUpdated'), 2)
@@ -637,6 +642,61 @@ const NotesView: React.FC = () => {
       })
     },
     [modal, refreshActiveData, t, viewMessage]
+  )
+
+  const handleEditEntryProperties = useCallback(
+    async (entry: LibraryItemRow): Promise<void> => {
+      const messageKey = 'notes-edit-properties'
+      try {
+        if (entry.kind === 'todo') {
+          const rows = await notesApi.todoItems.getById(entry.item_id)
+          if (!rows.length) {
+            viewMessage(messageKey, 'error', t('notes.todo.notFound'))
+            return
+          }
+          setEditTodo(rows[0])
+          return
+        }
+        const doc = await notesApi.docs.getById(entry.item_id)
+        if (!doc) {
+          viewMessage(messageKey, 'error', t('notes.doc.notFound'))
+          return
+        }
+        setEditDocProps({
+          docId: doc.id,
+          title: doc.title,
+          summary: doc.summary,
+          tags: doc.tags,
+          image: doc.image
+        })
+      } catch (error) {
+        console.error('Failed to load item properties:', error)
+        viewMessage(messageKey, 'error', t('common.action.updateFailed'))
+      }
+    },
+    [t, viewMessage]
+  )
+
+  const handleDocPropsSave = useCallback(
+    async (data: { image: string | null; summary: string | null; tags: string[] }): Promise<void> => {
+      const target = editDocProps
+      if (!target) return
+      const messageKey = 'doc-card-props'
+      try {
+        await notesApi.docs.update(target.docId, {
+          summary: data.summary,
+          tags: data.tags.length > 0 ? JSON.stringify(data.tags) : null,
+          image: data.image
+        })
+        viewMessage(messageKey, 'success', t('notes.doc.propsSaved'), 2)
+        setEditDocProps(null)
+        await refreshActiveData(activeLibraryIdRef.current)
+      } catch (error) {
+        console.error('Failed to save doc properties:', error)
+        viewMessage(messageKey, 'error', t('notes.doc.propsSaveFailed'))
+      }
+    },
+    [editDocProps, refreshActiveData, t, viewMessage]
   )
 
   const setTodoStatus = useCallback(
@@ -825,9 +885,10 @@ const NotesView: React.FC = () => {
           onCreateFolder={(parentId) => setFolderDialog({ mode: 'create', parentId })}
           onOpenFolder={handleOpenFolder}
           onOpenEntry={handleOpenEntry}
+          onEditEntryProperties={(entry) => void handleEditEntryProperties(entry)}
           onDeleteEntry={handleDeleteEntry}
           onSetTodoStatus={(entry, status) => void setTodoStatus(entry.item_id, status)}
-          onRenameFolder={(folder) => setFolderDialog({ mode: 'rename', folder })}
+          onEditFolder={(folder) => setFolderDialog({ mode: 'edit', folder })}
           onDeleteFolder={handleDeleteFolder}
           onOpenGraph={handleOpenGraph}
         />
@@ -906,7 +967,6 @@ const NotesView: React.FC = () => {
         onNewDoc={(targetFolderId) => void handleNewDoc(targetFolderId)}
         onNewTodo={(targetFolderId) => void handleNewTodo(targetFolderId)}
         onNewFolder={(parentId) => setFolderDialog({ mode: 'create', parentId })}
-        onRenameFolder={(folder) => setFolderDialog({ mode: 'rename', folder })}
         onDeleteFolder={handleDeleteFolder}
         onDeleteEntry={handleDeleteEntry}
         onSetTodoStatus={(entry, status) => void setTodoStatus(entry.item_id, status)}
@@ -980,21 +1040,20 @@ const NotesView: React.FC = () => {
       <FolderDialog
         key={
           folderDialog
-            ? folderDialog.mode === 'rename'
-              ? `rename-${folderDialog.folder.id}`
+            ? folderDialog.mode === 'edit'
+              ? `edit-${folderDialog.folder.id}`
               : `create-${folderDialog.parentId ?? 'root'}`
             : 'closed'
         }
         open={folderDialog !== null}
         mode={folderDialog?.mode ?? 'create'}
-        initialName={folderDialog?.mode === 'rename' ? folderDialog.folder.name : ''}
+        initialName={folderDialog?.mode === 'edit' ? folderDialog.folder.name : ''}
         initialSummary={
-          folderDialog?.mode === 'rename' ? (folderDialog.folder.summary ?? '') : ''
+          folderDialog?.mode === 'edit' ? (folderDialog.folder.summary ?? '') : ''
         }
         initialTags={
-          folderDialog?.mode === 'rename' ? parseLibraryTags(folderDialog.folder.tags) : []
+          folderDialog?.mode === 'edit' ? parseLibraryTags(folderDialog.folder.tags) : []
         }
-        initialImage={folderDialog?.mode === 'rename' ? (folderDialog.folder.image ?? null) : null}
         onCancel={() => setFolderDialog(null)}
         onSave={handleFolderDialogSave}
       />
@@ -1016,6 +1075,21 @@ const NotesView: React.FC = () => {
         }
         onEditClose={() => setEditTodo(null)}
         onEditSave={handleEditTodoSave}
+      />
+      <DocPropertiesModal
+        open={editDocProps !== null}
+        doc={
+          editDocProps
+            ? {
+                title: editDocProps.title,
+                summary: editDocProps.summary,
+                tags: editDocProps.tags,
+                image: editDocProps.image
+              }
+            : null
+        }
+        onClose={() => setEditDocProps(null)}
+        onSave={handleDocPropsSave}
       />
     </div>
   )

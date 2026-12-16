@@ -39,7 +39,6 @@ interface ProgressNotificationFields {
 
 const SMALL_TAG_STYLE: React.CSSProperties = {
   fontSize: 10.5,
-  lineHeight: '17px',
   margin: 0,
   paddingInline: 6,
   borderRadius: 6

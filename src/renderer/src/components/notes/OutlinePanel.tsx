@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { theme, Empty } from '@renderer/ui'
+import { theme, Empty, Tag } from '@renderer/ui'
 import { RiListCheck2, RiInformationLine } from '@remixicon/react'
 import { useEditorState, type Editor } from '@tiptap/react'
 import { useTranslation } from '@renderer/i18n'
@@ -204,19 +204,19 @@ const OutlinePanel: React.FC<OutlinePanelProps> = ({ editor, scrollRef, meta, wi
           {tagChips.length > 0 && (
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
               {tagChips.map((tag) => (
-                <span
+                <Tag
                   key={tag}
+                  variant="filled"
                   style={{
+                    margin: 0,
                     fontSize: 11,
-                    padding: '1px 8px',
                     borderRadius: 10,
                     background: token.colorPrimaryBg,
-                    color: token.colorPrimary,
-                    lineHeight: '18px'
+                    color: token.colorPrimary
                   }}
                 >
                   {tag}
-                </span>
+                </Tag>
               ))}
             </div>
           )}

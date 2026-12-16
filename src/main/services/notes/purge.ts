@@ -21,8 +21,8 @@ import { task_dependencies, todo_items } from '../../database/schema/notes/todo'
  *
  * Called by the host when the plugin is uninstalled and the user checked "also delete all data for
  * this plugin". The plugin owns documents, todos, libraries/folders/entries, graph data and the
- * images referenced by document bodies, todo covers and folder covers; music cover images are
- * untouched. Tables are never dropped (migrations stay centrally managed).
+ * images referenced by document bodies and todo covers; music cover images are untouched.
+ * Tables are never dropped (migrations stay centrally managed).
  */
 export async function purgeHomeData(): Promise<void> {
   const counts = await withOrm('purgeHomeData.deleteRows', async (db) =>
@@ -39,12 +39,6 @@ export async function purgeHomeData(): Promise<void> {
         .from(todo_items)
         .where(isNotNull(todo_items.image_id))
       for (const row of todoImages) if (row.image_id) imageIds.add(row.image_id)
-      const folderImages = await tx
-        .select({ image_id: library_folders.image_id })
-        .from(library_folders)
-        .where(isNotNull(library_folders.image_id))
-      for (const row of folderImages) if (row.image_id) imageIds.add(row.image_id)
-
       // 2. Graph (hangs off the library scope).
       const relations = await tx.delete(graph_relations).returning({ id: graph_relations.id })
       const entities = await tx.delete(graph_entities).returning({ id: graph_entities.id })

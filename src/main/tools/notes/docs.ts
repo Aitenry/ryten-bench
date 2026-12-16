@@ -18,11 +18,13 @@
 import { BrowserWindow } from 'electron'
 import { mainFormat, mainPlural } from '../../i18n'
 import { getDocsToolTexts } from '../../i18n/tool-results-docs'
+import { getCoverToolTexts } from '../../i18n/tool-results-cover'
 import type { DocWithContent } from '../../database/mapper/notes/document'
 import { safeSend } from '../../safe-send'
 import { getItemLocation, getItemLocations } from '../../database/mapper/notes/library'
 import { tagsFromColumn } from '../../database/mapper/notes/document-transaction'
 import { moveItemToPlacement, resolvePlacementInput } from './library-tool-helpers'
+import { resolveCoverInput } from './materials-cover'
 import { normalizeTagsInput } from './materials-shared'
 import {
   DocEditError,
@@ -377,6 +379,7 @@ export async function getDocHandler(params: {
       tags +
       summary +
       location +
+      (doc.image ? `\n${tr.docs.hasImage}` : '') +
       `\n${mainFormat(tr.docs.getMeta, { revision, lineCount: total })}${
         rangeInfo ? `\n${rangeInfo.replace(/^ · /, '')}` : ''
       }`,
@@ -480,12 +483,16 @@ export async function createDocHandler(params: {
   summary?: string
   tags?: string | string[] | null
   content?: string
+  cover?: string | null
   libraryId?: number
   folderId?: number
   folderPath?: string
 }): Promise<string> {
   const tr = getDocsToolTexts()
+  const coverText = getCoverToolTexts().cover
   if (!params.title?.trim()) return tr.docs.titleRequired
+  const cover = await resolveCoverInput(params.cover, { required: true })
+  if (!cover.ok) return cover.message
   const resolved = await resolvePlacementInput({
     libraryId: params.libraryId,
     folderId: params.folderId,
@@ -500,12 +507,15 @@ export async function createDocHandler(params: {
     title: params.title,
     summary: params.summary ?? null,
     tags: normalizeTagsInput(params.tags) ?? null,
-    content: content || null
+    content: content || null,
+    image: cover.provided ? cover.dataUrl : null
   })
-  return [
+  const lines = [
     mainFormat(tr.docs.created, { id, title: params.title, revision: revisionOf(content) }),
     mainFormat(tr.docs.locationLabel, { path: resolved.placement.pathLabel })
-  ].join('\n')
+  ]
+  if (cover.provided && cover.dataUrl) lines.push(coverText.attached)
+  return lines.join('\n')
 }
 
 export async function updateDocHandler(params: {
@@ -514,10 +524,18 @@ export async function updateDocHandler(params: {
   summary?: string
   tags?: string | string[] | null
   content?: string
+  cover?: string | null
   expectedRevision?: string
 }): Promise<string> {
   const tr = getDocsToolTexts()
+  const coverText = getCoverToolTexts().cover
   if (params.title !== undefined && !params.title.trim()) return tr.docs.titleRequired
+  let coverDataUrl: string | null | undefined
+  if (params.cover !== undefined) {
+    const cover = await resolveCoverInput(params.cover)
+    if (!cover.ok) return cover.message
+    if (cover.provided) coverDataUrl = cover.dataUrl
+  }
   const doc = await loadDoc(params.docId)
   if (!doc) return mainFormat(tr.docs.notFound, { docId: params.docId })
 
@@ -540,6 +558,7 @@ export async function updateDocHandler(params: {
   if (params.content !== undefined && params.content !== currentContent) {
     updates.content = params.content
   }
+  if (coverDataUrl !== undefined) updates.image = coverDataUrl
 
   if (Object.keys(updates).length === 0) return tr.docs.noFieldsToUpdate
 
@@ -550,11 +569,13 @@ export async function updateDocHandler(params: {
     params.content !== undefined && params.content !== currentContent
       ? revisionOf(params.content)
       : currentRevision
-  return mainFormat(tr.docs.updated, {
+  const updatedLine = mainFormat(tr.docs.updated, {
     docId: params.docId,
     title: params.title ?? doc.title,
     revision
   })
+  if (coverDataUrl === undefined) return updatedLine
+  return `${updatedLine}\n${coverDataUrl ? coverText.attached : coverText.cleared}`
 }
 
 export async function moveDocHandler(params: {

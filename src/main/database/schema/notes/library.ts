@@ -11,7 +11,6 @@ import {
   uniqueIndex
 } from 'drizzle-orm/pg-core'
 // Relative imports for drizzle-kit (it does not resolve tsconfig paths).
-import { images } from '../common'
 import { documents } from './document'
 import { todo_items } from './todo'
 
@@ -48,7 +47,6 @@ export const library_folders = pgTable(
     name: text().notNull(),
     summary: text(),
     tags: text(),
-    image_id: text(),
     sort_order: integer().default(0),
     created_at: timestamp({ mode: 'string' }).defaultNow(),
     updated_at: timestamp({ mode: 'string' }).defaultNow()
@@ -74,12 +72,7 @@ export const library_folders = pgTable(
       columns: [table.parent_id],
       foreignColumns: [table.id],
       name: 'library_folders_parent_id_fkey'
-    }).onDelete('cascade'),
-    foreignKey({
-      columns: [table.image_id],
-      foreignColumns: [images.id],
-      name: 'library_folders_image_id_fkey'
-    })
+    }).onDelete('cascade')
   ]
 )
 

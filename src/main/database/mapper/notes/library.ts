@@ -228,6 +228,7 @@ async function createLibraryDocumentMapper(input: {
   summary?: string | null
   tags?: string | null
   content?: string | null
+  image?: string | null
 }): Promise<number> {
   return withOrm('createLibraryDocument', async (db) => {
     const docId = await addDocTx(
@@ -238,7 +239,7 @@ async function createLibraryDocumentMapper(input: {
         summary: input.summary ?? null,
         tags: input.tags ?? null,
         content: input.content ?? '',
-        image: null
+        image: input.image ?? null
       },
       {
         record: recordingEnabled,

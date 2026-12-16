@@ -48,9 +48,10 @@ interface LibraryHomeProps {
   onCreateFolder: (parentId: number | null) => void
   onOpenFolder: (folderId: number) => void
   onOpenEntry: (entry: LibraryItemRow) => void
+  onEditEntryProperties: (entry: LibraryItemRow) => void
   onDeleteEntry: (entry: LibraryItemRow) => void
   onSetTodoStatus: (entry: LibraryItemRow, status: number) => void
-  onRenameFolder: (folder: LibraryFolderRow) => void
+  onEditFolder: (folder: LibraryFolderRow) => void
   onDeleteFolder: (folder: LibraryFolderRow) => void
   onOpenGraph: (folderId: number | null) => void
 }
@@ -82,9 +83,10 @@ const LibraryHome: React.FC<LibraryHomeProps> = ({
   onCreateFolder,
   onOpenFolder,
   onOpenEntry,
+  onEditEntryProperties,
   onDeleteEntry,
   onSetTodoStatus,
-  onRenameFolder,
+  onEditFolder,
   onDeleteFolder,
   onOpenGraph
 }) => {
@@ -128,7 +130,7 @@ const LibraryHome: React.FC<LibraryHomeProps> = ({
     buildFolderCreateMenu(folder, t, { onCreateDoc, onCreateTodo, onCreateFolder })
 
   const folderMenu = (folder: LibraryFolderRow): MenuProps['items'] =>
-    buildFolderMenu(folder, t, { onOpenGraph, onRenameFolder, onDeleteFolder })
+    buildFolderMenu(folder, t, { onOpenGraph, onDeleteFolder })
 
   const entryMenu = (entry: LibraryItemRow): MenuProps['items'] => {
     const items: MenuProps['items'] = [
@@ -151,7 +153,7 @@ const LibraryHome: React.FC<LibraryHomeProps> = ({
     items.push({ type: 'divider' })
     items.push({
       key: 'delete',
-      label: entry.kind === 'todo' ? t('notes.todo.deleteTitle') : t('notes.doc.delete'),
+      label: entry.kind === 'todo' ? t('notes.todo.delete') : t('notes.doc.delete'),
       icon: <RiDeleteBinLine size={14} />,
       danger: true,
       onClick: () => onDeleteEntry(entry)
@@ -200,6 +202,7 @@ const LibraryHome: React.FC<LibraryHomeProps> = ({
           updatedAt: pageEntry.updatedAt,
           createdAt: pageEntry.createdAt,
           onClick: () => onOpenFolder(pageEntry.folder.id),
+          onEdit: () => onEditFolder(pageEntry.folder),
           menuItems: folderMenu(pageEntry.folder)
         }
       }
@@ -214,6 +217,7 @@ const LibraryHome: React.FC<LibraryHomeProps> = ({
           updatedAt: entry.updated_at,
           createdAt: entry.created_at,
           onClick: () => onOpenEntry(entry),
+          onEdit: () => onEditEntryProperties(entry),
           menuItems: entryMenu(entry)
         }
       }
@@ -225,6 +229,7 @@ const LibraryHome: React.FC<LibraryHomeProps> = ({
         updatedAt: entry.updated_at,
         createdAt: entry.created_at,
         onClick: () => onOpenEntry(entry),
+        onEdit: () => onEditEntryProperties(entry),
         menuItems: entryMenu(entry)
       }
     })
@@ -232,19 +237,24 @@ const LibraryHome: React.FC<LibraryHomeProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pageEntries, folders, entries, token.colorTextTertiary, t])
 
-  const renderFolderCard = (folder: LibraryFolderRow): React.ReactNode => (
-    <FolderCard
-      key={`folder-${folder.id}`}
-      title={folder.name}
-      countLabel={t('notes.library.itemCount', {
-        count: countFolderItems(folder.id, folders, entries)
-      })}
-      preview={buildFolderPreview(folder, folders, entries)}
-      onClick={() => onOpenFolder(folder.id)}
-      createItems={folderCreateMenu(folder)}
-      menuItems={folderMenu(folder)}
-    />
-  )
+  const renderFolderCard = (folder: LibraryFolderRow): React.ReactNode => {
+    const itemCount = countFolderItems(folder.id, folders, entries)
+    return (
+      <FolderCard
+        key={`folder-${folder.id}`}
+        title={folder.name}
+        description={folder.summary}
+        tags={parseLibraryTags(folder.tags)}
+        itemCount={itemCount}
+        countLabel={t('notes.library.itemCount', { count: itemCount })}
+        preview={buildFolderPreview(folder, folders, entries)}
+        onClick={() => onOpenFolder(folder.id)}
+        onEdit={() => onEditFolder(folder)}
+        createItems={folderCreateMenu(folder)}
+        menuItems={folderMenu(folder)}
+      />
+    )
+  }
 
   const renderEntryCard = (entry: LibraryItemRow): React.ReactNode => {
     const isTodo = entry.kind === 'todo'
@@ -292,6 +302,7 @@ const LibraryHome: React.FC<LibraryHomeProps> = ({
             </span>
           }
           onClick={() => onOpenEntry(entry)}
+          onEdit={() => onEditEntryProperties(entry)}
           menuItems={entryMenu(entry)}
         />
       )
@@ -308,6 +319,7 @@ const LibraryHome: React.FC<LibraryHomeProps> = ({
           entry.word_count > 0 ? t('notes.library.wordCount', { count: entry.word_count }) : undefined
         }
         onClick={() => onOpenEntry(entry)}
+        onEdit={() => onEditEntryProperties(entry)}
         menuItems={entryMenu(entry)}
       />
     )

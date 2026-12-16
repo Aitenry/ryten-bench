@@ -32,6 +32,7 @@ import {
   updateDocHandler
 } from './docs'
 import { missingParamText, tagsInputSchema } from './materials-shared'
+import { COVER_FIELD_DESCRIPTION, COVER_TOOL_NOTE } from './materials-cover'
 
 export const MATERIALS_DOCS_SEARCH_TOOL = 'materials_docs_search'
 export const MATERIALS_DOCS_READ_TOOL = 'materials_docs_read'
@@ -195,14 +196,16 @@ const WRITE_COMMANDS = ['doc.create', 'doc.update', 'doc.move', 'doc.delete'] as
 
 const WRITE_DESCRIPTION = `Materials · document write — create a whole document in a library folder, update it or its metadata, move it, or delete it.
 
-  doc.create  create: title, summary?, tags? (string array or JSON array string), content?, libraryId?, folderId? or folderPath?
+  doc.create  create: title, cover (REQUIRED), summary?, tags? (string array or JSON array string), content?, libraryId?, folderId? or folderPath?
               (location defaults to the default library root; folderPath uses "/" between names, e.g. "Finance/2026-11")
-  doc.update  whole document or metadata update: docId, title?, summary?, tags?, content?, expectedRevision?
+  doc.update  whole document or metadata update: docId, title?, summary?, tags?, content?, cover?, expectedRevision?
   doc.move    move to another folder/library: docId, libraryId?, folderId? or folderPath? (at least one target; libraryId alone = library root)
   doc.delete  delete (irreversible): docId
 
 To change one line or fragment do not rewrite the whole document; use materials_docs_edit. doc.update accepts expectedRevision
-(returned by materials_docs_read) and rejects a mismatch, avoiding overwrites of concurrent edits from the editor or other tools.`
+(returned by materials_docs_read) and rejects a mismatch, avoiding overwrites of concurrent edits from the editor or other tools.
+
+${COVER_TOOL_NOTE}`
 
 const writeSchema = z.object({
   command: z.enum(WRITE_COMMANDS).describe('Operation to run; see the tool description'),
@@ -219,6 +222,11 @@ const writeSchema = z.object({
     .optional()
     .describe('Tags as a string array or JSON array string, e.g. ["tag1","tag2"]'),
   content: z.string().optional().describe('[doc.create/doc.update] Full body content (Markdown)'),
+  cover: z
+    .string()
+    .nullable()
+    .optional()
+    .describe(`[doc.create/doc.update] ${COVER_FIELD_DESCRIPTION}`),
   libraryId: z
     .number()
     .int()
@@ -256,6 +264,7 @@ async function dispatchWrite(params: WriteParams): Promise<string> {
           summary: params.summary,
           tags: params.tags,
           content: params.content,
+          cover: params.cover,
           libraryId: params.libraryId,
           folderId: params.folderId,
           folderPath: params.folderPath
@@ -270,6 +279,7 @@ async function dispatchWrite(params: WriteParams): Promise<string> {
           summary: params.summary,
           tags: params.tags,
           content: params.content,
+          cover: params.cover,
           expectedRevision: params.expectedRevision
         })
       )

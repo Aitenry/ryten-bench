@@ -2,7 +2,6 @@ import type { MenuProps } from '@renderer/ui'
 import {
   RiCheckboxCircleLine,
   RiDeleteBinLine,
-  RiEditLine,
   RiFileTextLine,
   RiFolderAddLine,
   RiShareLine
@@ -14,7 +13,6 @@ type LibraryTranslateKey =
   | 'notes.todo.create'
   | 'notes.library.newFolder'
   | 'notes.library.viewGraph'
-  | 'notes.library.renameFolder'
   | 'notes.library.deleteFolder'
 type LibraryTranslate = (key: LibraryTranslateKey) => string
 type LibraryMenuItems = NonNullable<MenuProps['items']>
@@ -27,7 +25,6 @@ export interface FolderCreateMenuActions {
 
 export interface FolderMenuActions {
   onOpenGraph: (folderId: number) => void
-  onRenameFolder: (folder: LibraryFolderRow) => void
   onDeleteFolder: (folder: LibraryFolderRow) => void
 }
 
@@ -59,7 +56,7 @@ export function buildFolderCreateMenu(
   ]
 }
 
-/** Shared `⋯` menu for folder cards and sidebar rows: knowledge graph, rename, delete. */
+/** Shared `⋯` menu for folder cards and sidebar rows: knowledge graph, delete. */
 export function buildFolderMenu(
   folder: LibraryFolderRow,
   t: LibraryTranslate,
@@ -71,12 +68,6 @@ export function buildFolderMenu(
       label: t('notes.library.viewGraph'),
       icon: <RiShareLine size={14} />,
       onClick: () => actions.onOpenGraph(folder.id)
-    },
-    {
-      key: 'rename',
-      label: t('notes.library.renameFolder'),
-      icon: <RiEditLine size={14} />,
-      onClick: () => actions.onRenameFolder(folder)
     },
     {
       key: 'delete',

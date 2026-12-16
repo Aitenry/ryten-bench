@@ -481,7 +481,7 @@ export class PgliteDatasetExporter implements DatasetExporter {
       select id, name, summary, sort_order from libraries order by id
     `)
     const folderResult = await tx.execute(sql`
-      select id, library_id, parent_id, name, summary, tags, image_id, sort_order
+      select id, library_id, parent_id, name, summary, tags, sort_order
       from library_folders order by id
     `)
     const foldersByLibrary = new Map<number, LibraryFolderExportRow[]>()

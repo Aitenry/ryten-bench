@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useState } from 'react'
 import { Button } from '@renderer/ui'
 import type { MenuProps } from '@renderer/ui'
-import { RiAddLine, RiMore2Line } from '@remixicon/react'
+import { RiAddLine, RiEditLine, RiMore2Line } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
 import LibraryDropdown from './LibraryDropdown'
 import { formatLibraryDate } from './library-types'
@@ -112,18 +112,27 @@ const FolderPaperPreview: React.FC<{ preview: FolderPreview }> = ({ preview }) =
 
 export interface FolderCardProps {
   title: string
+  description?: string | null
+  tags?: string[]
+  /** Number of descendant items in the folder; capped at 3 papers (0 = empty folder). */
+  itemCount: number
   countLabel?: string
   preview: FolderPreview
   onClick: () => void
+  onEdit?: () => void
   createItems?: MenuProps['items']
   menuItems?: MenuProps['items']
 }
 
 export const FolderCard: React.FC<FolderCardProps> = ({
   title,
+  description,
+  tags,
+  itemCount,
   countLabel,
   preview,
   onClick,
+  onEdit,
   createItems,
   menuItems
 }) => {
@@ -133,7 +142,14 @@ export const FolderCard: React.FC<FolderCardProps> = ({
   const frostId = `folder-frost-${uid}`
   const hasCreateMenu = Boolean(createItems && createItems.length > 0)
   const hasMenu = Boolean(menuItems && menuItems.length > 0)
-  const hasActions = hasCreateMenu || hasMenu
+  const hasEdit = Boolean(onEdit)
+  const hasActions = hasEdit || hasCreateMenu || hasMenu
+  const visibleTags = tags ? tags.slice(0, 2) : []
+  const extraTagCount = tags && tags.length > 2 ? tags.length - 2 : 0
+  const paperCount = Math.min(3, Math.max(0, itemCount))
+  const showBack = paperCount >= 2
+  const showMid = paperCount >= 3
+  const showFront = paperCount >= 1
   return (
     <div
       className="notes-folder-card"
@@ -162,15 +178,21 @@ export const FolderCard: React.FC<FolderCardProps> = ({
         </defs>
         <path d={FOLDER_SHAPE} fill={`url(#${backId})`} />
       </svg>
-      <div className="notes-folder-card__paper notes-folder-card__paper--back" aria-hidden>
-        <PaperSketch />
-      </div>
-      <div className="notes-folder-card__paper notes-folder-card__paper--mid" aria-hidden>
-        <PaperSketch />
-      </div>
-      <div className="notes-folder-card__paper notes-folder-card__paper--front">
-        <FolderPaperPreview preview={preview} />
-      </div>
+      {showBack && (
+        <div className="notes-folder-card__paper notes-folder-card__paper--back" aria-hidden>
+          <PaperSketch />
+        </div>
+      )}
+      {showMid && (
+        <div className="notes-folder-card__paper notes-folder-card__paper--mid" aria-hidden>
+          <PaperSketch />
+        </div>
+      )}
+      {showFront && (
+        <div className="notes-folder-card__paper notes-folder-card__paper--front">
+          <FolderPaperPreview preview={preview} />
+        </div>
+      )}
       <svg
         className="notes-folder-card__glass"
         viewBox="0 0 250 300"
@@ -188,8 +210,25 @@ export const FolderCard: React.FC<FolderCardProps> = ({
         <path d={FOLDER_GLASS} className="notes-folder-card__glass-hairline" />
         <path d={FOLDER_GLASS_TOP} className="notes-folder-card__glass-lit" />
       </svg>
-      <div className="notes-folder-card__label" style={{ right: hasActions ? 88 : 16 }}>
-        <div className="notes-folder-card__title">{title}</div>
+      <div className="notes-folder-card__label">
+        <div className="notes-folder-card__head">
+          <div className="notes-folder-card__title">{title}</div>
+          {(visibleTags.length > 0 || extraTagCount > 0) && (
+            <div className="notes-folder-card__tags">
+              {visibleTags.map((tag) => (
+                <span key={tag} className="notes-folder-card__tag">
+                  {tag}
+                </span>
+              ))}
+              {extraTagCount > 0 && (
+                <span className="notes-folder-card__tag">+{extraTagCount}</span>
+              )}
+            </div>
+          )}
+        </div>
+        {description && description.trim() !== '' && (
+          <div className="notes-folder-card__summary">{description.trim()}</div>
+        )}
         {countLabel && <div className="notes-folder-card__count">{countLabel}</div>}
       </div>
       {hasActions && (
@@ -197,6 +236,18 @@ export const FolderCard: React.FC<FolderCardProps> = ({
           className="notes-folder-card__actions"
           onClick={(event) => event.stopPropagation()}
         >
+          {hasEdit && (
+            <button
+              type="button"
+              className="notes-card-action-btn"
+              aria-label={t('notes.library.editProperties')}
+              title={t('notes.library.editProperties')}
+              onClick={onEdit}
+              onKeyDown={(event) => event.stopPropagation()}
+            >
+              <RiEditLine size={15} />
+            </button>
+          )}
           {hasCreateMenu && createItems && (
             <LibraryDropdown items={createItems} placement="bottomRight">
               <button
@@ -241,6 +292,7 @@ export interface NoteCardProps {
   footerRight?: React.ReactNode
   updatedAt?: string | null
   onClick: () => void
+  onEdit?: () => void
   menuItems?: MenuProps['items']
 }
 
@@ -254,6 +306,7 @@ export const NoteCard: React.FC<NoteCardProps> = ({
   footerRight,
   updatedAt,
   onClick,
+  onEdit,
   menuItems
 }) => {
   const { t } = useTranslation()
@@ -264,6 +317,7 @@ export const NoteCard: React.FC<NoteCardProps> = ({
   const text = summary?.trim()
   const hasCover = Boolean(cover) && !coverFailed
   const hasMenu = Boolean(menuItems && menuItems.length > 0)
+  const hasEdit = Boolean(onEdit)
   return (
     <div
       className={`notes-note-card${hasCover ? ' notes-note-card--cover' : ''}`}
@@ -278,7 +332,10 @@ export const NoteCard: React.FC<NoteCardProps> = ({
         }
       }}
     >
-      <div className="notes-note-card__head" style={{ paddingRight: hasMenu ? 28 : 0 }}>
+      <div
+        className="notes-note-card__head"
+        style={{ paddingRight: (hasMenu ? 28 : 0) + (hasEdit ? 34 : 0) }}
+      >
         {leading}
         <div className="notes-note-card__title">{title}</div>
       </div>
@@ -310,22 +367,36 @@ export const NoteCard: React.FC<NoteCardProps> = ({
         <span style={{ flex: 1 }} />
         {footerRight}
       </div>
-      {hasMenu && menuItems && (
+      {(hasEdit || (hasMenu && menuItems)) && (
         <div
           className="notes-note-card__menu"
           onClick={(event) => event.stopPropagation()}
         >
-          <LibraryDropdown items={menuItems} placement="bottomRight">
+          {hasEdit && (
             <button
               type="button"
               className="notes-card-action-btn"
-              aria-label={t('notes.library.more')}
-              title={t('notes.library.more')}
+              aria-label={t('notes.library.editProperties')}
+              title={t('notes.library.editProperties')}
+              onClick={onEdit}
               onKeyDown={(event) => event.stopPropagation()}
             >
-              <RiMore2Line size={15} />
+              <RiEditLine size={15} />
             </button>
-          </LibraryDropdown>
+          )}
+          {hasMenu && menuItems && (
+            <LibraryDropdown items={menuItems} placement="bottomRight">
+              <button
+                type="button"
+                className="notes-card-action-btn"
+                aria-label={t('notes.library.more')}
+                title={t('notes.library.more')}
+                onKeyDown={(event) => event.stopPropagation()}
+              >
+                <RiMore2Line size={15} />
+              </button>
+            </LibraryDropdown>
+          )}
         </div>
       )}
     </div>
@@ -364,6 +435,7 @@ export interface LibraryListRow {
   updatedAt?: string | null
   createdAt?: string | null
   onClick: () => void
+  onEdit?: () => void
   menuItems?: MenuProps['items']
 }
 
@@ -403,6 +475,18 @@ export const LibraryList: React.FC<{ rows: LibraryListRow[] }> = ({ rows }) => {
             {formatLibraryDate(row.createdAt)}
           </span>
           <div className="notes-lib-list__actions" onClick={(event) => event.stopPropagation()}>
+            {row.onEdit && (
+              <button
+                type="button"
+                className="notes-lib-list__more"
+                aria-label={t('notes.library.editProperties')}
+                title={t('notes.library.editProperties')}
+                onClick={row.onEdit}
+                onKeyDown={(event) => event.stopPropagation()}
+              >
+                <RiEditLine size={15} />
+              </button>
+            )}
             {row.menuItems && row.menuItems.length > 0 && (
               <LibraryDropdown items={row.menuItems} placement="bottomRight">
                 <button

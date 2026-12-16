@@ -609,7 +609,7 @@ const TodoPane: React.FC<TodoPaneProps> = ({
                 color: status.color,
                 background: status.bg,
                 fontSize: 12,
-                padding: '1px 10px',
+                paddingInline: 10,
                 borderRadius: 10
               }}
             >
@@ -622,7 +622,7 @@ const TodoPane: React.FC<TodoPaneProps> = ({
                 color: priorityColor,
                 background: token.colorFillTertiary,
                 fontSize: 12,
-                padding: '1px 10px',
+                paddingInline: 10,
                 borderRadius: 10,
                 display: 'flex',
                 alignItems: 'center',
@@ -641,7 +641,7 @@ const TodoPane: React.FC<TodoPaneProps> = ({
                   color: token.colorTextSecondary,
                   background: token.colorFillTertiary,
                   fontSize: 12,
-                  padding: '1px 10px',
+                  paddingInline: 10,
                   borderRadius: 10,
                   display: 'flex',
                   alignItems: 'center',
@@ -660,7 +660,7 @@ const TodoPane: React.FC<TodoPaneProps> = ({
                   color: overdue ? token.colorError : token.colorTextSecondary,
                   background: overdue ? token.colorErrorBg : token.colorFillTertiary,
                   fontSize: 12,
-                  padding: '1px 10px',
+                  paddingInline: 10,
                   borderRadius: 10,
                   display: 'flex',
                   alignItems: 'center',
@@ -700,7 +700,7 @@ const TodoPane: React.FC<TodoPaneProps> = ({
                 style={{
                   margin: 0,
                   fontSize: 12,
-                  padding: '1px 10px',
+                  paddingInline: 10,
                   borderRadius: 10,
                   color: token.colorTextSecondary,
                   background: token.colorFillTertiary,

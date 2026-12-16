@@ -24,6 +24,15 @@ import { dumpHarnessMemory } from '../system/harness'
 import { syncWindowBorderColor } from './dwm-border'
 import { attachLockScreen, isLockScreenLocked } from '../lock/service'
 import { APP_CHANNELS, WINDOW_CHANNELS } from '../../shared/ipc/channels'
+import {
+  captureWindowState,
+  createWindowStatePersistence,
+  MAIN_WINDOW_CONSTRAINTS,
+  normalizeWindowState,
+  resolveMainWindowPlacement,
+  WINDOW_STATE_SAVE_DEBOUNCE_MS,
+  WINDOW_STATE_SETTING_KEY
+} from './window-state'
 
 /** Maximized state per window (shared by the main and mermaid preview windows; cleared on destroy) */
 const windowMaxStates = new Map<
@@ -375,11 +384,22 @@ export function createMainWindow(): void {
   /** Window title (name shown on the left of the native title bar; the renderer updates it to `xxx - RytenBench`) */
   const APP_TITLE = 'RytenBench'
 
+  // Restore the last window geometry (normal bounds + maximized state) before creating the window.
+  // Validation against the currently connected displays keeps an unplugged monitor or a lowered
+  // resolution from reopening the window off-screen. Machine-local `windowState` key in
+  // settings.json (not exposed to the renderer and excluded from portable settings sync).
+  const savedWindowState = normalizeWindowState(settingsStore.get(WINDOW_STATE_SETTING_KEY))
+  const placement = resolveMainWindowPlacement(savedWindowState, {
+    displays: screen.getAllDisplays().map((display) => display.workArea),
+    primaryDisplay: screen.getPrimaryDisplay().workArea,
+    constraints: MAIN_WINDOW_CONSTRAINTS
+  })
+
   const win = new BrowserWindow({
-    width: 1200,
-    height: 800, // starting size equals the minimum (same as min); can be enlarged later
-    minWidth: 1200,
-    minHeight: 800,
+    // Restored normal bounds; the first launch keeps the default centered size
+    ...placement.bounds,
+    minWidth: MAIN_WINDOW_CONSTRAINTS.minWidth,
+    minHeight: MAIN_WINDOW_CONSTRAINTS.minHeight,
     show: false,
     /**
      * Title bar style:
@@ -447,6 +467,13 @@ export function createMainWindow(): void {
     }
   })
   setMainWindow(win)
+  const windowStatePersistence = createWindowStatePersistence({
+    capture: () => captureWindowState(win),
+    persist: (state) => settingsStore.set(WINDOW_STATE_SETTING_KEY, state),
+    initial: savedWindowState,
+    debounceMs: WINDOW_STATE_SAVE_DEBOUNCE_MS,
+    onError: (error) => logger.warn('[Window] Failed to persist window state:', error)
+  })
   // Page permission policy (camera/microphone/location/notifications etc.): allowing by default is
   // Electron's historical behavior, and the built-in browser opens arbitrary sites, so the host
   // must tighten it explicitly
@@ -482,8 +509,16 @@ export function createMainWindow(): void {
   // Show the main window **immediately** once the renderer is ready: the startup splash
   // (StartupSplash) covers the renderer, then fades out into the main UI after initialization and
   // first-screen data finish (the main process no longer controls the handoff timing)
+  let restoreMaximizedOnShow = placement.isMaximized
   win.on('ready-to-show', () => {
     logger.info('[Window] Main window ready-to-show')
+    if (restoreMaximizedOnShow) {
+      restoreMaximizedOnShow = false
+      // Maximize only once the first frame is ready: calling maximize() on the hidden window
+      // shows it before the renderer has painted. The constructor bounds stay the normal bounds
+      // restored when the user later un-maximizes.
+      win.maximize()
+    }
     markMainWindowReady()
   })
 
@@ -513,10 +548,23 @@ export function createMainWindow(): void {
   win.on('show', () => syncTrayState())
   win.on('hide', () => syncTrayState())
 
+  // Geometry persistence: resize/move bursts are debounced; maximize/unmaximize/close/hide flush
+  // immediately. `close` runs even when the close-to-tray handler prevents it (the window is then
+  // hidden) and `hide` covers tray-menu hides; `closed` cancels any pending timer.
+  win.on('resize', windowStatePersistence.scheduleSave)
+  win.on('move', windowStatePersistence.scheduleSave)
+  win.on('maximize', windowStatePersistence.saveNow)
+  win.on('unmaximize', windowStatePersistence.saveNow)
+  win.on('close', windowStatePersistence.saveNow)
+  win.on('hide', windowStatePersistence.saveNow)
+  win.once('closed', windowStatePersistence.dispose)
+
   // System shutdown/logoff (Windows): a window event (in Electron 43 session-end is a window
   // event, not an app event). With tray residency the window never closes, and if it is not
   // allowed through, Windows can only force-kill the process, potentially losing unsaved data.
   win.on('session-end', () => {
+    // Persist the last geometry before the OS ends the process without a normal window close
+    windowStatePersistence.saveNow()
     // OS shutdown/logoff must not wait for cosmetic work such as the pet's farewell animation.
     markQuitting({ skipQuitAnimation: true })
     app.quit()

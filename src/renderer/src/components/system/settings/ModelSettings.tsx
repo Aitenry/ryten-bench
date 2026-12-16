@@ -239,7 +239,7 @@ const MODAL_FORM_CSS = `
 .ms-control { flex: 1; min-width: 0; }
 .ms-chips { display: flex; gap: 4px; flex: none; }
 /* Mono is used for Latin and digits only (CJK in a mono family falls back to SimSun, a different typeface from the rest of the page) */
-.ms-chip { font-family: var(--ms-mono); font-size: 11.5px; line-height: 19px; padding: 0 8px; border-radius: 10px; border: 1px solid var(--ms-hairline); background: transparent; color: var(--ms-tertiary); cursor: pointer; transition: color .15s, border-color .15s, background .15s; }
+.ms-chip { display: inline-flex; align-items: center; font-family: var(--ms-mono); font-size: 11.5px; height: 21px; line-height: 1; padding: 0 8px 0.17em; border-radius: 10px; border: 1px solid var(--ms-hairline); background: transparent; color: var(--ms-tertiary); cursor: pointer; transition: color .15s, border-color .15s, background .15s; }
 .ms-chip:hover { color: var(--ms-accent); border-color: var(--ms-accent); }
 .ms-chip[data-active='true'] { color: var(--ms-accent); border-color: var(--ms-accent); background: var(--ms-accent-soft); }
 .ms-switches { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin: 10px 0 2px; }

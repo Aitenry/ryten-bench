@@ -49,7 +49,6 @@ interface LibrarySidebarProps {
   onNewDoc: (folderId: number | null) => void
   onNewTodo: (folderId: number | null) => void
   onNewFolder: (parentId: number | null) => void
-  onRenameFolder: (folder: LibraryFolderRow) => void
   onDeleteFolder: (folder: LibraryFolderRow) => void
   onDeleteEntry: (entry: LibraryItemRow) => void
   onSetTodoStatus: (entry: LibraryItemRow, status: number) => void
@@ -85,7 +84,6 @@ const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
   onNewDoc,
   onNewTodo,
   onNewFolder,
-  onRenameFolder,
   onDeleteFolder,
   onDeleteEntry,
   onSetTodoStatus,
@@ -230,7 +228,7 @@ const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
     })
 
   const folderMenu = (folder: LibraryFolderRow): MenuProps['items'] =>
-    buildFolderMenu(folder, t, { onOpenGraph, onRenameFolder, onDeleteFolder })
+    buildFolderMenu(folder, t, { onOpenGraph, onDeleteFolder })
 
   const entryMenu = (entry: LibraryItemRow): MenuProps['items'] => {
     const items: MenuProps['items'] = [
@@ -258,7 +256,7 @@ const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
     items.push({ type: 'divider' })
     items.push({
       key: 'delete',
-      label: entry.kind === 'todo' ? t('notes.todo.deleteTitle') : t('notes.doc.delete'),
+      label: entry.kind === 'todo' ? t('notes.todo.delete') : t('notes.doc.delete'),
       icon: <RiDeleteBinLine size={14} />,
       danger: true,
       onClick: () => onDeleteEntry(entry)
@@ -418,7 +416,7 @@ const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
           items={switcherItems}
           onClick={handleSwitchMenu}
           placement="bottomLeft"
-          minWidth={272}
+          matchAnchorWidth
           popupClassName="notes-lib-switcher-pop"
         >
           <button
