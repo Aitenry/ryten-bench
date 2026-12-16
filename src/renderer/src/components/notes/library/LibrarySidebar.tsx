@@ -8,15 +8,12 @@ import {
   RiCheckLine,
   RiCheckboxCircleLine,
   RiDeleteBinLine,
-  RiEditLine,
   RiFileTextLine,
-  RiFolderAddLine,
   RiFolderLine,
   RiFolderOpenLine,
   RiMore2Line,
   RiSearchLine,
   RiSettings3Line,
-  RiShareLine,
   RiTodoLine
 } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
@@ -28,6 +25,7 @@ import type {
 } from '../../../../../shared/notes/types'
 import type { Selection } from '../../../types/notes'
 import LibraryDropdown from './LibraryDropdown'
+import { buildFolderCreateMenu, buildFolderMenu } from './libraryMenus'
 import {
   childFolders,
   countFolderItems,
@@ -224,48 +222,15 @@ const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
     }
   ]
 
-  const folderCreateMenu = (folder: LibraryFolderRow): MenuProps['items'] => [
-    {
-      key: 'new:doc',
-      label: t('notes.doc.create'),
-      icon: <RiFileTextLine size={14} />,
-      onClick: () => onNewDoc(folder.id)
-    },
-    {
-      key: 'new:todo',
-      label: t('notes.todo.create'),
-      icon: <RiCheckboxCircleLine size={14} />,
-      onClick: () => onNewTodo(folder.id)
-    },
-    {
-      key: 'new:folder',
-      label: t('notes.library.newFolder'),
-      icon: <RiFolderAddLine size={14} />,
-      onClick: () => onNewFolder(folder.id)
-    }
-  ]
+  const folderCreateMenu = (folder: LibraryFolderRow): MenuProps['items'] =>
+    buildFolderCreateMenu(folder, t, {
+      onCreateDoc: onNewDoc,
+      onCreateTodo: onNewTodo,
+      onCreateFolder: onNewFolder
+    })
 
-  const folderMenu = (folder: LibraryFolderRow): MenuProps['items'] => [
-    {
-      key: 'graph',
-      label: t('notes.library.viewGraph'),
-      icon: <RiShareLine size={14} />,
-      onClick: () => onOpenGraph(folder.id)
-    },
-    {
-      key: 'rename',
-      label: t('notes.library.renameFolder'),
-      icon: <RiEditLine size={14} />,
-      onClick: () => onRenameFolder(folder)
-    },
-    {
-      key: 'delete',
-      label: t('notes.library.deleteFolder'),
-      icon: <RiDeleteBinLine size={14} />,
-      danger: true,
-      onClick: () => onDeleteFolder(folder)
-    }
-  ]
+  const folderMenu = (folder: LibraryFolderRow): MenuProps['items'] =>
+    buildFolderMenu(folder, t, { onOpenGraph, onRenameFolder, onDeleteFolder })
 
   const entryMenu = (entry: LibraryItemRow): MenuProps['items'] => {
     const items: MenuProps['items'] = [

@@ -5,13 +5,11 @@ import {
   RiCheckboxBlankCircleLine,
   RiCheckboxCircleLine,
   RiDeleteBinLine,
-  RiEditLine,
   RiFileTextLine,
   RiFolder2Line,
   RiFolderAddLine,
   RiPlayCircleLine,
-  RiRefreshLine,
-  RiShareLine
+  RiRefreshLine
 } from '@remixicon/react'
 import dayjs from 'dayjs'
 import { useTranslation } from '@renderer/i18n'
@@ -28,6 +26,7 @@ import {
   NoteCard,
   type LibraryListRow
 } from './LibraryCards'
+import { buildFolderCreateMenu, buildFolderMenu } from './libraryMenus'
 import {
   buildFolderPreview,
   childFolders,
@@ -125,52 +124,11 @@ const LibraryHome: React.FC<LibraryHomeProps> = ({
     }
   }
 
-  const folderMenu = (folder: LibraryFolderRow): MenuProps['items'] => [
-    {
-      key: 'open',
-      label: t('common.action.open'),
-      icon: <RiFolder2Line size={14} />,
-      onClick: () => onOpenFolder(folder.id)
-    },
-    {
-      key: 'graph',
-      label: t('notes.library.viewGraph'),
-      icon: <RiShareLine size={14} />,
-      onClick: () => onOpenGraph(folder.id)
-    },
-    {
-      key: 'new-doc',
-      label: t('notes.doc.create'),
-      icon: <RiFileTextLine size={14} />,
-      onClick: () => onCreateDoc(folder.id)
-    },
-    {
-      key: 'new-todo',
-      label: t('notes.todo.create'),
-      icon: <RiCheckboxCircleLine size={14} />,
-      onClick: () => onCreateTodo(folder.id)
-    },
-    {
-      key: 'new-folder',
-      label: t('notes.library.newFolder'),
-      icon: <RiFolderAddLine size={14} />,
-      onClick: () => onCreateFolder(folder.id)
-    },
-    { type: 'divider' },
-    {
-      key: 'rename',
-      label: t('notes.library.renameFolder'),
-      icon: <RiEditLine size={14} />,
-      onClick: () => onRenameFolder(folder)
-    },
-    {
-      key: 'delete',
-      label: t('notes.library.deleteFolder'),
-      icon: <RiDeleteBinLine size={14} />,
-      danger: true,
-      onClick: () => onDeleteFolder(folder)
-    }
-  ]
+  const folderCreateMenu = (folder: LibraryFolderRow): MenuProps['items'] =>
+    buildFolderCreateMenu(folder, t, { onCreateDoc, onCreateTodo, onCreateFolder })
+
+  const folderMenu = (folder: LibraryFolderRow): MenuProps['items'] =>
+    buildFolderMenu(folder, t, { onOpenGraph, onRenameFolder, onDeleteFolder })
 
   const entryMenu = (entry: LibraryItemRow): MenuProps['items'] => {
     const items: MenuProps['items'] = [
@@ -283,7 +241,7 @@ const LibraryHome: React.FC<LibraryHomeProps> = ({
       })}
       preview={buildFolderPreview(folder, folders, entries)}
       onClick={() => onOpenFolder(folder.id)}
-      createAction={{ label: t('notes.doc.create'), onClick: () => onCreateDoc(folder.id) }}
+      createItems={folderCreateMenu(folder)}
       menuItems={folderMenu(folder)}
     />
   )

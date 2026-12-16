@@ -35,6 +35,7 @@ import {
 } from './library/library-types'
 import { SkeletonDashboard, SkeletonGraph } from '@renderer/components/system/Skeleton'
 import OutlinePanel from './OutlinePanel'
+import GraphDetailPanel from './graph/GraphDetailPanel'
 import type { Selection } from '../../types/notes'
 import { consumePendingDocument } from '../../utils/notes/open-doc-request'
 import { fetchAllTodoPages } from './todo-list-paging'
@@ -81,6 +82,7 @@ const NotesView: React.FC = () => {
   const [folderId, setFolderId] = useState<number | null>(null)
   const [selection, setSelection] = useState<ItemSelection>(null)
   const [graphScope, setGraphScope] = useState<{ folderId: number | null } | null>(null)
+  const [graphDetailHost, setGraphDetailHost] = useState<HTMLDivElement | null>(null)
   const [libraryPrefs, updateLibraryPrefs] = useLibraryPrefs()
   const treeSearchRef = useRef<HTMLInputElement | null>(null)
 
@@ -801,6 +803,7 @@ const NotesView: React.FC = () => {
             libraryId={snapshot.library.id}
             folderId={graphScope.folderId}
             title={title}
+            detailHost={graphDetailHost}
             onBack={() =>
               graphScope.folderId != null
                 ? handleOpenFolder(graphScope.folderId)
@@ -926,6 +929,12 @@ const NotesView: React.FC = () => {
         {renderCenter()}
       </div>
 
+      {graphScope && (
+        <>
+          <div className="notes-col-resizer" onMouseDown={handleDragStart('outline')} />
+          <GraphDetailPanel width={outlineWidth} bodyRef={setGraphDetailHost} />
+        </>
+      )}
       {selection?.kind === 'doc' && docEditor && (
         <>
           <div className="notes-col-resizer" onMouseDown={handleDragStart('outline')} />

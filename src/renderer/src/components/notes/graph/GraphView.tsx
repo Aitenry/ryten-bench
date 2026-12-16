@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import { Button, Empty, Flex, Modal, theme } from '@renderer/ui'
+import { createPortal } from 'react-dom'
+import { Button, Modal } from '@renderer/ui'
 import { SkeletonGraph } from '@renderer/components/system/Skeleton'
-import { PlayCircleOutlined } from '@ant-design/icons'
+import { RiPlayCircleLine, RiShareLine } from '@remixicon/react'
 import { useMessage } from '@renderer/hooks/useMessage'
 import { useBuildProgress } from '../../../providers/notes/useBuildProgress'
 import type { GraphViewProps } from '../../../types/notes'
@@ -26,6 +27,7 @@ const GraphView: React.FC<GraphViewProps> = ({
   folderId = null,
   title,
   onBack,
+  detailHost,
   onOpenDocInEditor,
   initialDocFilter
 }) => {
@@ -33,9 +35,6 @@ const GraphView: React.FC<GraphViewProps> = ({
     () => ({ libraryId, folderId: folderId ?? null }),
     [libraryId, folderId]
   )
-  const {
-    token: { colorBgContainer, borderRadiusLG }
-  } = theme.useToken()
 
   const { viewMessage } = useMessage()
   const { startBuild, subscribeToRefresh } = useBuildProgress()
@@ -280,83 +279,51 @@ const GraphView: React.FC<GraphViewProps> = ({
   return (
     <>
       {contextHolder}
-      <div className="h-full flex-1 flex flex-col gap-2.5">
-        {onBack && (
-          <div style={{ padding: '4px 16px 0' }}>
-            <Button size="small" type="text" onClick={onBack}>
-              ← {t('graph.toolbar.back')}
-            </Button>
-          </div>
-        )}
-        <div
-          style={{
-            background: colorBgContainer,
-            borderRadius: borderRadiusLG
-          }}
-        >
-          <GraphToolbar
-            title={title}
-            isLoading={false}
-            searchQuery={searchQuery}
-            typeFilter={typeFilter}
-            entityCount={graphData?.entities.length || 0}
-            relationCount={graphData?.relations.length || 0}
-            docs={docs}
-            addedDocIds={addedDocIds}
-            isAppending={isAppending}
-            docFilter={docFilter}
-            isDocGraph={(initialDocFilter?.length ?? 0) > 0}
-            onSearchChange={setSearchQuery}
-            onTypeFilterChange={handleTypeFilterChange}
-            onAppendDocs={handleAppendDocs}
-            onDocFilterChange={setDocFilter}
-            onBuildGraph={handleBuildGraph}
-          />
-        </div>
+      <div className="notes-graph-view">
+        <GraphToolbar
+          title={title}
+          isLoading={false}
+          onBack={onBack}
+          searchQuery={searchQuery}
+          typeFilter={typeFilter}
+          entityCount={graphData?.entities.length || 0}
+          relationCount={graphData?.relations.length || 0}
+          docs={docs}
+          addedDocIds={addedDocIds}
+          isAppending={isAppending}
+          docFilter={docFilter}
+          isDocGraph={(initialDocFilter?.length ?? 0) > 0}
+          onSearchChange={setSearchQuery}
+          onTypeFilterChange={handleTypeFilterChange}
+          onAppendDocs={handleAppendDocs}
+          onDocFilterChange={setDocFilter}
+          onBuildGraph={handleBuildGraph}
+        />
 
-        <div className="flex-1 flex flex-row gap-2.5" style={{ minHeight: 0 }}>
-          <div
-            className="flex-1"
-            style={{
-              background: colorBgContainer,
-              borderRadius: borderRadiusLG,
-              overflow: 'hidden',
-              minWidth: 0
-            }}
-          >
-            {isGraphLoading ? (
-              <SkeletonGraph />
-            ) : graphChartData && graphChartData.nodes.length > 0 ? (
-              <GraphCanvas
-                data={graphChartData}
-                onEntityClick={handleEntityClick}
-                searchQuery={searchQuery}
-              />
-            ) : (
-              <Flex vertical align="center" justify="center" style={{ height: '100%' }} gap={16}>
-                <Empty description={t('graph.empty.noData')} image={Empty.PRESENTED_IMAGE_SIMPLE}>
-                  <Button type="primary" icon={<PlayCircleOutlined />} onClick={handleBuildGraph}>
-                    {t('graph.empty.startBuild')}
-                  </Button>
-                </Empty>
-              </Flex>
-            )}
-          </div>
-
-          <div
-            style={{
-              width: 300,
-              flexShrink: 0
-            }}
-          >
-            <EntityDetail
-              entity={selectedEntity}
-              entities={graphData?.entities || []}
-              relations={graphData?.relations || []}
-              onRelationClick={handleRelationClick}
-              onDocClick={handleDocClick}
+        <div className="notes-graph-stage">
+          {isGraphLoading ? (
+            <SkeletonGraph />
+          ) : graphChartData && graphChartData.nodes.length > 0 ? (
+            <GraphCanvas
+              data={graphChartData}
+              onEntityClick={handleEntityClick}
+              searchQuery={searchQuery}
             />
-          </div>
+          ) : (
+            <div className="notes-graph-empty">
+              <span className="notes-graph-empty__icon" aria-hidden>
+                <RiShareLine size={24} />
+              </span>
+              <p className="notes-graph-empty__title">{t('graph.empty.noData')}</p>
+              <Button
+                type="primary"
+                icon={<RiPlayCircleLine size={15} />}
+                onClick={handleBuildGraph}
+              >
+                {t('graph.empty.startBuild')}
+              </Button>
+            </div>
+          )}
         </div>
 
         <DocumentPreviewModal
@@ -365,6 +332,17 @@ const GraphView: React.FC<GraphViewProps> = ({
           currentDoc={previewDoc}
         />
       </div>
+      {detailHost &&
+        createPortal(
+          <EntityDetail
+            entity={selectedEntity}
+            entities={graphData?.entities || []}
+            relations={graphData?.relations || []}
+            onRelationClick={handleRelationClick}
+            onDocClick={handleDocClick}
+          />,
+          detailHost
+        )}
     </>
   )
 }

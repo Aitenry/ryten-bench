@@ -1,10 +1,8 @@
 import React from 'react'
-import { Modal, Progress, Typography, Space, Tag, Button, Row, Col } from '@renderer/ui'
+import { Modal, Progress, Button } from '@renderer/ui'
 import { LoadingOutlined, MinusOutlined, DatabaseOutlined, LinkOutlined } from '@ant-design/icons'
 import { useTranslation } from '@renderer/i18n'
 import type { BuildProgressProps } from '../../../types/notes'
-
-const { Text } = Typography
 
 const BuildProgress: React.FC<BuildProgressProps> = ({
   open,
@@ -25,13 +23,20 @@ const BuildProgress: React.FC<BuildProgressProps> = ({
   return (
     <Modal
       title={
-        <Space style={{ width: '100%', justifyContent: 'space-between' }}>
-          <Space>
-            <LoadingOutlined />
+        <div className="notes-graph-progress__title">
+          <span className="notes-graph-progress__title-main">
+            <LoadingOutlined spin />
             <span>{title}</span>
-          </Space>
-          <Button type="text" icon={<MinusOutlined />} onClick={onMinimize} size="small" />
-        </Space>
+          </span>
+          <Button
+            type="text"
+            icon={<MinusOutlined />}
+            onClick={onMinimize}
+            size="small"
+            aria-label={t('graph.progress.minimize')}
+            title={t('graph.progress.minimize')}
+          />
+        </div>
       }
       open={open}
       footer={null}
@@ -39,79 +44,76 @@ const BuildProgress: React.FC<BuildProgressProps> = ({
       mask={{ closable: false }}
       width={480}
     >
-      <div style={{ padding: '8px 0' }}>
-        <div style={{ marginBottom: 16 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
-            <Text type="secondary" style={{ fontSize: 13 }}>
+      <div className="notes-graph-progress">
+        <div className="notes-graph-progress__block">
+          <div className="notes-graph-progress__row">
+            <span className="notes-graph-progress__label">
               {t('graph.progress.overallProgress')}
-            </Text>
-            <Text style={{ fontSize: 13, fontWeight: 500 }}>{overallProgress}%</Text>
+            </span>
+            <span className="notes-graph-progress__value">{overallProgress}%</span>
           </div>
           <Progress
             percent={overallProgress}
             status="active"
             strokeColor="var(--rb-text)"
             showInfo={false}
-            strokeWidth={10}
+            strokeWidth={8}
           />
         </div>
 
-        <div style={{ marginBottom: 16 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
-            <Tag>{phaseLabel}</Tag>
-            <Text style={{ fontSize: 13 }}>{phaseProgress}%</Text>
+        <div className="notes-graph-progress__block">
+          <div className="notes-graph-progress__row">
+            <span className="notes-graph-progress__phase">{phaseLabel}</span>
+            <span className="notes-graph-progress__value notes-graph-progress__value--muted">
+              {phaseProgress}%
+            </span>
           </div>
           <Progress
             percent={phaseProgress}
             status="active"
-            strokeColor="#52c41a"
+            strokeColor="var(--rb-text-secondary)"
             showInfo={false}
-            strokeWidth={6}
+            strokeWidth={4}
           />
         </div>
 
-        <div style={{ marginBottom: 12 }}>
-          <Text style={{ fontSize: 14 }}>{message}</Text>
+        <div className="notes-graph-progress__message">{message}</div>
+
+        <div className="notes-graph-progress__stats">
+          <div className="notes-graph-progress__stat">
+            <DatabaseOutlined />
+            <span className="notes-graph-progress__stat-label">
+              {t('graph.progress.entityLabel')}
+            </span>
+            <span className="notes-graph-progress__stat-value">{entityCount}</span>
+          </div>
+          <div className="notes-graph-progress__stat">
+            <LinkOutlined />
+            <span className="notes-graph-progress__stat-label">
+              {t('graph.progress.relationLabel')}
+            </span>
+            <span className="notes-graph-progress__stat-value">{relationCount}</span>
+          </div>
         </div>
 
-        <Row gutter={16} style={{ marginBottom: 12 }}>
-          <Col span={12}>
-            <Space>
-              <DatabaseOutlined style={{ color: 'var(--rb-text-secondary)' }} />
-              <Text type="secondary" style={{ fontSize: 12 }}>
-                {t('graph.progress.entityLabel')}: <Text strong>{entityCount}</Text>
-              </Text>
-            </Space>
-          </Col>
-          <Col span={12}>
-            <Space>
-              <LinkOutlined style={{ color: '#52c41a' }} />
-              <Text type="secondary" style={{ fontSize: 12 }}>
-                {t('graph.progress.relationLabel')}: <Text strong>{relationCount}</Text>
-              </Text>
-            </Space>
-          </Col>
-        </Row>
-
-        {totalDocs > 0 && (
-          <div style={{ marginBottom: 8 }}>
-            <Text type="secondary" style={{ fontSize: 12 }}>
-              {t('graph.progress.documentsProcessed', {
-                processed: processedDocs,
-                total: totalDocs
-              })}
-            </Text>
-          </div>
-        )}
-
-        {totalChunks > 0 && (
-          <div>
-            <Text type="secondary" style={{ fontSize: 12 }}>
-              {t('graph.progress.chunksProcessed', {
-                processed: processedChunks,
-                total: totalChunks
-              })}
-            </Text>
+        {(totalDocs > 0 || totalChunks > 0) && (
+          <div className="notes-graph-progress__counts">
+            {totalDocs > 0 && (
+              <span>
+                {t('graph.progress.documentsProcessed', {
+                  processed: processedDocs,
+                  total: totalDocs
+                })}
+              </span>
+            )}
+            {totalChunks > 0 && (
+              <span>
+                {t('graph.progress.chunksProcessed', {
+                  processed: processedChunks,
+                  total: totalChunks
+                })}
+              </span>
+            )}
           </div>
         )}
       </div>

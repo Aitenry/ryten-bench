@@ -1578,6 +1578,14 @@ body.lock-screen-active > :not(#root):not(.lock-screen-overlay) {
   /* Quiet's open pose keeps the 5:6 slot height fixed: every layer lifts 5px, the papers fan
      outward inside the card, and the pocket opens downward only at its top edge. */
   --folder-lift: -5px;
+  /* Damped-spring easings sampled as CSS linear() curves: quick start, subtle overshoot and a
+     soft settle so the layers stop feeling rigid and move one after another. */
+  --folder-spring-open: linear(0, 0.054, 0.182, 0.343, 0.51, 0.663, 0.792, 0.894, 0.968, 1.018, 1.047, 1.061, 1.063, 1.058, 1.05, 1.039, 1.029, 1.019, 1.012, 1.005, 1.001, 0.998, 0.997, 0.996, 0.996, 0.996, 0.997, 0.998, 0.998, 1);
+  --folder-spring-paper: linear(0, 0.073, 0.244, 0.452, 0.654, 0.826, 0.955, 1.041, 1.089, 1.106, 1.102, 1.086, 1.065, 1.042, 1.023, 1.008, 0.998, 0.992, 0.989, 0.989, 0.99, 0.992, 0.995, 0.997, 0.999, 1, 1.001, 1.001, 1.001, 1);
+  --folder-spring-fan-mid: linear(0, 0.081, 0.272, 0.504, 0.725, 0.908, 1.037, 1.114, 1.145, 1.143, 1.12, 1.087, 1.053, 1.024, 1.001, 0.987, 0.98, 0.978, 0.981, 0.985, 0.99, 0.995, 0.999, 1.001, 1.003, 1.003, 1.003, 1.002, 1.002, 1);
+  --folder-spring-fan-back: linear(0, 0.08, 0.266, 0.492, 0.708, 0.886, 1.015, 1.093, 1.128, 1.131, 1.114, 1.086, 1.056, 1.029, 1.007, 0.993, 0.985, 0.982, 0.983, 0.986, 0.99, 0.994, 0.997, 1, 1.001, 1.002, 1.002, 1.002, 1.002, 1);
+  --folder-spring-soft: linear(0, 0.045, 0.155, 0.297, 0.448, 0.591, 0.718, 0.823, 0.906, 0.967, 1.009, 1.035, 1.049, 1.054, 1.053, 1.047, 1.04, 1.032, 1.024, 1.017, 1.011, 1.006, 1.002, 1, 0.998, 0.997, 0.997, 0.997, 0.997, 1);
+  --folder-spring-action: linear(0, 0.081, 0.267, 0.488, 0.697, 0.867, 0.99, 1.065, 1.1, 1.106, 1.094, 1.073, 1.049, 1.028, 1.011, 0.999, 0.992, 0.989, 0.989, 0.99, 0.993, 0.995, 0.998, 0.999, 1, 1.001, 1.001, 1.001, 1.001, 1);
   position: relative;
   width: 100%;
   /* Folder silhouette stays compact like Quiet's reference (5:6); only document/todo cards are A4. */
@@ -1602,7 +1610,8 @@ body.lock-screen-active > :not(#root):not(.lock-screen-overlay) {
   display: block;
   overflow: visible;
   pointer-events: none;
-  transition: transform 480ms cubic-bezier(0.2, 1.08, 0.3, 1);
+  transition: transform 480ms cubic-bezier(0.22, 1.12, 0.36, 1);
+  transition: transform 480ms var(--folder-spring-open);
 }
 
 .notes-folder-card:hover .notes-folder-card__back {
@@ -1629,8 +1638,11 @@ body.lock-screen-active > :not(#root):not(.lock-screen-overlay) {
   overflow: hidden;
   transform-origin: 50% 50%;
   transition:
-    transform 480ms cubic-bezier(0.2, 1.08, 0.3, 1),
-    box-shadow 300ms ease;
+    transform 560ms cubic-bezier(0.22, 1.12, 0.36, 1),
+    box-shadow 320ms ease-out;
+  transition:
+    transform 560ms var(--folder-spring-paper),
+    box-shadow 320ms ease-out;
   will-change: transform;
 }
 
@@ -1639,6 +1651,12 @@ body.lock-screen-active > :not(#root):not(.lock-screen-overlay) {
   top: 11.5%;
   z-index: 1;
   transform: rotate(-3deg);
+  transition:
+    transform 460ms cubic-bezier(0.22, 1.12, 0.36, 1),
+    box-shadow 320ms ease-out;
+  transition:
+    transform 460ms var(--folder-spring-fan-back),
+    box-shadow 320ms ease-out;
 }
 
 .notes-folder-card__paper--mid {
@@ -1646,6 +1664,12 @@ body.lock-screen-active > :not(#root):not(.lock-screen-overlay) {
   top: 13.5%;
   z-index: 2;
   transform: rotate(2.5deg);
+  transition:
+    transform 500ms cubic-bezier(0.22, 1.12, 0.36, 1),
+    box-shadow 320ms ease-out;
+  transition:
+    transform 500ms var(--folder-spring-fan-mid),
+    box-shadow 320ms ease-out;
 }
 
 .notes-folder-card__paper--front {
@@ -1658,12 +1682,12 @@ body.lock-screen-active > :not(#root):not(.lock-screen-overlay) {
 .notes-folder-card:hover .notes-folder-card__paper--back {
   /* Rise 5% of card height (= 7.8125% of the 64%-tall paper) and fan 3% of card width outward. */
   transform: translate(-3.75%, calc(-7.8125% + var(--folder-lift))) rotate(-5.5deg);
-  transition-delay: 45ms;
+  transition-delay: 60ms;
 }
 
 .notes-folder-card:hover .notes-folder-card__paper--mid {
   transform: translate(3.75%, calc(-8.59375% + var(--folder-lift))) rotate(4.5deg);
-  transition-delay: 20ms;
+  transition-delay: 30ms;
 }
 
 .notes-folder-card:hover .notes-folder-card__paper--front {
@@ -1709,13 +1733,15 @@ body.lock-screen-active > :not(#root):not(.lock-screen-overlay) {
   pointer-events: none;
   overflow: visible;
   transform-origin: 50% 100%;
-  transition: transform 520ms cubic-bezier(0.2, 1.05, 0.3, 1);
+  transition: transform 600ms cubic-bezier(0.2, 1.05, 0.3, 1);
+  transition: transform 600ms var(--folder-spring-soft);
 }
 
 .notes-folder-card:hover .notes-folder-card__glass {
   /* Pocket top drops 3% of the card height, edges widen ~3px per side, and the bottom rises
      with the lift (scaleY 48/51 = 0.941176); the open state never grows taller than the slot. */
   transform: translateY(var(--folder-lift)) scale(1.024, 0.941176);
+  transition-delay: 20ms;
 }
 
 .notes-folder-card__frost-stop {
@@ -1755,7 +1781,8 @@ body.lock-screen-active > :not(#root):not(.lock-screen-overlay) {
   gap: 1px;
   min-width: 0;
   pointer-events: none;
-  transition: transform 480ms cubic-bezier(0.2, 1.08, 0.3, 1);
+  transition: transform 480ms cubic-bezier(0.22, 1.12, 0.36, 1);
+  transition: transform 480ms var(--folder-spring-open);
 }
 
 .notes-folder-card:hover .notes-folder-card__label {
@@ -1790,7 +1817,10 @@ body.lock-screen-active > :not(#root):not(.lock-screen-overlay) {
   transform: translateY(6px);
   transition:
     opacity 200ms ease,
-    transform 280ms cubic-bezier(0.2, 1.05, 0.3, 1);
+    transform 360ms cubic-bezier(0.22, 1.12, 0.36, 1);
+  transition:
+    opacity 200ms ease-out,
+    transform 360ms var(--folder-spring-action);
   pointer-events: none;
 }
 
@@ -2318,6 +2348,833 @@ body.lock-screen-active > :not(#root):not(.lock-screen-overlay) {
   justify-content: center;
   gap: 8px;
   margin-top: 10px;
+}
+
+/* ============================================================================
+ * Knowledge graph view (neutral Quiet-style surfaces matching the library shell)
+ * ========================================================================== */
+
+.notes-graph-view {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 16px 16px;
+  background: var(--rb-bg-container);
+  overflow: hidden;
+}
+
+.notes-graph-toolbar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 9px 12px;
+  border: 1px solid var(--rb-border-secondary);
+  border-radius: 12px;
+  background: var(--rb-bg-elevated);
+}
+
+.notes-graph-toolbar__heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.notes-graph-toolbar__glyph {
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9px;
+  border: 1px solid var(--rb-border-secondary);
+  background: var(--rb-fill-quaternary);
+  color: var(--rb-text-secondary);
+}
+
+.notes-graph-toolbar__titles {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.notes-graph-toolbar__title {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--rb-text);
+}
+
+.notes-graph-toolbar__meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--rb-text-tertiary);
+}
+
+.notes-graph-toolbar__scope {
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notes-graph-toolbar__dot {
+  flex-shrink: 0;
+  opacity: 0.6;
+}
+
+.notes-graph-toolbar__stats {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.notes-graph-toolbar__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.notes-graph-search {
+  width: 190px;
+}
+
+.notes-graph-doc-select {
+  min-width: 148px;
+  max-width: 200px;
+}
+
+.notes-graph-select-tag {
+  margin-inline-end: 4px !important;
+  max-width: 128px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.notes-graph-select-tag__text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notes-graph-icon-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--rb-text-secondary);
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease,
+    border-color 120ms ease;
+}
+
+.notes-graph-icon-btn:hover:not(:disabled) {
+  background: var(--rb-fill-tertiary);
+  color: var(--rb-text);
+}
+
+.notes-graph-icon-btn:focus-visible {
+  outline: 2px solid var(--rb-focus-ring);
+  outline-offset: 1px;
+}
+
+.notes-graph-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+@keyframes notes-graph-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.notes-graph-spin {
+  animation: notes-graph-spin 900ms linear infinite;
+}
+
+.notes-graph-stage {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--rb-border-secondary);
+  border-radius: 12px;
+  background: var(--rb-bg-elevated);
+  overflow: hidden;
+}
+
+.notes-graph-empty {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 10px;
+  padding: 32px 24px;
+  color: var(--rb-text-tertiary);
+}
+
+.notes-graph-empty__icon {
+  width: 52px;
+  height: 52px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 15px;
+  border: 1px solid var(--rb-border-secondary);
+  background: var(--rb-fill-quaternary);
+  color: var(--rb-text-tertiary);
+}
+
+.notes-graph-empty__title {
+  margin: 0;
+  max-width: 320px;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--rb-text-secondary);
+}
+
+/* Graph canvas, overlay legend and tooltip */
+.notes-graph-canvas {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--rb-bg-container);
+  background-image: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--rb-text) 11%, transparent) 1px,
+    transparent 1px
+  );
+  background-size: 22px 22px;
+  background-position: 0 0;
+}
+
+.notes-graph-canvas__chart {
+  width: 100%;
+  height: 100%;
+}
+
+.notes-graph-legend {
+  position: absolute;
+  left: 10px;
+  top: 10px;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-width: 200px;
+  max-height: calc(100% - 20px);
+  padding: 5px;
+  overflow-y: auto;
+  border: 1px solid var(--rb-border-secondary);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--rb-bg-elevated) 88%, transparent);
+  box-shadow: var(--rb-shadow-tertiary);
+}
+
+.notes-graph-legend__item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--rb-text-secondary);
+  font-size: 11.5px;
+  line-height: 16px;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease,
+    opacity 120ms ease;
+}
+
+.notes-graph-legend__item:hover {
+  background: var(--rb-fill-tertiary);
+  color: var(--rb-text);
+}
+
+.notes-graph-legend__item:focus-visible {
+  outline: 2px solid var(--rb-focus-ring);
+  outline-offset: 1px;
+}
+
+.notes-graph-legend__item--muted {
+  opacity: 0.45;
+  text-decoration: line-through;
+}
+
+.notes-graph-legend__dot {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 50%;
+}
+
+.notes-graph-legend__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notes-graph-canvas__toggle {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 10;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--rb-border-secondary);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--rb-bg-elevated) 88%, transparent);
+  color: var(--rb-text-secondary);
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    border-color 140ms ease;
+}
+
+.notes-graph-canvas__toggle:hover {
+  background: var(--rb-fill-tertiary);
+  color: var(--rb-text);
+  border-color: var(--rb-border);
+}
+
+.notes-graph-canvas__toggle:focus-visible {
+  outline: 2px solid var(--rb-focus-ring);
+  outline-offset: 1px;
+}
+
+.notes-graph-canvas__badge {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  z-index: 10;
+  padding: 5px 9px;
+  border: 1px solid var(--rb-border-secondary);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--rb-bg-elevated) 88%, transparent);
+  color: var(--rb-text-tertiary);
+  font-size: 11px;
+  line-height: 15px;
+  pointer-events: none;
+}
+
+.notes-graph-tip {
+  max-width: 320px;
+  padding: 8px 10px;
+  border: 1px solid var(--rb-border-secondary);
+  border-radius: 10px;
+  background: var(--rb-bg-elevated);
+  box-shadow: var(--rb-shadow-secondary);
+  color: var(--rb-text-secondary);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: normal;
+  word-break: break-word;
+}
+
+.notes-graph-tip__title {
+  color: var(--rb-text);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 18px;
+}
+
+.notes-graph-tip__body {
+  margin-top: 3px;
+  color: var(--rb-text-secondary);
+}
+
+/* Entity detail side panel */
+.notes-graph-panel__body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.notes-graph-detail {
+  flex: 1;
+  min-width: 0;
+  padding: 12px 14px 16px;
+  color: var(--rb-text-secondary);
+}
+
+.notes-graph-detail--empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px 14px;
+  text-align: center;
+}
+
+.notes-graph-detail__empty-icon {
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--rb-border-secondary);
+  border-radius: 13px;
+  background: var(--rb-fill-quaternary);
+  color: var(--rb-text-tertiary);
+}
+
+.notes-graph-detail__empty-text {
+  margin: 0;
+  max-width: 190px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--rb-text-tertiary);
+}
+
+.notes-graph-detail__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.notes-graph-detail__heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.notes-graph-detail__icon {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--rb-border-secondary);
+  border-radius: 10px;
+  background: var(--rb-fill-quaternary);
+}
+
+.notes-graph-detail__icon svg {
+  width: 17px;
+  height: 17px;
+}
+
+.notes-graph-detail__title {
+  margin: 0;
+  padding-top: 1px;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--rb-text);
+  word-break: break-word;
+}
+
+.notes-graph-detail__close {
+  margin-top: -2px;
+  margin-right: -4px;
+}
+
+.notes-graph-detail__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.notes-graph-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--rb-fill-tertiary);
+  color: var(--rb-text-secondary);
+  font-size: 11.5px;
+  line-height: 17px;
+  white-space: nowrap;
+}
+
+.notes-graph-chip--muted {
+  color: var(--rb-text-tertiary);
+}
+
+.notes-graph-chip__dot {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 50%;
+}
+
+.notes-graph-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.notes-graph-section {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rb-border-secondary);
+}
+
+.notes-graph-section__label {
+  margin-bottom: 6px;
+  font-size: 11.5px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--rb-text-tertiary);
+}
+
+.notes-graph-section__text {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 19px;
+  color: var(--rb-text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.notes-graph-section__empty {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--rb-text-tertiary);
+}
+
+.notes-graph-docs {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.notes-graph-doc {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--rb-text-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.notes-graph-doc svg {
+  flex-shrink: 0;
+  color: var(--rb-text-tertiary);
+}
+
+.notes-graph-doc:hover:not(:disabled) {
+  background: var(--rb-fill-quaternary);
+  color: var(--rb-text);
+}
+
+.notes-graph-doc:hover:not(:disabled) svg {
+  color: var(--rb-text-secondary);
+}
+
+.notes-graph-doc:focus-visible {
+  outline: 2px solid var(--rb-focus-ring);
+  outline-offset: 1px;
+}
+
+.notes-graph-doc:disabled {
+  cursor: default;
+}
+
+.notes-graph-doc__title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notes-graph-relations {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.notes-graph-relation {
+  display: block;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--rb-fill-quaternary);
+  color: var(--rb-text-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  text-align: left;
+}
+
+button.notes-graph-relation {
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+button.notes-graph-relation:hover {
+  background: var(--rb-fill-tertiary);
+  color: var(--rb-text);
+}
+
+button.notes-graph-relation:focus-visible {
+  outline: 2px solid var(--rb-focus-ring);
+  outline-offset: 1px;
+}
+
+.notes-graph-relation__line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 5px;
+}
+
+.notes-graph-relation__name {
+  color: var(--rb-text);
+  font-weight: 500;
+  word-break: break-word;
+}
+
+.notes-graph-relation__kind {
+  color: var(--rb-text-tertiary);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.notes-graph-relation__desc {
+  margin-top: 3px;
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--rb-text-tertiary);
+  word-break: break-word;
+}
+
+.notes-graph-section--meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 2px;
+}
+
+.notes-graph-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--rb-text-tertiary);
+}
+
+.notes-graph-meta-row span:last-child {
+  color: var(--rb-text-secondary);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Append-documents modal */
+.notes-graph-append {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.notes-graph-append__hint {
+  margin: 0;
+  color: var(--rb-text-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.notes-graph-append__select {
+  width: 100%;
+}
+
+/* Build-progress modal */
+.notes-graph-progress__title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+}
+
+.notes-graph-progress__title-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--rb-text);
+}
+
+.notes-graph-progress__title-main .anticon {
+  color: var(--rb-text-secondary);
+  font-size: 13px;
+}
+
+.notes-graph-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 4px 0 2px;
+}
+
+.notes-graph-progress__block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.notes-graph-progress__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.notes-graph-progress__label {
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--rb-text-secondary);
+}
+
+.notes-graph-progress__value {
+  font-size: 12.5px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--rb-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.notes-graph-progress__value--muted {
+  font-weight: 500;
+  color: var(--rb-text-secondary);
+}
+
+.notes-graph-progress__phase {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--rb-fill-tertiary);
+  color: var(--rb-text-secondary);
+  font-size: 11.5px;
+  line-height: 17px;
+}
+
+.notes-graph-progress__message {
+  padding: 9px 10px;
+  border: 1px solid var(--rb-border-secondary);
+  border-radius: 10px;
+  background: var(--rb-fill-quaternary);
+  color: var(--rb-text-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  word-break: break-word;
+}
+
+.notes-graph-progress__stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.notes-graph-progress__stat {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 10px;
+  border: 1px solid var(--rb-border-secondary);
+  border-radius: 10px;
+  background: var(--rb-bg-elevated);
+  color: var(--rb-text-tertiary);
+  font-size: 11.5px;
+  line-height: 16px;
+}
+
+.notes-graph-progress__stat .anticon {
+  font-size: 13px;
+  color: var(--rb-text-tertiary);
+}
+
+.notes-graph-progress__stat-label {
+  flex: 1;
+  min-width: 0;
+}
+
+.notes-graph-progress__stat-value {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--rb-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.notes-graph-progress__counts {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--rb-text-tertiary);
+  font-size: 11.5px;
+  line-height: 17px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .notes-graph-spin {
+    animation: none;
+  }
 }
 
 /* Document cover uploader + crop dialog */

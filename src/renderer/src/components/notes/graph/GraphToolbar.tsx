@@ -1,15 +1,20 @@
 import React, { useMemo, useState } from 'react'
-import { Button, Space, Input, Flex, Typography, Select, Modal, Tag } from '@renderer/ui'
-import { SyncOutlined, SearchOutlined } from '@ant-design/icons'
-import { RiApps2AddLine } from '@remixicon/react'
+import { Input, Modal, Select, Tag, Tooltip } from '@renderer/ui'
+import {
+  RiApps2AddLine,
+  RiArrowLeftLine,
+  RiLoader4Line,
+  RiRefreshLine,
+  RiSearchLine,
+  RiShareLine
+} from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
 import type { GraphToolbarProps } from '../../../types/notes'
-
-const { Text } = Typography
 
 const GraphToolbar: React.FC<GraphToolbarProps> = ({
   title,
   isLoading,
+  onBack,
   searchQuery,
   entityCount,
   relationCount,
@@ -58,34 +63,64 @@ const GraphToolbar: React.FC<GraphToolbarProps> = ({
     setModalOpen(false)
   }
 
+  const renderDocTag = (props: {
+    label?: React.ReactNode
+    closable?: boolean
+    onClose?: () => void
+  }): React.ReactElement => {
+    const { label, closable, onClose } = props
+    return (
+      <Tag closable={closable} onClose={onClose} className="notes-graph-select-tag">
+        <span className="notes-graph-select-tag__text">{label}</span>
+      </Tag>
+    )
+  }
+
   return (
     <>
-      <div
-        style={{
-          padding: '8px 16px',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: 8
-        }}
-      >
-        <Space wrap>
-          <Text strong>{title}</Text>
-        </Space>
+      <div className="notes-graph-toolbar">
+        <div className="notes-graph-toolbar__heading">
+          {onBack && (
+            <Tooltip title={t('graph.toolbar.back')}>
+              <button
+                type="button"
+                className="notes-graph-icon-btn"
+                aria-label={t('graph.toolbar.back')}
+                onClick={onBack}
+              >
+                <RiArrowLeftLine size={16} />
+              </button>
+            </Tooltip>
+          )}
+          <span className="notes-graph-toolbar__glyph" aria-hidden>
+            <RiShareLine size={16} />
+          </span>
+          <div className="notes-graph-toolbar__titles">
+            <div className="notes-graph-toolbar__title">{t('notes.library.graphBreadcrumb')}</div>
+            <div className="notes-graph-toolbar__meta">
+              <span className="notes-graph-toolbar__scope" title={title}>
+                {title}
+              </span>
+              <span className="notes-graph-toolbar__dot" aria-hidden>
+                ·
+              </span>
+              <span className="notes-graph-toolbar__stats">
+                {t('graph.toolbar.stats', { entityCount, relationCount })}
+              </span>
+            </div>
+          </div>
+        </div>
 
-        <Flex gap={8} align="center">
-          <Text type="secondary" style={{ fontSize: 12 }}>
-            {t('graph.toolbar.stats', { entityCount, relationCount })}
-          </Text>
+        <div className="notes-graph-toolbar__actions">
           <Input
             size="small"
+            className="notes-graph-search"
             placeholder={t('graph.toolbar.searchPlaceholder')}
-            prefix={<SearchOutlined />}
-            style={{ width: 180 }}
+            prefix={<RiSearchLine size={14} />}
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             allowClear
+            aria-label={t('graph.toolbar.searchPlaceholder')}
           />
           {/* Doc-level subgraph: hide the right-side actions (doc filter / append / rebuild) */}
           {!isDocGraph && (
@@ -93,8 +128,8 @@ const GraphToolbar: React.FC<GraphToolbarProps> = ({
               <Select
                 mode="multiple"
                 size="small"
+                className="notes-graph-doc-select"
                 placeholder={t('graph.toolbar.allDocs')}
-                style={{ minWidth: 130, maxWidth: 200 }}
                 popupStyle={{ minWidth: 270 }}
                 value={docFilter}
                 onChange={onDocFilterChange}
@@ -104,55 +139,41 @@ const GraphToolbar: React.FC<GraphToolbarProps> = ({
                 allowClear
                 notFoundContent={t('graph.toolbar.noDocs')}
                 maxTagPlaceholder={(omitted) => <span>+{omitted.length}</span>}
-                tagRender={(props) => {
-                  const { label, closable, onClose } = props
-                  return (
-                    <Tag
-                      closable={closable}
-                      onClose={onClose}
-                      style={{
-                        marginInlineEnd: 4,
-                        background: 'var(--rb-fill-tertiary)',
-                        border: '1px solid var(--rb-border-secondary)',
-                        color: 'var(--rb-text-secondary)',
-                        borderRadius: 12,
-                        paddingInline: 8,
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        maxWidth: 120
-                      }}
-                    >
-                      <span
-                        style={{
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap'
-                        }}
-                      >
-                        {label}
-                      </span>
-                    </Tag>
-                  )
-                }}
+                tagRender={renderDocTag}
               />
-              <Button
-                size="small"
-                icon={<RiApps2AddLine size={14} />}
-                onClick={handleOpenModal}
-                loading={isAppending}
-              />
-              <Button
-                type="dashed"
-                shape="circle"
-                size="small"
-                icon={<SyncOutlined />}
-                onClick={onBuildGraph}
-                loading={isLoading}
-              />
+              <Tooltip title={t('graph.toolbar.appendDocs')}>
+                <button
+                  type="button"
+                  className="notes-graph-icon-btn"
+                  aria-label={t('graph.toolbar.appendDocs')}
+                  onClick={handleOpenModal}
+                  disabled={isAppending}
+                >
+                  {isAppending ? (
+                    <RiLoader4Line size={15} className="notes-graph-spin" />
+                  ) : (
+                    <RiApps2AddLine size={15} />
+                  )}
+                </button>
+              </Tooltip>
+              <Tooltip title={t('graph.toolbar.rebuildGraph')}>
+                <button
+                  type="button"
+                  className="notes-graph-icon-btn"
+                  aria-label={t('graph.toolbar.rebuildGraph')}
+                  onClick={onBuildGraph}
+                  disabled={isLoading}
+                >
+                  {isLoading ? (
+                    <RiLoader4Line size={15} className="notes-graph-spin" />
+                  ) : (
+                    <RiRefreshLine size={15} />
+                  )}
+                </button>
+              </Tooltip>
             </>
           )}
-        </Flex>
+        </div>
       </div>
 
       <Modal
@@ -165,29 +186,24 @@ const GraphToolbar: React.FC<GraphToolbarProps> = ({
         okButtonProps={{ disabled: selectedDocIds.length === 0 }}
         destroyOnHidden
       >
-        <div style={{ marginBottom: 12 }}>
-          <Text type="secondary">{t('graph.toolbar.appendHint', { count: addedDocIds.size })}</Text>
+        <div className="notes-graph-append">
+          <p className="notes-graph-append__hint">
+            {t('graph.toolbar.appendHint', { count: addedDocIds.size })}
+          </p>
+          <Select
+            mode="multiple"
+            className="notes-graph-append__select"
+            placeholder={t('graph.toolbar.appendSearchPlaceholder')}
+            value={selectedDocIds}
+            onChange={setSelectedDocIds}
+            options={appendOptions}
+            showSearch={{ optionFilterProp: 'label' }}
+            notFoundContent={
+              docs.length === 0 ? t('graph.toolbar.noDocs') : t('graph.toolbar.allDocsAdded')
+            }
+            tagRender={renderDocTag}
+          />
         </div>
-        <Select
-          mode="multiple"
-          style={{ width: '100%' }}
-          placeholder={t('graph.toolbar.appendSearchPlaceholder')}
-          value={selectedDocIds}
-          onChange={setSelectedDocIds}
-          options={appendOptions}
-          showSearch={{ optionFilterProp: 'label' }}
-          notFoundContent={
-            docs.length === 0 ? t('graph.toolbar.noDocs') : t('graph.toolbar.allDocsAdded')
-          }
-          tagRender={(props) => {
-            const { label, closable, onClose } = props
-            return (
-              <Tag closable={closable} onClose={onClose} style={{ marginRight: 3 }}>
-                {label}
-              </Tag>
-            )
-          }}
-        />
       </Modal>
     </>
   )

@@ -80,28 +80,28 @@ export interface GraphChartData {
   categories: GraphChartCategory[]
 }
 
-/** Entity type → color mapping */
+/** Entity type → muted accent mapping (harmonises with the neutral light/dark surfaces) */
 export const ENTITY_TYPE_COLORS: Record<string, string> = {
-  person: '#FF6B6B',
-  organization: '#4ECDC4',
-  concept: '#96CEB4',
-  event: '#D4A017',
-  location: '#DDA0DD',
-  other: '#BDC3C7',
-  technology: '#45B7D1',
-  product: '#98D8C8',
-  system: '#3498DB',
-  document: '#E67E22',
-  standard: '#1ABC9C',
-  facility: '#7F8C8D',
-  substance: '#9B59B6',
-  process: '#2ECC71',
-  role: '#F39C12',
-  skill: '#FF8C42',
-  measure: '#E74C3C',
-  artifact: '#FFD700',
-  creature: '#8E44AD',
-  realm: '#17A589'
+  person: '#c9897a',
+  organization: '#7fa6a0',
+  concept: '#b7a374',
+  event: '#b38aa8',
+  location: '#8aa0c2',
+  technology: '#74a5b8',
+  product: '#94ad8a',
+  system: '#8494b3',
+  document: '#c39a6b',
+  standard: '#6fa99d',
+  facility: '#9298a1',
+  substance: '#a488b5',
+  process: '#8fab80',
+  role: '#bb9c72',
+  skill: '#c58d6d',
+  measure: '#c07f76',
+  artifact: '#b3a374',
+  creature: '#998cb8',
+  realm: '#7fa8a1',
+  other: '#9a9fa6'
 }
 
 /**
@@ -228,6 +228,7 @@ export interface GraphCanvasProps {
 export interface GraphToolbarProps {
   title: string
   isLoading: boolean
+  onBack?: () => void
   searchQuery: string
   typeFilter: string | undefined
   entityCount: number
@@ -259,6 +260,8 @@ export interface GraphViewProps {
   folderId?: number | null
   title: string
   onBack?: () => void
+  /** Shell-level detail panel body that receives the selected-entity detail via portal. */
+  detailHost?: HTMLDivElement | null
   /** Open the document editor directly when a source document is clicked (provided by the host; falls back to the preview modal when omitted) */
   onOpenDocInEditor?: (docId: number) => void
   /** Initial document filter (document-level subgraph: only show entities extracted from the given documents) */

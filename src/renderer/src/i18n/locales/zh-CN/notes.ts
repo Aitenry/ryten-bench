@@ -139,7 +139,7 @@ export const notesZhCN = {
     library: {
       create: '新建',
       more: '更多操作',
-      viewGraph: '查看知识图谱',
+      viewGraph: '知识图谱',
       viewLibraryGraph: '打开资料库图谱',
       graphBreadcrumb: '知识图谱',
       search: '搜索',
@@ -293,10 +293,12 @@ export const notesZhCN = {
     },
     toolbar: {
       back: '返回',
-      stats: '实体 {{entityCount}} | 关系 {{relationCount}}',
+      stats: '{{entityCount}} 个实体 · {{relationCount}} 条关系',
       searchPlaceholder: '搜索实体...',
       allDocs: '全部文档',
       noDocs: '暂无文档',
+      appendDocs: '追加文档',
+      rebuildGraph: '重新构建图谱',
       appendModalTitle: '选择文档追加到图谱',
       appendHint_one: '已加入图谱的文档将不会显示在列表中（{{count}} 篇已加入）',
       appendHint_other: '已加入图谱的文档将不会显示在列表中（{{count}} 篇已加入）',
@@ -314,12 +316,14 @@ export const notesZhCN = {
     },
     progress: {
       overallProgress: '整体进度',
+      minimize: '最小化',
       entityLabel: '实体',
       relationLabel: '关系',
       documentsProcessed: '已处理 {{processed}}/{{total}} 篇文档',
       chunksProcessed: '已处理 {{processed}}/{{total}} 个文本块'
     },
     detail: {
+      panelTitle: '实体详情',
       confidence: '置信度: {{percent}}%',
       description: '描述',
       aliases: '别名',

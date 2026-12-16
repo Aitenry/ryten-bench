@@ -5,6 +5,7 @@ import { useEditorState, type Editor } from '@tiptap/react'
 import { useTranslation } from '@renderer/i18n'
 import { resolveActiveHeadingIndex } from '@renderer/utils/notes/outlineActive'
 import dayjs from 'dayjs'
+import NotesSidePanel from './NotesSidePanel'
 
 export interface OutlineHeading {
   level: number
@@ -118,87 +119,60 @@ const OutlinePanel: React.FC<OutlinePanelProps> = ({ editor, scrollRef, meta, wi
   const tagChips = useMemo(() => meta?.tags ?? [], [meta])
 
   return (
-    <aside
-      style={{
-        width,
-        flexShrink: 0,
-        display: 'flex',
-        flexDirection: 'column',
-        minHeight: 0,
-        background: token.colorBgContainer,
-        /* Edge-docked panel: square top-right/bottom-right corners, rounded left edge to echo the center area (mirrors the left sidebar) */
-        borderRadius: '0 12px 12px 0',
-        overflow: 'hidden'
-      }}
+    <NotesSidePanel
+      width={width}
+      title={t('notes.outline.title')}
+      icon={<RiListCheck2 size={14} />}
     >
-      {/* Outline */}
-      <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-        <div
-          className="shell-topbar"
-          style={{
-            gap: 6,
-            padding: '11px 14px',
-            fontSize: 12.5,
-            fontWeight: 600,
-            color: token.colorTextSecondary,
-            borderBottom: `1px solid ${token.colorBorderSecondary}`
-          }}
-        >
-          <RiListCheck2 size={14} style={{ color: token.colorTextTertiary }} />
-          {t('notes.outline.title')}
-        </div>
-        <div
-          className="custom-scrollbar"
-          style={{ flex: 1, overflowY: 'auto', padding: '8px 6px' }}
-        >
-          {headings.length === 0 ? (
-            <Empty
-              image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description={<span style={{ fontSize: 12 }}>{t('notes.outline.empty')}</span>}
-              style={{ margin: '24px 0' }}
-            />
-          ) : (
-            headings.map((h) => {
-              const active = activePos === h.pos
-              return (
-                <div
-                  key={h.pos}
-                  onClick={() => handleNavigate(h.pos)}
+      <div
+        className="custom-scrollbar"
+        style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '8px 6px' }}
+      >
+        {headings.length === 0 ? (
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description={<span style={{ fontSize: 12 }}>{t('notes.outline.empty')}</span>}
+            style={{ margin: '24px 0' }}
+          />
+        ) : (
+          headings.map((h) => {
+            const active = activePos === h.pos
+            return (
+              <div
+                key={h.pos}
+                onClick={() => handleNavigate(h.pos)}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  height: 26,
+                  paddingLeft: 6 + (h.level - 1) * 14,
+                  paddingRight: 8,
+                  borderRadius: 6,
+                  cursor: 'pointer',
+                  fontSize: 12.5,
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  color: active ? token.colorPrimary : token.colorTextSecondary,
+                  background: active ? token.colorPrimaryBg : 'transparent'
+                }}
+              >
+                <span
                   style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    height: 26,
-                    paddingLeft: 6 + (h.level - 1) * 14,
-                    paddingRight: 8,
-                    borderRadius: 6,
-                    cursor: 'pointer',
-                    fontSize: 12.5,
-                    whiteSpace: 'nowrap',
-                    overflow: 'hidden',
-                    color: active ? token.colorPrimary : token.colorTextSecondary,
-                    background: active ? token.colorPrimaryBg : 'transparent'
+                    width: 3,
+                    height: 3,
+                    borderRadius: '50%',
+                    flexShrink: 0,
+                    background: active ? token.colorPrimary : token.colorTextQuaternary
                   }}
-                >
-                  <span
-                    style={{
-                      width: 3,
-                      height: 3,
-                      borderRadius: '50%',
-                      flexShrink: 0,
-                      background: active ? token.colorPrimary : token.colorTextQuaternary
-                    }}
-                  />
-                  <span
-                    style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}
-                  >
-                    {h.text}
-                  </span>
-                </div>
-              )
-            })
-          )}
-        </div>
+                />
+                <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {h.text}
+                </span>
+              </div>
+            )
+          })
+        )}
       </div>
 
       {/* Properties */}
@@ -269,7 +243,7 @@ const OutlinePanel: React.FC<OutlinePanelProps> = ({ editor, scrollRef, meta, wi
           </div>
         </div>
       )}
-    </aside>
+    </NotesSidePanel>
   )
 }
 

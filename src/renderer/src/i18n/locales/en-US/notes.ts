@@ -131,7 +131,7 @@ export const notesEnUS: typeof notesZhCN = {
     library: {
       create: 'New',
       more: 'More actions',
-      viewGraph: 'View knowledge graph',
+      viewGraph: 'Knowledge graph',
       viewLibraryGraph: 'Open library graph',
       graphBreadcrumb: 'Knowledge graph',
       search: 'Search',
@@ -287,10 +287,12 @@ export const notesEnUS: typeof notesZhCN = {
     },
     toolbar: {
       back: 'Back',
-      stats: 'Entities {{entityCount}} | Relations {{relationCount}}',
+      stats: '{{entityCount}} entities · {{relationCount}} relations',
       searchPlaceholder: 'Search entities...',
       allDocs: 'All documents',
       noDocs: 'No documents',
+      appendDocs: 'Append documents',
+      rebuildGraph: 'Rebuild graph',
       appendModalTitle: 'Select documents to append to the graph',
       appendHint_one:
         'Documents already in the graph are hidden from this list ({{count}} document added)',
@@ -311,12 +313,14 @@ export const notesEnUS: typeof notesZhCN = {
     },
     progress: {
       overallProgress: 'Overall progress',
+      minimize: 'Minimize',
       entityLabel: 'Entities',
       relationLabel: 'Relations',
       documentsProcessed: 'Processed {{processed}}/{{total}} documents',
       chunksProcessed: 'Processed {{processed}}/{{total}} chunks'
     },
     detail: {
+      panelTitle: 'Entity details',
       confidence: 'Confidence: {{percent}}%',
       description: 'Description',
       aliases: 'Aliases',

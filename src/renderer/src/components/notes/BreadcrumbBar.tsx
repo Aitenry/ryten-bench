@@ -1,6 +1,7 @@
 import React from 'react'
 import { theme } from '@renderer/ui'
 import { RiHome4Line, RiArrowRightSLine } from '@remixicon/react'
+import { NOTES_TOP_BAR_HEIGHT } from '../../utils/notes/topBarLayout'
 
 export interface BreadcrumbItem {
   label: string
@@ -20,7 +21,9 @@ const BreadcrumbBar: React.FC<BreadcrumbBarProps> = ({ items, actions }) => {
     <div
       className="shell-topbar notes-breadcrumb"
       style={{
-        padding: '10px 16px',
+        height: NOTES_TOP_BAR_HEIGHT,
+        boxSizing: 'border-box',
+        padding: '0 16px',
         gap: 2,
         borderBottom: `1px solid ${token.colorBorderSecondary}`
       }}

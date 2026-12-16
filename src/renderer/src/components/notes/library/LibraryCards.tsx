@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useState } from 'react'
-import { Button, Tooltip } from '@renderer/ui'
+import { Button } from '@renderer/ui'
 import type { MenuProps } from '@renderer/ui'
 import { RiAddLine, RiMore2Line } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
@@ -115,7 +115,7 @@ export interface FolderCardProps {
   countLabel?: string
   preview: FolderPreview
   onClick: () => void
-  createAction?: { label: string; onClick: () => void }
+  createItems?: MenuProps['items']
   menuItems?: MenuProps['items']
 }
 
@@ -124,14 +124,16 @@ export const FolderCard: React.FC<FolderCardProps> = ({
   countLabel,
   preview,
   onClick,
-  createAction,
+  createItems,
   menuItems
 }) => {
   const { t } = useTranslation()
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '')
   const backId = `folder-back-${uid}`
   const frostId = `folder-frost-${uid}`
-  const hasActions = Boolean(createAction) || Boolean(menuItems && menuItems.length > 0)
+  const hasCreateMenu = Boolean(createItems && createItems.length > 0)
+  const hasMenu = Boolean(menuItems && menuItems.length > 0)
+  const hasActions = hasCreateMenu || hasMenu
   return (
     <div
       className="notes-folder-card"
@@ -191,30 +193,30 @@ export const FolderCard: React.FC<FolderCardProps> = ({
         {countLabel && <div className="notes-folder-card__count">{countLabel}</div>}
       </div>
       {hasActions && (
-        <div className="notes-folder-card__actions">
-          {createAction && (
-            <Tooltip title={createAction.label}>
+        <div
+          className="notes-folder-card__actions"
+          onClick={(event) => event.stopPropagation()}
+        >
+          {hasCreateMenu && createItems && (
+            <LibraryDropdown items={createItems} placement="bottomRight">
               <button
                 type="button"
                 className="notes-card-action-btn"
-                aria-label={createAction.label}
-                onClick={(event) => {
-                  event.stopPropagation()
-                  createAction.onClick()
-                }}
+                aria-label={t('notes.library.createContent')}
+                title={t('notes.library.createContent')}
                 onKeyDown={(event) => event.stopPropagation()}
               >
                 <RiAddLine size={16} />
               </button>
-            </Tooltip>
+            </LibraryDropdown>
           )}
-          {menuItems && menuItems.length > 0 && (
+          {hasMenu && menuItems && (
             <LibraryDropdown items={menuItems} placement="bottomRight">
               <button
                 type="button"
                 className="notes-card-action-btn"
                 aria-label={t('notes.library.more')}
-                onClick={(event) => event.stopPropagation()}
+                title={t('notes.library.more')}
                 onKeyDown={(event) => event.stopPropagation()}
               >
                 <RiMore2Line size={16} />
@@ -309,13 +311,16 @@ export const NoteCard: React.FC<NoteCardProps> = ({
         {footerRight}
       </div>
       {hasMenu && menuItems && (
-        <div className="notes-note-card__menu">
+        <div
+          className="notes-note-card__menu"
+          onClick={(event) => event.stopPropagation()}
+        >
           <LibraryDropdown items={menuItems} placement="bottomRight">
             <button
               type="button"
               className="notes-card-action-btn"
               aria-label={t('notes.library.more')}
-              onClick={(event) => event.stopPropagation()}
+              title={t('notes.library.more')}
               onKeyDown={(event) => event.stopPropagation()}
             >
               <RiMore2Line size={15} />

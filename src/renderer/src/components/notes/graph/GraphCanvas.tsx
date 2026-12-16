@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import * as echarts from 'echarts'
 import type { EChartsOption } from 'echarts'
-import { Button, theme } from '@renderer/ui'
 import { RiEyeLine, RiEyeOffLine } from '@remixicon/react'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { useTranslation } from '@renderer/i18n'
@@ -10,6 +9,13 @@ import type { GraphCanvasProps } from '../../../types/notes'
 
 let _chart: echarts.ECharts | null = null
 let _container: HTMLDivElement | null = null
+
+const escapeHtml = (value: string): string =>
+  value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
 
 function getOrCreateChart(container: HTMLDivElement): echarts.ECharts {
   if (_chart && !_chart.isDisposed() && _container === container) return _chart
@@ -24,9 +30,6 @@ const GraphCanvas: React.FC<GraphCanvasProps> = ({ data, onEntityClick, onEntity
   const [hideIsolated, setHideIsolated] = useState(true)
   const [hiddenCats, setHiddenCats] = useState<Record<string, boolean>>({})
   const [hoveredCategory, setHoveredCategory] = useState<string | null>(null)
-  const {
-    token: { colorBgContainer }
-  } = theme.useToken()
   const { effectiveTheme } = useTheme()
   const { t } = useTranslation()
   const isDarkMode = effectiveTheme === 'dark'
@@ -92,8 +95,13 @@ const GraphCanvas: React.FC<GraphCanvasProps> = ({ data, onEntityClick, onEntity
     // Dynamic visual scaling based on graph size
     const labelFontSize =
       effectiveCount <= 50 ? 11 : effectiveCount <= 200 ? 9 : effectiveCount <= 500 ? 8 : 7
-    const lineOpacity = 0.35
     const lineWidth = 1
+    const neutralLabelColor = isDarkMode
+      ? 'rgba(242, 242, 242, 0.82)'
+      : 'rgba(17, 17, 19, 0.82)'
+    const nodeBorderColor = isDarkMode ? '#141414' : '#ffffff'
+    const edgeColor = isDarkMode ? 'rgba(242, 242, 242, 0.16)' : 'rgba(17, 17, 19, 0.14)'
+    const edgeFocusColor = isDarkMode ? 'rgba(242, 242, 242, 0.5)' : 'rgba(17, 17, 19, 0.45)'
 
     // Build node id→name lookup for edge tooltips
     const nodeNameMap = new Map(data.nodes.map((n) => [n.id, n.name]))
@@ -135,10 +143,13 @@ const GraphCanvas: React.FC<GraphCanvasProps> = ({ data, onEntityClick, onEntity
     }
 
     const option: EChartsOption = {
-      backgroundColor: colorBgContainer,
+      backgroundColor: 'transparent',
       tooltip: {
         confine: true,
-        extraCssText: 'max-width: 320px; white-space: normal; word-break: break-word;',
+        backgroundColor: 'transparent',
+        borderWidth: 0,
+        padding: 0,
+        extraCssText: 'box-shadow: none;',
         formatter: (params: unknown) => {
           const p = params as {
             dataType?: string
@@ -155,7 +166,8 @@ const GraphCanvas: React.FC<GraphCanvasProps> = ({ data, onEntityClick, onEntity
           }
           if (p.dataType === 'node') {
             const desc = p.data?.original?.description
-            return `<b>${p.data?.name || ''}</b>${desc ? `<br/><div style="margin-top:4px;line-height:1.5;">${t('graph.canvas.tooltipDescription', { description: desc })}</div>` : ''}`
+            const name = escapeHtml(String(p.data?.name ?? ''))
+            return `<div class="notes-graph-tip"><div class="notes-graph-tip__title">${name}</div>${desc ? `<div class="notes-graph-tip__body">${escapeHtml(t('graph.canvas.tooltipDescription', { description: desc }))}</div>` : ''}</div>`
           }
           if (p.dataType === 'edge') {
             const sourceId = String(p.data?.source ?? '')
@@ -164,12 +176,14 @@ const GraphCanvas: React.FC<GraphCanvasProps> = ({ data, onEntityClick, onEntity
             const targetName = nodeNameMap.get(targetId) || targetId
             const label = p.data?.data?.label || ''
             const desc = p.data?.data?.description
-            const body = t('graph.canvas.edgeTooltip', {
-              source: sourceName,
-              relation: label,
-              target: targetName
-            })
-            return `<b>${body}</b>${desc ? `<br/><div style="margin-top:4px;line-height:1.5;">${t('graph.canvas.tooltipDescription', { description: desc })}</div>` : ''}`
+            const body = escapeHtml(
+              t('graph.canvas.edgeTooltip', {
+                source: sourceName,
+                relation: label,
+                target: targetName
+              })
+            )
+            return `<div class="notes-graph-tip"><div class="notes-graph-tip__title">${body}</div>${desc ? `<div class="notes-graph-tip__body">${escapeHtml(t('graph.canvas.tooltipDescription', { description: desc }))}</div>` : ''}</div>`
           }
           return ''
         }
@@ -192,12 +206,18 @@ const GraphCanvas: React.FC<GraphCanvasProps> = ({ data, onEntityClick, onEntity
           links: seriesLinks,
           categories: data.categories,
           roam: true,
+          itemStyle: {
+            borderColor: nodeBorderColor,
+            borderWidth: 2
+          },
           label: {
             show: true,
             position: 'right',
             formatter: '{b}',
             fontSize: labelFontSize,
-            color: isDarkMode ? 'rgba(255,255,255,0.75)' : '#333'
+            color: neutralLabelColor,
+            textBorderColor: nodeBorderColor,
+            textBorderWidth: 2
           },
           labelLayout: {
             hideOverlap: true
@@ -207,20 +227,26 @@ const GraphCanvas: React.FC<GraphCanvasProps> = ({ data, onEntityClick, onEntity
             max: 6
           },
           lineStyle: {
-            color: 'source',
-            curveness: 0.15,
+            color: edgeColor,
+            curveness: 0.16,
             width: lineWidth,
-            opacity: lineOpacity
+            opacity: 1
           },
           emphasis: {
             focus: 'adjacency',
+            itemStyle: {
+              borderColor: nodeBorderColor,
+              borderWidth: 2
+            },
             lineStyle: {
-              width: 3,
-              opacity: 0.95
+              color: edgeFocusColor,
+              width: 1.6,
+              opacity: 1
             },
             label: {
               show: true,
-              fontSize: Math.max(labelFontSize, 10)
+              fontSize: Math.max(labelFontSize, 11),
+              fontWeight: 600
             }
           },
           blur: {
@@ -261,7 +287,6 @@ const GraphCanvas: React.FC<GraphCanvasProps> = ({ data, onEntityClick, onEntity
     data,
     onEntityClick,
     onEntityDblClick,
-    colorBgContainer,
     hideIsolated,
     connectedNodes,
     isDarkMode,
@@ -286,47 +311,19 @@ const GraphCanvas: React.FC<GraphCanvasProps> = ({ data, onEntityClick, onEntity
   }, [])
 
   return (
-    <div style={{ position: 'relative', width: '100%', height: '100%' }}>
-      <div
-        ref={containerRef}
-        style={{ width: '100%', height: '100%', background: colorBgContainer }}
-      />
+    <div className="notes-graph-canvas">
+      <div ref={containerRef} className="notes-graph-canvas__chart" />
       {/* Custom legend — hover to highlight category entities & relationships */}
       {data.categories.length > 0 && (
-        <div
-          className="custom-scrollbar"
-          style={{
-            position: 'absolute',
-            left: 8,
-            top: 8,
-            zIndex: 10,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 4,
-            padding: '6px 8px',
-            background: isDarkMode ? 'rgba(0,0,0,0.55)' : 'rgba(255,255,255,0.85)',
-            borderRadius: 6,
-            fontSize: 12,
-            maxHeight: 'calc(100% - 46px)',
-            overflowY: 'auto'
-          }}
-        >
+        <div className="notes-graph-legend custom-scrollbar" role="group">
           {data.categories.map((cat) => {
-            const isHidden = hiddenCats[cat.name]
+            const isHidden = Boolean(hiddenCats[cat.name])
             return (
-              <div
+              <button
                 key={cat.name}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  padding: '2px 6px',
-                  borderRadius: 4,
-                  cursor: 'pointer',
-                  transition: 'background 0.15s',
-                  opacity: isHidden ? 0.45 : 1,
-                  textDecoration: isHidden ? 'line-through' : 'none'
-                }}
+                type="button"
+                className={`notes-graph-legend__item${isHidden ? ' notes-graph-legend__item--muted' : ''}`}
+                aria-pressed={!isHidden}
                 onMouseEnter={() => {
                   if (isHidden) return
                   setHoveredCategory(cat.name)
@@ -340,23 +337,12 @@ const GraphCanvas: React.FC<GraphCanvasProps> = ({ data, onEntityClick, onEntity
                 }}
               >
                 <span
-                  style={{
-                    width: 10,
-                    height: 10,
-                    borderRadius: '50%',
-                    background: cat.itemStyle.color,
-                    flexShrink: 0
-                  }}
+                  className="notes-graph-legend__dot"
+                  style={{ background: cat.itemStyle.color }}
+                  aria-hidden
                 />
-                <span
-                  style={{
-                    color: isDarkMode ? 'rgba(255,255,255,0.85)' : '#333',
-                    whiteSpace: 'nowrap'
-                  }}
-                >
-                  {cat.name}
-                </span>
-              </div>
+                <span className="notes-graph-legend__label">{cat.name}</span>
+              </button>
             )
           })}
         </div>
@@ -364,39 +350,25 @@ const GraphCanvas: React.FC<GraphCanvasProps> = ({ data, onEntityClick, onEntity
 
       {isolatedCount > 0 && (
         <>
-          <Button
-            type="dashed"
-            shape="circle"
-            size="small"
-            icon={hideIsolated ? <RiEyeOffLine size={14} /> : <RiEyeLine size={14} />}
+          <button
+            type="button"
+            className="notes-graph-canvas__toggle"
             title={
               hideIsolated
                 ? t('graph.canvas.showIsolated', { count: isolatedCount })
                 : t('graph.canvas.hideIsolated', { count: isolatedCount })
             }
+            aria-label={
+              hideIsolated
+                ? t('graph.canvas.showIsolated', { count: isolatedCount })
+                : t('graph.canvas.hideIsolated', { count: isolatedCount })
+            }
             onClick={() => setHideIsolated(!hideIsolated)}
-            style={{
-              position: 'absolute',
-              top: 8,
-              right: 8,
-              zIndex: 10
-            }}
-          />
+          >
+            {hideIsolated ? <RiEyeOffLine size={15} /> : <RiEyeLine size={15} />}
+          </button>
           {hideIsolated && (
-            <div
-              style={{
-                position: 'absolute',
-                bottom: 8,
-                left: 8,
-                padding: '4px 10px',
-                background: 'rgba(0,0,0,0.6)',
-                color: '#fff',
-                borderRadius: 4,
-                fontSize: 11,
-                pointerEvents: 'none',
-                zIndex: 10
-              }}
-            >
+            <div className="notes-graph-canvas__badge">
               {t('graph.canvas.isolatedHidden', { count: isolatedCount })}
             </div>
           )}

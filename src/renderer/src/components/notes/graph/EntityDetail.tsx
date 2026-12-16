@@ -1,28 +1,28 @@
-import React, { useState, useEffect } from 'react'
-import { Typography, Tag, Descriptions, Empty } from '@renderer/ui'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
-  RiUserLine,
-  RiBuildingLine,
-  RiCodeLine,
-  RiLightbulbLine,
-  RiCalendarLine,
-  RiMapPinLine,
+  RiBarChartLine,
   RiBox3Line,
-  RiQuestionLine,
+  RiBugLine,
+  RiBuilding2Line,
+  RiBuildingLine,
+  RiCalendarLine,
+  RiCloseLine,
+  RiCodeLine,
   RiDashboardLine,
   RiFileTextLine,
-  RiScalesLine,
-  RiBuilding2Line,
   RiFlaskLine,
   RiGitBranchLine,
-  RiUserStarLine,
+  RiLightbulbLine,
+  RiMapPinLine,
+  RiMedalLine,
+  RiQuestionLine,
+  RiScalesLine,
+  RiShareLine,
   RiStarLine,
-  RiBarChartLine,
   RiSwordLine,
-  RiBugLine,
-  RiMedalLine
+  RiUserLine,
+  RiUserStarLine
 } from '@remixicon/react'
-import { theme } from '@renderer/ui'
 import {
   ENTITY_TYPE_COLORS,
   ENTITY_TYPE_LABEL_KEYS,
@@ -55,7 +55,15 @@ const ENTITY_ICONS: Record<string, React.ReactNode> = {
   other: <RiQuestionLine />
 }
 
-const { Title, Text, Paragraph } = Typography
+const parseStringList = (raw?: string | null): string[] => {
+  if (!raw) return []
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : []
+  } catch {
+    return []
+  }
+}
 
 const EntityDetail: React.FC<EntityDetailProps> = ({
   entity,
@@ -65,15 +73,12 @@ const EntityDetail: React.FC<EntityDetailProps> = ({
   onDocClick,
   onClose
 }) => {
-  const {
-    token: { colorBgContainer, borderRadiusLG }
-  } = theme.useToken()
   const { t, i18n } = useTranslation()
   /** Format timestamps in the current UI language (previously hardcoded to zh-CN, which kept Chinese conventions on English screens) */
   const dateLocale = i18n.resolvedLanguage === 'en-US' ? 'en-US' : 'zh-CN'
 
   // Build an entity id → name lookup table
-  const entityNameMap = React.useMemo(() => {
+  const entityNameMap = useMemo(() => {
     const map = new Map<number, string>()
     for (const e of entities) {
       map.set(e.id, e.name)
@@ -84,20 +89,20 @@ const EntityDetail: React.FC<EntityDetailProps> = ({
   // Fetch titles of the source docs
   const [docTitles, setDocTitles] = useState<Map<number, string>>(new Map())
 
+  const sourceDocIds = useMemo(() => {
+    if (!entity?.source_note_ids) return []
+    try {
+      const parsed: unknown = JSON.parse(entity.source_note_ids)
+      return Array.isArray(parsed)
+        ? parsed.filter((id): id is number => typeof id === 'number')
+        : []
+    } catch {
+      return []
+    }
+  }, [entity])
+
   useEffect(() => {
-    if (!entity) return
-
-    const sourceDocIds: number[] = entity.source_note_ids
-      ? (() => {
-          try {
-            return JSON.parse(entity.source_note_ids)
-          } catch {
-            return []
-          }
-        })()
-      : []
-
-    if (sourceDocIds.length === 0) return
+    if (!entity || sourceDocIds.length === 0) return
 
     let cancelled = false
     const fetchTitles = async (): Promise<void> => {
@@ -122,19 +127,15 @@ const EntityDetail: React.FC<EntityDetailProps> = ({
     return () => {
       cancelled = true
     }
-  }, [entity])
+  }, [entity, sourceDocIds])
 
   if (!entity) {
     return (
-      <div
-        style={{
-          background: colorBgContainer,
-          borderRadius: borderRadiusLG,
-          padding: 16,
-          height: '100%'
-        }}
-      >
-        <Empty description={t('graph.empty.noSelection')} image={Empty.PRESENTED_IMAGE_SIMPLE} />
+      <div className="notes-graph-detail notes-graph-detail--empty custom-scrollbar">
+        <span className="notes-graph-detail__empty-icon" aria-hidden>
+          <RiShareLine size={22} />
+        </span>
+        <p className="notes-graph-detail__empty-text">{t('graph.empty.noSelection')}</p>
       </div>
     )
   }
@@ -145,187 +146,156 @@ const EntityDetail: React.FC<EntityDetailProps> = ({
 
   const entityTypeLabelKey = ENTITY_TYPE_LABEL_KEYS[entity.type]
   const entityTypeLabel = entityTypeLabelKey ? t(entityTypeLabelKey) : entity.type
-
-  const aliases: string[] = entity.aliases
-    ? (() => {
-        try {
-          return JSON.parse(entity.aliases)
-        } catch {
-          return []
-        }
-      })()
-    : []
-
-  const sourceDocIds: number[] = entity.source_note_ids
-    ? (() => {
-        try {
-          return JSON.parse(entity.source_note_ids)
-        } catch {
-          return []
-        }
-      })()
-    : []
+  const entityColor = ENTITY_TYPE_COLORS[entity.type] || ENTITY_TYPE_COLORS.other
+  const aliases = parseStringList(entity.aliases)
 
   return (
-    <div
-      className="custom-scrollbar"
-      style={{
-        background: colorBgContainer,
-        borderRadius: borderRadiusLG,
-        padding: 16,
-        height: '100%',
-        overflowY: 'auto'
-      }}
-    >
-      {/* Header */}
-      <div style={{ marginBottom: 16 }}>
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            marginBottom: 8
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span
-              style={{
-                color: ENTITY_TYPE_COLORS[entity.type] || ENTITY_TYPE_COLORS.other,
-                fontSize: 20
-              }}
-            >
-              {ENTITY_ICONS[entity.type] || ENTITY_ICONS.other}
-            </span>
-            <Title level={5} style={{ margin: 0 }}>
-              {entity.name}
-            </Title>
-          </div>
-          {onClose && (
-            <Text type="secondary" style={{ cursor: 'pointer', fontSize: 18 }} onClick={onClose}>
-              ✕
-            </Text>
-          )}
+    <div className="notes-graph-detail custom-scrollbar">
+      <div className="notes-graph-detail__header">
+        <div className="notes-graph-detail__heading">
+          <span className="notes-graph-detail__icon" style={{ color: entityColor }} aria-hidden>
+            {ENTITY_ICONS[entity.type] || ENTITY_ICONS.other}
+          </span>
+          <h3 className="notes-graph-detail__title">{entity.name}</h3>
         </div>
-
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
-          <Tag color={ENTITY_TYPE_COLORS[entity.type]}>{entityTypeLabel}</Tag>
-          {/* The confidence column is nullable (DEFAULT 1); treat null as the default confidence of 1 */}
-          {(entity.confidence ?? 1) < 1 && (
-            <Tag>
-              {t('graph.detail.confidence', {
-                percent: ((entity.confidence ?? 1) * 100).toFixed(0)
-              })}
-            </Tag>
-          )}
-        </div>
+        {onClose && (
+          <button
+            type="button"
+            className="notes-graph-icon-btn notes-graph-detail__close"
+            aria-label={t('common.action.close')}
+            onClick={onClose}
+          >
+            <RiCloseLine size={15} />
+          </button>
+        )}
       </div>
 
-      {/* Description */}
+      <div className="notes-graph-detail__chips">
+        <span className="notes-graph-chip">
+          <span
+            className="notes-graph-chip__dot"
+            style={{ background: entityColor }}
+            aria-hidden
+          />
+          {entityTypeLabel}
+        </span>
+        {/* The confidence column is nullable (DEFAULT 1); treat null as the default confidence of 1 */}
+        {(entity.confidence ?? 1) < 1 && (
+          <span className="notes-graph-chip notes-graph-chip--muted">
+            {t('graph.detail.confidence', {
+              percent: ((entity.confidence ?? 1) * 100).toFixed(0)
+            })}
+          </span>
+        )}
+      </div>
+
       {entity.description && (
-        <div style={{ marginBottom: 16 }}>
-          <Text strong>{t('graph.detail.description')}</Text>
-          <Paragraph
-            type="secondary"
-            style={{ marginTop: 4, marginBottom: 0, fontSize: 13 }}
-            ellipsis={{ rows: 4, expandable: true }}
-          >
-            {entity.description}
-          </Paragraph>
-        </div>
+        <section className="notes-graph-section">
+          <div className="notes-graph-section__label">{t('graph.detail.description')}</div>
+          <p className="notes-graph-section__text">{entity.description}</p>
+        </section>
       )}
 
-      {/* Aliases */}
       {aliases.length > 0 && (
-        <div style={{ marginBottom: 16 }}>
-          <Text strong>{t('graph.detail.aliases')}</Text>
-          <div style={{ marginTop: 4, display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+        <section className="notes-graph-section">
+          <div className="notes-graph-section__label">{t('graph.detail.aliases')}</div>
+          <div className="notes-graph-chips">
             {aliases.map((alias) => (
-              <Tag key={alias} color="default">
+              <span key={alias} className="notes-graph-chip notes-graph-chip--muted">
                 {alias}
-              </Tag>
+              </span>
             ))}
           </div>
-        </div>
+        </section>
       )}
 
-      {/* Source Docs */}
       {sourceDocIds.length > 0 && (
-        <div style={{ marginBottom: 16 }}>
-          <Text strong>{t('graph.detail.sourceDocs', { count: sourceDocIds.length })}</Text>
-          <div style={{ marginTop: 4, display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+        <section className="notes-graph-section">
+          <div className="notes-graph-section__label">
+            {t('graph.detail.sourceDocs', { count: sourceDocIds.length })}
+          </div>
+          <div className="notes-graph-docs">
             {sourceDocIds.map((id) => (
-              <Tag
+              <button
                 key={id}
-                style={{
-                  cursor: onDocClick ? 'pointer' : 'default',
-                  maxWidth: '100%',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap'
-                }}
+                type="button"
+                className="notes-graph-doc"
+                disabled={!onDocClick}
                 onClick={() => onDocClick?.(id)}
               >
-                {docTitles.get(id) || t('graph.detail.docFallback', { id })}
-              </Tag>
+                <RiFileTextLine size={14} />
+                <span className="notes-graph-doc__title">
+                  {docTitles.get(id) || t('graph.detail.docFallback', { id })}
+                </span>
+              </button>
             ))}
           </div>
-        </div>
+        </section>
       )}
 
-      {/* Related Relations */}
-      <div style={{ marginBottom: 16 }}>
-        <Text strong>{t('graph.detail.relatedRelations', { count: relatedRelations.length })}</Text>
+      <section className="notes-graph-section">
+        <div className="notes-graph-section__label">
+          {t('graph.detail.relatedRelations', { count: relatedRelations.length })}
+        </div>
         {relatedRelations.length > 0 ? (
-          <div style={{ marginTop: 8 }}>
+          <div className="notes-graph-relations">
             {relatedRelations.map((rel) => {
               const isSource = rel.source_id === entity.id
               const otherId = isSource ? rel.target_id : rel.source_id
               const relationLabelKey = RELATION_TYPE_LABEL_KEYS[rel.relation_type]
               const relLabel = relationLabelKey ? t(relationLabelKey) : rel.relation_type
-
-              return (
-                <div
-                  key={`${rel.source_id}-${rel.target_id}-${rel.relation_type}`}
-                  style={{ cursor: onRelationClick ? 'pointer' : 'default', padding: '6px 0' }}
-                  onClick={() => onRelationClick?.(otherId)}
-                >
-                  <Text style={{ fontSize: 12 }}>
-                    {isSource
-                      ? entity.name
-                      : entityNameMap.get(rel.source_id) || `#${rel.source_id}`}
-                    <Text type="secondary">
-                      {' '}
-                      {t('graph.detail.relationLine', { relation: relLabel })}{' '}
-                    </Text>
-                    {isSource
-                      ? entityNameMap.get(rel.target_id) || `#${rel.target_id}`
-                      : entity.name}
-                  </Text>
+              const sourceName = entityNameMap.get(rel.source_id) || `#${rel.source_id}`
+              const targetName = entityNameMap.get(rel.target_id) || `#${rel.target_id}`
+              const content = (
+                <>
+                  <div className="notes-graph-relation__line">
+                    <span className="notes-graph-relation__name">{sourceName}</span>
+                    <span className="notes-graph-relation__kind">
+                      {t('graph.detail.relationLine', { relation: relLabel })}
+                    </span>
+                    <span className="notes-graph-relation__name">{targetName}</span>
+                  </div>
                   {rel.description && (
-                    <div style={{ marginTop: 2, fontSize: 11, color: '#999' }}>
-                      {rel.description}
-                    </div>
+                    <div className="notes-graph-relation__desc">{rel.description}</div>
                   )}
+                </>
+              )
+              const key = `${rel.source_id}-${rel.target_id}-${rel.relation_type}`
+              return onRelationClick ? (
+                <button
+                  key={key}
+                  type="button"
+                  className="notes-graph-relation notes-graph-relation--clickable"
+                  onClick={() => onRelationClick(otherId)}
+                >
+                  {content}
+                </button>
+              ) : (
+                <div key={key} className="notes-graph-relation">
+                  {content}
                 </div>
               )
             })}
           </div>
         ) : (
-          <Text type="secondary" style={{ fontSize: 12 }}>
-            {t('graph.detail.noRelations')}
-          </Text>
+          <div className="notes-graph-section__empty">{t('graph.detail.noRelations')}</div>
         )}
-      </div>
+      </section>
 
-      {/* Metadata */}
-      <Descriptions size="small" column={1} style={{ marginTop: 8 }}>
-        <Descriptions.Item label={t('graph.detail.createdAt')}>
-          {entity.created_at ? new Date(entity.created_at).toLocaleString(dateLocale) : '—'}
-        </Descriptions.Item>
-        <Descriptions.Item label={t('graph.detail.updatedAt')}>
-          {entity.updated_at ? new Date(entity.updated_at).toLocaleString(dateLocale) : '—'}
-        </Descriptions.Item>
-      </Descriptions>
+      <section className="notes-graph-section notes-graph-section--meta">
+        <div className="notes-graph-meta-row">
+          <span>{t('graph.detail.createdAt')}</span>
+          <span>
+            {entity.created_at ? new Date(entity.created_at).toLocaleString(dateLocale) : '—'}
+          </span>
+        </div>
+        <div className="notes-graph-meta-row">
+          <span>{t('graph.detail.updatedAt')}</span>
+          <span>
+            {entity.updated_at ? new Date(entity.updated_at).toLocaleString(dateLocale) : '—'}
+          </span>
+        </div>
+      </section>
     </div>
   )
 }
