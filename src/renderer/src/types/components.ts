@@ -7,7 +7,7 @@ import type { MessageInstance } from '@renderer/ui'
  * Ownership: **plugin-specific props do not belong here** — a reverse import of plugin types from
  * core would blur the "plugins are disableable" boundary. The notes props (`GraphViewProps` /
  * `GraphCanvasProps` / `GraphToolbarProps` / `EntityDetailProps` / `BuildProgressProps` /
- * `WikiEditModalProps` / `WikiCardProps` / `DocPreviewModalProps` / `TodoListProps`) all live in
+ * `DocPreviewModalProps` / `TodoListProps`) all live in
  * `src/renderer/src/types/notes.ts`; the graph build progress Provider props moved along with the
  * plugin as well.
  *

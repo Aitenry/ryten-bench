@@ -24,8 +24,9 @@ import { data_entity_map } from '../../../../database/schema/data-platform.ts'
 import type { DatasetId } from '../../../../../shared/data-platform/datasets.ts'
 import type { RemoteChange } from '../../../ports/cloud.ts'
 import type { DatasetApplier, PgliteTransaction } from '../sync-store.ts'
-import { replayDeferredDocumentLinks } from './document-links.ts'
 import { pruneSnapshotRows } from './snapshot.ts'
+import { cleanupLibraryEntriesForItem, replayDeferredLibraryEntries } from './library-entries.ts'
+import { ensureEntryAtRootTx } from '../../../../database/mapper/notes/library-placement-tx.ts'
 
 export interface DocumentPayload {
   title: string
@@ -116,9 +117,8 @@ export class DocumentsApplier implements DatasetApplier {
         where id = ${localId}
       `)
       await this.upsertContent(tx, localId, payload.content)
-      // A `notes.document-links` change may have arrived before this document; retry the deferred
-      // links now that the document exists, in the same transaction that created it.
-      await replayDeferredDocumentLinks(tx)
+      await ensureEntryAtRootTx(tx as never, 'document', localId)
+      await replayDeferredLibraryEntries(tx)
       return
     }
     const inserted = await tx.execute(sql`
@@ -133,7 +133,8 @@ export class DocumentsApplier implements DatasetApplier {
       .insert(data_entity_map)
       .values({ dataset: DATASET, local_id: String(row.id), sync_id: change.entityId })
       .onConflictDoNothing()
-    await replayDeferredDocumentLinks(tx)
+    await ensureEntryAtRootTx(tx as never, 'document', row.id)
+    await replayDeferredLibraryEntries(tx)
   }
 
   async replace(
@@ -165,6 +166,7 @@ export class DocumentsApplier implements DatasetApplier {
 
   /** Removes the body, the document row and its identity mapping (tombstone and snapshot path). */
   private async deleteDocument(tx: PgliteTransaction, localId: number): Promise<void> {
+    await cleanupLibraryEntriesForItem(tx, 'doc', localId)
     await tx.execute(sql`delete from documents_content where doc_id = ${localId}`)
     await tx.execute(sql`delete from documents where id = ${localId}`)
     await tx

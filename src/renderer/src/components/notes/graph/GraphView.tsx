@@ -7,6 +7,7 @@ import { useBuildProgress } from '../../../providers/notes/useBuildProgress'
 import type { GraphViewProps } from '../../../types/notes'
 import type { GraphChartData } from '../../../types/notes'
 import type { GraphData, GraphEntity } from '../../../../../shared/notes/types'
+import type { GraphScope } from '../../../../../shared/notes/types'
 import {
   ENTITY_TYPE_COLORS,
   ENTITY_TYPE_LABEL_KEYS,
@@ -21,10 +22,17 @@ import DocumentPreviewModal from '../document/DocumentPreviewModal'
 import type { DocWithContent } from '../../../../../shared/notes/types'
 
 const GraphView: React.FC<GraphViewProps> = ({
-  selectedWiki,
+  libraryId,
+  folderId = null,
+  title,
+  onBack,
   onOpenDocInEditor,
   initialDocFilter
 }) => {
+  const scope = useMemo<GraphScope>(
+    () => ({ libraryId, folderId: folderId ?? null }),
+    [libraryId, folderId]
+  )
   const {
     token: { colorBgContainer, borderRadiusLG }
   } = theme.useToken()
@@ -49,10 +57,10 @@ const GraphView: React.FC<GraphViewProps> = ({
   const [previewDoc, setPreviewDoc] = useState<DocWithContent | null>(null)
   const [isDocPreviewOpen, setIsDocPreviewOpen] = useState(false)
 
-  const loadGraphData = useCallback(async (wikiId: number, docIds?: number[]) => {
+  const loadGraphData = useCallback(async (targetScope: GraphScope, docIds?: number[]) => {
     setIsGraphLoading(true)
     try {
-      const data = await notesApi.graph.getData(wikiId, undefined, docIds)
+      const data = await notesApi.graph.getData(targetScope, undefined, docIds)
       setGraphData(data)
       // Fix: after filtering/rebuilding, the previously selected entity may no longer be in the graph,
       // leaving a stale entity in the detail panel
@@ -66,20 +74,18 @@ const GraphView: React.FC<GraphViewProps> = ({
     }
   }, [])
 
-  const loadDocs = useCallback(async (wikiId: number) => {
+  const loadDocs = useCallback(async (targetScope: GraphScope) => {
     try {
-      // One query for the whole wiki: the previous implementation issued one `getById` request per
-      // document (N+1), which made the graph toolbar slow on large knowledge bases.
-      const rows = await notesApi.docs.listInWiki(wikiId)
+      const rows = await notesApi.docs.listInScope(targetScope)
       setDocs(rows.map((row) => ({ id: row.id, title: row.title })))
     } catch (error) {
       console.error('Failed to load docs:', error)
     }
   }, [])
 
-  const loadProcessedDocIds = useCallback(async (wikiId: number) => {
+  const loadProcessedDocIds = useCallback(async (targetScope: GraphScope) => {
     try {
-      const ids = await notesApi.graph.getProcessedDocIds(wikiId)
+      const ids = await notesApi.graph.getProcessedDocIds(targetScope)
       setAddedDocIds(new Set(ids))
     } catch (error) {
       console.error('Failed to load processed doc ids:', error)
@@ -154,19 +160,19 @@ const GraphView: React.FC<GraphViewProps> = ({
   }, [graphData, searchQuery, typeFilter, t])
 
   useEffect(() => {
-    loadDocs(selectedWiki.id).then()
-    loadProcessedDocIds(selectedWiki.id).then()
-  }, [selectedWiki.id, loadDocs, loadProcessedDocIds])
+    loadDocs(scope).then()
+    loadProcessedDocIds(scope).then()
+  }, [scope, loadDocs, loadProcessedDocIds])
 
   useEffect(() => {
-    loadGraphData(selectedWiki.id, docFilter.length > 0 ? docFilter : undefined).then()
-  }, [selectedWiki.id, docFilter, loadGraphData])
+    loadGraphData(scope, docFilter.length > 0 ? docFilter : undefined).then()
+  }, [scope, docFilter, loadGraphData])
 
   useEffect(() => {
-    return subscribeToRefresh(selectedWiki.id, () => {
-      loadGraphData(selectedWiki.id).then()
+    return subscribeToRefresh(scope, () => {
+      loadGraphData(scope).then()
     })
-  }, [selectedWiki.id, loadGraphData, subscribeToRefresh])
+  }, [scope, loadGraphData, subscribeToRefresh])
 
   useEffect(() => {
     return notesApi.graph.onBuildComplete((result) => {
@@ -180,12 +186,15 @@ const GraphView: React.FC<GraphViewProps> = ({
         }),
         4
       )
-      if (result.wikiId === selectedWiki.id) {
-        loadGraphData(selectedWiki.id).then()
-        loadProcessedDocIds(selectedWiki.id).then()
+      if (
+        result.scope.libraryId === scope.libraryId &&
+        (result.scope.folderId ?? null) === (scope.folderId ?? null)
+      ) {
+        loadGraphData(scope).then()
+        loadProcessedDocIds(scope).then()
       }
     })
-  }, [selectedWiki.id, loadGraphData, loadProcessedDocIds, viewMessage, t])
+  }, [scope, loadGraphData, loadProcessedDocIds, viewMessage, t])
 
   useEffect(() => {
     return notesApi.graph.onBuildError((error) => {
@@ -201,7 +210,7 @@ const GraphView: React.FC<GraphViewProps> = ({
   const handleBuildGraph = (): void => {
     modal.confirm({
       title: t('graph.build.confirmTitle'),
-      content: t('graph.build.confirmContent', { title: selectedWiki.title }),
+      content: t('graph.build.confirmContent', { title }),
       okText: t('graph.build.confirmOk'),
       cancelText: t('common.action.cancel'),
       okButtonProps: { danger: true },
@@ -211,13 +220,13 @@ const GraphView: React.FC<GraphViewProps> = ({
         // show a success/"started" toast here: the invoke resolves even when the main process
         // immediately rejects the build (e.g. no graph model configured) and follows up with the
         // build-error event, which produced a contradictory success-then-error pair (GUI-N-05).
-        startBuild(selectedWiki.id, selectedWiki.title)
+        startBuild(scope, title)
 
         // Migration note: the main process's graph-build-start changed from ipcMain.on to ctx.registerIpc (invoke),
         // so failures surface as promise rejections; the channel also has no handler when the notes plugin is
         // disabled, so this must be caught.
         try {
-          await notesApi.graph.buildGraph(selectedWiki.id, { force: true })
+          await notesApi.graph.buildGraph(scope, { force: true })
         } catch (error) {
           viewMessage(messageKey, 'error', t('graph.build.startFailed', { reason: String(error) }))
         }
@@ -229,10 +238,10 @@ const GraphView: React.FC<GraphViewProps> = ({
     if (docIds.length === 0) return
 
     setIsAppending(true)
-    startBuild(selectedWiki.id, selectedWiki.title)
+    startBuild(scope, title)
 
     try {
-      await notesApi.graph.appendDocs(selectedWiki.id, docIds)
+      await notesApi.graph.appendDocs(scope, docIds)
     } catch {
       setIsAppending(false)
     }
@@ -272,6 +281,13 @@ const GraphView: React.FC<GraphViewProps> = ({
     <>
       {contextHolder}
       <div className="h-full flex-1 flex flex-col gap-2.5">
+        {onBack && (
+          <div style={{ padding: '4px 16px 0' }}>
+            <Button size="small" type="text" onClick={onBack}>
+              ← {t('graph.toolbar.back')}
+            </Button>
+          </div>
+        )}
         <div
           style={{
             background: colorBgContainer,
@@ -279,7 +295,7 @@ const GraphView: React.FC<GraphViewProps> = ({
           }}
         >
           <GraphToolbar
-            wikiTitle={selectedWiki.title}
+            title={title}
             isLoading={false}
             searchQuery={searchQuery}
             typeFilter={typeFilter}

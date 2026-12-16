@@ -10,9 +10,9 @@ import type { DatasetId, MergePolicy } from '@shared/data-platform/datasets'
 
 const DATASET_LABEL_KEYS: Record<DatasetId, string> = {
   'notes.documents': 'data.datasets.notesDocuments',
-  'notes.document-links': 'data.datasets.notesDocumentLinks',
   'notes.images': 'data.datasets.notesImages',
-  'notes.wikis': 'data.datasets.notesWikis',
+  'notes.libraries': 'data.datasets.notesLibraries',
+  'notes.library-entries': 'data.datasets.notesLibraryEntries',
   'notes.todos': 'data.datasets.notesTodos',
   'notes.todo-dependencies': 'data.datasets.notesTodoDependencies',
   'assistant.topics': 'data.datasets.assistantTopics',

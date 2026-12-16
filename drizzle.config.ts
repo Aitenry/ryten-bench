@@ -49,8 +49,8 @@ export default defineConfig({
     './src/main/database/schema/harness/team-board.ts',
     './src/main/database/schema/harness/team-task-event.ts',
     './src/main/database/schema/notes/todo.ts',
-    './src/main/database/schema/notes/wiki.ts',
     './src/main/database/schema/notes/document.ts',
+    './src/main/database/schema/notes/library.ts',
     './src/main/database/schema/notes/embedding.ts',
     './src/main/database/schema/notes/graph.ts',
     './src/main/database/schema/notes/entity-index.ts'

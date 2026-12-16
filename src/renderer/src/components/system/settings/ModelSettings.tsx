@@ -211,13 +211,13 @@ const MetaSummary: React.FC<{ metadata: ModelMetadata | null; maxBadges?: number
       {shown.map((b) => {
         const badgeKey = CAPABILITY_BADGE_KEYS[b.key]
         return (
-          <Tag key={b.key} style={{ margin: 0, fontSize: 11 }} color="blue">
+          <Tag key={b.key} style={{ margin: 0, fontSize: 11 }}>
             {badgeKey ? t(badgeKey) : b.key}
           </Tag>
         )
       })}
       {hidden > 0 ? (
-        <Tag style={{ margin: 0, fontSize: 11 }} color="blue">
+        <Tag style={{ margin: 0, fontSize: 11 }}>
           +{hidden}
         </Tag>
       ) : null}

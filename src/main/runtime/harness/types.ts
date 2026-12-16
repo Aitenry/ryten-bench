@@ -23,6 +23,11 @@ export interface ToolCallRecord {
   callId: string
   output: Promise<string>
   /**
+   * Synthetic turn-scoped guard result (a skipped call, not a real tool execution): persisted for
+   * the transcript UI but excluded from future turns' model history replay.
+   */
+  turnScoped?: boolean
+  /**
    * Images carried by this tool result (media tools such as read_image).
    *
    * Same lifetime as output: resolves only after the tool finishes. Stream producers project it

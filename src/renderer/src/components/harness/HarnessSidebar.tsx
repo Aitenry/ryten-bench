@@ -3445,7 +3445,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
                 <button
                   onClick={handleOpenMemoryPage}
                   className="flex items-center justify-center gap-1 w-full py-2 rounded text-xs transition-colors"
-                  style={{ color: '#1677ff', background: colorFillAlter }}
+                  style={{ color: 'var(--rb-text-secondary)', background: colorFillAlter }}
                 >
                   <RiSettings4Line size={13} />
                   {t('harness.sidebar.memoryGoSettings')}
@@ -3463,7 +3463,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
                       <span className="flex items-center gap-1.5">
                         <span
                           className="rounded-sm"
-                          style={{ width: 3, height: 12, background: '#1677ff' }}
+                          style={{ width: 3, height: 12, background: 'var(--rb-text-tertiary)' }}
                         />
                         {t('harness.sidebar.memoryUserProfile')}
                       </span>
@@ -3537,7 +3537,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
                 <button
                   onClick={handleOpenMemoryPage}
                   className="flex items-center justify-center gap-1.5 w-full py-2 mt-2.5 rounded text-xs transition-colors"
-                  style={{ color: '#1677ff', background: colorFillAlter }}
+                  style={{ color: 'var(--rb-text-secondary)', background: colorFillAlter }}
                 >
                   <RiSettings4Line size={13} />
                   {t('harness.sidebar.memoryManage')}

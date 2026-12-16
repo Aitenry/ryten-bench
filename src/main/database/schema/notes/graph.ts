@@ -7,23 +7,26 @@ import {
   real,
   index,
   foreignKey,
-  unique
+  unique,
+  uniqueIndex
 } from 'drizzle-orm/pg-core'
-// Migration note: graph tables belong to the knowledge base (same plugin, relative import within the same directory)
-import { wiki } from './wiki'
+import { sql } from 'drizzle-orm'
+import { libraries, library_folders } from './library'
 
 /** Graph build job status */
 export type GraphBuildJobStatus = 'pending' | 'running' | 'completed' | 'failed'
 
 /**
- * Knowledge graph entity table: belongs to the knowledge base; aliases / properties /
- * source_note_ids are JSON strings
+ * Knowledge graph entity table: belongs to one library and optionally one folder-scope graph
+ * (`folder_id IS NULL` = whole-library graph); aliases / properties / source_note_ids are JSON
+ * strings.
  */
 export const graph_entities = pgTable(
   'graph_entities',
   {
     id: serial().primaryKey().notNull(),
-    wiki_id: integer().notNull(),
+    library_id: integer().notNull(),
+    folder_id: integer(),
     name: text().notNull(),
     type: text().notNull(),
     description: text(),
@@ -37,11 +40,20 @@ export const graph_entities = pgTable(
   (table) => [
     index('idx_graph_entities_name').using('btree', table.name.asc().nullsLast().op('text_ops')),
     index('idx_graph_entities_type').using('btree', table.type.asc().nullsLast().op('text_ops')),
-    index('idx_graph_entities_wiki').using('btree', table.wiki_id.asc().nullsLast().op('int4_ops')),
+    index('idx_graph_entities_scope').using(
+      'btree',
+      table.library_id.asc().nullsLast().op('int4_ops'),
+      table.folder_id.asc().nullsLast().op('int4_ops')
+    ),
     foreignKey({
-      columns: [table.wiki_id],
-      foreignColumns: [wiki.id],
-      name: 'graph_entities_wiki_id_fkey'
+      columns: [table.library_id],
+      foreignColumns: [libraries.id],
+      name: 'graph_entities_library_id_fkey'
+    }).onDelete('cascade'),
+    foreignKey({
+      columns: [table.folder_id],
+      foreignColumns: [library_folders.id],
+      name: 'graph_entities_folder_id_fkey'
     }).onDelete('cascade')
   ]
 )
@@ -54,7 +66,8 @@ export const graph_relations = pgTable(
   'graph_relations',
   {
     id: serial().primaryKey().notNull(),
-    wiki_id: integer().notNull(),
+    library_id: integer().notNull(),
+    folder_id: integer(),
     source_id: integer().notNull(),
     target_id: integer().notNull(),
     relation_type: text().notNull(),
@@ -65,11 +78,11 @@ export const graph_relations = pgTable(
     created_at: timestamp({ mode: 'string' }).defaultNow()
   },
   (table) => [
-    // Business unique key for relations: a knowledge base should have only one row per
+    // Business unique key for relations: a library should have only one row per
     // (source, target, relation_type). It enables a true single-statement upsert (ON CONFLICT) and
     // prevents concurrent builds from writing duplicate relations.
     unique('uq_graph_relations_key').on(
-      table.wiki_id,
+      table.library_id,
       table.source_id,
       table.target_id,
       table.relation_type
@@ -82,14 +95,20 @@ export const graph_relations = pgTable(
       'btree',
       table.target_id.asc().nullsLast().op('int4_ops')
     ),
-    index('idx_graph_relations_wiki').using(
+    index('idx_graph_relations_scope').using(
       'btree',
-      table.wiki_id.asc().nullsLast().op('int4_ops')
+      table.library_id.asc().nullsLast().op('int4_ops'),
+      table.folder_id.asc().nullsLast().op('int4_ops')
     ),
     foreignKey({
-      columns: [table.wiki_id],
-      foreignColumns: [wiki.id],
-      name: 'graph_relations_wiki_id_fkey'
+      columns: [table.library_id],
+      foreignColumns: [libraries.id],
+      name: 'graph_relations_library_id_fkey'
+    }).onDelete('cascade'),
+    foreignKey({
+      columns: [table.folder_id],
+      foreignColumns: [library_folders.id],
+      name: 'graph_relations_folder_id_fkey'
     }).onDelete('cascade'),
     foreignKey({
       columns: [table.source_id],
@@ -128,14 +147,16 @@ export const graph_llm_cache = pgTable(
 )
 
 /**
- * Graph build job table: at most one job per knowledge base (uq_graph_build_jobs_wiki);
- * config / processed_note_ids are JSON strings
+ * Graph build job table: at most one job per graph scope (library root or a specific folder);
+ * config / processed_note_ids are JSON strings. Two partial unique indexes cover the nullable
+ * folder_id scope key.
  */
 export const graph_build_jobs = pgTable(
   'graph_build_jobs',
   {
     id: serial().primaryKey().notNull(),
-    wiki_id: integer().notNull(),
+    library_id: integer().notNull(),
+    folder_id: integer(),
     status: text().$type<GraphBuildJobStatus>().default('pending').notNull(),
     total_notes: integer().default(0),
     processed_notes: integer().default(0),
@@ -149,11 +170,26 @@ export const graph_build_jobs = pgTable(
     created_at: timestamp({ mode: 'string' }).defaultNow()
   },
   (table) => [
+    uniqueIndex('uq_graph_build_jobs_library_root')
+      .on(table.library_id)
+      .where(sql`${table.folder_id} IS NULL`),
+    uniqueIndex('uq_graph_build_jobs_library_folder')
+      .on(table.library_id, table.folder_id)
+      .where(sql`${table.folder_id} IS NOT NULL`),
     foreignKey({
-      columns: [table.wiki_id],
-      foreignColumns: [wiki.id],
-      name: 'graph_build_jobs_wiki_id_fkey'
+      columns: [table.library_id],
+      foreignColumns: [libraries.id],
+      name: 'graph_build_jobs_library_id_fkey'
     }).onDelete('cascade'),
-    unique('uq_graph_build_jobs_wiki').on(table.wiki_id)
+    foreignKey({
+      columns: [table.folder_id],
+      foreignColumns: [library_folders.id],
+      name: 'graph_build_jobs_folder_id_fkey'
+    }).onDelete('cascade'),
+    index('idx_graph_build_jobs_scope').using(
+      'btree',
+      table.library_id.asc().nullsLast().op('int4_ops'),
+      table.folder_id.asc().nullsLast().op('int4_ops')
+    )
   ]
 )

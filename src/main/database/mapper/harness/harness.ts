@@ -83,7 +83,7 @@ async function createWorkspace(
       // Schedules defer on a missing session *or* a missing workspace; both may now exist.
       await replayDeferredSchedules(tx)
       logger.info(`Created workspace ID=${newId}, name="${name}", path="${path}", kind=${kind}`)
-      // Documents/knowledge bases/todos are global data (not owned by any workspace), so no
+      // Documents/libraries/todos are global data (not owned by any workspace), so no
       // existing data needs migrating
       return newId
     })
@@ -182,7 +182,7 @@ async function deleteWorkspace(id: number): Promise<boolean> {
       // prompting the user to pick a directory again.
       // Only workspace-private content is cleaned up (chat topics / subagent config / memory
       // directories)
-      // Documents / knowledge bases / todos / plans / playlists are all global data, not owned by
+      // Documents / libraries / todos / plans / playlists are all global data, not owned by
       // any workspace, and are not deleted with it
       // Fix: harness_goals and topic_compactions have no foreign-key cascade (neither 023 nor 024
       // has REFERENCES), so goal rows and compaction checkpoints would remain orphaned forever

@@ -171,6 +171,11 @@ export interface ToolMessageFields extends BaseMessageFields {
   /** Tool name corresponding to the tool result (required by protocols such as Gemini) */
   tool_name?: string
   status?: 'success' | 'error'
+  /**
+   * Synthetic guard result scoped to the current turn (skipped tool call because of a tool-call
+   * budget or loop guard). Shown in the transcript, never replayed into later turns' model context.
+   */
+  turnScoped?: boolean
 }
 
 /** Tool result message */
@@ -178,6 +183,7 @@ export class ToolMessage extends BaseMessage {
   tool_call_id: string
   tool_name?: string
   status?: 'success' | 'error'
+  turnScoped?: boolean
 
   constructor(fields: string | ToolMessageFields) {
     if (typeof fields === 'string') {
@@ -189,6 +195,7 @@ export class ToolMessage extends BaseMessage {
     this.tool_call_id = fields.tool_call_id ?? ''
     this.tool_name = fields.tool_name
     this.status = fields.status
+    this.turnScoped = fields.turnScoped
   }
 
   get type(): string {

@@ -13,11 +13,17 @@
 //   made by the user/editor;
 // - Editor sync: after a successful write, harness:harness-doc-changed is still broadcast so the
 //   renderer editor can reload or prompt accordingly.
+// - Unified library (2026-12-16): create/move accept libraryId/folderId/folderPath; read/search
+//   results include the item's library/folder breadcrumb.
 import { BrowserWindow } from 'electron'
 import { mainFormat, mainPlural } from '../../i18n'
 import { getDocsToolTexts } from '../../i18n/tool-results-docs'
 import type { DocWithContent } from '../../database/mapper/notes/document'
 import { safeSend } from '../../safe-send'
+import { getItemLocation, getItemLocations } from '../../database/mapper/notes/library'
+import { tagsFromColumn } from '../../database/mapper/notes/document-transaction'
+import { moveItemToPlacement, resolvePlacementInput } from './library-tool-helpers'
+import { normalizeTagsInput } from './materials-shared'
 import {
   DocEditError,
   applyEdits,
@@ -131,7 +137,8 @@ export async function searchDocsHandler(params: {
   query?: string
   page?: number
   pageSize?: number
-  wikiId?: number
+  libraryId?: number
+  folderId?: number
 }): Promise<string> {
   const tr = getDocsToolTexts()
   // An omitted / blank query means "list documents" (most recently updated first). The model
@@ -146,7 +153,8 @@ export async function searchDocsHandler(params: {
     query,
     page,
     pageSize,
-    wikiId: params.wikiId
+    libraryId: params.libraryId,
+    folderId: params.folderId
   })
 
   if (result.hits.length === 0) {
@@ -166,6 +174,11 @@ export async function searchDocsHandler(params: {
       ? mainFormat(tr.docs.listHeader, { count })
       : mainFormat(tr.docs.searchHeader, { query, count, mode: result.mode })
   ]
+  const locations = await getItemLocations(
+    'doc',
+    result.hits.map((doc) => doc.docId)
+  )
+  const locationByDoc = new Map(locations.map((location) => [location.item_id, location]))
 
   for (const doc of result.hits) {
     if (isList) {
@@ -180,6 +193,10 @@ export async function searchDocsHandler(params: {
       lines.push(`    ${mainFormat(tr.docs.tagsLabel, { tags: doc.tags.join(tr.listSeparator) })}`)
     }
     if (doc.summary) lines.push(`    ${mainFormat(tr.docs.summaryLabel, { summary: doc.summary })}`)
+    const location = locationByDoc.get(doc.docId)
+    if (location) {
+      lines.push(`    ${mainFormat(tr.docs.locationLabel, { path: location.path_label })}`)
+    }
     if (!isList && doc.snippet) {
       lines.push(`    ${mainFormat(tr.docs.searchSnippetLabel, { snippet: doc.snippet })}`)
     }
@@ -316,13 +333,17 @@ export async function getDocHandler(params: {
     })
   }
 
-  const tags = doc.tags
-    ? `\n${mainFormat(tr.docs.tagsLabel, {
-        tags: (JSON.parse(doc.tags) as string[]).join(tr.listSeparator)
-      })}`
-    : ''
+  const tagList = tagsFromColumn(doc.tags)
+  const tags =
+    tagList.length > 0
+      ? `\n${mainFormat(tr.docs.tagsLabel, { tags: tagList.join(tr.listSeparator) })}`
+      : ''
   const summary = doc.summary
     ? `\n${mainFormat(tr.docs.summaryLabel, { summary: doc.summary })}`
+    : ''
+  const itemLocation = await getItemLocation('doc', doc.id)
+  const location = itemLocation
+    ? `\n${mainFormat(tr.docs.locationLabel, { path: itemLocation.path_label })}`
     : ''
   const rangeInfo =
     startLine !== 1 || endLine !== total
@@ -355,6 +376,7 @@ export async function getDocHandler(params: {
     mainFormat(tr.docs.getHeader, { title: doc.title, docId: doc.id }) +
       tags +
       summary +
+      location +
       `\n${mainFormat(tr.docs.getMeta, { revision, lineCount: total })}${
         rangeInfo ? `\n${rangeInfo.replace(/^ · /, '')}` : ''
       }`,
@@ -456,28 +478,41 @@ export async function findInDocHandler(params: {
 export async function createDocHandler(params: {
   title: string
   summary?: string
-  tags?: string
+  tags?: string | string[] | null
   content?: string
+  libraryId?: number
+  folderId?: number
+  folderPath?: string
 }): Promise<string> {
   const tr = getDocsToolTexts()
   if (!params.title?.trim()) return tr.docs.titleRequired
-  const { addDoc } = await import('../../database/mapper/notes/document')
+  const resolved = await resolvePlacementInput({
+    libraryId: params.libraryId,
+    folderId: params.folderId,
+    folderPath: params.folderPath
+  })
+  if (!resolved.ok) return resolved.message
+  const { createLibraryDocument } = await import('../../database/mapper/notes/library')
   const content = params.content ?? ''
-  const id = await addDoc({
+  const id = await createLibraryDocument({
+    libraryId: resolved.placement.libraryId,
+    folderId: resolved.placement.folderId,
     title: params.title,
     summary: params.summary ?? null,
-    tags: params.tags ?? null,
-    content: content || null,
-    image: null
+    tags: normalizeTagsInput(params.tags) ?? null,
+    content: content || null
   })
-  return mainFormat(tr.docs.created, { id, title: params.title, revision: revisionOf(content) })
+  return [
+    mainFormat(tr.docs.created, { id, title: params.title, revision: revisionOf(content) }),
+    mainFormat(tr.docs.locationLabel, { path: resolved.placement.pathLabel })
+  ].join('\n')
 }
 
 export async function updateDocHandler(params: {
   docId: number
   title?: string
   summary?: string
-  tags?: string
+  tags?: string | string[] | null
   content?: string
   expectedRevision?: string
 }): Promise<string> {
@@ -501,7 +536,7 @@ export async function updateDocHandler(params: {
   const updates: Record<string, string | null> = {}
   if (params.title !== undefined) updates.title = params.title
   if (params.summary !== undefined) updates.summary = params.summary
-  if (params.tags !== undefined) updates.tags = params.tags
+  if (params.tags !== undefined) updates.tags = normalizeTagsInput(params.tags) ?? null
   if (params.content !== undefined && params.content !== currentContent) {
     updates.content = params.content
   }
@@ -519,6 +554,29 @@ export async function updateDocHandler(params: {
     docId: params.docId,
     title: params.title ?? doc.title,
     revision
+  })
+}
+
+export async function moveDocHandler(params: {
+  docId: number
+  libraryId?: number
+  folderId?: number
+  folderPath?: string
+}): Promise<string> {
+  const tr = getDocsToolTexts()
+  const doc = await loadDoc(params.docId)
+  if (!doc) return mainFormat(tr.docs.notFound, { docId: params.docId })
+  const result = await moveItemToPlacement('doc', params.docId, {
+    libraryId: params.libraryId,
+    folderId: params.folderId,
+    folderPath: params.folderPath
+  })
+  if (!result.ok) return result.message
+  broadcastDocChanged(params.docId, 'updated')
+  return mainFormat(tr.docs.moved, {
+    docId: params.docId,
+    from: result.from.path_label,
+    to: result.to.path_label
   })
 }
 

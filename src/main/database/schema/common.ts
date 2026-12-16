@@ -2,7 +2,7 @@ import { pgTable, serial, text, timestamp, real, unique } from 'drizzle-orm/pg-c
 
 /**
  * Images table: primary key is md5(dataUrl), data holds the full data URL.
- * documents_content / wiki / music_folders / music_tracks reference it via the image_id foreign key.
+ * documents_content / library_folders / todo_items / music_folders / music_tracks reference it via the image_id foreign key.
  */
 export const images = pgTable('images', {
   id: text().primaryKey().notNull(),

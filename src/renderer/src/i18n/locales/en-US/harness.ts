@@ -393,13 +393,48 @@ export const harnessEnUS: typeof harnessZhCN = {
     /** Right-side persistent terminal panel (human UI) */
     terminalPanel: {
       title: 'Terminal',
-      runningCount: '{{count}} running',
+      tabTagAi: 'AI',
+      tabTagLocal: 'Local',
+      newLocal: 'New local terminal',
+      agentEmpty: 'No AI terminal sessions in this conversation',
+      agentEmptyHint: 'Sessions appear here after the model calls terminal_open in full-access mode, with live command status and output.',
+      agentStatusIdle: 'Idle',
+      agentStatusExited: 'Exited',
+      agentStatusTimedOut: 'Last command timed out (it may still be running)',
+      agentRunningFor: 'Running · {{duration}}',
+      agentModelUnread: '{{count}} chars unread by model',
+      agentCopy: 'Copy output',
+      agentClose: 'Close session',
+      agentWaitingOutput: 'Waiting for output…',
+      agentNoTranscript: 'No output yet',
       loading: 'Loading terminal sessions…',
       tooMany: 'At most 3 terminals per conversation',
       noShell: 'No usable shell found (pwsh / cmd / bash)',
       failed: 'Terminal operation failed, please retry',
       closed: 'Terminal closed',
       exited: 'Process exited with code {{code}}'
+    },
+    /** Dedicated cards for model-side terminal_* tool calls in the chat */
+    terminalCard: {
+      open: 'Open terminal',
+      read: 'Read terminal output',
+      close: 'Close terminal',
+      list: 'Terminal sessions',
+      running: 'Running…',
+      timedOut: 'Timed out',
+      chars: '{{count}} chars',
+      chars_one: '{{count}} char',
+      chars_other: '{{count}} chars',
+      truncated: 'Truncated',
+      binary: 'Binary output',
+      alive: 'Alive',
+      closed: 'Closed',
+      unread: '{{count}} chars unread by model',
+      sessionCount: '{{count}} sessions',
+      sessionCount_one: '{{count}} session',
+      sessionCount_other: '{{count}} sessions',
+      openSession: 'View in terminal panel',
+      viewOutput: 'View call output'
     },
     /** Start page: tool launcher (sidebar "Start") */
     startPage: {
@@ -527,7 +562,7 @@ export const harnessEnUS: typeof harnessZhCN = {
         'I can analyze your documents, pull out the key information, and map how they relate.',
       subtitleTodo:
         'Tell me anything important and I will keep track of it and turn it into to-dos.',
-      subtitleKnowledge: 'I can organize scattered documents into a knowledge base for you.'
+      subtitleKnowledge: 'I can organize scattered documents into a library for you.'
     },
     loading: {
       generating: 'Generating...'

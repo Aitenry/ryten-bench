@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react'
-import { Modal, Input, Button, Tag as AntTag, Typography } from '@renderer/ui'
-import { theme } from '@renderer/ui'
+import { Modal, Input, Typography } from '@renderer/ui'
 import { getTagsArray } from '@renderer/utils/document'
 import { useTranslation } from '@renderer/i18n'
+import CoverUploader, { COVER_ASPECT } from './CoverUploader'
+import TagsField from './TagsField'
 
 const { Text } = Typography
 
@@ -20,10 +21,8 @@ export interface DocPropertiesModalProps {
  * Replaces the former large dialog that contained the editor — body editing is fully inline now.
  */
 const DocPropertiesModal: React.FC<DocPropertiesModalProps> = ({ open, doc, onClose, onSave }) => {
-  const { token } = theme.useToken()
   const { t } = useTranslation()
   const [editTags, setEditTags] = useState<string[]>([])
-  const [tagInput, setTagInput] = useState('')
   const [editImage, setEditImage] = useState<string | null>(null)
   const [editSummary, setEditSummary] = useState('')
   const [saving, setSaving] = useState(false)
@@ -33,40 +32,8 @@ const DocPropertiesModal: React.FC<DocPropertiesModalProps> = ({ open, doc, onCl
       setEditTags(getTagsArray(doc.tags))
       setEditImage(doc.image)
       setEditSummary(doc.summary ?? '')
-      setTagInput('')
     }
   }, [open, doc])
-
-  const handleAddTag = useCallback(
-    (e: React.KeyboardEvent<HTMLInputElement>): void => {
-      if (e.key === 'Enter' && tagInput.trim()) {
-        e.preventDefault()
-        if (!editTags.includes(tagInput.trim())) {
-          setEditTags([...editTags, tagInput.trim()])
-        }
-        setTagInput('')
-      }
-    },
-    [tagInput, editTags]
-  )
-
-  const handleRemoveTag = useCallback(
-    (tagToRemove: string): void => {
-      setEditTags(editTags.filter((tag) => tag !== tagToRemove))
-    },
-    [editTags]
-  )
-
-  const handleSelectImage = useCallback(async (): Promise<void> => {
-    try {
-      const result = await window.api.file.selectImageFile(true)
-      if (result?.isImage) {
-        setEditImage(result.dataUrl)
-      }
-    } catch (error) {
-      console.error('Failed to select image:', error)
-    }
-  }, [])
 
   const handleSave = useCallback(async (): Promise<void> => {
     setSaving(true)
@@ -97,86 +64,8 @@ const DocPropertiesModal: React.FC<DocPropertiesModalProps> = ({ open, doc, onCl
       centered
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-        {/* Tags */}
-        <div>
-          <Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 6 }}>
-            {t('notes.field.tags')}
-          </Text>
-          <div
-            style={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              gap: 6,
-              alignItems: 'center',
-              padding: '8px 10px',
-              border: `1px solid ${token.colorBorderSecondary}`,
-              borderRadius: 8,
-              background: token.colorFillQuaternary
-            }}
-          >
-            {editTags.map((tag) => (
-              <AntTag
-                key={tag}
-                closable
-                onClose={() => handleRemoveTag(tag)}
-                color="processing"
-                style={{ margin: 0 }}
-              >
-                {tag}
-              </AntTag>
-            ))}
-            <Input
-              placeholder={
-                editTags.length === 0
-                  ? t('notes.field.tagPlaceholder')
-                  : t('notes.field.tagPlaceholderMore')
-              }
-              value={tagInput}
-              onChange={(e) => setTagInput(e.target.value)}
-              onKeyDown={handleAddTag}
-              variant="borderless"
-              size="small"
-              style={{ flex: 1, minWidth: 100 }}
-            />
-          </div>
-        </div>
-
-        {/* Cover */}
-        <div>
-          <Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 6 }}>
-            {t('notes.field.cover')}
-          </Text>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
-            <Button type="default" onClick={handleSelectImage}>
-              {editImage ? t('notes.field.changeImage') : t('notes.field.uploadImage')}
-            </Button>
-            {editImage && (
-              <Button type="default" danger onClick={() => setEditImage(null)}>
-                {t('notes.field.removeImage')}
-              </Button>
-            )}
-          </div>
-          {editImage && (
-            <div
-              style={{
-                width: '100%',
-                maxHeight: 200,
-                overflow: 'hidden',
-                borderRadius: 8,
-                marginTop: 8,
-                border: `1px solid ${token.colorBorderSecondary}`
-              }}
-            >
-              <img
-                src={editImage}
-                alt={t('notes.field.coverAlt')}
-                style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-              />
-            </div>
-          )}
-        </div>
-
-        {/* Summary */}
+        <TagsField value={editTags} onChange={setEditTags} />
+        <CoverUploader value={editImage} onChange={setEditImage} aspect={COVER_ASPECT} />
         <div>
           <Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 6 }}>
             {t('notes.field.summary')}

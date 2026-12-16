@@ -22,7 +22,7 @@ import GraphSettings from '@renderer/components/notes/settings/GraphSettings'
 import SystemDataSettings from '@system-data-settings'
 
 /**
- * Settings page registry (AI assistant / knowledge base / system data).
+ * Settings page registry (AI assistant / notes library / system data).
  *
  * - The `assistant` group (agents / skills / memory / MCP) renders on the separate "More" page
  *   (pages/More.tsx);

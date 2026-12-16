@@ -1441,6 +1441,7 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
               block.tool!.output = chunk.tool.output
               block.tool!.status = chunk.tool.status
               block.tool!.card = chunk.tool.card
+              block.tool!.turnScoped = chunk.tool.turnScoped
               block.tool!.images = chunk.tool.images
               block.tool!.name = chunk.tool.name
             } else {
@@ -1453,6 +1454,7 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
                   status: 'completed',
                   id: chunk.tool.id,
                   card: chunk.tool.card,
+                  turnScoped: chunk.tool.turnScoped,
                   images: chunk.tool.images
                 }
               })
@@ -1617,6 +1619,7 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
                   c.tool.output = sa.tool.output
                   c.tool.status = 'completed'
                   c.tool.card = sa.tool.card
+                  c.tool.turnScoped = sa.tool.turnScoped
                   break
                 }
               }

@@ -35,6 +35,11 @@ import type { ChangeRecorder } from '../../../data-platform/app/change-recorder.
 import type { DocumentPayload } from '../../../data-platform/adapters/local/appliers/documents.ts'
 import { notifyLocalChange } from '../../../data-platform/local-change.ts'
 import { saveImageInTransaction } from './image-transaction.ts'
+import {
+  ensureEntryAtRootTx,
+  placeEntryTx,
+  recordEntryDeleteForItemTx
+} from './library-placement-tx.ts'
 
 const DATASET = 'notes.documents' as const
 
@@ -152,7 +157,11 @@ export async function addDocTx(
   db: Orm,
   recorder: ChangeRecorder,
   doc: AddDocInput,
-  options: { record?: boolean } = {}
+  options: {
+    record?: boolean
+    /** Unified-library placement for items created inside a library folder. */
+    placement?: { libraryId: number; folderId: number | null }
+  } = {}
 ): Promise<number> {
   let recorded = false
   const docId = await db.transaction(async (tx) => {
@@ -172,6 +181,23 @@ export async function addDocTx(
       insert into documents_content (doc_id, image_id, content)
       values (${docId}, ${imageId}, ${contentValue})
     `)
+
+    if (options.placement) {
+      await placeEntryTx(
+        tx,
+        {
+          libraryId: options.placement.libraryId,
+          folderId: options.placement.folderId,
+          kind: 'document',
+          itemId: docId
+        },
+        recorder,
+        options.record !== false
+      )
+    } else {
+      // Content created through legacy channels or AI tools stays visible in the unified library.
+      await ensureEntryAtRootTx(tx, 'document', docId, recorder, options.record !== false)
+    }
 
     if (options.record !== false) {
       await recorder.recordUpsert(tx, {
@@ -323,6 +349,30 @@ async function removeDeletedDocumentFromIndex(docId: number): Promise<void> {
  * `options.removeFromIndex` overrides the best-effort retrieval-index cleanup (tests inject it to
  * avoid loading the Electron-bound indexer); defaults to the real `removeDocumentFromIndex`.
  */
+/** Deletes one document inside an existing transaction (shared by deleteDocTx and library/folder deletes). */
+export async function deleteDocInTx(
+  tx: ExecuteHandle,
+  recorder: ChangeRecorder,
+  id: number,
+  options: { record?: boolean } = {}
+): Promise<number> {
+  const record = options.record !== false
+  // Placement tombstone must be recorded while the document row still exists for id mapping.
+  await recordEntryDeleteForItemTx(tx, recorder, 'document', id, record)
+  await tx.execute(sql`delete from documents_content where doc_id = ${id}`)
+  const deleted = await tx.execute(sql`delete from documents where id = ${id} returning id`)
+  const changes = deleted.rows.length
+  await cleanGraphRefs(tx, [id])
+  if (changes > 0 && record) {
+    await recorder.recordDelete(tx as never, {
+      dataset: DATASET,
+      localId: String(id),
+      baseCursor: 0
+    })
+  }
+  return changes
+}
+
 export async function deleteDocTx(
   db: Orm,
   recorder: ChangeRecorder,
@@ -330,28 +380,12 @@ export async function deleteDocTx(
   options: { record?: boolean; removeFromIndex?: DocumentIndexCleanup } = {}
 ): Promise<number> {
   let recorded = false
-  const changes = await db.transaction(async (tx) => {
-    // 1. Delete the document content
-    await tx.execute(sql`delete from documents_content where doc_id = ${id}`)
-
-    // 2. Delete the document itself
-    const deleted = await tx.execute(sql`delete from documents where id = ${id} returning id`)
-    const changes = deleted.rows.length
-
-    // 3. Remove references to this document from graph entities/relations (delete the row when
-    // source_note_ids becomes empty)
-    await cleanGraphRefs(tx, [id])
-
-    if (changes > 0 && options.record !== false) {
-      await recorder.recordDelete(tx, {
-        dataset: DATASET,
-        localId: String(id),
-        baseCursor: 0
-      })
-      recorded = true
-    }
-    return changes
-  })
+  const changes = await db.transaction(async (tx) =>
+    deleteDocInTx(tx, recorder, id, {
+      record: options.record
+    })
+  )
+  if (changes > 0 && options.record !== false) recorded = true
   if (recorded) notifyLocalChange()
   // NOTES-S4: await the index/cache cleanup before returning. It used to be fire-and-forget in the
   // mapper after the commit, so a quit (or a rejected promise) right after the delete could leave
@@ -368,4 +402,9 @@ export async function deleteDocTx(
     }
   }
   return changes
+}
+
+/** Best-effort retrieval-index cleanup for a document deleted inside another transaction. */
+export async function cleanupDeletedDocumentIndex(docId: number): Promise<void> {
+  await removeDeletedDocumentFromIndex(docId)
 }

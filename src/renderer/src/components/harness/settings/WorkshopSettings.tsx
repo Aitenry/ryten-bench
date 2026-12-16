@@ -455,7 +455,7 @@ const WorkshopSettings: React.FC<WorkshopSettingsProps> = ({ embedded = false })
             }
             if (draft.lastReport) {
               flags.push(
-                <Tag key="report" color={draft.lastReport.ok ? 'blue' : 'red'} bordered={false}>
+                <Tag key="report" color={draft.lastReport.ok ? undefined : 'red'} bordered={false}>
                   {draft.lastReport.ok
                     ? t('workshopSettings.state.verified')
                     : t('workshopSettings.state.verifyFailed', {

@@ -8,7 +8,7 @@ import type { GraphToolbarProps } from '../../../types/notes'
 const { Text } = Typography
 
 const GraphToolbar: React.FC<GraphToolbarProps> = ({
-  wikiTitle,
+  title,
   isLoading,
   searchQuery,
   entityCount,
@@ -71,7 +71,7 @@ const GraphToolbar: React.FC<GraphToolbarProps> = ({
         }}
       >
         <Space wrap>
-          <Text strong>{wikiTitle}</Text>
+          <Text strong>{title}</Text>
         </Space>
 
         <Flex gap={8} align="center">
@@ -112,9 +112,9 @@ const GraphToolbar: React.FC<GraphToolbarProps> = ({
                       onClose={onClose}
                       style={{
                         marginInlineEnd: 4,
-                        background: '#1677ff12',
-                        border: '1px solid #1677ff30',
-                        color: '#1677ff',
+                        background: 'var(--rb-fill-tertiary)',
+                        border: '1px solid var(--rb-border-secondary)',
+                        color: 'var(--rb-text-secondary)',
                         borderRadius: 12,
                         paddingInline: 8,
                         display: 'flex',

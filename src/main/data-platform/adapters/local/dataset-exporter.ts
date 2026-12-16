@@ -16,8 +16,8 @@
  *
  * ## Supported datasets
  *
- * `notes.documents`, `notes.todos`, `notes.todo-dependencies`, `notes.wikis`, `notes.images`,
- * `notes.document-links`, `assistant.topics`, `assistant.messages`, `assistant.usage`,
+ * `notes.documents`, `notes.todos`, `notes.todo-dependencies`, `notes.libraries`,
+ * `notes.library-entries`, `notes.images`, `assistant.topics`, `assistant.messages`, `assistant.usage`,
  * `assistant.schedules` and `assistant.schedule-runs` have an exporter (the datasets whose appliers
  * and canonical payloads exist). `settings.app` is supported only when a settings store reader is wired: it is a single
  * entity read from `settings.json`, not a database table, so the exporter cannot produce it without
@@ -26,11 +26,11 @@
  * with `supports()`; an explicit request for an unsupported dataset is the caller's error and
  * surfaces as `invalid-argument`.
  *
- * For `notes.wikis` the directory rows are embedded in the wiki payload (see `appliers/wiki.ts`),
- * and their portable ids are created through the same `syncIdFor()` identity map the sync recorder
- * uses (`local_id` prefixed with `dir:`). For `notes.images` the identity is content-addressed: the
- * local key is the md5 of the data URL and the portable id is its deterministic UUIDv5, so no
- * random id is generated for an image.
+ * For `notes.libraries` the folder rows are embedded in the library payload (see
+ * `appliers/libraries.ts`), and their portable ids are created through the same `syncIdFor()`
+ * identity map the sync recorder uses (`local_id` prefixed with `folder:`). For `notes.images`
+ * the identity is content-addressed: the local key is the md5 of the data URL and the portable
+ * id is its deterministic UUIDv5, so no random id is generated for an image.
  *
  * `notes.document-links` exports one entity per `directory_documents` row: its payload references
  * the document's and directory's portable ids, and its entity id is the deterministic UUIDv5 of that
@@ -80,8 +80,10 @@ import { DatasetAdapterError } from './errors.ts'
 import { isSupportedBackupDataset } from './supported-datasets.ts'
 import {
   documentPayloadFromRow,
-  documentLinkPayload,
   imagePayloadFromRow,
+  libraryEntryPayloadFromRow,
+  libraryFolderPayloads,
+  libraryPayloadFromRow,
   messagePayloadFromRow,
   schedulePayloadFromRow,
   scheduleRunPayloadFromRow,
@@ -89,16 +91,18 @@ import {
   todoDependencyPayload,
   todoPayloadFromRow,
   topicPayloadFromRow,
-  wikiDirectoryPayloads,
-  wikiPayloadFromRow,
+  type LibraryFolderSourceRow,
   type ScheduleRowPayloadSource,
   type ScheduleRunRowPayloadSource,
   type TopicPayloadRow,
-  type UsageRowPayloadSource,
-  type WikiDirectorySourceRow
+  type UsageRowPayloadSource
 } from './payloads.ts'
-import { documentLinkSyncId, ensureDocumentLinkMapping } from './appliers/document-links.ts'
 import { ensureEntityMapping } from './appliers/deferred.ts'
+import {
+  libraryEntrySyncId,
+  type LibraryEntryKind
+} from './appliers/library-entry-identity.ts'
+import { libraryFolderLocalId } from './appliers/library-identity.ts'
 import { imageIdFromDataUrl, imageSyncIdFromImageId, parseImagePayload } from './appliers/images.ts'
 import { messageSyncId } from './appliers/messages.ts'
 import { scheduleRunSyncId } from './appliers/schedule-runs.ts'
@@ -113,7 +117,6 @@ import {
 import { todoDependencySyncId } from './appliers/todo-dependencies.ts'
 import { workspaceKeyForPath } from './appliers/topics.ts'
 import { usagePayloadFromRow, usageSyncId } from './appliers/usage.ts'
-import { wikiDirectoryLocalId } from './appliers/wiki.ts'
 import type { PgliteTransaction } from './sync-store.ts'
 
 /**
@@ -152,17 +155,17 @@ interface DocumentExportRow {
   content: string | null
 }
 
-/** `wiki` metadata row; all selected columns are TEXT/nullable TEXT. */
-interface WikiExportRow {
+/** `libraries` metadata row; all selected columns are TEXT/nullable TEXT. */
+interface LibraryExportRow {
   id: number
-  title: string
+  name: string
   summary: string | null
-  image_id: string | null
+  sort_order: number | null
 }
 
-/** `wiki_directories` row plus the wiki it belongs to; ids stay local until mapped. */
-interface WikiDirectoryExportRow extends WikiDirectorySourceRow {
-  wiki_id: number
+/** `library_folders` row plus the library it belongs to; ids stay local until mapped. */
+interface LibraryFolderExportRow extends LibraryFolderSourceRow {
+  library_id: number
 }
 
 /** `images` row; the payload is the data URL and the id must be its md5. */
@@ -171,11 +174,13 @@ interface ImageExportRow {
   data: string
 }
 
-/** One `directory_documents` row; `sort_order` is nullable in the schema and defaults to 0. */
-interface DocumentLinkExportRow {
+/** One `library_entries` row; one of document_id/todo_id is set by the schema check. */
+interface LibraryEntryExportRow {
   id: number
-  directory_id: number
-  doc_id: number
+  library_id: number
+  folder_id: number | null
+  document_id: number | null
+  todo_id: number | null
   sort_order: number | null
 }
 
@@ -297,8 +302,8 @@ export class PgliteDatasetExporter implements DatasetExporter {
     switch (dataset) {
       case 'notes.documents':
         return this.exportDocuments(tx)
-      case 'notes.document-links':
-        return this.exportDocumentLinks(tx)
+      case 'notes.library-entries':
+        return this.exportLibraryEntries(tx)
       case 'notes.todos':
         return this.exportTodos(tx)
       case 'notes.todo-dependencies':
@@ -307,8 +312,8 @@ export class PgliteDatasetExporter implements DatasetExporter {
         return this.exportSchedules(tx)
       case 'assistant.schedule-runs':
         return this.exportScheduleRuns(tx)
-      case 'notes.wikis':
-        return this.exportWikis(tx)
+      case 'notes.libraries':
+        return this.exportLibraries(tx)
       case 'notes.images':
         return this.exportImages(tx)
       case 'assistant.topics':
@@ -470,93 +475,100 @@ export class PgliteDatasetExporter implements DatasetExporter {
     return entities
   }
 
-  /**
-   * Exports one entity per `directory_documents` row (the `notes.document-links` set).
-   *
-   * The payload references the document's `notes.documents` sync id and the directory's
-   * `notes.wikis` `dir:` sync id; the entity id is the deterministic UUIDv5 of that pair, so the
-   * exporter does not invent an identity — it derives the same member id the sync recorder would.
-   * A missing reference mapping is created through `syncIdFor()` (a link written before the platform
-   * was enabled has no mapping yet), and the link's own mapping is repaired so a restore and a later
-   * local write reuse the same portable id.
-   */
-  private async exportDocumentLinks(tx: PgliteTransaction): Promise<BackupEntityPayload[]> {
-    const result = await tx.execute(sql`
-      select id, directory_id, doc_id, sort_order
-      from directory_documents
-      order by id
+  /** Exports every library with its complete folder tree embedded. */
+  private async exportLibraries(tx: PgliteTransaction): Promise<BackupEntityPayload[]> {
+    const libraryResult = await tx.execute(sql`
+      select id, name, summary, sort_order from libraries order by id
     `)
-    const entities: BackupEntityPayload[] = []
-    for (const row of result.rows as unknown as DocumentLinkExportRow[]) {
-      const { syncId: documentId } = await this.recorder.syncIdFor(
-        tx,
-        'notes.documents',
-        String(row.doc_id)
-      )
-      const { syncId: directoryId } = await this.recorder.syncIdFor(
-        tx,
-        'notes.wikis',
-        wikiDirectoryLocalId(row.directory_id)
-      )
-      const entityId = documentLinkSyncId(documentId, directoryId)
-      await ensureDocumentLinkMapping(tx, String(row.id), entityId)
-      entities.push({
-        entityId,
-        payload: canonicalJson(documentLinkPayload(documentId, directoryId, row.sort_order ?? 0))
-      })
-    }
-    return entities
-  }
-
-  /**
-   * Exports every wiki with its complete directory tree embedded.
-   *
-   * The directory portable ids are created through the recorder's identity map, using the same
-   * `dir:` local-id prefix the applier resolves (`appliers/wiki.ts`). They are created before the
-   * payload is built so the tree builder can sort siblings by their portable id (a stable order
-   * independent of local serial keys).
-   */
-  private async exportWikis(tx: PgliteTransaction): Promise<BackupEntityPayload[]> {
-    const wikiResult = await tx.execute(sql`
-      select id, title, summary, image_id from wiki order by id
+    const folderResult = await tx.execute(sql`
+      select id, library_id, parent_id, name, summary, tags, image_id, sort_order
+      from library_folders order by id
     `)
-    const directoryResult = await tx.execute(sql`
-      select id, wiki_id, parent_id, name, sort_order from wiki_directories order by id
-    `)
-    const directoriesByWiki = new Map<number, WikiDirectoryExportRow[]>()
-    for (const row of directoryResult.rows as unknown as WikiDirectoryExportRow[]) {
-      const bucket = directoriesByWiki.get(row.wiki_id) ?? []
+    const foldersByLibrary = new Map<number, LibraryFolderExportRow[]>()
+    for (const row of folderResult.rows as unknown as LibraryFolderExportRow[]) {
+      const bucket = foldersByLibrary.get(row.library_id) ?? []
       bucket.push(row)
-      directoriesByWiki.set(row.wiki_id, bucket)
+      foldersByLibrary.set(row.library_id, bucket)
     }
-    const directorySyncIds = new Map<number, string>()
-    for (const row of directoryResult.rows as unknown as WikiDirectoryExportRow[]) {
+    const folderSyncIds = new Map<number, string>()
+    for (const row of folderResult.rows as unknown as LibraryFolderExportRow[]) {
       const { syncId } = await this.recorder.syncIdFor(
         tx,
-        'notes.wikis',
-        wikiDirectoryLocalId(row.id)
+        'notes.libraries',
+        libraryFolderLocalId(row.id)
       )
-      directorySyncIds.set(row.id, syncId)
+      folderSyncIds.set(row.id, syncId)
     }
     const entities: BackupEntityPayload[] = []
-    for (const row of wikiResult.rows as unknown as WikiExportRow[]) {
-      const { syncId } = await this.recorder.syncIdFor(tx, 'notes.wikis', String(row.id))
+    for (const row of libraryResult.rows as unknown as LibraryExportRow[]) {
+      const { syncId } = await this.recorder.syncIdFor(tx, 'notes.libraries', String(row.id))
       try {
-        const directories = wikiDirectoryPayloads(
-          directoriesByWiki.get(row.id) ?? [],
-          (localId) => directorySyncIds.get(localId) as string
+        const folders = libraryFolderPayloads(
+          foldersByLibrary.get(row.id) ?? [],
+          (localId) => folderSyncIds.get(localId) as string
         )
         entities.push({
           entityId: syncId,
-          payload: canonicalJson(wikiPayloadFromRow(row, directories))
+          payload: canonicalJson(libraryPayloadFromRow(row, folders))
         })
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         throw new DatasetAdapterError(
           'invalid-payload',
-          `Cannot export wiki ${row.id} to dataset notes.wikis: ${message}`
+          `Cannot export library ${row.id} to dataset notes.libraries: ${message}`
         )
       }
+    }
+    return entities
+  }
+
+  /**
+   * Exports one entity per `library_entries` row using the deterministic placement entity id
+   * derived from `(kind, item sync id)`.
+   */
+  private async exportLibraryEntries(tx: PgliteTransaction): Promise<BackupEntityPayload[]> {
+    const result = await tx.execute(sql`
+      select id, library_id, folder_id, document_id, todo_id, sort_order
+      from library_entries order by id
+    `)
+    const entities: BackupEntityPayload[] = []
+    for (const row of result.rows as unknown as LibraryEntryExportRow[]) {
+      const kind: LibraryEntryKind = row.document_id !== null ? 'doc' : 'todo'
+      const itemLocalId = row.document_id ?? row.todo_id
+      if (itemLocalId === null) continue
+      const { syncId: itemSyncId } = await this.recorder.syncIdFor(
+        tx,
+        kind === 'doc' ? 'notes.documents' : 'notes.todos',
+        String(itemLocalId)
+      )
+      const { syncId: librarySyncId } = await this.recorder.syncIdFor(
+        tx,
+        'notes.libraries',
+        String(row.library_id)
+      )
+      let folderSyncId: string | null = null
+      if (row.folder_id !== null) {
+        const mapping = await this.recorder.syncIdFor(
+          tx,
+          'notes.libraries',
+          libraryFolderLocalId(row.folder_id)
+        )
+        folderSyncId = mapping.syncId
+      }
+      const entityId = libraryEntrySyncId(kind, itemSyncId)
+      await ensureEntityMapping(tx, 'notes.library-entries', String(row.id), entityId)
+      entities.push({
+        entityId,
+        payload: canonicalJson(
+          libraryEntryPayloadFromRow({
+            kind,
+            itemId: itemSyncId,
+            libraryId: librarySyncId,
+            folderId: folderSyncId,
+            order: row.sort_order ?? 0
+          })
+        )
+      })
     }
     return entities
   }

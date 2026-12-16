@@ -36,9 +36,9 @@ export const enUSData: typeof zhCNData = {
   },
   datasets: {
     notesDocuments: 'Note documents',
-    notesDocumentLinks: 'Note folder links',
     notesImages: 'Note images',
-    notesWikis: 'Knowledge bases',
+    notesLibraries: 'Libraries and folders',
+    notesLibraryEntries: 'Library placements',
     notesTodos: 'Todo items',
     notesTodoDependencies: 'Todo dependencies',
     assistantTopics: 'Conversation topics',

@@ -15,11 +15,52 @@
  * Channels are always `harness:terminal-*`, following the AI assistant plugin's lifecycle.
  */
 import { homedir } from 'node:os'
+import { BrowserWindow } from 'electron'
 import logger from 'electron-log'
 import type { IpcHandlerMap } from '../register'
 import { MAX_SESSIONS_PER_TOPIC, terminalSessions } from '../../runtime/harness/terminal-sessions'
 import { getTopicById, getWorkspaceById } from '../../database/mapper/harness/harness'
 import { chatTopicDir, ensureChatTopicDir } from '../../services/harness/chat/workspace'
+import { safeSend } from '../../safe-send'
+
+export const TERMINAL_EVENTS = {
+  updated: 'harness:terminal-updated'
+} as const
+
+/**
+ * Push terminal session changes to every window (observer panel / chat cards refresh).
+ * Session/command transitions are delivered immediately; output bursts are coalesced per session
+ * to one notification every ~80ms, matching the PTY terminal's batching philosophy.
+ */
+export function wireTerminalEvents(): () => void {
+  const notify = (topicId: number, sessionId: string): void => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) {
+        safeSend(win.webContents, TERMINAL_EVENTS.updated, { topicId, sessionId })
+      }
+    }
+  }
+  const pendingOutput = new Map<string, { topicId: number; timer: NodeJS.Timeout }>()
+  const unsubscribe = terminalSessions.subscribe((event) => {
+    if (event.kind !== 'output') {
+      notify(event.topicId, event.sessionId)
+      return
+    }
+    if (pendingOutput.has(event.sessionId)) return
+    const timer = setTimeout(() => {
+      const entry = pendingOutput.get(event.sessionId)
+      if (!entry) return
+      pendingOutput.delete(event.sessionId)
+      notify(event.topicId, event.sessionId)
+    }, 80)
+    pendingOutput.set(event.sessionId, { topicId: event.topicId, timer })
+  })
+  return () => {
+    unsubscribe()
+    for (const entry of pendingOutput.values()) clearTimeout(entry.timer)
+    pendingOutput.clear()
+  }
+}
 
 /** Resolve the terminal root directory / default cwd for a topic (same source as the workspacePath injected by the tool runtime) */
 async function resolveScope(
@@ -91,7 +132,8 @@ export function terminalIpcHandlers(): IpcHandlerMap {
   /**
    * Send a command. `waitMs` is passed small by the panel (commands may run for a long time):
    * wait a short while for immediate output, and on timeout still return partial output
-   * normally; the panel then polls for ongoing output with `terminal-peek`.
+   * normally; the observer panel pulls the full transcript with `terminal-transcript` and listens
+   * for `harness:terminal-updated` events.
    * The user side likewise has no tier restriction.
    */
   handle(
@@ -118,14 +160,15 @@ export function terminalIpcHandlers(): IpcHandlerMap {
     }
   )
 
-  /** Read-only output snapshot (non-consuming): used for panel polling */
-  /** Read-only output snapshot (non-consuming): used for panel polling; `raw: true` keeps ANSI for xterm rendering */
-  handle('terminal-peek', (payload: { sessionId?: unknown; maxChars?: unknown; raw?: unknown }) => {
+  /** Read-only full transcript snapshot for the observer panel (not the model's unread ring) */
+  handle('terminal-transcript', (payload: { sessionId?: unknown; maxChars?: unknown }) => {
     const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId : ''
-    if (!sessionId) return { ok: false, error: 'invalid-session' }
+    if (!sessionId) return { ok: false, error: 'session-not-found' }
     const rawMax = Number(payload?.maxChars)
-    const maxChars = Number.isFinite(rawMax) ? Math.max(1_000, Math.min(80_000, rawMax)) : 20_000
-    return terminalSessions.peek(sessionId, maxChars, { raw: payload?.raw === true })
+    const maxChars = Number.isFinite(rawMax)
+      ? Math.max(1_000, Math.min(256_000, rawMax))
+      : 100_000
+    return terminalSessions.transcript(sessionId, maxChars)
   })
 
   /** Close a session (terminates the whole tree; idempotent) */

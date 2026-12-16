@@ -244,57 +244,18 @@ export const SkeletonDashboard: React.FC<{ dark?: boolean }> = ({ dark }) => {
       style={{ ...skeletonVars(palette), flex: 1, minWidth: 0, minHeight: 0, overflowY: 'auto' }}
     >
       <SkeletonStyle />
-      <div style={{ maxWidth: 860, margin: '0 auto', padding: '36px 40px 56px' }}>
-        <SkeletonBlock w={210} h={26} r={8} />
-        <div style={{ marginTop: 10, marginBottom: 24 }}>
-          <SkeletonBlock w={280} h={12} r={5} />
-        </div>
-
-        <div className="flex" style={{ gap: 12, marginBottom: 24 }}>
-          {[0, 1, 2].map((i) => (
-            <div
-              key={i}
-              style={{
-                flex: 1,
-                minWidth: 0,
-                padding: '16px 18px',
-                borderRadius: 12,
-                border: `1px solid ${palette.hairline}`
-              }}
-            >
-              <div className="flex items-center" style={{ gap: 8, marginBottom: 10 }}>
-                <SkeletonBlock w={15} h={15} r={4} />
-                <SkeletonBlock w={48} h={10} r={5} />
+      <div className="notes-lib-view" style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
+        <div
+          className="notes-lib-inner"
+          style={{ maxWidth: 1160, margin: '0 auto', padding: '24px 24px 64px' }}
+        >
+          <div className="notes-lib-grid">
+            {[0, 1, 2, 3, 4, 5].map((i) => (
+              <div key={i} style={{ aspectRatio: '5 / 6' }}>
+                <SkeletonBlock h={300} r={16} style={{ height: '100%' }} />
               </div>
-              <SkeletonBlock w={42} h={22} r={6} />
-              <div style={{ marginTop: 8 }}>
-                <SkeletonBlock w={106} h={10} r={5} />
-              </div>
-            </div>
-          ))}
-        </div>
-
-        <div className="flex" style={{ gap: 12, marginBottom: 28 }}>
-          {[0, 1, 2].map((i) => (
-            <div key={i} style={{ flex: 1, minWidth: 0 }}>
-              <SkeletonBlock h={42} r={10} />
-            </div>
-          ))}
-        </div>
-
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
-          {[0, 1].map((col) => (
-            <div key={col}>
-              <div style={{ marginBottom: 12 }}>
-                <SkeletonBlock w={92} h={12} r={5} />
-              </div>
-              <div className="flex flex-col" style={{ gap: 8 }}>
-                {[0, 1, 2, 3].map((i) => (
-                  <SkeletonBlock key={i} h={36} r={8} />
-                ))}
-              </div>
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
       </div>
     </div>

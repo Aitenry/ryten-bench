@@ -4,7 +4,7 @@ import logger from 'electron-log'
 /**
  * Minimal helpers for main-process IPC registration and reversible side effects (used by core).
  *
- * System-level features (AI assistant / knowledge base) use these functions to mount their handler
+ * System-level features (AI assistant / notes library) use these functions to mount their handler
  * maps directly on `ipcMain`: channel names are plain `harness:*` / `notes:*`, they do not go
  * through the plugin host's namespace validation and have no enable/disable layer — they start with
  * the app and stop with the app.

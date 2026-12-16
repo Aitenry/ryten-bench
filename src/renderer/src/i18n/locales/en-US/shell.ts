@@ -171,7 +171,7 @@ export const enUSShell: typeof zhCNShell = {
   build: {
     initializing: 'Initializing',
     initializingMessage: 'Initializing...',
-    unknownWiki: 'Knowledge base #{{id}}',
+    unknownScope: 'Library graph',
     progressSummary: '{{phase}} {{percent}}% — {{message}}',
     completedSummary: '{{entityCount}} entities, {{relationCount}} relations',
     completedSummary_one: '{{entityCount}} entities, {{relationCount}} relations',

@@ -1,6 +1,6 @@
 /**
  * Pure image row write, shared by the notes transaction cores through `image-transaction.ts`
- * (the app-wide ORM `image.ts` and the wiki/document transactions all save covers/images there).
+ * (the app-wide ORM `image.ts` and the library/document transactions all save covers/images there).
  *
  * This module intentionally imports neither Electron nor the mapper ORM singleton: the caller passes
  * its transaction handle in, so the image row commits or rolls back together with the entity that

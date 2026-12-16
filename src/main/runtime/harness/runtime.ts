@@ -914,6 +914,8 @@ task is non-blocking: it returns a session id immediately and runs in the top-ba
       spill: this.spillRef.current,
       usageSink: { push: (record) => this.recordUsage(record) },
       drainInjections,
+      // The main graph must honor the model's configured tool-call budget (not the graph default)
+      maxToolCalls: this.maxToolCalls,
       // Recompute visibility on every model call so a plan approval inside this turn can expose
       // the write/execute tools immediately. No revision shortcut: the interaction policy can
       // change without a tool-pack revision.
@@ -960,6 +962,8 @@ task is non-blocking: it returns a session id immediately and runs in the top-ba
       queue: this.queueRef,
       spill: this.spillRef.current,
       usageSink: { push: (record) => this.recordUsage(record) },
+      // The main graph must honor the model's configured tool-call budget (not the graph default)
+      maxToolCalls: this.maxToolCalls,
       getTools: () =>
         this.applyLiveInteractionPolicy(
           registry ? this.liveRawTools(topicId, registry) : this.rawTools

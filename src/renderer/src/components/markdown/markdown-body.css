@@ -8,9 +8,9 @@
   --md-pre-code-color: #1f2937;
   --md-blockquote-border: #d1d5db;
   --md-th-td-border: #d1d5db;
-  --md-search-highlight-bg: #bfdbfe;
-  --md-search-highlight-color: #1e40af;
-  --md-search-highlight-current-bg: #3b82f6;
+  --md-search-highlight-bg: #e5e7eb;
+  --md-search-highlight-color: #111827;
+  --md-search-highlight-current-bg: #6b7280;
   --md-search-highlight-current-color: #ffffff;
 }
 
@@ -22,10 +22,10 @@
   --md-pre-code-color: #f3f4f6;
   --md-blockquote-border: #4b5563;
   --md-th-td-border: #4b5563;
-  --md-search-highlight-bg: #1e3a5f;
-  --md-search-highlight-color: #93c5fd;
-  --md-search-highlight-current-bg: #2563eb;
-  --md-search-highlight-current-color: #ffffff;
+  --md-search-highlight-bg: #3f3f46;
+  --md-search-highlight-color: #f4f4f5;
+  --md-search-highlight-current-bg: #d4d4d8;
+  --md-search-highlight-current-color: #18181b;
 }
 
 .markdown-body h1 {

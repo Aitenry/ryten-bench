@@ -43,6 +43,10 @@ import type {
   TeamBoardSnapshot,
   TeamModeView,
   TeamTaskEventView,
+  TerminalSessionEvent,
+  TerminalSessionView,
+  TerminalShellKind,
+  TerminalTranscriptResult,
   TodoItem,
   TurnFinal,
   TurnUsageView,
@@ -135,31 +139,8 @@ export interface McpResourceContentEntry {
   blob?: string
 }
 
-/** Persistent terminal session (matches the main process terminal-sessions view) */
-export type TerminalShellKind = 'pwsh' | 'cmd' | 'sh'
-
-export interface TerminalSessionView {
-  sessionId: string
-  shell: TerminalShellKind
-  cwd: string
-  createdAt: number
-  alive: boolean
-  unreadChars: number
-}
-
-/** One terminal output snapshot (non-consuming; used by panel polling) */
-export interface TerminalPeekView {
-  ok: true
-  sessionId: string
-  alive: boolean
-  shell: TerminalShellKind
-  cwd: string
-  createdAt: number
-  text: string
-  truncated: boolean
-  droppedChars: number
-  binary: boolean
-}
+/** Persistent terminal session types live in shared/harness/types (re-exported for existing imports) */
+export type { TerminalSessionView, TerminalShellKind, TerminalTranscriptResult, TerminalSessionEvent }
 
 /** User-side real terminal (node-pty) session view */
 export type PtyShellKind = 'pwsh' | 'cmd' | 'sh'
@@ -1231,9 +1212,9 @@ export const harnessApi = {
   /**
    * Persistent terminal (right-side panel).
    *
-   * Shares the same session manager as the model's terminal_* tools; `open` / `send` only run
-   * in the full-permission mode (the main process validates again; the renderer just disables
-   * the buttons early), while `peek` / `close` are always available.
+   * Shares the same session manager as the model's terminal_* tools. The renderer panel lists
+   * sessions and reads the observer transcript through `harness:terminal-transcript` /
+   * `harness:terminal-updated`; model-side open/send behavior belongs to the tools.
    */
   terminal: {
     list: (topicId: number) =>
@@ -1261,10 +1242,8 @@ export const harnessApi = {
           }
         | { ok: false; error: string; detail?: string }
       >,
-    peek: (payload: { sessionId: string; maxChars?: number; raw?: boolean }) =>
-      invoke('harness:terminal-peek', payload) as Promise<
-        TerminalPeekView | { ok: false; error: string }
-      >,
+    transcript: (payload: { sessionId: string; maxChars?: number }) =>
+      invoke('harness:terminal-transcript', payload) as Promise<TerminalTranscriptResult>,
     close: (sessionId: string) =>
       invoke('harness:terminal-close', { sessionId }) as Promise<{
         ok: boolean
@@ -1276,7 +1255,10 @@ export const harnessApi = {
       invoke('harness:terminal-close-topic', { topicId }) as Promise<{
         ok: boolean
         error?: string
-      }>
+      }>,
+    /** Session/command/output change notification (throttled in main for output bursts) */
+    onUpdated: (callback: (payload: TerminalSessionEvent) => void): (() => void) =>
+      on('harness:terminal-updated', (payload) => callback(payload as TerminalSessionEvent))
   },
 
   /**

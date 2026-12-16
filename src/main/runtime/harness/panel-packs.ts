@@ -52,12 +52,12 @@ export function listPanelPacks(options: PanelPackCatalogOptions = {}): PanelPack
         'materials',
         'documents',
         'todos',
-        'knowledge base',
-        'wiki',
+        'libraries',
+        'folders',
         '\u8D44\u6599\u5E93',
         '\u6587\u6863',
         '\u5F85\u529E',
-        '\u77E5\u8BC6\u5E93',
+        '\u76EE\u5F55',
         '\u7B14\u8BB0'
       ],
       members: [toolMember(MATERIALS_TOOL_GROUP)]

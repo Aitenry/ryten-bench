@@ -49,6 +49,11 @@ export interface WorkspaceBridge {
   revealPath: (virtualPath: string) => boolean
   /** Open the tool result detail tab (glob / grep / execute cards) */
   openToolDetail: (request: ToolDetailRequest) => void
+  /**
+   * Open the right-hand terminal panel on the AI terminal monitor (optionally focused on one
+   * live persistent-terminal session created by the model's terminal_* tools).
+   */
+  openTerminal?: (sessionId?: string) => void
 }
 
 export const WorkspaceBridgeContext = createContext<WorkspaceBridge | null>(null)

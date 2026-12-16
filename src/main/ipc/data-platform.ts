@@ -46,7 +46,8 @@ import {
 } from '../database/encryption-key.ts'
 import { applyWorkspaceSettings } from '../database/workspace-settings.ts'
 import { DatasetApplierRegistry } from '../data-platform/adapters/local/appliers/registry.ts'
-import { DocumentLinksApplier } from '../data-platform/adapters/local/appliers/document-links.ts'
+import { LibrariesApplier } from '../data-platform/adapters/local/appliers/libraries.ts'
+import { LibraryEntriesApplier } from '../data-platform/adapters/local/appliers/library-entries.ts'
 import { DocumentsApplier } from '../data-platform/adapters/local/appliers/documents.ts'
 import { ImagesApplier } from '../data-platform/adapters/local/appliers/images.ts'
 import { MessagesApplier } from '../data-platform/adapters/local/appliers/messages.ts'
@@ -58,7 +59,6 @@ import { TodoApplier } from '../data-platform/adapters/local/appliers/todos.ts'
 import { TodoDependenciesApplier } from '../data-platform/adapters/local/appliers/todo-dependencies.ts'
 import { TopicsApplier } from '../data-platform/adapters/local/appliers/topics.ts'
 import { UsageApplier } from '../data-platform/adapters/local/appliers/usage.ts'
-import { WikisApplier } from '../data-platform/adapters/local/appliers/wiki.ts'
 import { createPgliteSyncedEntityStore } from '../data-platform/adapters/local/synced-entities.ts'
 import type { ChangeLogDb } from '../data-platform/adapters/local/change-log.ts'
 import { getSyncStatus } from '../data-platform/adapters/local/sync-status.ts'
@@ -422,9 +422,9 @@ export function createDataPlatformService(): DataPlatformService {
   const userDataDir = app.getPath('userData')
   const appliers = new DatasetApplierRegistry()
     .register('notes.documents', new DocumentsApplier())
-    .register('notes.document-links', new DocumentLinksApplier())
+    .register('notes.libraries', new LibrariesApplier())
+    .register('notes.library-entries', new LibraryEntriesApplier())
     .register('notes.images', new ImagesApplier())
-    .register('notes.wikis', new WikisApplier())
     .register('notes.todos', new TodoApplier())
     // Task-plan edges are a set of (task, prerequisite) members; a missing todo defers the edge.
     .register('notes.todo-dependencies', new TodoDependenciesApplier())

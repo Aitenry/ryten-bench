@@ -23,9 +23,10 @@ import {
   deleteTodoHandler,
   getTodoHandler,
   listTodosHandler,
+  moveTodoHandler,
   updateTodoHandler
 } from './todos'
-import { missingParamText } from './materials-shared'
+import { missingParamText, tagsInputSchema } from './materials-shared'
 
 export const MATERIALS_TODOS_SEARCH_TOOL = 'materials_todos_search'
 export const MATERIALS_TODOS_READ_TOOL = 'materials_todos_read'
@@ -36,13 +37,14 @@ export const MATERIALS_TODOS_EDIT_TOOL = 'materials_todos_edit'
 // Search — list/filter to-dos (no command: the tool is the operation)
 // ============================================================================
 
-const SEARCH_DESCRIPTION = `Materials · to-do search — filter the to-do list by status / priority / category / keyword and return ids with summaries.
+const SEARCH_DESCRIPTION = `Materials · to-do search — filter to-dos by status / priority / keyword and library/folder placement, returning ids with summary, tags and location.
 
 After obtaining a todoId, use materials_todos_read for the body and timestamps. Priority 0 = P0 (highest) … 7 = P7 (lowest);
-status 0 = to-do / 1 = in progress / 2 = done. Paginate with page / pageSize.`
+status 0 = to-do / 1 = in progress / 2 = done. Paginate with page / pageSize. Narrow to one library with libraryId, or to a
+folder subtree with folderId.`
 
 const searchSchema = z.object({
-  query: z.string().optional().describe('Search text (title / content / category)'),
+  query: z.string().optional().describe('Search text (title / content / summary / tags)'),
   status: z
     .number()
     .int()
@@ -57,8 +59,19 @@ const searchSchema = z.object({
     .max(7)
     .optional()
     .describe('Filter by priority: 0=P0 (highest) … 7=P7 (lowest)'),
-  category: z.string().optional().describe('Filter by category'),
   includeDone: z.boolean().optional().describe('Include completed items (default true)'),
+  libraryId: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe('Only list todos placed in this library'),
+  folderId: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe('Only list todos in this folder and its nested subfolders'),
   page: z.number().int().min(1).optional().describe('Page number (default 1)'),
   pageSize: z.number().int().min(1).max(100).optional().describe('Page size')
 })
@@ -69,9 +82,10 @@ async function dispatchSearch(params: SearchParams): Promise<string> {
   return listTodosHandler({
     status: params.status,
     priority: params.priority,
-    category: params.category,
     query: params.query,
     includeDone: params.includeDone,
+    libraryId: params.libraryId,
+    folderId: params.folderId,
     page: params.page,
     pageSize: params.pageSize
   })
@@ -90,7 +104,7 @@ export function buildMaterialsTodosSearchTool(): StructuredToolInterface {
 // Read — one to-do in full
 // ============================================================================
 
-const READ_DESCRIPTION = `Materials · to-do detail — read one to-do's body and timestamps: todoId.
+const READ_DESCRIPTION = `Materials · to-do detail — read one to-do's body, summary, tags, location and timestamps: todoId.
 
 Use materials_todos_search for lists / filtering.`
 
@@ -120,22 +134,34 @@ export function buildMaterialsTodosReadTool(): StructuredToolInterface {
 // Write — add / update / delete one to-do
 // ============================================================================
 
-const WRITE_COMMANDS = ['todo.add', 'todo.update', 'todo.delete'] as const
+const WRITE_COMMANDS = ['todo.add', 'todo.update', 'todo.move', 'todo.delete'] as const
 
-const WRITE_DESCRIPTION = `Materials · to-do write — create, update or delete a single to-do.
+const WRITE_DESCRIPTION = `Materials · to-do write — create a to-do in a library folder, update it, move it, or delete it.
 
-  todo.add     create: title, content?, priority?, due_date?(YYYY-MM-DD), category?
-  todo.update  update: todoId, title?, content?, status?, priority?, due_date?, category?
+  todo.add     create: title, content?, summary?, tags? (string array or JSON array string), priority?, due_date?(YYYY-MM-DD),
+               libraryId?, folderId? or folderPath? (location defaults to the default library root; folderPath uses "/" between names)
+  todo.update  update: todoId, title?, content?, summary?, tags?, status?, priority?, due_date?
+  todo.move    move to another folder/library: todoId, libraryId?, folderId? or folderPath? (at least one target; libraryId alone = library root)
   todo.delete  delete: todoId
 
 Priority 0 = P0 (highest) … 7 = P7 (lowest); status 0 = to-do / 1 = in progress / 2 = done; due_date is YYYY-MM-DD,
-and null clears the due date or category. To update several to-dos (status / priority / due date / category) use materials_todos_edit.`
+and null clears the due date. To update several to-dos (status / priority / due date) use materials_todos_edit.`
 
 const writeSchema = z.object({
   command: z.enum(WRITE_COMMANDS).describe('Operation to run; see the tool description'),
-  todoId: z.number().int().positive().optional().describe('[todo.update/todo.delete] Todo ID'),
+  todoId: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe('[todo.update/todo.move/todo.delete] Todo ID'),
   title: z.string().optional().describe('[todo.add/todo.update] Title'),
   content: z.string().optional().describe('[todo.add/todo.update] Full body content (Markdown)'),
+  summary: z.string().nullable().optional().describe('[todo.add/todo.update] Short card summary'),
+  tags: tagsInputSchema
+    .nullable()
+    .optional()
+    .describe('[todo.add/todo.update] Tags as a string array or JSON array string'),
   status: z
     .number()
     .int()
@@ -151,7 +177,22 @@ const writeSchema = z.object({
     .optional()
     .describe('[todo] 0=P0 (highest) … 7=P7 (lowest)'),
   due_date: z.string().nullable().optional().describe('[todo] Due date YYYY-MM-DD; null clears'),
-  category: z.string().nullable().optional().describe('[todo] Category; null clears')
+  libraryId: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe('[todo.add/todo.move] Target library ID'),
+  folderId: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe('[todo.add/todo.move] Target folder ID'),
+  folderPath: z
+    .string()
+    .optional()
+    .describe('[todo.add/todo.move] Target folder path using "/" (empty or "/" = library root)')
 })
 
 type WriteParams = z.infer<typeof writeSchema>
@@ -165,9 +206,13 @@ async function dispatchWrite(params: WriteParams): Promise<string> {
         addTodoHandler({
           title: params.title!,
           content: params.content,
+          summary: params.summary ?? undefined,
+          tags: params.tags ?? undefined,
           priority: params.priority,
           due_date: params.due_date,
-          category: params.category
+          libraryId: params.libraryId,
+          folderId: params.folderId,
+          folderPath: params.folderPath
         })
       )
     case 'todo.update':
@@ -177,10 +222,21 @@ async function dispatchWrite(params: WriteParams): Promise<string> {
           todoId: params.todoId!,
           title: params.title,
           content: params.content,
+          summary: params.summary,
+          tags: params.tags,
           status: params.status,
           priority: params.priority,
-          due_date: params.due_date,
-          category: params.category
+          due_date: params.due_date
+        })
+      )
+    case 'todo.move':
+      return (
+        missingParamText(p, ['todoId']) ||
+        moveTodoHandler({
+          todoId: params.todoId!,
+          libraryId: params.libraryId,
+          folderId: params.folderId,
+          folderPath: params.folderPath
         })
       )
     case 'todo.delete':
@@ -204,7 +260,7 @@ export function buildMaterialsTodosWriteTool(): StructuredToolInterface {
 
 const EDIT_DESCRIPTION = `Materials · to-do batch edit — update shared fields on several to-dos at once; only supplied fields change.
 
-Parameters: ids (required), status?, priority?, due_date?, category?
+Parameters: ids (required), status?, priority?, due_date?
 Status 0 = to-do / 1 = in progress / 2 = done; priority 0 = P0 (highest) … 7 = P7 (lowest); due_date is YYYY-MM-DD,
 and null clears it. For a single to-do use materials_todos_write with todo.update.`
 
@@ -222,12 +278,7 @@ const editSchema = z.object({
     .string()
     .nullable()
     .optional()
-    .describe('New due date YYYY-MM-DD for every listed item; null clears'),
-  category: z
-    .string()
-    .nullable()
-    .optional()
-    .describe('New category for every listed item; null clears')
+    .describe('New due date YYYY-MM-DD for every listed item; null clears')
 })
 
 type EditParams = z.infer<typeof editSchema>
@@ -240,8 +291,7 @@ async function dispatchEdit(params: EditParams): Promise<string> {
       ids: params.ids!,
       status: params.status,
       priority: params.priority,
-      due_date: params.due_date,
-      category: params.category
+      due_date: params.due_date
     })
   )
 }

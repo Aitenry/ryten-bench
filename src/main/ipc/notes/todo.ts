@@ -1,26 +1,18 @@
 import logger from 'electron-log'
 import { mainMessages } from '../../i18n'
 import type { IpcHandlerMap } from '../register'
-import { deleteNodePosition } from '../../database/mapper/notes/node-position'
 import {
   getTodoItemById,
-  getTodoItemByTitle,
-  getTodoItemsByPriority,
-  getTodoItemsByStatus,
   getAllTodoItems,
-  getTodoItemsPaginated,
-  getTodoItemsByDueDate,
   deleteTodoItem,
   updateTodoItem,
-  addTodoItem,
-  TodoItemRow
+  TodoItemWriteUpdate
 } from '../../database/mapper/notes/todo'
 import {
   addDependency,
   deleteDependency,
   deleteAllDependenciesForTask,
-  getAllDependencies,
-  getAllTasksWithDependencies
+  getAllDependencies
 } from '../../database/mapper/notes/todo-dependencies'
 
 /**
@@ -55,39 +47,6 @@ export const todoIpcHandlers: IpcHandlerMap = {
     }
   },
 
-  'notes:todo-items-get-by-title': async (title: string) => {
-    try {
-      return await getTodoItemByTitle(title)
-    } catch (error) {
-      logger.error('Error in notes:todo-items-get-by-title:', error)
-      throw error
-    }
-  },
-
-  'notes:todo-items-get-by-priority': async (priority: number) => {
-    try {
-      return await getTodoItemsByPriority(priority)
-    } catch (error) {
-      logger.error('Error in notes:todo-items-get-by-priority:', error)
-      throw error
-    }
-  },
-
-  'notes:todo-items-get-by-completed-status': async (status: number | boolean) => {
-    try {
-      // Fix: this was previously wired to getTodoItemsByPriority (a priority query), corrupting the
-      // semantics; accepts both booleans (true=completed=2 / false=incomplete=0) and numbers
-      const normalized = typeof status === 'boolean' ? (status ? 2 : 0) : status
-      if (![0, 1, 2].includes(normalized)) {
-        throw new Error(mainMessages().error.invalidStatus)
-      }
-      return await getTodoItemsByStatus(normalized)
-    } catch (error) {
-      logger.error('Error in notes:todo-items-get-by-completed-status:', error)
-      throw error
-    }
-  },
-
   'notes:todo-items-get-schedule': async (limit?: number, offset?: number) => {
     try {
       // Bounded by default (PERF-05): the mapper caps the page at TODO_LIST_MAX_LIMIT; callers that
@@ -99,34 +58,7 @@ export const todoIpcHandlers: IpcHandlerMap = {
     }
   },
 
-  'notes:todo-items-get-paginated': async (page: number, pageSize: number) => {
-    try {
-      return await getTodoItemsPaginated(page, pageSize)
-    } catch (error) {
-      logger.error('Error in notes:todo-items-get-paginated:', error)
-      throw error
-    }
-  },
-
-  'notes:todo-items-get-by-due-date': async (dueDate: string) => {
-    try {
-      return await getTodoItemsByDueDate(dueDate)
-    } catch (error) {
-      logger.error('Error in notes:todo-items-get-by-due-date:', error)
-      throw error
-    }
-  },
-
-  'notes:todo-items-add': async (todoItem: Omit<TodoItemRow, 'id'>) => {
-    try {
-      return await addTodoItem(todoItem)
-    } catch (error) {
-      logger.error('Error in notes:todo-items-add:', error)
-      throw error
-    }
-  },
-
-  'notes:todo-items-update': async (id: number, updates: Partial<Omit<TodoItemRow, 'id'>>) => {
+  'notes:todo-items-update': async (id: number, updates: TodoItemWriteUpdate) => {
     try {
       // Status enum validation (fix: any integer used to be writable while the frontend only
       // accepts 0/1/2; null is rejected too)
@@ -146,9 +78,6 @@ export const todoIpcHandlers: IpcHandlerMap = {
       // Also clean up all dependency relations of this task
       deleteAllDependenciesForTask(id).catch((err) =>
         logger.error('Failed to delete dependencies for todo:', err)
-      )
-      deleteNodePosition(`todo-${id}`).catch((err) =>
-        logger.error('Failed to delete node position for todo:', err)
       )
       return result
     } catch (error) {
@@ -187,15 +116,6 @@ export const todoIpcHandlers: IpcHandlerMap = {
       return await getAllDependencies()
     } catch (error) {
       logger.error('Error in notes:task-deps-get-all:', error)
-      throw error
-    }
-  },
-
-  'notes:task-deps-get-with-tasks': async () => {
-    try {
-      return await getAllTasksWithDependencies()
-    } catch (error) {
-      logger.error('Error in notes:task-deps-get-with-tasks:', error)
       throw error
     }
   }

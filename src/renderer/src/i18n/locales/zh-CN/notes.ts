@@ -16,12 +16,7 @@ export const notesZhCN = {
   notes: {
     /* Nouns (shared by tree section titles, search groups, stat blocks and the breadcrumb fallback) */
     term: {
-      doc: '文档',
-      docLibrary: '文档库',
-      todo: '待办',
-      wiki: '知识库',
-      directory: '目录',
-      graph: '知识图谱',
+      library: '资料库',
       properties: '属性'
     },
     /* To-do / document status names */
@@ -32,7 +27,6 @@ export const notesZhCN = {
     },
     /* Breadcrumb */
     breadcrumb: {
-      root: '笔记',
       docWithId: '文档 {{id}}',
       todoWithId: '待办 {{id}}'
     },
@@ -42,59 +36,43 @@ export const notesZhCN = {
       summary: '摘要',
       tags: '标签',
       cover: '封面',
-      coverImage: '封面图片',
       coverAlt: '封面',
       dueDate: '截止日期',
       priority: '优先级',
       status: '状态',
-      category: '分类',
-      startTime: '开始时间',
-      completedTime: '完成时间',
-      createdTime: '创建时间',
-      updatedTime: '更新时间',
-      directoryName: '目录名称',
       tagPlaceholder: '输入标签后按回车添加',
       tagPlaceholderMore: '继续添加…',
-      selectImage: '选择图片',
       changeImage: '更换图片',
       uploadImage: '上传图片',
-      removeImage: '移除图片'
+      removeImage: '移除图片',
+      coverUploadHint: '点击选择图片，选择后可拖动裁剪'
     },
-    /* Left document tree */
-    tree: {
-      createNamed: '新建{{name}}'
+    crop: {
+      title: '裁剪封面',
+      hint: '拖动图片调整位置，使用滑块或 − / + 缩放；框内区域将作为封面',
+      zoom: '缩放',
+      zoomIn: '放大',
+      zoomOut: '缩小',
+      reset: '重置',
+      apply: '使用此图片',
+      loading: '正在加载图片…',
+      loadFailed: '图片加载失败，请重新选择'
     },
     /* Search within the tree */
     search: {
-      placeholder: '搜索文档 / 待办 / 知识库',
-      noResults: '无匹配结果',
-      /* Inline hint when the keyword (SQL) leg of hybrid search failed: results may be incomplete */
-      degraded: '关键词检索暂不可用，结果可能不完整'
+      noResults: '无匹配结果'
     },
     /* Documents */
     doc: {
       untitled: '未命名文档',
       create: '新建文档',
-      import: '导入文档',
-      importing: '正在导入文档...',
-      importSuccess: '文档导入成功',
-      importFailed: '导入文档失败',
-      importFailedWithReason: '导入文档失败：{{reason}}',
       creating: '正在创建文档...',
       createSuccess: '文档创建成功',
       createFailed: '创建文档失败',
       delete: '删除文档',
-      deleteHard: '彻底删除',
       deleteTitle: '确定要删除文档「{{name}}」吗？',
-      deleting: '正在删除文档...',
-      deleteSuccess: '文档已删除',
-      deleteFailed: '删除文档失败',
-      archiveToOtherDir: '归档到其他目录',
-      archiveToWiki: '归档到知识库',
       createdAt: '创建于 {{date}}',
-      titleWithId: '文档 {{id}}',
       notFound: '文档不存在或已被删除',
-      empty: '暂无文档',
       propsSaved: '文档属性已保存',
       propsSaveFailed: '保存文档属性失败',
       flushFailed: '切换文档时保存失败，刚才的修改可能没有保存',
@@ -108,10 +86,8 @@ export const notesZhCN = {
     todo: {
       untitled: '未命名待办',
       create: '新建待办',
-      addTitle: '添加待办事项',
       editTitle: '待办事项详情',
       titlePlaceholder: '请输入待办事项标题',
-      categoryPlaceholder: '请输入分类',
       contentPlaceholder: '写点什么…支持 Markdown（# 标题、- 列表、``` 代码块）',
       creating: '正在添加待办事项...',
       createSuccess: '待办事项添加成功',
@@ -134,7 +110,6 @@ export const notesZhCN = {
       metaUpdated: '更新 {{time}}',
       metaStarted: '开始 {{time}}',
       metaCompleted: '完成 {{time}}',
-      empty: '暂无待办',
       notFound: '待办不存在或已被删除',
       /* Task dependency editor (a task depends on prerequisite tasks) */
       dependency: {
@@ -143,56 +118,6 @@ export const notesZhCN = {
         addFailed: '添加依赖失败',
         removeFailed: '移除依赖失败'
       }
-    },
-    /* Wikis */
-    wiki: {
-      create: '新建知识库',
-      edit: '编辑知识库',
-      titlePlaceholder: '知识库标题',
-      summaryPlaceholder: '知识库摘要',
-      creating: '正在创建知识库...',
-      createSuccess: '知识库创建成功！',
-      createFailed: '创建知识库失败',
-      saving: '正在保存知识库...',
-      updated: '知识库已更新',
-      saveFailed: '保存知识库失败',
-      delete: '删除知识库',
-      deleteTitle: '确定要删除知识库「{{name}}」吗？',
-      deleteContent: '删除后知识库及其目录结构将被移除，目录中的文档不会被删除。',
-      deleting: '正在删除知识库...',
-      deleted: '知识库已删除',
-      deleteFailed: '删除知识库失败',
-      empty: '暂无知识库',
-      notFound: '知识库不存在或已被删除'
-    },
-    /* Wiki directories */
-    dir: {
-      create: '新建目录',
-      createChild: '新建子目录',
-      createSubTitle: '在「{{name}}」下新建目录',
-      renameTitle: '重命名目录',
-      defaultName: '新目录',
-      creating: '正在创建目录...',
-      createSuccess: '目录创建成功！',
-      saving: '正在保存目录...',
-      saved: '目录已保存',
-      saveFailed: '保存目录失败',
-      delete: '删除目录',
-      deleteTitle: '确定要删除目录「{{name}}」吗？',
-      deleteContent: '目录中的文档不会被删除，只会与目录解除关联。',
-      deleting: '正在删除目录...',
-      deleteSuccess: '目录已删除',
-      deleteFailed: '删除目录失败',
-      removeDoc: '从目录移除',
-      removeDocTitle: '从「{{dir}}」移除「{{name}}」？',
-      removeDocContent: '仅解除目录关联，文档本身不会被删除。',
-      removing: '正在移除...',
-      removed: '已从目录移除',
-      removeFailed: '移除失败'
-    },
-    /* Knowledge graph entry */
-    graph: {
-      view: '查看图谱'
     },
     /* Save status bar for the document / to-do editor */
     editor: {
@@ -210,44 +135,96 @@ export const notesZhCN = {
       created: '创建',
       updated: '更新'
     },
-    /* Home dashboard */
-    dashboard: {
-      greetingNight: '夜深了',
-      greetingMorning: '早上好',
-      greetingAfternoon: '下午好',
-      greetingEvening: '晚上好',
-      welcomeBack: '{{greeting}}，欢迎回来',
-      /* dayjs date format: Chinese keeps the year/month/day wording; English uses the local customary order */
-      dateFormat: 'YYYY 年 M 月 D 日 dddd',
-      subtitle: '从左侧文档树选择内容，或快速新建开始记录',
-      recentUpdate: '最近更新 {{date}}',
-      pendingTodos: '未完成待办',
-      overdueCount_one: '{{count}} 项已逾期',
-      overdueCount_other: '{{count}} 项已逾期',
-      noOverdue: '无逾期',
-      wikiSubtitle: '知识沉淀与归档',
-      todoSection: '待办事项',
-      recentDocsSection: '最近文档',
-      noPendingTodos: '暂无未完成的待办',
-      noDocsHint: '暂无文档，点击「新建文档」开始写作'
-    },
-    /* Archive document dialog */
-    archive: {
-      title: '归档「{{name}}」到知识库目录',
-      ok: '归档',
-      stepWiki: '1. 选择知识库',
-      stepDirectory: '2. 选择目录',
-      selectWikiFirst: '请先选择知识库',
-      noDirectories: '该知识库暂无目录',
-      archiving: '正在归档文档...',
-      success: '文档归档成功！',
-      failed: '归档文档失败'
-    },
+    /* Quiet-style library browser (folder cards, note cards, grid/list views) */
+    library: {
+      create: '新建',
+      more: '更多操作',
+      viewGraph: '查看知识图谱',
+      viewLibraryGraph: '打开资料库图谱',
+      graphBreadcrumb: '知识图谱',
+      search: '搜索',
+      refresh: '刷新资料库',
+      viewMenu: '视图与排序',
+      view: '视图',
+      viewGrid: '网格',
+      viewList: '列表',
+      sortBy: '排序方式',
+      sortManual: '手动顺序',
+      sortModified: '最近修改',
+      sortCreated: '创建日期',
+      sortTitle: '标题',
+      foldersFirst: '文件夹优先',
+      columns: {
+        title: '标题',
+        modified: '修改时间',
+        created: '创建时间'
+      },
+      itemCount_one: '{{count}} 项',
+      itemCount_other: '{{count}} 项',
+      wordCount_one: '{{count}} 字',
+      wordCount_other: '{{count}} 字',
+      updatedAt: '修改于 {{date}}',
+      dueAt: '截止 {{date}}',
+        loading: '正在加载…',
+        loadFailed: '加载资料库失败',
+        switchLibrary: '切换资料库',
+        libraryName: '资料库名称',
+        libraryNamePlaceholder: '例如：工作资料库',
+        newLibrary: '新建资料库',
+        newLibraryEllipsis: '新建资料库…',
+        newLibraryDesc: '每个资料库拥有独立的目录树、文档、待办、搜索范围与视图设置。',
+        createLibrary: '创建资料库',
+        manageLibraries: '管理资料库',
+        manageLibrariesDesc: '切换、创建或删除资料库。删除后该资料库下的目录、文档与待办将一并移除。',
+        current: '当前',
+        deleteLibrary: '删除资料库',
+        renameLibrary: '重命名资料库',
+        lastLibraryHint: '至少保留一个资料库',
+        deleteLibraryTitle: '确定要删除资料库「{{name}}」吗？',
+        deleteLibraryContent: '资料库下的所有目录、文档与待办都会被永久删除，无法恢复。',
+        libraryMeta: '{{folders}} 个目录 · {{items}} 项',
+        searchPlaceholder: '搜索资料库…',
+        emptyTreeHint: '这个资料库还是空的\n点击右上角 + 创建文档、待办或目录',
+        emptyLibraryTitle: '「{{name}}」还是空的',
+        emptyLibraryHint: '新建文档、待办或目录，开始整理这个资料库',
+        emptyFolderTitle: '这个目录还是空的',
+        emptyFolderHint: '在这个目录中新建文档、待办或子目录',
+        newFolder: '新建目录',
+        createContent: '新建内容',
+        newFolderDesc: '新目录会创建在当前目录下，可继续放入文档、待办和子目录。',
+        renameFolder: '重命名',
+        renameFolderDesc: '修改目录名称与描述；目录中的内容不受影响。',
+        createFolder: '创建目录',
+        folderName: '目录名称',
+        folderNamePlaceholder: '例如：2027 预算',
+        folderSummary: '目录描述',
+        folderSummaryPlaceholder: '一句话描述这个目录…',
+        deleteFolder: '删除',
+        deleteFolderTitle: '确定要删除目录「{{name}}」吗？',
+        deleteFolderContent: '默认会将目录下的所有子目录、文档和待办移到上一级目录，不会被删除。',
+        deleteFolderContentsOption: '删除目录下的所有内容',
+        deleteFolderContentsHint: '将永久删除该目录、所有子目录，以及其中的全部文档和待办，无法恢复。',
+        deleteFolderMoveHint: '目录下的所有子目录、文档和待办会移到上一级目录。',
+        folderCreated: '已创建目录「{{name}}」',
+        folderUpdated: '目录已更新',
+        folderSaveFailed: '保存目录失败',
+        folderDeleted: '已删除目录「{{name}}」，内容已移到上一级目录',
+        folderDeletedWithContents: '已删除目录「{{name}}」及其全部内容',
+        folderDeleteFailed: '删除目录失败',
+        libraryCreated: '已创建资料库「{{name}}」',
+        libraryCreateFailed: '创建资料库失败',
+        libraryDeleted: '已删除资料库「{{name}}」',
+        libraryDeleteFailed: '删除资料库失败',
+        libraryUpdated: '资料库已重命名为「{{name}}」',
+        libraryUpdateFailed: '重命名资料库失败',
+        expandFolder: '展开目录',
+        collapseFolder: '收起目录'
+      },
     /* Document properties dialog */
     props: {
       title: '文档属性',
       titleWithDoc: '属性 · {{name}}',
-      summaryPlaceholder: '一句话描述这篇文档…'
+      summaryPlaceholder: '写一句简短摘要…'
     },
     /* Document preview dialog */
     preview: {
@@ -310,11 +287,12 @@ export const notesZhCN = {
       kills: '击杀'
     },
     empty: {
-      noData: '该知识库还没有图谱数据',
+      noData: '当前范围还没有图谱数据',
       startBuild: '开始构建图谱',
       noSelection: '点击图谱中的节点查看详情'
     },
     toolbar: {
+      back: '返回',
       stats: '实体 {{entityCount}} | 关系 {{relationCount}}',
       searchPlaceholder: '搜索实体...',
       allDocs: '全部文档',
@@ -328,7 +306,7 @@ export const notesZhCN = {
     },
     build: {
       confirmTitle: '确认构建图谱',
-      confirmContent: '将为知识库「{{title}}」重新构建知识图谱，已有图谱数据将被清除。确定继续吗？',
+      confirmContent: '将为「{{title}}」重新构建知识图谱，已有图谱数据将被清除。确定继续吗？',
       confirmOk: '确定构建',
       startFailed: '启动构建失败: {{reason}}',
       completed: '图谱构建完成！实体 {{entityCount}}，关系 {{relationCount}}',
@@ -383,7 +361,7 @@ export const notesZhCN = {
       gleaningDescription: '实体抽取后再扫描一次，确保遗漏的实体也被发现',
       gleaningThresholdTitle: 'Gleaning 文档数阈值',
       gleaningThresholdDescription:
-        '仅当知识库文档总数不超过此阈值时才执行 Gleaning，超出则跳过以节省时间',
+        '仅当资料库文档总数不超过此阈值时才执行 Gleaning，超出则跳过以节省时间',
       chunkSizeTitle: '文本分块大小',
       chunkSizeDescription: 'Markdown 文本按标题层级分块时每块的最大字符数'
     },

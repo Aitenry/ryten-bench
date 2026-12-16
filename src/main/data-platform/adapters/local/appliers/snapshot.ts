@@ -31,7 +31,7 @@ export interface SnapshotRowRef {
  * @param deleteOne Domain-specific removal. It must tolerate rows that are already gone (snapshot
  *   application is retried after a crash).
  * @param mappedWhere Optional extra predicate for datasets that share `data_entity_map` with rows
- *   that are not entities of this applier (for example wiki directory mappings).
+ *   that are not entities of this applier (for example folder mappings).
  */
 export async function pruneSnapshotRows(
   tx: PgliteTransaction,

@@ -19,7 +19,7 @@ import { installCloud } from '@cloud'
  *
  * Ownership boundary:
  * - **only** shell capabilities live here;
- * - system feature channels (AI assistant `harness:*` / knowledge base `notes:*`) are in
+ * - system feature channels (AI assistant `harness:*` / notes `notes:*`) are in
  *   `src/main/ipc/harness/**` and `src/main/ipc/notes/**`, registered at startup by
  *   `src/main/system/` — they are part of core, not plugins;
  * - third-party plugin channels go through the plugin's own `main/index.ts` `install(ctx)` +

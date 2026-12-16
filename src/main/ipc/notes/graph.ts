@@ -15,56 +15,57 @@ import {
   deleteEntity,
   deleteRelation,
   getFullGraphData,
-  getBuildJobByWikiId,
+  getBuildJobByScope,
   getLatestBuildJob
 } from '../../database/mapper/notes/graph'
+import type { GraphScope } from '../../../shared/notes/types'
 
 /**
  * Knowledge graph IPC handler map (the library's fifth domain: data query/build/append).
  *
- * All channel names are `notes:<channel>`; the build entry point is a regular invoke channel
- * (handle is its only registration form), so the renderer uses invoke instead of
- * `ipcRenderer.send`. Progress / completion / error are broadcast by the main process, and the
- * renderer subscribes through the preload system bridge (`window.api.system.on`) — the `notes:`
- * channel prefix is allowed, so no extra whitelist entry is needed.
- *
- * Broadcast target: the original implementation used `event.sender` (the frame that started the
- * build); the handler has no event object, so it sends to all live windows — the app has a single
- * main window, so this is semantically equivalent.
+ * Every graph operation is scoped by a `GraphScope` (`libraryId` + optional `folderId`); the
+ * scope is `(libraryId, folderId?)`. Channel names remain under `notes:graph-*`.
  */
 export const HOME_GRAPH_BUILD_START_CHANNEL = 'notes:graph-build-start'
 export const HOME_GRAPH_BUILD_PROGRESS_CHANNEL = 'notes:graph-build-progress'
 export const HOME_GRAPH_BUILD_COMPLETE_CHANNEL = 'notes:graph-build-complete'
 export const HOME_GRAPH_BUILD_ERROR_CHANNEL = 'notes:graph-build-error'
 
-/**
- * Graph build progress event broadcast (sent to all live windows, equivalent to the former
- * event.sender).
- */
+function requireScope(raw: unknown): GraphScope {
+  const record = raw as { libraryId?: unknown; folderId?: unknown } | null
+  const libraryId = Number(record?.libraryId)
+  if (!Number.isInteger(libraryId) || libraryId <= 0) {
+    throw new Error('Invalid graph scope: libraryId must be a positive integer')
+  }
+  const rawFolder = record?.folderId
+  if (rawFolder === null || rawFolder === undefined) return { libraryId, folderId: null }
+  const folderId = Number(rawFolder)
+  if (!Number.isInteger(folderId) || folderId <= 0) {
+    throw new Error('Invalid graph scope: folderId must be a positive integer or null')
+  }
+  return { libraryId, folderId }
+}
+
+/** Graph build event broadcast to every live window. */
 function broadcast(channel: string, payload: unknown): void {
   for (const win of BrowserWindow.getAllWindows()) {
-    safeSend(win.webContents, channel, payload)
+    if (!win.isDestroyed()) safeSend(win.webContents, channel, payload)
   }
 }
 
 /**
- * Bring the entity semantic index up to date after a build/append. This is best-effort: a missing
+ * Bring the entity semantic index up to date after a build/append. Best-effort: a missing
  * embedding model or a provider error must not turn a successful graph build into a failure.
  */
-function scheduleEntityIndex(wikiId: number): void {
+function scheduleEntityIndex(scope: GraphScope): void {
   void import('../../search/entity-index')
-    .then(async ({ indexEntitiesForWiki, resetEntityIndexCache }) => {
-      // A build can merge/delete entities; drop the in-memory map so removed ids do not linger.
+    .then(async ({ indexEntitiesForScope, resetEntityIndexCache }) => {
       resetEntityIndexCache()
-      await indexEntitiesForWiki(wikiId)
+      await indexEntitiesForScope(scope)
     })
-    .catch((error) => logger.warn('[entity-index] Failed to index wiki entities:', error))
+    .catch((error) => logger.warn('[entity-index] Failed to index graph entities:', error))
 }
 
-/**
- * Build the graph model from system settings; returns null when no default model is configured (the
- * caller emits an error event).
- */
 async function createGraphModel(): Promise<BaseChatModel | null> {
   try {
     const defaultModelId = settingsStore.get('defaultModelId') as number | undefined
@@ -75,27 +76,20 @@ async function createGraphModel(): Promise<BaseChatModel | null> {
   }
 }
 
-/** Graph build start (formerly `ipcMain.on('graph-build-start')`, now a regular invoke channel) */
 const graphBuildStartHandler: IpcHandlerMap = {
-  'notes:graph-build-start': async (wikiId: number, config?: Record<string, unknown>) => {
-    // The whole body is wrapped in try (any uncaught throw would keep the renderer from receiving
-    // the error event)
+  'notes:graph-build-start': async (rawScope: GraphScope, config?: Record<string, unknown>) => {
+    let scope: GraphScope | null = null
     try {
-      // When no graph build model is configured, skip the build and emit an error event so the
-      // renderer can show a friendly notice
+      scope = requireScope(rawScope)
       const model = await createGraphModel()
       if (!model) {
         broadcast(HOME_GRAPH_BUILD_ERROR_CHANNEL, {
-          wikiId,
+          scope,
           error: mainMessages().error.graphModelNotConfigured
         })
         return
       }
       const graphService = new KnowledgeGraphService(model)
-      // Read graph build defaults from system settings; values passed by the caller override them.
-      // `maxChunkSize` crosses an IPC boundary reachable from plugins/devtools, so it is normalized
-      // against the shared 500..20000 range instead of being cast blind (NOTES-S1/PERF-04): a
-      // non-finite value falls back to the default and out-of-range values are clamped.
       const graphSettings = settingsStore.get('graph') as GraphSettings | undefined
       const mergedConfig: BuildConfig = {
         maxConcurrency: (config?.maxConcurrency as number) ?? graphSettings?.maxConcurrency ?? 8,
@@ -108,29 +102,27 @@ const graphBuildStartHandler: IpcHandlerMap = {
       }
       try {
         const result = await graphService.buildGraph(
-          wikiId,
-          (progress) => {
-            broadcast(HOME_GRAPH_BUILD_PROGRESS_CHANNEL, progress)
-          },
+          scope,
+          (progress) => broadcast(HOME_GRAPH_BUILD_PROGRESS_CHANNEL, progress),
           mergedConfig
         )
         broadcast(HOME_GRAPH_BUILD_COMPLETE_CHANNEL, {
-          wikiId,
+          scope,
           entityCount: result.entities.length,
           relationCount: result.relations.length
         })
-        scheduleEntityIndex(wikiId)
+        scheduleEntityIndex(scope)
       } catch (error) {
         logger.error('Error in notes:graph-build-start:', error)
         broadcast(HOME_GRAPH_BUILD_ERROR_CHANNEL, {
-          wikiId,
+          scope,
           error: error instanceof Error ? error.message : String(error)
         })
       }
     } catch (error) {
       logger.error('Error in notes:graph-build-start (unexpected):', error)
       broadcast(HOME_GRAPH_BUILD_ERROR_CHANNEL, {
-        wikiId,
+        scope,
         error: error instanceof Error ? error.message : String(error)
       })
     }
@@ -140,9 +132,9 @@ const graphBuildStartHandler: IpcHandlerMap = {
 export const graphIpcHandlers: IpcHandlerMap = {
   ...graphBuildStartHandler,
 
-  'notes:graph-data-get': async (wikiId: number, typeFilter?: string, docIds?: number[]) => {
+  'notes:graph-data-get': async (rawScope: GraphScope, typeFilter?: string, docIds?: number[]) => {
     try {
-      return await getFullGraphData(wikiId, typeFilter, docIds)
+      return await getFullGraphData(requireScope(rawScope), typeFilter, docIds)
     } catch (error) {
       logger.error('Error in notes:graph-data-get:', error)
       throw error
@@ -158,9 +150,9 @@ export const graphIpcHandlers: IpcHandlerMap = {
     }
   },
 
-  'notes:graph-entity-search': async (wikiId: number, query: string) => {
+  'notes:graph-entity-search': async (rawScope: GraphScope, query: string) => {
     try {
-      return await searchEntities(wikiId, query)
+      return await searchEntities(requireScope(rawScope), query)
     } catch (error) {
       logger.error('Error in notes:graph-entity-search:', error)
       throw error
@@ -200,18 +192,18 @@ export const graphIpcHandlers: IpcHandlerMap = {
     }
   },
 
-  'notes:graph-build-status': async (wikiId: number) => {
+  'notes:graph-build-status': async (rawScope: GraphScope) => {
     try {
-      return await getLatestBuildJob(wikiId)
+      return await getLatestBuildJob(requireScope(rawScope))
     } catch (error) {
       logger.error('Error in notes:graph-build-status:', error)
       throw error
     }
   },
 
-  'notes:graph-processed-docs-get': async (wikiId: number) => {
+  'notes:graph-processed-docs-get': async (rawScope: GraphScope) => {
     try {
-      const job = await getBuildJobByWikiId(wikiId)
+      const job = await getBuildJobByScope(requireScope(rawScope))
       if (job?.processed_note_ids) {
         return JSON.parse(job.processed_note_ids) as number[]
       }
@@ -222,33 +214,32 @@ export const graphIpcHandlers: IpcHandlerMap = {
     }
   },
 
-  'notes:graph-docs-append': async (wikiId: number, docIds: number[]) => {
-    // When no graph build model is configured, skip the append flow and emit an error event so the
-    // renderer can show a friendly notice
+  'notes:graph-docs-append': async (rawScope: GraphScope, docIds: number[]) => {
+    const scope = requireScope(rawScope)
     const model = await createGraphModel()
     if (!model) {
       broadcast(HOME_GRAPH_BUILD_ERROR_CHANNEL, {
-        wikiId,
+        scope,
         error: mainMessages().error.graphModelNotConfigured
       })
       return { entitiesAdded: 0, relationsAdded: 0 }
     }
     const graphService = new KnowledgeGraphService(model)
     try {
-      const result = await graphService.appendDocs(wikiId, docIds, (progress) => {
+      const result = await graphService.appendDocs(scope, docIds, (progress) => {
         broadcast(HOME_GRAPH_BUILD_PROGRESS_CHANNEL, progress)
       })
       broadcast(HOME_GRAPH_BUILD_COMPLETE_CHANNEL, {
-        wikiId,
+        scope,
         entityCount: result.entitiesAdded,
         relationCount: result.relationsAdded
       })
-      scheduleEntityIndex(wikiId)
+      scheduleEntityIndex(scope)
       return result
     } catch (error) {
       logger.error('Error in notes:graph-docs-append:', error)
       broadcast(HOME_GRAPH_BUILD_ERROR_CHANNEL, {
-        wikiId,
+        scope,
         error: error instanceof Error ? error.message : String(error)
       })
       throw error

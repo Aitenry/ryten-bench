@@ -78,7 +78,7 @@ export interface HarnessMessage {
 }
 
 /** Tool card semantic category: decides the frontend icon, metadata and "what opens on click" */
-export type ToolCardKind = 'file' | 'dir' | 'search' | 'command'
+export type ToolCardKind = 'file' | 'dir' | 'search' | 'command' | 'terminal'
 
 /** Per-file line stats of one multi-file `apply_patch` card (kept in sync with shared/harness/types.ts) */
 export interface ToolCardPathStat {
@@ -151,6 +151,18 @@ export interface ToolCard {
   jobId?: string
   /** execute: this call only moved the command to the background; results/exit code live in the background job */
   background?: boolean
+  /** terminal_*: persistent-terminal operation represented by this card */
+  terminalOperation?: 'open' | 'send' | 'read' | 'close' | 'list'
+  /** terminal_*: persistent session id */
+  sessionId?: string
+  /** terminal_*: shell kind / startup cwd / liveness / timeout / binary flags */
+  shell?: string
+  cwd?: string
+  timedOut?: boolean
+  alive?: boolean
+  unreadChars?: number
+  binary?: boolean
+  sessionCount?: number
   /** This call has full result details; clicking the card opens them in the right-side panel */
   detail?: boolean
   /** present: the validated deliverables of this turn (absent = nothing was declared) */
@@ -165,6 +177,11 @@ export interface ToolCallDetail {
   id?: string
   /** Custom card data, set only for built-in tools */
   card?: ToolCard
+  /**
+   * Synthetic turn-scoped guard result (skipped tool call): shown in the transcript UI, but history
+   * replay excludes it from the model context because the guard state does not survive the turn.
+   */
+  turnScoped?: boolean
   /** Images carried by tool results (read_image etc.): persisted into conversation blocks for the UI and history replay */
   images?: ToolImageData[]
 }

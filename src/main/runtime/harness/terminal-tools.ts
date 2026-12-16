@@ -17,6 +17,7 @@ import { mainFormat } from '../../i18n'
 import { getTerminalToolTexts, type TerminalToolTexts } from '../../i18n/tool-results-terminal'
 import { isPermissionMode, type PermissionMode } from './permission'
 import { permissionGate } from './permission-gate'
+import { recordToolFacts } from './tool-result-facts'
 import {
   DEFAULT_WAIT_MS,
   MAX_RESULT_CHARS,
@@ -34,6 +35,13 @@ function contextOf(config: unknown): { topicId: number; mode: PermissionMode } {
   const injected = cfg?.configurable?.sandboxMode
   const mode = isPermissionMode(injected) ? injected : permissionGate.modeFor(topicId)
   return { topicId, mode }
+}
+
+/** Tool call id injected by the runtime (used to register structured card facts) */
+function callIdOf(config: unknown): string | undefined {
+  const cfg = config as { configurable?: Record<string, unknown> } | undefined
+  const id = cfg?.configurable?.toolCallId
+  return typeof id === 'string' ? id : undefined
 }
 
 /** Localized permission mode name */
@@ -78,8 +86,11 @@ export function buildTerminalTools(options: { workspacePath?: string }): Structu
     async ({ cwd, shell }, config) => {
       const texts = getTerminalToolTexts()
       const { topicId, mode } = contextOf(config)
+      const callId = callIdOf(config)
       if (mode !== 'danger-full-access') {
-        return mainFormat(texts.denied, { mode: modeLabel(texts, mode) })
+        const denied = mainFormat(texts.denied, { mode: modeLabel(texts, mode) })
+        recordToolFacts(callId, { terminal: { operation: 'open' }, error: denied })
+        return denied
       }
       const result = await terminalSessions.open({
         topicId,
@@ -87,7 +98,20 @@ export function buildTerminalTools(options: { workspacePath?: string }): Structu
         cwd,
         shell
       })
-      if (!result.ok) return errorText(texts, result.error, result.detail)
+      if (!result.ok) {
+        const message = errorText(texts, result.error, result.detail)
+        recordToolFacts(callId, { terminal: { operation: 'open' }, error: message })
+        return message
+      }
+      recordToolFacts(callId, {
+        terminal: {
+          operation: 'open',
+          sessionId: result.session.sessionId,
+          shell: result.session.shell,
+          cwd: result.session.cwd,
+          alive: true
+        }
+      })
       return mainFormat(texts.opened, {
         id: result.session.sessionId,
         shell: result.session.shell,
@@ -117,13 +141,36 @@ export function buildTerminalTools(options: { workspacePath?: string }): Structu
     async ({ session_id, command, wait_ms }, config) => {
       const texts = getTerminalToolTexts()
       const { topicId, mode } = contextOf(config)
+      const callId = callIdOf(config)
       void topicId
       if (mode !== 'danger-full-access') {
-        return mainFormat(texts.denied, { mode: modeLabel(texts, mode) })
+        const denied = mainFormat(texts.denied, { mode: modeLabel(texts, mode) })
+        recordToolFacts(callId, {
+          terminal: { operation: 'send', sessionId: session_id, command },
+          error: denied
+        })
+        return denied
       }
       const sent = await terminalSessions.send(session_id, command, wait_ms ?? DEFAULT_WAIT_MS)
-      if (!sent.ok) return errorText(texts, sent.error)
+      if (!sent.ok) {
+        const message = errorText(texts, sent.error)
+        recordToolFacts(callId, {
+          terminal: { operation: 'send', sessionId: session_id, command },
+          error: message
+        })
+        return message
+      }
       const { result } = sent
+      recordToolFacts(callId, {
+        terminal: {
+          operation: 'send',
+          sessionId: session_id,
+          command,
+          timedOut: result.timedOut,
+          binary: result.binary,
+          unreadChars: result.unreadChars
+        }
+      })
       const header = mainFormat(texts.sendHeader, { id: session_id })
       const notes: string[] = []
       if (result.timedOut)
@@ -163,10 +210,22 @@ export function buildTerminalTools(options: { workspacePath?: string }): Structu
   )
 
   const terminalRead = tool(
-    async ({ session_id, max_chars }) => {
+    async ({ session_id, max_chars }, config) => {
       const texts = getTerminalToolTexts()
+      const callId = callIdOf(config)
       const read = terminalSessions.read(session_id, max_chars ?? MAX_RESULT_CHARS)
-      if (!read.ok) return errorText(texts, read.error, session_id)
+      if (!read.ok) {
+        const message = errorText(texts, read.error, session_id)
+        recordToolFacts(callId, {
+          terminal: { operation: 'read', sessionId: session_id },
+          error: message
+        })
+        return message
+      }
+      recordToolFacts(callId, {
+        terminal: { operation: 'read', sessionId: session_id, binary: read.binary },
+        truncated: read.truncated
+      })
       const header = mainFormat(texts.readHeader, { id: session_id })
       const notes: string[] = []
       if (read.truncated) notes.push(texts.readTruncated)
@@ -197,9 +256,13 @@ export function buildTerminalTools(options: { workspacePath?: string }): Structu
   )
 
   const terminalClose = tool(
-    async ({ session_id }) => {
+    async ({ session_id }, config) => {
       const texts = getTerminalToolTexts()
+      const callId = callIdOf(config)
       const closed = terminalSessions.close(session_id)
+      recordToolFacts(callId, {
+        terminal: { operation: 'close', sessionId: session_id, alive: false }
+      })
       return mainFormat(closed.found ? texts.closed : texts.closeNotFound, { id: session_id })
     },
     {
@@ -216,7 +279,11 @@ export function buildTerminalTools(options: { workspacePath?: string }): Structu
     async (_args, config) => {
       const texts = getTerminalToolTexts()
       const { topicId } = contextOf(config)
+      const callId = callIdOf(config)
       const sessions = terminalSessions.list(topicId)
+      recordToolFacts(callId, {
+        terminal: { operation: 'list', sessionCount: sessions.length }
+      })
       if (sessions.length === 0) return texts.listEmpty
       const header = mainFormat(texts.listHeader, { count: sessions.length })
       const items = sessions.map((session) =>

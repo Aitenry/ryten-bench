@@ -13,6 +13,11 @@ import {
 import { useTranslation } from '@renderer/i18n'
 import SpinningIcon from '@renderer/components/SpinningIcon'
 import { HARNESS_TOP_BAR_HEIGHT } from '../../utils/harness/topBarLayout'
+import {
+  rightPanelIconButtonStyle,
+  rightPanelTabCloseStyle,
+  rightPanelTabStyle
+} from '../../utils/harness/rightPanelTabStyles'
 
 /**
  * In-app browser panel (docked on the right, Chrome-style tabs + tab search).
@@ -525,27 +530,10 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({
                 data-browser-tab-id={tab.id}
                 onClick={() => setActiveId(tab.id)}
                 className="browser-tab-btn flex items-center"
-                style={{
-                  gap: 5,
-                  flex: '0 1 auto',
-                  minWidth: 64,
-                  maxWidth: 140,
-                  height: 30,
-                  margin: 0,
-                  padding: '0 7px 0 8px',
-                  fontSize: 11.5,
-                  color: active ? colorText : colorTextSecondary,
-                  background: active
-                    ? colorBgContainer
-                    : isDarkMode
-                      ? 'rgba(255,255,255,.045)'
-                      : 'rgba(0,0,0,.045)',
-                  borderRadius: 8,
-                  border: `1px solid ${active ? colorBorderSecondary : 'transparent'}`,
-                  cursor: 'pointer',
-                  whiteSpace: 'nowrap',
-                  transition: 'background .12s ease'
-                }}
+                style={rightPanelTabStyle(
+                  { isDarkMode, colorBgContainer, colorText, colorTextSecondary, colorBorderSecondary },
+                  active
+                )}
               >
                 {tab.loading ? (
                   <SpinningIcon size={12}>
@@ -565,16 +553,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({
                     closeTab(tab.id)
                   }}
                   className="browser-tab-close"
-                  style={{
-                    width: 16,
-                    height: 16,
-                    flex: '0 0 auto',
-                    display: 'grid',
-                    placeItems: 'center',
-                    borderRadius: 4,
-                    color: colorTextTertiary,
-                    fontSize: 10
-                  }}
+                  style={rightPanelTabCloseStyle(colorTextTertiary)}
                 >
                   ✕
                 </span>
@@ -587,19 +566,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({
             title={t('harness.browserPanel.newTab')}
             className="browser-icon-btn"
             onClick={openNewTab}
-            style={{
-              width: 26,
-              height: 26,
-              flex: '0 0 auto',
-              border: 'none',
-              borderRadius: 7,
-              background: 'transparent',
-              color: colorTextSecondary,
-              cursor: 'pointer',
-              display: 'grid',
-              placeItems: 'center',
-              marginLeft: 2
-            }}
+            style={rightPanelIconButtonStyle(colorTextSecondary, 2)}
           >
             <RiAddLine size={15} />
           </button>

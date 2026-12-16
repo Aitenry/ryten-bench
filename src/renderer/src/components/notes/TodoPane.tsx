@@ -15,12 +15,16 @@ import {
   RiLinkM
 } from '@remixicon/react'
 import dayjs from 'dayjs'
+import type { Editor } from '@tiptap/react'
 import TipTapMarkdownEditor from '@renderer/components/markdown/TipTapMarkdownEditor'
 import { useMessage } from '@renderer/hooks/useMessage'
 import { useTranslation } from '@renderer/i18n'
 import SpinningIcon from '@renderer/components/SpinningIcon'
 import { notesApi } from '../../api/notes'
 import type { TodoItem } from '../../types/notes'
+import type { DocMeta } from './DocEditorPane'
+import { getTagsArray } from '@renderer/utils/document'
+import { countCharacters } from '@renderer/utils/notes/word-count'
 
 interface TodoPaneProps {
   todoId: number
@@ -34,17 +38,27 @@ interface TodoPaneProps {
   reloadToken?: number
   /** Status transition: shares one implementation with the tree row "⋯" (write to store + refresh tree + make this page re-read) */
   onSetStatus: (todo: TodoItem, status: number) => void | Promise<void>
-  /** Open the properties modal (title / due date / priority / status / category) */
+  /** Open the properties modal (title / due date / priority / status / summary / tags / cover) */
   onOpenProperties: (todo: TodoItem) => void
   /** Called back after the title saves, to update the tree row and breadcrumb in place (saves a full refresh) */
   onTitleSaved: (todoId: number, title: string) => void
+  /** Editor instance ready (drives the shared outline/properties panel on the right) */
+  onEditorReady?: (editor: Editor | null) => void
+  /** Metadata for the right-hand properties section (tags / word count / timestamps) */
+  onMetaChange?: (meta: DocMeta | null) => void
+  /** Body scroll container (drives outline scroll sync; the parent holds the ref) */
+  scrollRef?: React.RefObject<HTMLDivElement | null>
 }
 
 /** Status → i18n key / color (the key is resolved by t() in the component; a module-level table calls no hooks) */
 type TodoStatusKey = 'notes.status.pending' | 'notes.status.doing' | 'notes.status.done'
 
 const STATUS_META: Record<number, { labelKey: TodoStatusKey; color: string; bg: string }> = {
-  0: { labelKey: 'notes.status.pending', color: '#1677ff', bg: 'rgba(22,119,255,0.1)' },
+  0: {
+    labelKey: 'notes.status.pending',
+    color: 'var(--rb-text-secondary)',
+    bg: 'var(--rb-fill-tertiary)'
+  },
   1: { labelKey: 'notes.status.doing', color: '#fa8c16', bg: 'rgba(250,140,22,0.12)' },
   2: { labelKey: 'notes.status.done', color: '#52c41a', bg: 'rgba(82,196,26,0.12)' }
 }
@@ -54,10 +68,10 @@ const PRIORITY_COLORS: Record<number, string> = {
   1: '#fa8c16',
   2: '#fadb14',
   3: '#52c41a',
-  4: '#13c2c2',
-  5: '#1677ff',
-  6: '#2f54eb',
-  7: '#722ed1'
+  4: 'var(--rb-text-secondary)',
+  5: 'var(--rb-text)',
+  6: 'var(--rb-text-secondary)',
+  7: 'var(--rb-text-tertiary)'
 }
 
 type SaveState = 'saved' | 'saving' | 'dirty' | 'error'
@@ -71,7 +85,10 @@ const TodoPane: React.FC<TodoPaneProps> = ({
   reloadToken = 0,
   onSetStatus,
   onOpenProperties,
-  onTitleSaved
+  onTitleSaved,
+  onEditorReady,
+  onMetaChange,
+  scrollRef
 }) => {
   const { token } = theme.useToken()
   const { viewMessage } = useMessage()
@@ -95,10 +112,45 @@ const TodoPane: React.FC<TodoPaneProps> = ({
   const lastSavedRef = useRef<{ title: string; content: string }>({ title: '', content: '' })
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const savingRef = useRef(false)
+  const editorRef = useRef<Editor | null>(null)
+  const todoRef = useRef<TodoItem | null>(null)
+  const metaRef = useRef<DocMeta | null>(null)
 
   /* Parent callbacks go through a ref so save closures never go stale */
   const onTitleSavedRef = useRef(onTitleSaved)
   onTitleSavedRef.current = onTitleSaved
+  const onMetaChangeRef = useRef(onMetaChange)
+  onMetaChangeRef.current = onMetaChange
+
+  /** Publish the right-panel properties (tags / word count / timestamps) to the parent. */
+  const publishMeta = useCallback((row: TodoItem, wordCount?: number): void => {
+    const next: DocMeta = {
+      tags: getTagsArray(row.tags),
+      wordCount: wordCount ?? countCharacters(row.content ?? ''),
+      createdAt: row.created_at ?? undefined,
+      updatedAt: row.updated_at ?? undefined
+    }
+    metaRef.current = next
+    onMetaChangeRef.current?.(next)
+  }, [])
+
+  const handleEditorReady = useCallback(
+    (editor: Editor): void => {
+      editorRef.current = editor
+      const wordCount = countCharacters(editor.state.doc.textContent)
+      const current = metaRef.current
+      if (current) {
+        if (current.wordCount !== wordCount) {
+          metaRef.current = { ...current, wordCount }
+          onMetaChangeRef.current?.(metaRef.current)
+        }
+      } else if (todoRef.current) {
+        publishMeta(todoRef.current, wordCount)
+      }
+      onEditorReady?.(editor)
+    },
+    [onEditorReady, publishMeta]
+  )
 
   /**
    * Persist immediately (title + body written together). Writes only when something actually
@@ -123,6 +175,16 @@ const TodoPane: React.FC<TodoPaneProps> = ({
       lastSavedRef.current = { title: nextTitle, content: nextContent }
       setSaveState('saved')
       setLastSavedAt(new Date())
+      const previousMeta = metaRef.current
+      if (previousMeta) {
+        const nextMeta: DocMeta = {
+          ...previousMeta,
+          wordCount: countCharacters(editorRef.current?.state.doc.textContent ?? nextContent),
+          updatedAt: new Date().toISOString()
+        }
+        metaRef.current = nextMeta
+        onMetaChangeRef.current?.(nextMeta)
+      }
       // Notify only when the title changed (no need to refresh the parent on every body save)
       if (titleChanged) onTitleSavedRef.current(todoId, dbTitle)
     } catch (error) {
@@ -175,6 +237,7 @@ const TodoPane: React.FC<TodoPaneProps> = ({
         const result = await notesApi.todoItems.getById(todoId)
         if (result.length > 0) {
           const row = result[0]
+          todoRef.current = row
           setTodo(row)
           const rowTitle = row.title ?? ''
           const markdown = row.content ?? ''
@@ -184,6 +247,12 @@ const TodoPane: React.FC<TodoPaneProps> = ({
           setTitle(rowTitle)
           setContent(markdown)
           setSaveState('saved')
+          publishMeta(
+            row,
+            editorRef.current
+              ? countCharacters(editorRef.current.state.doc.textContent)
+              : countCharacters(markdown)
+          )
         } else {
           setNotFound(true)
         }
@@ -194,7 +263,7 @@ const TodoPane: React.FC<TodoPaneProps> = ({
         if (!silent) setLoading(false)
       }
     },
-    [todoId]
+    [todoId, publishMeta]
   )
 
   useEffect(() => {
@@ -311,10 +380,27 @@ const TodoPane: React.FC<TodoPaneProps> = ({
     (markdown: string): void => {
       contentRef.current = markdown
       setContent(markdown)
+      const current = metaRef.current
+      if (current) {
+        const wordCount = countCharacters(markdown)
+        if (wordCount !== current.wordCount) {
+          metaRef.current = { ...current, wordCount }
+          onMetaChangeRef.current?.(metaRef.current)
+        }
+      }
       markChanged()
     },
     [markChanged]
   )
+
+  /* Clear editor/meta wiring on unmount (switching todo or leaving the page) */
+  useEffect(() => {
+    return () => {
+      editorRef.current = null
+      onEditorReady?.(null)
+      onMetaChangeRef.current?.(null)
+    }
+  }, [onEditorReady])
 
   if (loading) {
     return (
@@ -336,6 +422,7 @@ const TodoPane: React.FC<TodoPaneProps> = ({
   // status/priority columns are nullable in the store (DEFAULT 0); null falls back to the default
   const status = STATUS_META[todo.status ?? 0] ?? STATUS_META[0]
   const priorityColor = PRIORITY_COLORS[todo.priority ?? 0] ?? token.colorTextTertiary
+  const tags = getTagsArray(todo.tags)
   const overdue =
     todo.status !== 2 && todo.due_date && dayjs(todo.due_date).isBefore(dayjs(), 'day')
 
@@ -545,8 +632,9 @@ const TodoPane: React.FC<TodoPaneProps> = ({
               <RiFlag2Line size={12} />
               {t('notes.todo.priority', { level: todo.priority })}
             </Tag>
-            {todo.category && (
+            {tags.map((tag) => (
               <Tag
+                key={tag}
                 variant="filled"
                 style={{
                   margin: 0,
@@ -561,9 +649,9 @@ const TodoPane: React.FC<TodoPaneProps> = ({
                 }}
               >
                 <RiPriceTag3Line size={12} />
-                {todo.category}
+                {tag}
               </Tag>
-            )}
+            ))}
             {todo.due_date && (
               <Tag
                 variant="filled"
@@ -584,40 +672,20 @@ const TodoPane: React.FC<TodoPaneProps> = ({
                 {dayjs(todo.due_date).format('YYYY-MM-DD')}
               </Tag>
             )}
-            {/* Properties: title / due date / priority / status / category (same spot as "Properties"
+            {/* Properties: title / due date / priority / status / summary / tags / cover (same spot as "Properties"
                 on the document page). Rendered as an outlined pill: the tags beside it are information
                 (solid), this one is an entry point (outlined) */}
-            <span
+            <button
+              type="button"
+              className="notes-meta-icon-btn notes-meta-icon-btn--outlined"
+              aria-label={t('notes.term.properties')}
+              title={t('notes.term.properties')}
               onClick={() => {
                 void handleOpenProperties()
               }}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 5,
-                cursor: 'pointer',
-                fontSize: 12,
-                padding: '1px 10px',
-                borderRadius: 10,
-                border: `1px solid ${token.colorBorderSecondary}`,
-                color: token.colorTextTertiary,
-                background: 'transparent',
-                transition: 'all 0.15s'
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.background = token.colorFillTertiary
-                e.currentTarget.style.color = token.colorTextSecondary
-                e.currentTarget.style.borderColor = token.colorTextTertiary
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.background = 'transparent'
-                e.currentTarget.style.color = token.colorTextTertiary
-                e.currentTarget.style.borderColor = token.colorBorderSecondary
-              }}
             >
-              <RiSettings3Line size={12} />
-              {t('notes.term.properties')}
-            </span>
+              <RiSettings3Line size={13} />
+            </button>
             {/* Dependencies (GUI-N-03): chips for the prerequisites this task depends on plus a
                 multi-select editor; writes go through the existing taskDeps IPC. */}
             {dependencyIds.map((depId) => (
@@ -669,33 +737,18 @@ const TodoPane: React.FC<TodoPaneProps> = ({
                 </div>
               }
             >
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 5,
-                  cursor: 'pointer',
-                  fontSize: 12,
-                  padding: '1px 10px',
-                  borderRadius: 10,
-                  border: `1px solid ${token.colorBorderSecondary}`,
-                  color: token.colorTextTertiary,
-                  background: 'transparent',
-                  transition: 'all 0.15s'
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.background = token.colorFillTertiary
-                  e.currentTarget.style.color = token.colorTextSecondary
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.background = 'transparent'
-                  e.currentTarget.style.color = token.colorTextTertiary
-                }}
+              <button
+                type="button"
+                className="notes-meta-icon-btn notes-meta-icon-btn--outlined"
+                aria-label={t('notes.todo.dependency.dependsOn')}
+                title={
+                  dependencyIds.length > 0
+                    ? `${t('notes.todo.dependency.dependsOn')} · ${dependencyIds.length}`
+                    : t('notes.todo.dependency.dependsOn')
+                }
               >
-                <RiLinkM size={12} />
-                {t('notes.todo.dependency.dependsOn')}
-                {dependencyIds.length > 0 ? ` · ${dependencyIds.length}` : ''}
-              </span>
+                <RiLinkM size={13} />
+              </button>
             </Popover>
           </div>
         </div>
@@ -716,6 +769,8 @@ const TodoPane: React.FC<TodoPaneProps> = ({
             key={todoId}
             value={content}
             onChange={handleContentChange}
+            onReady={handleEditorReady}
+            scrollRef={scrollRef}
             onSave={() => {
               void saveNow()
             }}

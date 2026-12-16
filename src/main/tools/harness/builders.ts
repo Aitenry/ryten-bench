@@ -289,7 +289,7 @@ const WEB_GROUP_INFO: ToolInfo = {
 const MATERIALS_GROUP_INFO: ToolInfo = {
   name: MATERIALS_TOOL_GROUP,
   label: 'Materials',
-  description: 'Organize documents, to-dos, knowledge bases and graph entities (one selection)',
+  description: 'Organize libraries, folders, documents, to-dos and graph entities (one selection)',
   icon: 'RiFoldersLine',
   color: '#722ed1',
   source: 'system'
@@ -537,7 +537,7 @@ function buildScopedResourceTools(toolNames: string[]): StructuredToolInterface[
  * - `schedule-tasks` → the 5 `schedule_*` tools;
  * - `web-tools` → `web_fetch`, plus `web_search` **only when a search engine is configured**
  *   (see `search/availability.ts`); without one the group yields the fetch tool alone;
- * - `materials-tools` → the 4 `materials_*` tools (documents / to-dos / knowledge bases / graph);
+ * - `materials-tools` → the 4 `materials_*` tools (documents / to-dos / libraries and folders / graph);
  * - `mcp@<server>` → that server's tools; plus 3 resource tools when the server declares
  *   resources;
  * - `mcp` → all tools of currently connected MCP servers (**legacy config compatibility only**;

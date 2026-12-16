@@ -78,7 +78,7 @@ const statusMeta = (
     case 'running':
       return {
         text: t('harness.backgroundJobs.running'),
-        color: isDarkMode ? '#69b1ff' : '#1677ff'
+        color: isDarkMode ? '#e0e0e0' : '#525252'
       }
     case 'stopping':
       return {

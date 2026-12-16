@@ -32,7 +32,7 @@
  * ## Tombstones and foreign keys
  *
  * Deleting an image is only safe when nothing references it. `documents_content.image_id` and
- * `wiki.image_id` are foreign keys into `images`, and plugins may add their own referencing tables
+ * `library_folders.image_id` are foreign keys into `images`, and plugins may add their own referencing tables
  * (a music plugin's cover columns), so the applier:
  *
  * 1. counts the references found through the live `pg_constraint` catalog (so tables that do not

@@ -47,52 +47,20 @@ type SaveState = 'saved' | 'saving' | 'dirty' | 'error'
 
 const AUTO_SAVE_DELAY = 1500
 
-/** Icon + label action pill in the document header (Properties / Export Markdown). */
+/** Icon-only action button in the document header (Properties / Export Markdown). */
 const HeaderActionPill: React.FC<{
   icon: React.ReactNode
   label: string
   onClick: () => void
-  color: string
-  hoverColor: string
-  hoverBackground: string
-}> = ({ icon, label, onClick, color, hoverColor, hoverBackground }) => (
+}> = ({ icon, label, onClick }) => (
   <button
     type="button"
+    className="notes-meta-icon-btn"
     onClick={onClick}
     aria-label={label}
     title={label}
-    style={{
-      display: 'inline-flex',
-      alignItems: 'center',
-      gap: 4,
-      cursor: 'pointer',
-      padding: '1px 8px',
-      borderRadius: 6,
-      border: 'none',
-      background: 'transparent',
-      font: 'inherit',
-      color,
-      transition: 'all 0.15s'
-    }}
-    onMouseEnter={(e) => {
-      e.currentTarget.style.background = hoverBackground
-      e.currentTarget.style.color = hoverColor
-    }}
-    onMouseLeave={(e) => {
-      e.currentTarget.style.background = 'transparent'
-      e.currentTarget.style.color = color
-    }}
-    onFocus={(e) => {
-      e.currentTarget.style.background = hoverBackground
-      e.currentTarget.style.color = hoverColor
-    }}
-    onBlur={(e) => {
-      e.currentTarget.style.background = 'transparent'
-      e.currentTarget.style.color = color
-    }}
   >
     {icon}
-    {label}
   </button>
 )
 
@@ -561,22 +529,16 @@ const DocEditorPane: React.FC<DocEditorPaneProps> = ({
               </span>
             )}
             <HeaderActionPill
-              icon={<RiSettings3Line size={12} />}
+              icon={<RiSettings3Line size={14} />}
               label={t('notes.term.properties')}
               onClick={() => setPropsOpen(true)}
-              color={token.colorTextTertiary}
-              hoverColor={token.colorTextSecondary}
-              hoverBackground={token.colorFillTertiary}
             />
             <HeaderActionPill
-              icon={<RiDownloadLine size={12} />}
+              icon={<RiDownloadLine size={14} />}
               label={t('notes.doc.export')}
               onClick={() => {
                 void handleExport()
               }}
-              color={token.colorTextTertiary}
-              hoverColor={token.colorTextSecondary}
-              hoverBackground={token.colorFillTertiary}
             />
           </div>
         </div>

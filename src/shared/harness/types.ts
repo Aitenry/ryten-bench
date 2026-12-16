@@ -41,6 +41,16 @@ export type { GoalView } from '../../main/runtime/harness/goal'
 export type { JobSnapshot, JobOutputView } from '../../main/runtime/harness/jobs'
 export type { SubagentSessionRow } from '../../main/runtime/harness/subagent-sessions'
 export type { TeamModeView } from '../../main/runtime/harness/team-mode'
+export type {
+  TerminalSendResult,
+  TerminalSessionEvent,
+  TerminalSessionStatus,
+  TerminalSessionView,
+  TerminalTranscriptResult
+} from '../../main/runtime/harness/terminal-sessions'
+
+/** Shell kind of the persistent terminal tools (structurally identical to runtime/harness/terminal-core TerminalShell) */
+export type TerminalShellKind = 'pwsh' | 'cmd' | 'sh'
 
 /** Agent Teams task event (IPC recent-activity view; see main/database/mapper/harness/team-task-event) */
 export interface TeamTaskEventView {
@@ -304,7 +314,7 @@ export interface MnemonBodyInsight {
 /* ── Message blocks (contract of both ends: stream chunks / persisted blocks column) ── */
 
 /** Tool card semantic category: decides the icon, the meta info and "what opens on click" */
-export type ToolCardKind = 'file' | 'dir' | 'search' | 'command'
+export type ToolCardKind = 'file' | 'dir' | 'search' | 'command' | 'terminal'
 
 /**
  * One validated `present` deliverable: a workspace file or a knowledge-base document.
@@ -398,6 +408,18 @@ export interface ToolCard {
   jobId?: string
   /** execute: this call only put the command in the background; result/exit code live in the background job */
   background?: boolean
+  /** terminal_*: persistent-terminal operation represented by this card */
+  terminalOperation?: 'open' | 'send' | 'read' | 'close' | 'list'
+  /** terminal_*: persistent session id */
+  sessionId?: string
+  /** terminal_*: shell kind / startup cwd / liveness / timeout / binary flags */
+  shell?: string
+  cwd?: string
+  timedOut?: boolean
+  alive?: boolean
+  unreadChars?: number
+  binary?: boolean
+  sessionCount?: number
   /** Full result detail exists; clicking the card opens it in the right panel */
   detail?: boolean
   /** present: the validated deliverables of this turn (empty/absent = nothing was declared) */

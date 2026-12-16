@@ -39,6 +39,7 @@ import { messagesChars, toolDefinitionChars } from './context-chars'
 import { mainFormat } from '../../i18n'
 import { getAgentToolTexts } from '../../i18n/tool-results-agent'
 import { getFsToolTexts } from '../../i18n/tool-results-fs'
+import { softToolCallWarning, toolCallLimitReached } from './turn-guard'
 
 export { createMessageRecordSeenState, pushMessageRecords, pushRecord }
 
@@ -320,14 +321,17 @@ function createToolRunner(
       args: Record<string, unknown>,
       message: string
     ): void => {
-      outputs.push(new ToolMessage({ content: message, tool_call_id: callId }))
+      // Synthetic guard result: the tool was not executed. Keep it in the transcript for the UI,
+      // but mark it turnScoped so history replay never feeds it back to later turns' model calls.
+      outputs.push(new ToolMessage({ content: message, tool_call_id: callId, turnScoped: true }))
       if (push) {
         const record: ToolCallRecord = {
           kind: 'tool_call',
           name,
           input: args,
           callId,
-          output: Promise.resolve(message)
+          output: Promise.resolve(message),
+          turnScoped: true
         }
         pushRecord(push, record, subagentCtx)
       }
@@ -422,24 +426,14 @@ function createToolRunner(
       if (!warnedSoft && totalCalls >= softWarnAt) {
         warnedSoft = true
         await flushSafeBatch()
-        pushSkipped(
-          name,
-          callId,
-          args,
-          `You have used ${totalCalls} tool calls in this conversation, which is a long task. If not essential, wrap up now and answer with the information you already have.`
-        )
+        pushSkipped(name, callId, args, softToolCallWarning(totalCalls, callLimit))
         continue
       }
 
       // Total-call guard: past the limit all calls are blocked and the model is told to answer directly
       if (totalCalls > callLimit) {
         await flushSafeBatch()
-        pushSkipped(
-          name,
-          callId,
-          args,
-          `This conversation has reached its total limit of ${callLimit} tool calls (the tool call round cap). Stop calling tools now and answer directly with the information you already have.`
-        )
+        pushSkipped(name, callId, args, toolCallLimitReached(callLimit))
         continue
       }
 

@@ -13,7 +13,7 @@
  * 2. On sign-in it asks the server for `/v1/data/capabilities`. A server that does not advertise
  *    the data API (version 0, normally a 404) is reported once and the loop is simply not built —
  *    local features keep working, nothing throws and nothing retries every minute.
- * 3. When supported it builds the PGlite sync store (documents, links, images, wikis, todos,
+ * 3. When supported it builds the PGlite sync store (documents, libraries, placements, images, todos,
  *    assistant topics/messages and settings appliers), the engine (scope from `settings.json` →
  *    `dataPlatform.sync.scope`, shared HLC clock, same state id as the IPC status reader) and the
  *    scheduler, then starts it.
@@ -57,7 +57,8 @@
 import { app, net } from 'electron'
 import logger from 'electron-log'
 import { DATASET_IDS, type DatasetId } from '../../shared/data-platform/datasets.ts'
-import { DocumentLinksApplier } from '../data-platform/adapters/local/appliers/document-links.ts'
+import { LibrariesApplier } from '../data-platform/adapters/local/appliers/libraries.ts'
+import { LibraryEntriesApplier } from '../data-platform/adapters/local/appliers/library-entries.ts'
 import { DocumentsApplier } from '../data-platform/adapters/local/appliers/documents.ts'
 import { ImagesApplier } from '../data-platform/adapters/local/appliers/images.ts'
 import { MessagesApplier } from '../data-platform/adapters/local/appliers/messages.ts'
@@ -70,7 +71,6 @@ import { TodoApplier } from '../data-platform/adapters/local/appliers/todos.ts'
 import { TodoDependenciesApplier } from '../data-platform/adapters/local/appliers/todo-dependencies.ts'
 import { TopicsApplier } from '../data-platform/adapters/local/appliers/topics.ts'
 import { UsageApplier } from '../data-platform/adapters/local/appliers/usage.ts'
-import { WikisApplier } from '../data-platform/adapters/local/appliers/wiki.ts'
 import { PgliteSyncStore } from '../data-platform/adapters/local/sync-store.ts'
 import { SyncEngine } from '../data-platform/app/sync-engine.ts'
 import { createSettingsAppStorePort } from '../data-platform/app/settings-sync.ts'
@@ -140,9 +140,9 @@ const SYNCABLE_DATASETS: readonly DatasetId[] = [
   'assistant.topics',
   'assistant.usage',
   'notes.documents',
-  'notes.document-links',
   'notes.images',
-  'notes.wikis',
+  'notes.libraries',
+  'notes.library-entries',
   'notes.todos',
   'notes.todo-dependencies',
   'plugins.state',
@@ -260,9 +260,9 @@ function createApplierRegistry(): DatasetApplierRegistry {
   return (
     new DatasetApplierRegistry()
       .register('notes.documents', new DocumentsApplier())
-      .register('notes.document-links', new DocumentLinksApplier())
+      .register('notes.libraries', new LibrariesApplier())
+      .register('notes.library-entries', new LibraryEntriesApplier())
       .register('notes.images', new ImagesApplier())
-      .register('notes.wikis', new WikisApplier())
       .register('notes.todos', new TodoApplier())
       // Task-plan edges are a set of (task, prerequisite) members; a missing todo defers the edge.
       .register('notes.todo-dependencies', new TodoDependenciesApplier())

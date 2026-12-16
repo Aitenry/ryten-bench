@@ -9,10 +9,11 @@ export interface EntityVectorRow {
   dim: number
 }
 
-/** Entity id + wiki id for the indexer work queue. */
+/** Entity id + graph scope for the indexer work queue. */
 export interface EntityIndexTask {
   entityId: number
-  wikiId: number
+  libraryId: number
+  folderId: number | null
 }
 
 /** Aggregate entity-index counters (settings / diagnostics). */
@@ -122,7 +123,8 @@ async function upsertEntityIndexBatch(
 async function listEntitiesNeedingIndex(options: {
   modelKey: string
   limit?: number
-  wikiId?: number
+  libraryId?: number
+  folderId?: number | null
 }): Promise<EntityIndexTask[]> {
   return withOrm('listEntitiesNeedingIndex', async (db) => {
     const conditions = [
@@ -135,18 +137,29 @@ async function listEntitiesNeedingIndex(options: {
           coalesce(ge.description, '')
         ))`
     ]
-    if (options.wikiId != null && options.wikiId > 0) {
-      conditions.push(sql`ge.wiki_id = ${options.wikiId}`)
+    if (options.libraryId != null && options.libraryId > 0) {
+      conditions.push(sql`ge.library_id = ${options.libraryId}`)
     }
-    const rows = await db.execute<{ id: number; wiki_id: number }>(sql`
-      SELECT ge.id, ge.wiki_id
+    if (options.folderId !== undefined) {
+      conditions.push(
+        options.folderId === null
+          ? sql`ge.folder_id IS NULL`
+          : sql`ge.folder_id = ${options.folderId}`
+      )
+    }
+    const rows = await db.execute<{ id: number; library_id: number; folder_id: number | null }>(sql`
+      SELECT ge.id, ge.library_id, ge.folder_id
       FROM graph_entities ge
       LEFT JOIN graph_entity_index i ON i.entity_id = ge.id
       WHERE ${and(...conditions)}
       ORDER BY ge.updated_at DESC NULLS LAST, ge.id DESC
       LIMIT ${Math.min(2000, Math.max(1, options.limit ?? 200))}
     `)
-    return rows.rows.map((row) => ({ entityId: Number(row.id), wikiId: Number(row.wiki_id) }))
+    return rows.rows.map((row) => ({
+      entityId: Number(row.id),
+      libraryId: Number(row.library_id),
+      folderId: row.folder_id === null ? null : Number(row.folder_id)
+    }))
   })
 }
 
@@ -157,7 +170,7 @@ async function clearEntityIndex(): Promise<void> {
   })
 }
 
-/** Delete index rows for entities that were removed or no longer belong to a wiki. */
+/** Delete index rows for entities that were removed. */
 async function deleteOrphanEntityIndex(): Promise<number> {
   return withOrm('deleteOrphanEntityIndex', async (db) => {
     const removed = await db

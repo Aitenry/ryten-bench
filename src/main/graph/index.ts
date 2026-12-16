@@ -1,6 +1,7 @@
 import { BaseChatModel } from '../ai/chat-model'
 import { GraphData } from '../database/mapper/notes/graph'
 import type { BuildConfig, ProgressCallback } from './types'
+import type { GraphScope } from '../../shared/notes/types'
 import {
   createCachedInvoke,
   type PersistentPromptCache,
@@ -35,20 +36,20 @@ export class KnowledgeGraphService {
   }
 
   async buildGraph(
-    wikiId: number,
+    scope: GraphScope,
     onProgress?: ProgressCallback,
     config?: BuildConfig
   ): Promise<GraphData> {
-    return buildGraphFn(this.ctx, wikiId, onProgress, config)
+    return buildGraphFn(this.ctx, scope, onProgress, config)
   }
 
   async appendDocs(
-    wikiId: number,
+    scope: GraphScope,
     docIds: number[],
     onProgress?: ProgressCallback,
     config?: BuildConfig
   ): Promise<{ entitiesAdded: number; relationsAdded: number }> {
-    return appendDocsFn(this.ctx, wikiId, docIds, onProgress, config)
+    return appendDocsFn(this.ctx, scope, docIds, onProgress, config)
   }
 }
 

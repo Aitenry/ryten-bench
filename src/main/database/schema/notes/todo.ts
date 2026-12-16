@@ -9,6 +9,7 @@ import {
   foreignKey,
   unique
 } from 'drizzle-orm/pg-core'
+import { images } from '../common'
 
 // Migration note: this file used to be src/main/database/schema/todo.ts; after moving to the notes
 // plugin it is re-exported by core's database/schema/index.ts with a relative path (table structure
@@ -25,24 +26,33 @@ export const todo_items = pgTable(
      * todo page, no longer via a dialog)
      */
     content: text(),
+    /** Short card summary; falls back to a content preview in the library when null. */
+    summary: text(),
+    /** JSON string array of tags (same storage convention as documents.tags). */
+    tags: text(),
+    /** Optional cover image (selected/cropped in the todo properties dialog). */
+    image_id: text(),
     due_date: date(),
     priority: integer().default(0),
     status: integer().default(0),
-    category: text(),
     created_at: timestamp({ mode: 'string' }).defaultNow(),
     updated_at: timestamp({ mode: 'string' }).defaultNow(),
     started_at: timestamp({ mode: 'string' }),
     completed_at: timestamp({ mode: 'string' })
   },
   (table) => [
-    index('idx_todo_category').using('btree', table.category.asc().nullsLast().op('text_ops')),
     index('idx_todo_created_at').using(
       'btree',
       table.created_at.asc().nullsLast().op('timestamp_ops')
     ),
     index('idx_todo_due_date').using('btree', table.due_date.asc().nullsLast().op('date_ops')),
     index('idx_todo_priority').using('btree', table.priority.asc().nullsLast().op('int4_ops')),
-    index('idx_todo_status').using('btree', table.status.asc().nullsLast().op('int4_ops'))
+    index('idx_todo_status').using('btree', table.status.asc().nullsLast().op('int4_ops')),
+    foreignKey({
+      columns: [table.image_id],
+      foreignColumns: [images.id],
+      name: 'todo_items_image_id_fkey'
+    })
   ]
 )
 

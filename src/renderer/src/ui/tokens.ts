@@ -45,6 +45,48 @@ const NEUTRAL_PRIMARY_BUTTON: Record<ThemeMode, Record<string, string>> = {
   }
 }
 
+/**
+ * Neutral interactive accent.
+ *
+ * User directive of 2026-12-16: blue content accents (links, tags, focus indicators, selection
+ * highlights, progress/status elements) read as off-theme next to the gray/white surfaces, so the
+ * global interactive accent follows the same neutral palette as the primary button.
+ */
+const NEUTRAL_ACCENT_TOKENS: Record<ThemeMode, Record<string, string>> = {
+  dark: {
+    colorPrimary: '#f2f2f2',
+    colorPrimaryHover: '#ffffff',
+    colorPrimaryActive: '#d9d9d9',
+    colorPrimaryBg: '#282828',
+    colorPrimaryBgHover: '#323232',
+    colorPrimaryBorder: '#3d3d3d',
+    colorPrimaryBorderHover: '#565656',
+    colorPrimaryText: '#f2f2f2',
+    colorPrimaryTextHover: '#ffffff',
+    colorPrimaryTextActive: '#d9d9d9',
+    colorLink: '#e4e4e4',
+    colorLinkHover: '#ffffff',
+    colorLinkActive: '#bdbdbd',
+    colorInfo: '#a3a3a3'
+  },
+  light: {
+    colorPrimary: '#1f1f1f',
+    colorPrimaryHover: '#000000',
+    colorPrimaryActive: '#3d3d3d',
+    colorPrimaryBg: '#ebebeb',
+    colorPrimaryBgHover: '#e2e2e2',
+    colorPrimaryBorder: '#d4d4d4',
+    colorPrimaryBorderHover: '#bcbcbc',
+    colorPrimaryText: '#1f1f1f',
+    colorPrimaryTextHover: '#000000',
+    colorPrimaryTextActive: '#3d3d3d',
+    colorLink: '#1f1f1f',
+    colorLinkHover: '#000000',
+    colorLinkActive: '#3d3d3d',
+    colorInfo: '#525252'
+  }
+}
+
 /** Hairline borders: the app separates surfaces with 1px lines instead of heavy shadows. */
 const BORDER_TOKENS: Record<ThemeMode, Record<string, string>> = {
   dark: {
@@ -222,6 +264,7 @@ export function buildAntdTheme(mode: ThemeMode): ThemeConfig {
     algorithm: isDark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
     token: {
       ...GEOMETRY_TOKENS,
+      ...NEUTRAL_ACCENT_TOKENS[mode],
       ...BORDER_TOKENS[mode],
       ...SHADOW_TOKENS[mode]
     },

@@ -1,6 +1,6 @@
 import { and, desc, eq, ilike, inArray, or, sql, type SQL } from 'drizzle-orm'
 import { withOrm } from '../../orm'
-import { directory_documents, documents, documents_content, wiki_directories } from '../../schema'
+import { documents, documents_content } from '../../schema'
 
 /** Escape LIKE wildcards so a literal query term cannot turn into a pattern. */
 export function escapeLikePattern(term: string): string {
@@ -24,15 +24,42 @@ const docColumns = {
   content: documents_content.content
 }
 
-/** Joined query that limits documents to the ones archived in one knowledge base. */
-function inWiki(wikiId: number): SQL {
+export interface LibraryPlacementScope {
+  libraryId?: number
+  folderId?: number
+}
+
+/**
+ * SQL predicate restricting documents/todos to a unified-library placement.
+ * `libraryId` matches every item in that library; `folderId` additionally limits to the folder
+ * subtree (the folder itself + all nested folders), matching the library tree search scope.
+ */
+export function libraryPlacementCondition(
+  kind: 'document' | 'todo',
+  target: SQL,
+  scope: LibraryPlacementScope
+): SQL | null {
+  const hasLibrary = scope.libraryId != null && scope.libraryId > 0
+  const hasFolder = scope.folderId != null && scope.folderId > 0
+  if (!hasLibrary && !hasFolder) return null
+  const parts: SQL[] = []
+  if (hasLibrary) parts.push(sql`le.library_id = ${scope.libraryId}`)
+  if (hasFolder) {
+    parts.push(sql`le.folder_id IN (
+      WITH RECURSIVE folder_scope(id) AS (
+        SELECT id FROM library_folders WHERE id = ${scope.folderId}
+        UNION ALL
+        SELECT f.id FROM library_folders f
+        JOIN folder_scope s ON f.parent_id = s.id
+      )
+      SELECT id FROM folder_scope
+    )`)
+  }
+  const column = sql.raw(kind === 'document' ? 'document_id' : 'todo_id')
   return sql`exists (
-    select 1
-    from ${directory_documents}
-    inner join ${wiki_directories}
-      on ${wiki_directories.id} = ${directory_documents.directory_id}
-    where ${directory_documents.doc_id} = ${documents.id}
-      and ${wiki_directories.wiki_id} = ${wikiId}
+    select 1 from library_entries le
+    where le.${column} = ${target}
+      and ${sql.join(parts, sql` and `)}
   )`
 }
 
@@ -47,8 +74,7 @@ function inWiki(wikiId: number): SQL {
  */
 async function searchDocumentIdsByTerms(
   terms: string[],
-  limit: number,
-  wikiId?: number
+  limit: number
 ): Promise<number[]> {
   if (terms.length === 0) return []
   return withOrm('searchDocumentIdsByTerms', async (db) => {
@@ -62,7 +88,6 @@ async function searchDocumentIdsByTerms(
       ]
     })
     const conditions: SQL[] = [or(...patternConditions)!]
-    if (wikiId != null && wikiId > 0) conditions.push(inWiki(wikiId))
 
     const rows = await db
       .selectDistinct({ id: documents.id, updated_at: documents.updated_at })
@@ -76,17 +101,93 @@ async function searchDocumentIdsByTerms(
 }
 
 /** Recent document IDs when there is no query (the "list" mode). */
-async function listRecentDocumentIds(limit: number, wikiId?: number): Promise<number[]> {
+async function listRecentDocumentIds(limit: number): Promise<number[]> {
   return withOrm('listRecentDocumentIds', async (db) => {
-    const conditions: SQL[] = []
-    if (wikiId != null && wikiId > 0) conditions.push(inWiki(wikiId))
     const rows = await db
       .select({ id: documents.id })
       .from(documents)
-      .where(conditions.length > 0 ? and(...conditions) : undefined)
       .orderBy(desc(documents.updated_at))
       .limit(limit)
     return rows.map((row) => row.id)
+  })
+}
+
+function executeRows<T>(result: unknown): T[] {
+  if (Array.isArray(result)) return result as T[]
+  const candidate = result as { rows?: T[] } | null
+  return Array.isArray(candidate?.rows) ? candidate.rows : []
+}
+
+/** Lexical candidate ids restricted to a unified-library placement scope. */
+async function searchDocumentIdsByTermsInScope(
+  terms: string[],
+  limit: number,
+  scope: LibraryPlacementScope
+): Promise<number[]> {
+  if (terms.length === 0) return []
+  return withOrm('searchDocumentIdsByTermsInScope', async (db) => {
+    const patternConditions = terms.flatMap((term) => {
+      const pattern = `%${escapeLikePattern(term)}%`
+      return [
+        ilike(documents.title, pattern),
+        ilike(documents.summary, pattern),
+        ilike(documents.tags, pattern),
+        ilike(documents_content.content, pattern)
+      ]
+    })
+    const conditions: SQL[] = [or(...patternConditions)!]
+    const scopeCondition = libraryPlacementCondition('document', sql`${documents.id}`, scope)
+    if (scopeCondition) conditions.push(scopeCondition)
+    const rows = await db
+      .selectDistinct({ id: documents.id, updated_at: documents.updated_at })
+      .from(documents)
+      .leftJoin(documents_content, eq(documents.id, documents_content.doc_id))
+      .where(and(...conditions))
+      .orderBy(desc(documents.updated_at))
+      .limit(limit)
+    return rows.map((row) => row.id)
+  })
+}
+
+/** Recent document ids restricted to a unified-library placement scope. */
+async function listRecentDocumentIdsInScope(
+  limit: number,
+  scope: LibraryPlacementScope
+): Promise<number[]> {
+  return withOrm('listRecentDocumentIdsInScope', async (db) => {
+    const scopeCondition = libraryPlacementCondition('document', sql`${documents.id}`, scope)
+    const rows = await db
+      .select({ id: documents.id })
+      .from(documents)
+      .where(scopeCondition ?? undefined)
+      .orderBy(desc(documents.updated_at))
+      .limit(limit)
+    return rows.map((row) => row.id)
+  })
+}
+
+/** Document ids placed in a library/folder scope, used to filter semantic recall. */
+async function listDocumentIdsInScope(scope: LibraryPlacementScope): Promise<number[]> {
+  return withOrm('listDocumentIdsInScope', async (db) => {
+    const conditions: SQL[] = [sql`le.document_id is not null`]
+    if (scope.libraryId != null && scope.libraryId > 0) {
+      conditions.push(sql`le.library_id = ${scope.libraryId}`)
+    }
+    if (scope.folderId != null && scope.folderId > 0) {
+      conditions.push(sql`le.folder_id IN (
+        WITH RECURSIVE folder_scope(id) AS (
+          SELECT id FROM library_folders WHERE id = ${scope.folderId}
+          UNION ALL
+          SELECT f.id FROM library_folders f
+          JOIN folder_scope s ON f.parent_id = s.id
+        )
+        SELECT id FROM folder_scope
+      )`)
+    }
+    const result = await db.execute(
+      sql`SELECT DISTINCT le.document_id AS id FROM library_entries le WHERE ${sql.join(conditions, sql` AND `)}`
+    )
+    return executeRows<{ id: number }>(result).map((row) => Number(row.id))
   })
 }
 
@@ -113,28 +214,21 @@ async function getDocumentsByIds(ids: number[]): Promise<
   })
 }
 
-/** Document IDs archived in one knowledge base. */
-async function listDocumentIdsInWiki(wikiId: number): Promise<number[]> {
-  return withOrm('listDocumentIdsInWiki', async (db) => {
-    const rows = await db
-      .selectDistinct({ id: directory_documents.doc_id })
-      .from(directory_documents)
-      .innerJoin(wiki_directories, eq(directory_documents.directory_id, wiki_directories.id))
-      .where(eq(wiki_directories.wiki_id, wikiId))
-    return rows.map((row) => row.id)
-  })
-}
-
 /**
- * Every document archived in a knowledge base with its body, in a single query.
- * The graph toolbar used to issue one `getDocById` request per document (N+1).
+ * Every document placed in a library/folder scope with its body, in a single query.
+ * Scope requires `libraryId`; `folderId` limits to that folder and its descendants.
  */
-async function listDocumentsInWiki(
-  wikiId: number
+async function listDocumentsInScope(
+  scope: LibraryPlacementScope
 ): Promise<
   Array<{ id: number; title: string; content: string | null; updated_at: string | null }>
 > {
-  return withOrm('listDocumentsInWiki', async (db) => {
+  return withOrm('listDocumentsInScope', async (db) => {
+    const scopeCondition = libraryPlacementCondition('document', sql`${documents.id}`, {
+      libraryId: scope.libraryId,
+      folderId: scope.folderId
+    })
+    if (!scopeCondition) throw new Error('listDocumentsInScope requires a library or folder scope')
     const rows = await db
       .selectDistinct({
         id: documents.id,
@@ -144,25 +238,26 @@ async function listDocumentsInWiki(
       })
       .from(documents)
       .leftJoin(documents_content, eq(documents.id, documents_content.doc_id))
-      .innerJoin(directory_documents, eq(documents.id, directory_documents.doc_id))
-      .innerJoin(wiki_directories, eq(directory_documents.directory_id, wiki_directories.id))
-      .where(eq(wiki_directories.wiki_id, wikiId))
+      .where(scopeCondition)
       .orderBy(documents.title)
     return rows
   })
 }
 
 /** Titles only: the graph toolbar only needs a list of documents, not their bodies. */
-async function listDocumentTitlesInWiki(
-  wikiId: number
+async function listDocumentTitlesInScope(
+  scope: LibraryPlacementScope
 ): Promise<Array<{ id: number; title: string }>> {
-  return withOrm('listDocumentTitlesInWiki', async (db) => {
+  return withOrm('listDocumentTitlesInScope', async (db) => {
+    const scopeCondition = libraryPlacementCondition('document', sql`${documents.id}`, {
+      libraryId: scope.libraryId,
+      folderId: scope.folderId
+    })
+    if (!scopeCondition) throw new Error('listDocumentTitlesInScope requires a library or folder scope')
     const rows = await db
       .selectDistinct({ id: documents.id, title: documents.title })
       .from(documents)
-      .innerJoin(directory_documents, eq(documents.id, directory_documents.doc_id))
-      .innerJoin(wiki_directories, eq(directory_documents.directory_id, wiki_directories.id))
-      .where(eq(wiki_directories.wiki_id, wikiId))
+      .where(scopeCondition)
       .orderBy(documents.title)
     return rows
   })
@@ -171,8 +266,10 @@ async function listDocumentTitlesInWiki(
 export {
   searchDocumentIdsByTerms,
   listRecentDocumentIds,
+  searchDocumentIdsByTermsInScope,
+  listRecentDocumentIdsInScope,
+  listDocumentIdsInScope,
   getDocumentsByIds,
-  listDocumentIdsInWiki,
-  listDocumentsInWiki,
-  listDocumentTitlesInWiki
+  listDocumentsInScope,
+  listDocumentTitlesInScope
 }

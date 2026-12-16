@@ -50,7 +50,7 @@ interface CollabButtonProps {
 /** Subagent status: text / color (same scheme as the old top-bar entry, minus the colored pills) */
 const agentStatus = (t: TFunction, agent: SubagentSessionRow): { text: string; color: string } => {
   if (agent.status === 'running')
-    return { text: t('harness.backgroundAgents.running'), color: '#4096ff' }
+    return { text: t('harness.backgroundAgents.running'), color: 'var(--rb-text-secondary)' }
   if (agent.status === 'inactive')
     return { text: t('harness.backgroundAgents.inactive'), color: '#8c8c8c' }
   if (agent.lastStatus === 'failed')
@@ -62,7 +62,7 @@ const agentStatus = (t: TFunction, agent: SubagentSessionRow): { text: string; c
 
 /** Task status dot colors: in progress blue / pending gold / completed green */
 const taskDotColor = (task: TeamTaskView): string => {
-  if (task.status === 'in_progress') return '#4096ff'
+  if (task.status === 'in_progress') return 'var(--rb-text-secondary)'
   if (task.status === 'completed') return '#73d13d'
   return '#d4a72c'
 }
@@ -70,7 +70,7 @@ const taskDotColor = (task: TeamTaskView): string => {
 /** Task status label + color (right side of a task row, same palette as the dot) */
 const taskStatusMeta = (t: TFunction, task: TeamTaskView): { text: string; color: string } => {
   if (task.status === 'in_progress') {
-    return { text: t('harness.collab.taskStatusInProgress'), color: '#4096ff' }
+    return { text: t('harness.collab.taskStatusInProgress'), color: 'var(--rb-text-secondary)' }
   }
   if (task.status === 'completed') {
     return { text: t('harness.collab.taskStatusCompleted'), color: '#73d13d' }

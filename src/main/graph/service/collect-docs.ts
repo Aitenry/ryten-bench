@@ -1,16 +1,17 @@
-import { listDocumentsInWiki } from '../../database/mapper/notes/search'
+import { listDocumentsInScope } from '../../database/mapper/notes/search'
 import { assembleDocContent } from '../utils'
+import type { GraphScope } from '../../../shared/notes/types'
 
 /**
- * Collect every document archived in a knowledge base.
- *
- * One query for the whole wiki (previously: one query per directory, then one `getDocById` per
- * document). Empty documents are skipped because they contribute no entities or relations.
+ * Collect every document placed in a library/folder graph scope. Empty documents are skipped.
  */
-export async function collectWikiDocs(
-  wikiId: number
+export async function collectScopeDocs(
+  scope: GraphScope
 ): Promise<{ docId: number; content: string; title: string }[]> {
-  const rows = await listDocumentsInWiki(wikiId)
+  const rows = await listDocumentsInScope({
+    libraryId: scope.libraryId,
+    folderId: scope.folderId ?? undefined
+  })
   const results: { docId: number; content: string; title: string }[] = []
   for (const row of rows) {
     if (!row.content) continue

@@ -234,11 +234,11 @@ export const zhCN = {
     propose_action: { label: '动作选项（旧版）', description: '旧版建议按钮工具' },
     'materials-tools': {
       label: '资料整理',
-      description: '文档、待办、知识库与图谱（合并为一个选择）'
+      description: '资料库、目录、文档、待办与图谱（合并为一个选择）'
     },
     materials_docs_search: {
       label: '资料整理 · 文档搜索',
-      description: '跨文档全文搜索'
+      description: '在资料库或指定目录范围搜索文档'
     },
     materials_docs_read: {
       label: '资料整理 · 文档读取',
@@ -246,7 +246,7 @@ export const zhCN = {
     },
     materials_docs_write: {
       label: '资料整理 · 文档写入',
-      description: '新建、整篇更新或删除文档'
+      description: '新建（可指定资料库/目录）、更新、移动或删除文档'
     },
     materials_docs_edit: {
       label: '资料整理 · 文档精修',
@@ -262,15 +262,15 @@ export const zhCN = {
     },
     materials_todos_write: {
       label: '资料整理 · 待办写入',
-      description: '新建、更新或删除单条待办'
+      description: '新建（可指定资料库/目录）、更新、移动或删除单条待办'
     },
     materials_todos_edit: {
       label: '资料整理 · 待办批量编辑',
-      description: '批量修改多条待办的状态、优先级、到期日或分类'
+      description: '批量修改多条待办的状态、优先级或到期日'
     },
-    materials_wikis: {
-      label: '资料整理 · 知识库',
-      description: '管理知识库、目录与文档归档'
+    materials_folders: {
+      label: '资料整理 · 资料库与目录',
+      description: '浏览资料库目录树，管理目录并移动文档/待办'
     },
     materials_graph: {
       label: '资料整理 · 图谱',
@@ -280,7 +280,7 @@ export const zhCN = {
     // `materials-tools`); kept as a fallback label for old snapshots.
     manage_materials: {
       label: '资料整理',
-      description: '统一整理文档、待办、知识库与图谱；文档支持按行/按区间精修'
+      description: '统一整理文档、待办、资料库与图谱；文档支持按行/按区间精修'
     },
     // These 4 workshop tools plus the plugin hub's "release version" are **mode tools**: they never
     // enter the dropdown (auto-mounted in plugin mode; `plugin_release` also requires signing in to
@@ -542,11 +542,11 @@ export const enUS: typeof zhCN = {
     },
     'materials-tools': {
       label: 'Materials',
-      description: 'Documents, to-dos, knowledge bases and graph (one selection)'
+      description: 'Libraries, folders, documents, to-dos and graph (one selection)'
     },
     materials_docs_search: {
       label: 'Materials: document search',
-      description: 'Full-text search across documents'
+      description: 'Search documents across a library or folder subtree'
     },
     materials_docs_read: {
       label: 'Materials: document read',
@@ -554,7 +554,7 @@ export const enUS: typeof zhCN = {
     },
     materials_docs_write: {
       label: 'Materials: document write',
-      description: 'Create, update or delete a whole document'
+      description: 'Create (optionally in a library/folder), update, move or delete a document'
     },
     materials_docs_edit: {
       label: 'Materials: document edit',
@@ -570,15 +570,15 @@ export const enUS: typeof zhCN = {
     },
     materials_todos_write: {
       label: 'Materials: todo write',
-      description: 'Add, update or delete a single to-do item'
+      description: 'Add (optionally in a library/folder), update, move or delete a single to-do item'
     },
     materials_todos_edit: {
       label: 'Materials: todo batch edit',
-      description: 'Batch update status, priority, due date or category of several items'
+      description: 'Batch update status, priority or due date of several items'
     },
-    materials_wikis: {
-      label: 'Materials: knowledge bases',
-      description: 'Manage knowledge bases, directories and archived documents'
+    materials_folders: {
+      label: 'Materials: libraries and folders',
+      description: 'Browse libraries and folders; manage folders and move documents/todos'
     },
     materials_graph: {
       label: 'Materials: graph',
@@ -589,7 +589,7 @@ export const enUS: typeof zhCN = {
     manage_materials: {
       label: 'Materials',
       description:
-        'Organize documents, to-dos, knowledge bases and graph entities; documents support line/range edits'
+        'Organize documents, to-dos, libraries/folders and graph entities; documents support line/range edits'
     },
     // Mode tools (plugin workshop + plugin hub release): never listed in the tool picker - auto-mounted
     // in plugin mode (`plugin_release` only when signed in to the plugin hub). Kept as fallback

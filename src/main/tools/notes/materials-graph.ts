@@ -18,8 +18,8 @@ const COMMANDS = ['graph.search', 'graph.entity'] as const
 
 const DESCRIPTION = `Knowledge-graph entities and relations.
 
-  graph.search      Ranked entity search across all knowledge bases (or one wiki), returning entity ID, type, aliases, confidence, description and source documents: query?, wikiId?, type?, limit?
-                    (omit query or pass an empty string to list entities; wikiId/type narrow the set)
+  graph.search      Ranked entity search across all libraries (or one library/folder scope), returning entity ID, type, aliases, confidence, description and source documents: query?, libraryId?, folderId?, type?, limit?
+                    (omit query or pass an empty string to list entities; libraryId/folderId/type narrow the set)
   graph.entity      Entity detail with incoming/outgoing relations and source documents: entityId, includeRelations?, limit?
 
 Search matches entity names, aliases and descriptions, and also uses semantic entity similarity when an embedding model is configured, so pass the concept the user remembers rather than an exact name. Open a hit with graph.entity to see relations, then read its source document body with materials_docs_read. Prefer this tool for "what is related to X" questions; use materials_docs_search for document content.`
@@ -31,12 +31,18 @@ const schema = z.object({
     .string()
     .optional()
     .describe('[graph.search] Search text; omit or leave empty to list entities'),
-  wikiId: z
+  libraryId: z
     .number()
     .int()
     .positive()
     .optional()
-    .describe('[graph.search] Restrict the search to one wiki'),
+    .describe('[graph.search] Restrict the search to one library'),
+  folderId: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe('[graph.search] Restrict the search to documents in one folder subtree'),
   type: z
     .string()
     .optional()
@@ -62,7 +68,8 @@ async function dispatch(params: GraphParams): Promise<string> {
     case 'graph.search':
       return searchGraphHandler({
         query: params.query,
-        wikiId: params.wikiId,
+        libraryId: params.libraryId,
+        folderId: params.folderId,
         type: params.type,
         limit: params.limit
       })

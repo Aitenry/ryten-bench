@@ -15,6 +15,20 @@
  */
 import type { PresentedDeliverable, ToolCardPathStat } from '../../../shared/harness/types'
 
+/** Structured facts of one persistent-terminal tool call (see runtime/harness/terminal-tools.ts) */
+export interface TerminalToolFacts {
+  operation: 'open' | 'send' | 'read' | 'close' | 'list'
+  sessionId?: string
+  shell?: string
+  cwd?: string
+  command?: string
+  timedOut?: boolean
+  alive?: boolean
+  unreadChars?: number
+  binary?: boolean
+  sessionCount?: number
+}
+
 export interface ToolResultFacts {
   /**
    * Failure reason (the tool's return value is localized text; the structured signal lives only
@@ -61,6 +75,8 @@ export interface ToolResultFacts {
    * partial declaration can never surface a card that does not open.
    */
   deliverables?: PresentedDeliverable[]
+  /** terminal_*: operation metadata shown by the dedicated terminal card */
+  terminal?: TerminalToolFacts
 }
 
 /**

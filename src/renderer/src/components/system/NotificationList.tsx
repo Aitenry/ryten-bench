@@ -311,7 +311,7 @@ const NotificationList: React.FC<NotificationListProps> = ({ onClose }) => {
                         </Tag>
                       )}
                       {isBuilding && progress?.phaseLabel && (
-                        <Tag color="processing" style={SMALL_TAG_STYLE}>
+                        <Tag style={SMALL_TAG_STYLE}>
                           {progress.phaseLabel}
                         </Tag>
                       )}

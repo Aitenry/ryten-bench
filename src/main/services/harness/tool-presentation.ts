@@ -140,6 +140,16 @@ export function projectToolInput(
       return pick(raw, ['pattern', 'path', 'glob'])
     case 'execute':
       return pick(raw, ['command'])
+    case 'terminal_open':
+      return pick(raw, ['cwd', 'shell'])
+    case 'terminal_send':
+      return pick(raw, ['session_id', 'command', 'wait_ms'])
+    case 'terminal_read':
+      return pick(raw, ['session_id', 'max_chars'])
+    case 'terminal_close':
+      return pick(raw, ['session_id'])
+    case 'terminal_list':
+      return {}
     default:
       return raw
   }
@@ -417,6 +427,42 @@ export function buildToolProjection(params: {
         output: '',
         card: { status: 'ok', deliverables }
       }
+    }
+
+    case 'terminal_open':
+    case 'terminal_send':
+    case 'terminal_read':
+    case 'terminal_close':
+    case 'terminal_list': {
+      const operation = name.slice('terminal_'.length) as
+        | 'open'
+        | 'send'
+        | 'read'
+        | 'close'
+        | 'list'
+      const term = facts?.terminal
+      const sessionId = str(term?.sessionId) ?? str(input.session_id)
+      const command = str(term?.command) ?? str(input.command)
+      const detail = !error && output.trim().length > 0
+      const card: ToolCard = {
+        kind: 'terminal',
+        terminalOperation: operation,
+        status: error ? 'error' : 'ok',
+        message: error ? clampLine(error) : undefined,
+        sessionId,
+        command,
+        shell: str(term?.shell) ?? str(input.shell),
+        cwd: str(term?.cwd) ?? str(input.cwd),
+        timedOut: term?.timedOut,
+        alive: term?.alive,
+        unreadChars: term?.unreadChars,
+        binary: term?.binary,
+        sessionCount: term?.sessionCount,
+        chars: output.length,
+        truncated: facts?.truncated,
+        detail
+      }
+      return { input, output: '', card, detailText: detail ? output : undefined }
     }
 
     default:

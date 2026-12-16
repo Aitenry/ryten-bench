@@ -37,6 +37,7 @@ import {
   planReplayToolImages,
   userMessageContent
 } from '../../runtime/harness/image-replay'
+import { isTurnScopedToolResult } from '../../runtime/harness/turn-guard'
 
 /**
  * Dialogue record from the database (trimmed view, avoids circular dependencies).
@@ -64,6 +65,7 @@ interface ReasoningMessage {
 export function extractStructuredMessages(messages: BaseMessage[]): StructuredMessage[] {
   const result: StructuredMessage[] = []
   const toolOutputs = new Map<string, string>()
+  const turnScopedCalls = new Set<string>()
 
   // First pass: collect all tool outputs
   for (const msg of messages) {
@@ -72,6 +74,9 @@ export function extractStructuredMessages(messages: BaseMessage[]): StructuredMe
       const rawContent = tm.content
       const content = typeof rawContent === 'string' ? rawContent : JSON.stringify(rawContent)
       toolOutputs.set(tm.tool_call_id, content)
+      if ((msg as { turnScoped?: boolean }).turnScoped === true) {
+        turnScopedCalls.add(tm.tool_call_id)
+      }
     }
   }
 
@@ -104,7 +109,8 @@ export function extractStructuredMessages(messages: BaseMessage[]): StructuredMe
           tool: {
             name: tc.name,
             input: tc.args,
-            output: toolOutputs.get(tc.id) || ''
+            output: toolOutputs.get(tc.id) || '',
+            ...(turnScopedCalls.has(tc.id) ? { turnScoped: true } : {})
           }
         })
       }
@@ -705,6 +711,7 @@ function recentFilePaths(dialogues: HistoryDialogue[]): string[] {
     const parsed = parseDialogue(dialogues[i])
     for (let b = parsed.toolBlocks.length - 1; b >= 0; b--) {
       const tool = parsed.toolBlocks[b].tool!
+      if (isTurnScopedToolResult(tool)) continue
       if (tool.name !== 'read_file' && tool.name !== 'edit_file' && tool.name !== 'write_file') {
         continue
       }
@@ -795,6 +802,14 @@ function appendDialogueMessages(
   // only tool results that are still visible)
   const maskedToolKeys = new Set<string>()
   for (let i = 0; i < parsed.length; i++) {
+    const d = parsed[i]
+    for (let ti = 0; ti < d.toolBlocks.length; ti++) {
+      if (isTurnScopedToolResult(d.toolBlocks[ti].tool!)) {
+        maskedToolKeys.add(`${d.dialogue.id}:${ti}`)
+      }
+    }
+  }
+  for (let i = 0; i < parsed.length; i++) {
     const masked = plan.masked.get(i)
     if (!masked) continue
     for (const toolIndex of masked) maskedToolKeys.add(`${parsed[i].dialogue.id}:${toolIndex}`)
@@ -817,23 +832,31 @@ function appendDialogueMessages(
       messages.push(new AIMessage(d.content))
       continue
     }
-    if (p.toolBlocks.length === 0) {
+    // Synthetic turn-scoped guard results (soft/hard tool-call budget, repeat guard, unknown tool)
+    // were never executed and describe state that resets every turn: keep them in the UI transcript
+    // but exclude them from model history replay so a stale "stop calling tools" notice cannot
+    // poison later turns. Pairing is preserved by dropping the tool call and its result together.
+    const replayableTools = p.toolBlocks
+      .map((block, index) => ({ tool: block.tool!, index }))
+      .filter(({ tool }) => !isTurnScopedToolResult(tool))
+    if (replayableTools.length === 0) {
+      if (p.content.trim() === '') continue
       messages.push(new AIMessage(p.content))
       continue
     }
 
-    const toolCalls = p.toolBlocks.map((tb, ti) => ({
-      id: `hist_${d.id}_${ti}`,
-      name: tb.tool!.name,
-      args: tb.tool!.input
+    const toolCalls = replayableTools.map(({ tool, index }) => ({
+      id: `hist_${d.id}_${index}`,
+      name: tool.name,
+      args: tool.input
     }))
     messages.push(new AIMessage({ content: p.content, tool_calls: toolCalls }))
 
     const maskedTools = plan.masked.get(i)
     for (let ti = 0; ti < toolCalls.length; ti++) {
-      const tool = p.toolBlocks[ti].tool!
+      const { tool, index } = replayableTools[ti]
       let content: string
-      if (maskedTools?.has(ti)) {
+      if (maskedTools?.has(index)) {
         content = mainFormat(getFsToolTexts().compaction.observationMasked, {
           call: describeToolCall(tool),
           callId: toolCalls[ti].id

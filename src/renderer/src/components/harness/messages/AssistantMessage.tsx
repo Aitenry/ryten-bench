@@ -29,6 +29,7 @@ import {
   ToolImageStrip,
   type ToolCardStyle
 } from './ToolResultCard'
+import TerminalToolCard from './TerminalToolCard'
 import {
   MEMORY_READ_TOOLS,
   MEMORY_WRITE_TOOLS,
@@ -37,6 +38,7 @@ import {
   type MemoryToolCardStyle
 } from './MemoryToolCard'
 import { toolIconFor } from '../../../utils/harness/toolIcons'
+import { TERMINAL_TOOL_NAMES } from '../../../../../shared/harness/tool-access'
 import { isEmptyAssistantCard } from '../../../utils/harness/stream-target'
 import { findMessageProposal, isSuggestionToolName } from '../../../utils/harness/proposal'
 import { MONO_FONT, TruncatedTooltipText } from './TruncatedTooltipText'
@@ -74,6 +76,9 @@ const CARD_TOOLS = new Set([
   'execute'
 ])
 
+/** Model-side persistent terminal tools get the dedicated terminal card */
+const TERMINAL_TOOLS = new Set<string>(TERMINAL_TOOL_NAMES)
+
 /**
  * Whether a tool renders as a memory card. The authoritative read/write tables live in
  * MemoryToolCard.tsx (module scope there, so they are not re-allocated per render); the `mnemon_`
@@ -97,6 +102,9 @@ const isMemoryToolName = (name: string): boolean =>
  * type.
  */
 const COLLAPSE_HEADER_CENTERED = { header: { alignItems: 'center' } } as const
+
+/** Separator between task titles when one segment covers several completed tasks */
+const TASK_TITLE_SEPARATOR = '&'
 
 /**
  * Fixed height cap for a task segment's expanded body.
@@ -426,6 +434,15 @@ const AssistantMessage: React.FC<AssistantMessageProps> = React.memo(
       colorTextTertiary,
       colorFillAlter,
       collapseBg
+    }
+    /** Theme colors the terminal tool cards read */
+    const terminalCardStyle: ToolCardStyle = {
+      isDarkMode,
+      colorText,
+      colorTextSecondary,
+      colorTextTertiary,
+      colorFillAlter,
+      colorBorderSecondary
     }
 
     /**
@@ -991,6 +1008,21 @@ const AssistantMessage: React.FC<AssistantMessageProps> = React.memo(
           if (isSuggestionToolName(toolName)) {
             return null
           }
+          // Model-side persistent terminal tools: dedicated observability card (running state,
+          // command/session metadata, click-through to the live AI terminal monitor)
+          if (TERMINAL_TOOLS.has(toolName)) {
+            if (phase || block.tool.card) {
+              return (
+                <TerminalToolCard
+                  key={blockIndex}
+                  tool={block.tool}
+                  topicId={topicId}
+                  phase={phase}
+                  style={terminalCardStyle}
+                />
+              )
+            }
+          }
           // System tools: in-progress and completed share the same card (the gloss sweeps only
           // while running, then rests)
           if (CARD_TOOLS.has(toolName)) {
@@ -1081,7 +1113,7 @@ const AssistantMessage: React.FC<AssistantMessageProps> = React.memo(
             : isError
               ? t('harness.assistantMessage.subAgentError', { name: sa.name })
               : t('harness.assistantMessage.subAgentCompleted', { name: sa.name })
-          const saIconColor = isError ? '#ef4444' : isActive ? '#1677ff' : '#52c41a'
+          const saIconColor = isError ? '#ef4444' : isActive ? 'var(--rb-text)' : '#52c41a'
           // Controlled folding (key = causeId, a unique id; falls back to position when absent)
           const saPanelKey = sa.causeId ?? `sa-${blockIndex}`
           const saOpen = isActive ? true : (saOpenOverride[saPanelKey] ?? false)
@@ -1221,6 +1253,20 @@ const AssistantMessage: React.FC<AssistantMessageProps> = React.memo(
                 if (isSuggestionToolName(toolName)) {
                   return null
                 }
+                if (TERMINAL_TOOLS.has(toolName)) {
+                  if (phase || child.tool.card) {
+                    return (
+                      <TerminalToolCard
+                        key={ci}
+                        tool={child.tool}
+                        topicId={topicId}
+                        phase={phase}
+                        isNested
+                        style={terminalCardStyle}
+                      />
+                    )
+                  }
+                }
                 // System tools (nested): in-progress and completed share the same card (the gloss
                 // sweeps only while running)
                 if (CARD_TOOLS.has(toolName)) {
@@ -1258,7 +1304,7 @@ const AssistantMessage: React.FC<AssistantMessageProps> = React.memo(
                 const childSaIconColor = childIsError
                   ? '#ef4444'
                   : childIsActive
-                    ? '#1677ff'
+                    ? 'var(--rb-text)'
                     : '#52c41a'
                 // Nested fold is controlled (key = child conversation causeId, or parent id +
                 // position fallback)
@@ -2057,33 +2103,68 @@ const AssistantMessage: React.FC<AssistantMessageProps> = React.memo(
         const done = segment.status === 'completed'
         const active = segment.status === 'in_progress'
         const listOpen = listOpenKeys.includes(segment.key)
+        const titleColor = done ? colorTextTertiary : colorTextSecondary
+        const titleWeight = active ? 600 : 400
+        const taskTitles =
+          segment.taskTitles.length > 0 ? segment.taskTitles : [segment.task as string]
         const taskLabel = (
           <span
             data-task-segment={segment.key}
             className="flex items-center min-w-0"
             style={{ width: '100%', gap: 8 }}
           >
-            {/* The task name takes the remaining width and can truncate, so the status dot + count pill
-                and the checklist button on the right stay flush right and a long task name cannot push
-                the row out of the container.
+            {/* The task titles take the remaining width. When one segment covers several completed
+                tasks, every title gets an equal share and ellipsizes on its own, with `&` separators
+                between them, so the status dot + count pill and the checklist button on the right
+                stay flush right and long names cannot push the row out of the container.
                 Deliberately **no shine animation**: shiny-text is a 1.5s infinite loop while a task
                 often runs for minutes, so the whole row would blink from start to finish (users
                 explicitly reported "it keeps blinking"); status is expressed by the dot + bold text. */}
             <span
+              data-task-segment-titles
+              className="flex items-center min-w-0"
               style={{
                 flex: '1 1 auto',
-                fontSize: 12,
-                lineHeight: '18px',
-                color: done ? colorTextTertiary : colorTextSecondary,
-                fontWeight: active ? 600 : 400,
-                minWidth: 0,
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
-                textAlign: 'left'
+                gap: 6,
+                overflow: 'hidden'
               }}
             >
-              {segment.task}
+              {taskTitles.map((title, titleIndex) => (
+                <React.Fragment key={`${titleIndex}-${title}`}>
+                  {titleIndex > 0 ? (
+                    <span
+                      data-task-title-separator
+                      style={{
+                        flex: '0 0 auto',
+                        fontSize: 12,
+                        lineHeight: '18px',
+                        color: titleColor,
+                        fontWeight: titleWeight
+                      }}
+                    >
+                      {TASK_TITLE_SEPARATOR}
+                    </span>
+                  ) : null}
+                  <span
+                    data-task-title
+                    title={title}
+                    style={{
+                      flex: '1 1 0',
+                      fontSize: 12,
+                      lineHeight: '18px',
+                      color: titleColor,
+                      fontWeight: titleWeight,
+                      minWidth: 0,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                      textAlign: 'left'
+                    }}
+                  >
+                    {title}
+                  </span>
+                </React.Fragment>
+              ))}
             </span>
             {/* Status dot + count: dot and number centered together inside the pill (see
                 countPill) */}

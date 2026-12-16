@@ -282,7 +282,7 @@ export const MATERIALS_TOOL_NAMES = [
   'materials_todos_write',
   'materials_todos_edit',
   // Other domains
-  'materials_wikis',
+  'materials_folders',
   'materials_graph'
 ] as const
 
@@ -474,18 +474,17 @@ export function toSelectionToolNames(toolNames: readonly string[]): string[] {
  * 2026-11-28 split.
  *
  * Old configs (settings page checkmarks, subagent config, old topic snapshots) may still carry
- * `manage_materials` as well as the four original names `manage_docs` / `manage_todos` /
- * `manage_wikis` / `search_graph`; reads/writes migrate all of them to `materials-tools` through
+ * `manage_materials` as well as the original names `manage_docs` / `manage_todos` /
+ * `search_graph`; reads/writes migrate all of them to `materials-tools` through
  * `canonicalToolName`, so that "I clearly checked the tools but they all disappeared" doesn't
  * happen after an upgrade, and the name is expanded back into the real tools at runtime.
  */
 export const MATERIALS_TOOL_NAME = 'manage_materials'
 
-/** The four tool names before normalization (only for migration, no longer registered) */
+/** The tool names before normalization (only for migration, no longer registered) */
 export const LEGACY_MATERIAL_TOOL_NAMES = [
   'manage_docs',
   'manage_todos',
-  'manage_wikis',
   'search_graph'
 ] as const
 
@@ -504,7 +503,7 @@ const LEGACY_TOOL_ALIASES: Record<string, string> = {
 /**
  * Old tool name → current tool name; other names are returned as is.
  *
- * The four old materials names and `manage_materials` all normalize to the `materials-tools` group
+ * The old materials names and `manage_materials` all normalize to the `materials-tools` group
  * entry; from 2026-11-27 `web_fetch` / `web_search` normalize to the `web-tools` group entry
  * (web fetch and search merged into one selection, see `WEB_TOOL_GROUP`). At runtime
  * `expandSelectionToolNames` expands both groups back into their real tools.

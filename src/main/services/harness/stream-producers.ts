@@ -121,6 +121,8 @@ interface ProjectedToolCall {
   status: 'completed'
   id: string
   card?: ToolCard
+  /** Synthetic turn-scoped guard result (skipped call): kept for the UI, excluded from history replay */
+  turnScoped?: boolean
   /** Images carried by the tool result (read_image): persisted with the block, rendered in the UI + replayed from history */
   images?: Array<{ dataUrl: string; path: string; mimeType?: string }>
 }
@@ -150,10 +152,23 @@ async function finishToolCall(
   call: {
     output: unknown
     images?: Promise<Array<{ dataUrl: string; path: string; mimeType?: string }>>
+    turnScoped?: boolean
   }
 ): Promise<ProjectedToolCall> {
   const raw = await safeGetOutput(call)
   const output = typeof raw === 'string' ? raw : JSON.stringify(raw)
+  // Synthetic guard results skip tool execution: keep the notice text verbatim (no card projection
+  // that would discard the notice) and mark the block turnScoped so history replay can drop it.
+  if (call.turnScoped) {
+    return {
+      name,
+      input: PROJECTED_TOOLS.has(name) ? projectToolInput(name, input) : input,
+      output,
+      status: 'completed',
+      id: callId,
+      turnScoped: true
+    }
+  }
   // Tool result images: keep only a bounded few (over-limit images are not persisted, avoiding bloated session rows)
   const images = call.images ? await call.images.catch(() => []) : []
   const storedImages = images

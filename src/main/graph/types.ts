@@ -1,3 +1,5 @@
+import type { GraphScope } from '../../shared/notes/types'
+
 export interface BuildConfig {
   /** Maximum number of concurrent LLM calls (default 8) */
   maxConcurrency?: number
@@ -39,7 +41,7 @@ export interface ExtractedRelation {
 }
 
 export type ProgressCallback = (progress: {
-  wikiId: number
+  scope: GraphScope
   phase: string
   phaseLabel: string
   phaseProgress: number

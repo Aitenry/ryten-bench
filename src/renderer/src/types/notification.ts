@@ -33,7 +33,7 @@ export interface NotificationItem {
   /** Click destination for plugin messages */
   target?: NotificationTarget
 
-  /** Plugin extension fields (e.g. wikiId / overallProgress / completed for build progress), read by core as needed */
+  /** Plugin extension fields (e.g. scopeKey / overallProgress / completed for build progress), read by core as needed */
   [key: string]: unknown
 }
 

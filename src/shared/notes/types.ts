@@ -13,7 +13,11 @@
 
 /* ── Todos and task dependencies ── */
 
-export type { TodoItemRow } from '../../main/database/mapper/notes/todo'
+export type {
+  TodoItemRow,
+  TodoItemWriteInput,
+  TodoItemWriteUpdate
+} from '../../main/database/mapper/notes/todo'
 export type {
   TaskDependencyRow,
   TaskWithDependencies
@@ -28,9 +32,26 @@ export type {
   PaginatedResult
 } from '../../main/database/mapper/notes/document'
 
-/* ── Wiki ── */
+/* ── Unified multi-library model ── */
 
-export type { WikiBaseRow, WikiDirectoryRow, WikiRow } from '../../main/database/mapper/notes/wiki'
+export type {
+  EntryMoveInput,
+  EntryPlacement,
+  FolderInput,
+  FolderUpdates,
+  LibraryFolderRow,
+  LibraryItemLocation,
+  LibraryItemRow,
+  LibraryRow,
+  LibrarySnapshot,
+  PlacementInput
+} from '../../main/database/mapper/notes/library'
+
+/** Graph scope: a library, optionally narrowed to one folder root (`null` = whole library). */
+export interface GraphScope {
+  libraryId: number
+  folderId?: number | null
+}
 
 /* ── Knowledge graph ── */
 
@@ -47,7 +68,7 @@ export type {
  * broadcast by ipc/graph.ts.
  */
 export interface GraphBuildProgress {
-  wikiId: number
+  scope: GraphScope
   phase: string
   phaseLabel: string
   phaseProgress: number
@@ -64,14 +85,14 @@ export interface GraphBuildProgress {
 
 /** Graph build completion event payload */
 export interface GraphBuildComplete {
-  wikiId: number
+  scope: GraphScope
   entityCount: number
   relationCount: number
 }
 
 /** Graph build failure event payload */
 export interface GraphBuildError {
-  wikiId: number
+  scope: GraphScope | null
   error: string
 }
 
@@ -79,18 +100,4 @@ export interface GraphBuildError {
 export interface GraphAppendResult {
   entitiesAdded: number
   relationsAdded: number
-}
-
-/** Document reference under a wiki directory (`wiki-directory-docs-get`) */
-export interface DirectoryDocRef {
-  doc_id: number
-  sort_order: number | null
-}
-
-/** Graph node position row (`node-positions-get-all`) */
-export interface NodePositionRow {
-  node_id: string
-  x: number
-  y: number
-  updated_at: string
 }

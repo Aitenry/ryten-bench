@@ -2,21 +2,25 @@
  * "Materials organization" tools — one selectable entry (`materials-tools`), several real tools.
  *
  * History / why it looks like this:
- * - 2026-11: the four domain tools `manage_docs` / `manage_todos` / `manage_wikis` /
- *   `search_graph` were merged into a single `manage_materials` entry;
+ * - 2026-11: the domain tools `manage_docs` / `manage_todos` / folder tools / `search_graph` were
+ *   merged into a single `manage_materials` entry;
  * - 2026-11-28 (user feedback): that one entry had 35 commands and a single flat schema with every
  *   domain's parameters, so the model had to guess which fields applied. It was split by domain —
- *   `materials_docs` + `materials_todos` / `materials_wikis` / `materials_graph`;
+ *   `materials_docs` + `materials_todos` / `materials_folders` / `materials_graph`;
  * - same day, further split: `materials_docs` still mixed searching, reading, whole-document
  *   writes and fine-grained edits, so it became `materials_docs_search` / `_read` / `_write` /
  *   `_edit`. To-dos were split with the same granularity: `materials_todos_search` / `_read` /
- *   `_write` / `_edit`. Knowledge bases and the graph stay one tool each.
+ *   `_write` / `_edit`. Folders and the graph stay one tool each.
+ *
+ * 2026-12-16 (unified-library refactor): the folder tool became `materials_folders` (libraries,
+ * folder tree, mixed items, placements); document and todo tools
+ * accept library/folder placement and return location paths.
  *
  * Like scheduled tasks (`schedule-tasks`) and web tools (`web-tools`), the picker still shows
  * **one** item, `materials-tools`, expanded into the real tools when a turn is assembled.
  *
- * Each domain's implementation stays in its own file (`docs.ts` / `todos.ts` / `wikis.ts` /
- * `graph.ts`); the tool definitions live in `materials-{docs,todos,wikis,graph}.ts`. Old names
+ * Each domain's implementation stays in its own file (`docs.ts` / `todos.ts` / `folders.ts` /
+ * `graph.ts`); the tool definitions live in `materials-{docs,todos,folders,graph}.ts`. Old names
  * (`manage_materials` and the four pre-merge names) are migrated to the group entry in
  * `shared/harness/mcp.ts` (`canonicalToolName`).
  */
@@ -44,7 +48,7 @@ import {
   MATERIALS_TODOS_SEARCH_TOOL,
   MATERIALS_TODOS_WRITE_TOOL
 } from './materials-todos'
-import { buildMaterialsWikisTool, MATERIALS_WIKIS_TOOL } from './materials-wikis'
+import { buildMaterialsFoldersTool, MATERIALS_FOLDERS_TOOL } from './materials-folders'
 
 const BUILDERS = {
   [MATERIALS_DOCS_SEARCH_TOOL]: buildMaterialsDocsSearchTool,
@@ -55,7 +59,7 @@ const BUILDERS = {
   [MATERIALS_TODOS_READ_TOOL]: buildMaterialsTodosReadTool,
   [MATERIALS_TODOS_WRITE_TOOL]: buildMaterialsTodosWriteTool,
   [MATERIALS_TODOS_EDIT_TOOL]: buildMaterialsTodosEditTool,
-  [MATERIALS_WIKIS_TOOL]: buildMaterialsWikisTool,
+  [MATERIALS_FOLDERS_TOOL]: buildMaterialsFoldersTool,
   [MATERIALS_GRAPH_TOOL]: buildMaterialsGraphTool
 } as const
 
@@ -109,13 +113,13 @@ const MATERIALS_INFOS = {
   },
   [MATERIALS_TODOS_EDIT_TOOL]: {
     label: 'Materials: todo batch edit',
-    description: 'Batch update the status / priority / due date / category of several items',
+    description: 'Batch update the status / priority / due date of several items',
     icon: 'RiPencilLine',
     color: '#722ed1'
   },
-  [MATERIALS_WIKIS_TOOL]: {
-    label: 'Materials: knowledge bases',
-    description: 'Manage knowledge bases, directories and archived documents',
+  [MATERIALS_FOLDERS_TOOL]: {
+    label: 'Materials: libraries and folders',
+    description: 'Browse libraries and folders; move documents and todos between folders',
     icon: 'RiFoldersLine',
     color: '#722ed1'
   },

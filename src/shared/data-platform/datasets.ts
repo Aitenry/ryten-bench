@@ -8,9 +8,9 @@
  */
 export const DATASET_IDS = [
   'notes.documents',
-  'notes.document-links',
   'notes.images',
-  'notes.wikis',
+  'notes.libraries',
+  'notes.library-entries',
   'notes.todos',
   'notes.todo-dependencies',
   'assistant.topics',
@@ -59,14 +59,6 @@ export const DATASETS: readonly DatasetDefinition[] = Object.freeze([
     backupByDefault: true
   },
   {
-    id: 'notes.document-links',
-    version: 1,
-    merge: 'set-union',
-    tombstoneTtlDays: 30,
-    defaultSync: true,
-    backupByDefault: true
-  },
-  {
     id: 'notes.images',
     version: 1,
     merge: 'lww-hlc',
@@ -75,7 +67,15 @@ export const DATASETS: readonly DatasetDefinition[] = Object.freeze([
     backupByDefault: true
   },
   {
-    id: 'notes.wikis',
+    id: 'notes.libraries',
+    version: 1,
+    merge: 'lww-hlc',
+    tombstoneTtlDays: 30,
+    defaultSync: true,
+    backupByDefault: true
+  },
+  {
+    id: 'notes.library-entries',
     version: 1,
     merge: 'lww-hlc',
     tombstoneTtlDays: 30,
@@ -84,7 +84,7 @@ export const DATASETS: readonly DatasetDefinition[] = Object.freeze([
   },
   {
     id: 'notes.todos',
-    version: 1,
+    version: 2,
     merge: 'lww-hlc',
     tombstoneTtlDays: 30,
     defaultSync: true,

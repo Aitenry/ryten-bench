@@ -4,8 +4,8 @@ import {
   batchUpsertRelations,
   batchUpdateEntityConfidence,
   upsertBuildJob,
-  deleteEntitiesByWikiId,
-  deleteRelationsByWikiId,
+  deleteEntitiesByScope,
+  deleteRelationsByScope,
   getFullGraphData,
   GraphData,
   updateBuildJob,
@@ -20,15 +20,16 @@ import type {
   TextChunk
 } from '../types'
 import type { ServiceContext } from './llm-invoke'
-import { collectWikiDocs } from './collect-docs'
+import { collectScopeDocs } from './collect-docs'
 import { extractEntitiesAndRelations, gleanEntities } from './extraction'
 import { mergeEntities } from './merging'
 import { extractIncrementalCrossChunkRelations } from './cross-chunk'
 import { mainFormat, mainMessages } from '../../i18n'
+import type { GraphScope } from '../../../shared/notes/types'
 
 export async function buildGraph(
   ctx: ServiceContext,
-  wikiId: number,
+  scope: GraphScope,
   onProgress?: ProgressCallback,
   config?: BuildConfig
 ): Promise<GraphData> {
@@ -96,7 +97,7 @@ export async function buildGraph(
     overallProgress = Math.min(100, Math.round((overallProgress / TOTAL_WEIGHT) * 100))
 
     onProgress?.({
-      wikiId,
+      scope,
       phase,
       phaseLabel: currentPhase?.label || phase,
       phaseProgress: Math.round(phaseProgress * 100),
@@ -113,14 +114,14 @@ export async function buildGraph(
   }
 
   // 1. Create or reset the build job
-  const jobId = await upsertBuildJob(wikiId, config as Record<string, unknown>)
+  const jobId = await upsertBuildJob(scope, config as Record<string, unknown>)
 
   try {
     // 2. If forcing a rebuild, clear existing graph data
     if (config?.force) {
       sendProgress('cleanup', gp.messages.cleaningUp)
-      await deleteRelationsByWikiId(wikiId)
-      await deleteEntitiesByWikiId(wikiId)
+      await deleteRelationsByScope(scope)
+      await deleteEntitiesByScope(scope)
       phaseProgress = 1
       sendProgress('cleanup', gp.messages.cleanupDone)
     }
@@ -128,8 +129,8 @@ export async function buildGraph(
     // 3. Collect all documents quickly
     currentPhaseIndex = PHASE_ORDER.indexOf('collect')
     phaseProgress = 0
-    sendProgress('collect', gp.messages.collectingWikiDocs)
-    const docEntries = await collectWikiDocs(wikiId)
+    sendProgress('collect', gp.messages.collectingScopeDocs)
+    const docEntries = await collectScopeDocs(scope)
     const totalDocs = docEntries.length
     phaseProgress = 1
     sendProgress('collect', mainFormat(gp.messages.collectDone, { count: totalDocs }))
@@ -204,7 +205,8 @@ export async function buildGraph(
 
       const batchEntityNameToId = await batchUpsertEntities(
         batchEntities.map((e) => ({
-          wiki_id: wikiId,
+          library_id: scope.libraryId,
+          folder_id: scope.folderId ?? null,
           name: e.name,
           type: e.type,
           description: e.description,
@@ -234,7 +236,8 @@ export async function buildGraph(
       if (batchRelationSet.size > 0) {
         await batchUpsertRelations(
           Array.from(batchRelationSet.values()).map((rel) => ({
-            wiki_id: wikiId,
+            library_id: scope.libraryId,
+            folder_id: scope.folderId ?? null,
             source_id: entityNameToId.get(rel.source)!,
             target_id: entityNameToId.get(rel.target)!,
             relation_type: rel.relation_type,
@@ -315,7 +318,8 @@ export async function buildGraph(
 
             const gleanedNameToId = await batchUpsertEntities(
               gleanedEntities.map((e) => ({
-                wiki_id: wikiId,
+                library_id: scope.libraryId,
+                folder_id: scope.folderId ?? null,
                 name: e.name,
                 type: e.type,
                 description: e.description,
@@ -392,7 +396,7 @@ export async function buildGraph(
     // Upsert canonical-name rows (union of sources); before deleting merged-away old-name rows,
     // repoint relations referencing them to the canonical rows
     entityNameToId = await persistEntityMerges(
-      wikiId,
+      scope,
       mergedEntities.map((e) => ({
         name: e.name,
         type: e.type,
@@ -593,7 +597,8 @@ export async function buildGraph(
     const relationsToSave = Array.from(relationSet.values())
     const savedRelationCount = await batchUpsertRelations(
       relationsToSave.map((rel) => ({
-        wiki_id: wikiId,
+        library_id: scope.libraryId,
+        folder_id: scope.folderId ?? null,
         source_id: entityNameToId.get(renameMap.get(rel.source) ?? rel.source)!,
         target_id: entityNameToId.get(renameMap.get(rel.target) ?? rel.target)!,
         relation_type: rel.relation_type,
@@ -628,7 +633,7 @@ export async function buildGraph(
       `Graph build completed: ${mergedEntities.length} entities, ${savedRelationCount} relations in ${Date.now() - startTime}ms`
     )
 
-    return await getFullGraphData(wikiId)
+    return await getFullGraphData(scope)
   } catch (error) {
     logger.error('Graph build failed:', error)
     await updateBuildJob(jobId, {

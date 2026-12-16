@@ -1,11 +1,9 @@
-import type React from 'react'
 import type {
   DocListItem,
   GraphData,
   GraphEntity,
   GraphRelation,
-  TodoItemRow,
-  WikiRow
+  TodoItemRow
 } from '../../../shared/notes/types'
 
 /**
@@ -15,7 +13,7 @@ import type {
  * Content origins (three pieces absorbed from core in this migration; the original files were
  * deleted):
  * - `@renderer/types/knowledge.ts` → graph chart data, entity type colors and entry key mappings;
- * - `@renderer/types/models.ts` → renderer-layer wrapper types for documents / todos / wikis;
+ * - `@renderer/types/models.ts` → renderer-layer wrapper types for documents / todos;
  * - the notes component props that were mixed into `@renderer/types/components.ts`;
  * - `@renderer/plugins/notes/types.ts` → selection state types for the three-column home layout.
  *
@@ -25,22 +23,12 @@ import type {
 
 /* ──────────── Home page (three-column layout) selection state ──────────── */
 
-/** Source info carried when a document is opened in the left tree (used for the breadcrumb) */
-export interface DocSourceInfo {
-  wikiId: number
-  dirId?: number
-  wikiTitle?: string
-  dirName?: string
-}
-
 export type Selection =
-  | { kind: 'doc'; docId: number; source?: DocSourceInfo }
+  | { kind: 'doc'; docId: number }
   | { kind: 'todo'; todoId: number }
-  | { kind: 'wiki-graph'; wikiId: number }
-  | { kind: 'doc-graph'; wikiId: number; docId: number }
   | null
 
-/* ──────────── Renderer-layer wrappers for documents / todos / wikis ──────────── */
+/* ──────────── Renderer-layer wrappers for documents / todos ──────────── */
 
 /** Todo item (equivalent to the main-process row type; the old name is kept to limit churn) */
 export type TodoItem = TodoItemRow
@@ -49,12 +37,6 @@ export type TodoItem = TodoItemRow
 export interface DocItem extends DocListItem {
   content?: string | null
   isPinned?: boolean
-}
-
-/** Details of a document within a directory */
-export interface DirectoryDocWithDetail extends DocListItem {
-  directory_id: number
-  content?: string | null
 }
 
 /** Tree node (shared by the home page left tree and selectors) */
@@ -68,34 +50,6 @@ export interface TreeNode {
 export interface DocOption {
   id: number
   title: string
-}
-
-/** Directory tree node (shape friendly to antd Tree) */
-export interface TreeNodeData {
-  key: React.Key
-  title: React.ReactNode
-  children?: TreeNodeData[]
-}
-
-/** Directory with child nodes */
-export interface DirectoryWithChildren {
-  id: number
-  wiki_id: number
-  parent_id: number | null
-  name: string
-  sort_order: number
-  level: number
-  created_at: string
-  updated_at: string
-  children?: DirectoryWithChildren[]
-}
-
-/** Wiki edit data */
-export interface WikiEditData {
-  title: string
-  summary: string | null
-  tags: string | null
-  image: string | null
 }
 
 /* ──────────── Knowledge graph: chart data and type mappings ──────────── */
@@ -264,24 +218,6 @@ export interface DocPreviewModalProps {
   currentDoc: DocItem | null
 }
 
-export interface WikiEditModalProps {
-  open: boolean
-  isNew: boolean
-  initialTitle?: string
-  initialSummary?: string
-  initialTags?: string
-  initialImage?: string | null
-  onSave: (data: WikiEditData) => Promise<void>
-  onCancel: () => void
-}
-
-export interface WikiCardProps {
-  item: WikiRow
-  onSelect: () => void
-  onEdit?: () => void
-  onDelete?: () => void
-}
-
 export interface GraphCanvasProps {
   data: GraphChartData
   onEntityClick: (entity: GraphEntity) => void
@@ -290,7 +226,7 @@ export interface GraphCanvasProps {
 }
 
 export interface GraphToolbarProps {
-  wikiTitle: string
+  title: string
   isLoading: boolean
   searchQuery: string
   typeFilter: string | undefined
@@ -319,7 +255,10 @@ export interface EntityDetailProps {
 }
 
 export interface GraphViewProps {
-  selectedWiki: WikiRow
+  libraryId: number
+  folderId?: number | null
+  title: string
+  onBack?: () => void
   /** Open the document editor directly when a source document is clicked (provided by the host; falls back to the preview modal when omitted) */
   onOpenDocInEditor?: (docId: number) => void
   /** Initial document filter (document-level subgraph: only show entities extracted from the given documents) */
@@ -334,8 +273,7 @@ export interface TodoListProps {
 /** Graph build progress modal */
 export interface BuildProgressProps {
   open: boolean
-  wikiId: number
-  wikiTitle: string
+  title: string
   phaseLabel: string
   phaseProgress: number
   overallProgress: number

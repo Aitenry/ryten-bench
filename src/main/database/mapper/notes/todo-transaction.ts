@@ -24,21 +24,45 @@ import type { ChangeRecorder } from '../../../data-platform/app/change-recorder.
 import type { TodoPayload } from '../../../data-platform/adapters/local/appliers/todos.ts'
 import { cleanupTodoDependenciesForDeletedTodo } from '../../../data-platform/adapters/local/appliers/todo-dependencies.ts'
 import { notifyLocalChange } from '../../../data-platform/local-change.ts'
+import {
+  ensureEntryAtRootTx,
+  placeEntryTx,
+  recordEntryDeleteForItemTx
+} from './library-placement-tx.ts'
+import { saveImageInTransaction } from './image-transaction.ts'
+import { tagsFromColumn } from './document-transaction.ts'
 
 const DATASET = 'notes.todos' as const
 
 /** Row shape of `todo_items` (kept local so the mapper can keep exporting its own alias). */
 type TodoRow = typeof todo_items.$inferSelect
 
+/** New todo fields accepted by `addTodoItemTx`; metadata columns are optional for legacy callers. */
+export type TodoItemWriteInput = Omit<
+  TodoRow,
+  'id' | 'created_at' | 'updated_at' | 'summary' | 'tags' | 'image_id'
+> & {
+  summary?: string | null
+  tags?: string | null
+  image?: string | null
+}
+
+/** Update fields accepted by `updateTodoItemTx`; `image` is a data URL saved as a cover row. */
+export type TodoItemWriteUpdate = Partial<Omit<TodoRow, 'id' | 'created_at'>> & {
+  image?: string | null
+}
+
 /** Maps a persisted row to the canonical `notes.todos` payload (snake_case -> camelCase). */
 export function todoPayloadFromRow(row: TodoRow): TodoPayload {
   return {
     title: row.title,
     content: row.content,
+    summary: row.summary,
+    tags: tagsFromColumn(row.tags),
+    imageId: row.image_id ?? null,
     dueDate: row.due_date,
     priority: row.priority ?? 0,
     status: row.status ?? 0,
-    category: row.category,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     startedAt: row.started_at,
@@ -55,18 +79,50 @@ export function todoPayloadFromRow(row: TodoRow): TodoPayload {
 export async function addTodoItemTx(
   db: Orm,
   recorder: ChangeRecorder,
-  todoItem: Omit<TodoRow, 'id' | 'created_at' | 'updated_at'>,
-  options: { record?: boolean } = {}
+  todoItem: TodoItemWriteInput,
+  options: {
+    record?: boolean
+    /** Unified-library placement for items created inside a library folder. */
+    placement?: { libraryId: number; folderId: number | null }
+  } = {}
 ): Promise<number> {
   let recorded = false
   const id = await db.transaction(async (tx) => {
-    const { title, content, due_date, priority, status, category, started_at } = todoItem
+    const { title, content, summary, tags, due_date, priority, status, started_at, image } =
+      todoItem
+    const imageId = await saveImageInTransaction(tx, recorder, image ?? null, options)
     const rows = await tx
       .insert(todo_items)
-      .values({ title, content, due_date, priority, status, category, started_at })
+      .values({
+        title,
+        content,
+        summary: summary ?? null,
+        tags: tags ?? null,
+        image_id: imageId,
+        due_date,
+        priority,
+        status,
+        started_at
+      })
       .returning()
     const row = rows[0]
     if (!row) throw new Error('addTodoItem: insert did not return a row')
+    if (options.placement) {
+      await placeEntryTx(
+        tx,
+        {
+          libraryId: options.placement.libraryId,
+          folderId: options.placement.folderId,
+          kind: 'todo',
+          itemId: row.id
+        },
+        recorder,
+        options.record !== false
+      )
+    } else {
+      // Content created through legacy channels or AI tools stays visible in the unified library.
+      await ensureEntryAtRootTx(tx, 'todo', row.id, recorder, options.record !== false)
+    }
     if (options.record !== false) {
       await recorder.recordUpsert(tx, {
         dataset: DATASET,
@@ -92,16 +148,31 @@ export async function updateTodoItemTx(
   db: Orm,
   recorder: ChangeRecorder,
   id: number,
-  updates: Partial<Omit<TodoRow, 'id' | 'created_at'>>,
+  updates: TodoItemWriteUpdate,
   options: { record?: boolean } = {}
 ): Promise<boolean> {
   let recorded = false
   const updated = await db.transaction(async (tx) => {
+    const existing = await tx
+      .select({ id: todo_items.id })
+      .from(todo_items)
+      .where(eq(todo_items.id, id))
+      .limit(1)
+    if (existing.length === 0) return false
+
     // PgUpdateSetSource allows each field to hold either a literal value or a SQL expression (e.g. now())
     const patch: PgUpdateSetSource<typeof todo_items> = {}
 
     if (updates.title !== undefined) patch.title = updates.title
     if (updates.content !== undefined) patch.content = updates.content
+    if (updates.summary !== undefined) patch.summary = updates.summary
+    if (updates.tags !== undefined) patch.tags = updates.tags
+    if (updates.image !== undefined) {
+      const imageId = await saveImageInTransaction(tx, recorder, updates.image, options)
+      patch.image_id = imageId
+    } else if (updates.image_id !== undefined) {
+      patch.image_id = updates.image_id
+    }
     if (updates.due_date !== undefined) patch.due_date = updates.due_date
     if (updates.priority !== undefined) patch.priority = updates.priority
     if (updates.status !== undefined) {
@@ -118,7 +189,6 @@ export async function updateTodoItemTx(
         patch.started_at = null
       }
     }
-    if (updates.category !== undefined) patch.category = updates.category
     if (updates.started_at !== undefined) patch.started_at = updates.started_at
     // Same as the previous implementation: updated_at is always refreshed unless explicitly provided (which made the old "no fields to update" early-exit branch unreachable)
     patch.updated_at = updates.updated_at !== undefined ? updates.updated_at : sql`now()`
@@ -148,6 +218,30 @@ export async function updateTodoItemTx(
  * transaction. Returns `false` (and records nothing) when no row matched.
  * `options.record` defaults to `true`; the mapper passes the edition-gated `recordingEnabled`.
  */
+/** Deletes one todo inside an existing transaction (shared by deleteTodoItemTx and library deletes). */
+export async function deleteTodoInTx(
+  tx: Pick<Orm, 'execute'> & {
+    delete?: Orm['delete']
+  },
+  recorder: ChangeRecorder,
+  id: number,
+  options: { record?: boolean } = {}
+): Promise<boolean> {
+  const record = options.record !== false
+  await recordEntryDeleteForItemTx(tx as never, recorder, 'todo', id, record)
+  await cleanupTodoDependenciesForDeletedTodo(tx as never, id)
+  const rows = await tx.execute(sql`delete from todo_items where id = ${id} returning id`)
+  if (rows.rows.length === 0) return false
+  if (record) {
+    await recorder.recordDelete(tx as never, {
+      dataset: DATASET,
+      localId: String(id),
+      baseCursor: 0
+    })
+  }
+  return true
+}
+
 export async function deleteTodoItemTx(
   db: Orm,
   recorder: ChangeRecorder,
@@ -155,27 +249,10 @@ export async function deleteTodoItemTx(
   options: { record?: boolean } = {}
 ): Promise<boolean> {
   let recorded = false
-  const deleted = await db.transaction(async (tx) => {
-    // The dependency edges cascade from the todo row; clean their identity/deferred traces first.
-    // No edge tombstones are recorded: the todo tombstone propagates and cascades the same edges on
-    // every device.
-    await cleanupTodoDependenciesForDeletedTodo(tx, id)
-    const rows = await tx
-      .delete(todo_items)
-      .where(eq(todo_items.id, id))
-      .returning({ id: todo_items.id })
-    if (rows.length === 0) return false
-
-    if (options.record !== false) {
-      await recorder.recordDelete(tx, {
-        dataset: DATASET,
-        localId: String(id),
-        baseCursor: 0
-      })
-      recorded = true
-    }
-    return true
-  })
+  const deleted = await db.transaction(async (tx) =>
+    deleteTodoInTx(tx, recorder, id, options)
+  )
+  if (deleted && options.record !== false) recorded = true
   if (recorded) notifyLocalChange()
   return deleted
 }

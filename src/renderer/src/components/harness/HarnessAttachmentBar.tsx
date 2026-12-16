@@ -77,16 +77,16 @@ const HarnessAttachmentBar: React.FC<HarnessAttachmentBarProps> = ({
             key={idx}
             className="relative group flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg"
             style={{
-              background: isDarkMode ? '#1a2744' : '#eff6ff',
-              color: isDarkMode ? '#93c5fd' : '#1d4ed8',
-              border: isDarkMode ? '1px solid #1e3a5f' : '1px solid #bfdbfe'
+              background: isDarkMode ? '#2a2a2a' : '#f2f2f2',
+              color: isDarkMode ? '#e0e0e0' : '#3d3d3d',
+              border: isDarkMode ? '1px solid #3a3a3a' : '1px solid #e0e0e0'
             }}
           >
             <span className="max-w-[120px] truncate">{att.fileName}</span>
             <button
               onClick={() => removeAttachment(idx)}
               className="ml-1 hover:text-red-500"
-              style={{ color: isDarkMode ? '#60a5fa' : '#60a5fa' }}
+              style={{ color: isDarkMode ? '#a3a3a3' : '#737373' }}
             >
               <RiCloseLine size={14} />
             </button>

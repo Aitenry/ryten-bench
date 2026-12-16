@@ -6,7 +6,7 @@ import { cosineSimilarity, normalizeVector } from './text-search'
 /**
  * In-memory document-vector cache used by semantic search.
  *
- * A personal knowledge base has on the order of hundreds to a few thousand documents; keeping one
+ * A personal library has on the order of hundreds to a few thousand documents; keeping one
  * normalized Float32Array per document makes semantic recall a simple linear scan with no database
  * round-trip per query. The cache is rebuilt from `document_index_state` when the model changes,
  * and invalidated when the database instance is swapped (account switch / unlock).

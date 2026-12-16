@@ -8,6 +8,7 @@ import { getMainLanguage } from './index'
  * mapping is gone.
  */
 export const zhCNTodoToolTexts = {
+  listSeparator: '、',
   /** Fallback hint for an unknown command */
   common: {
     unknownCommand: '未知命令：{{command}}。支持：{{supported}}'
@@ -27,11 +28,13 @@ export const zhCNTodoToolTexts = {
       unknown: '状态{{status}}'
     },
     priorityValue: 'P{{priority}}',
+    locationLabel: '位置：{{path}}',
+    summaryLabel: '摘要：{{summary}}',
+    tagsLabel: '标签：{{tags}}',
     meta: {
       status: '状态：{{status}}',
       priority: '优先级：{{priority}}',
       due: '截止：{{dueDate}}',
-      category: '分类：{{category}}',
       created: '创建：{{createdAt}}',
       updated: '更新：{{updatedAt}}',
       started: '开始：{{startedAt}}',
@@ -48,6 +51,7 @@ export const zhCNTodoToolTexts = {
     created: '已创建待办：[{{id}}] {{title}}（优先级 P{{priority}}{{due}}）',
     createdDue: '，截止 {{dueDate}}',
     updated: '已更新待办 [{{id}}] {{title}}',
+    moved: '待办 [{{todoId}}] 已从 "{{from}}" 移动到 "{{to}}"。',
     deleted: '已删除待办 [{{id}}] {{title}}',
     notFound: '未找到 ID 为 {{id}} 的待办事项。',
     bulkUpdated: '已批量更新 {{count}} 项待办。{{missing}}',
@@ -56,6 +60,7 @@ export const zhCNTodoToolTexts = {
 }
 
 export const enUSTodoToolTexts: typeof zhCNTodoToolTexts = {
+  listSeparator: ', ',
   common: {
     unknownCommand: 'Unknown command: {{command}}. Supported: {{supported}}'
   },
@@ -73,11 +78,13 @@ export const enUSTodoToolTexts: typeof zhCNTodoToolTexts = {
       unknown: 'Status {{status}}'
     },
     priorityValue: 'P{{priority}}',
+    locationLabel: 'Location: {{path}}',
+    summaryLabel: 'Summary: {{summary}}',
+    tagsLabel: 'Tags: {{tags}}',
     meta: {
       status: 'Status: {{status}}',
       priority: 'Priority: {{priority}}',
       due: 'Due: {{dueDate}}',
-      category: 'Category: {{category}}',
       created: 'Created: {{createdAt}}',
       updated: 'Updated: {{updatedAt}}',
       started: 'Started: {{startedAt}}',
@@ -94,6 +101,7 @@ export const enUSTodoToolTexts: typeof zhCNTodoToolTexts = {
     created: 'Created todo: [{{id}}] {{title}} (priority P{{priority}}{{due}})',
     createdDue: ', due {{dueDate}}',
     updated: 'Updated todo [{{id}}] {{title}}',
+    moved: 'Todo [{{todoId}}] moved from "{{from}}" to "{{to}}".',
     deleted: 'Deleted todo [{{id}}] {{title}}',
     notFound: 'No todo item found with ID {{id}}.',
     bulkUpdated: 'Updated {{count}} todo items.{{missing}}',

@@ -54,6 +54,15 @@ export const CODE_EXEC_TOOL_NAMES = ['plugin_build', 'plugin_verify', 'plugin_pu
 /** Tools that execute shell commands. */
 export const EXEC_TOOL_NAMES = ['execute'] as const
 
+/** Model-side persistent terminal tools (line-mode sessions; observed by the terminal panel and chat cards) */
+export const TERMINAL_TOOL_NAMES = [
+  'terminal_open',
+  'terminal_send',
+  'terminal_read',
+  'terminal_close',
+  'terminal_list'
+] as const
+
 /**
  * Read-only / side-effect-free allowlist.
  *
@@ -163,10 +172,11 @@ export const PROJECTED_TOOL_NAMES = [
   'glob',
   'grep',
   'execute',
+  ...TERMINAL_TOOL_NAMES,
   'present'
 ] as const
 
 /** Projected tools whose result details are stored separately and opened from the card. */
-export const DETAIL_TOOL_NAMES = ['ls', 'glob', 'grep', 'execute'] as const
+export const DETAIL_TOOL_NAMES = ['ls', 'glob', 'grep', 'execute', ...TERMINAL_TOOL_NAMES] as const
 
 export type ClassifiedToolName = (typeof CLASSIFIED_TOOL_NAMES)[number]

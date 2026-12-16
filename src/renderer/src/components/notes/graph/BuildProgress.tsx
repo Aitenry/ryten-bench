@@ -8,7 +8,7 @@ const { Text } = Typography
 
 const BuildProgress: React.FC<BuildProgressProps> = ({
   open,
-  wikiTitle,
+  title,
   phaseLabel,
   phaseProgress,
   overallProgress,
@@ -28,7 +28,7 @@ const BuildProgress: React.FC<BuildProgressProps> = ({
         <Space style={{ width: '100%', justifyContent: 'space-between' }}>
           <Space>
             <LoadingOutlined />
-            <span>{wikiTitle}</span>
+            <span>{title}</span>
           </Space>
           <Button type="text" icon={<MinusOutlined />} onClick={onMinimize} size="small" />
         </Space>
@@ -50,7 +50,7 @@ const BuildProgress: React.FC<BuildProgressProps> = ({
           <Progress
             percent={overallProgress}
             status="active"
-            strokeColor="#1677ff"
+            strokeColor="var(--rb-text)"
             showInfo={false}
             strokeWidth={10}
           />
@@ -58,7 +58,7 @@ const BuildProgress: React.FC<BuildProgressProps> = ({
 
         <div style={{ marginBottom: 16 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
-            <Tag color="processing">{phaseLabel}</Tag>
+            <Tag>{phaseLabel}</Tag>
             <Text style={{ fontSize: 13 }}>{phaseProgress}%</Text>
           </div>
           <Progress
@@ -77,7 +77,7 @@ const BuildProgress: React.FC<BuildProgressProps> = ({
         <Row gutter={16} style={{ marginBottom: 12 }}>
           <Col span={12}>
             <Space>
-              <DatabaseOutlined style={{ color: '#1677ff' }} />
+              <DatabaseOutlined style={{ color: 'var(--rb-text-secondary)' }} />
               <Text type="secondary" style={{ fontSize: 12 }}>
                 {t('graph.progress.entityLabel')}: <Text strong>{entityCount}</Text>
               </Text>

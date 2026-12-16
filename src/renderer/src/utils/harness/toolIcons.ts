@@ -49,6 +49,11 @@ export const TOOL_IN_PROGRESS_ICONS: Record<
   glob: RiSearchLine,
   grep: RiSearchLine,
   execute: RiTerminalBoxLine,
+  terminal_open: RiTerminalBoxLine,
+  terminal_send: RiTerminalBoxLine,
+  terminal_read: RiTerminalBoxLine,
+  terminal_close: RiTerminalBoxLine,
+  terminal_list: RiTerminalBoxLine,
   write_todos: RiListCheck,
   read_todos: RiListCheck,
   // Materials organization: domain tools behind one selectable entry (materials-tools).
@@ -62,7 +67,7 @@ export const TOOL_IN_PROGRESS_ICONS: Record<
   materials_todos_read: RiListCheck,
   materials_todos_write: RiFileEditLine,
   materials_todos_edit: RiPencilLine,
-  materials_wikis: RiFoldersLine,
+  materials_folders: RiFoldersLine,
   materials_graph: RiShareLine,
   'materials-tools': RiFoldersLine,
   manage_materials: RiFoldersLine,
@@ -91,13 +96,14 @@ export function toolIconFor(
 
 /** Icons for completed-state cards (grouped by semantics) */
 export const TOOL_CARD_ICONS: Record<
-  'file' | 'dir' | 'search' | 'command',
+  'file' | 'dir' | 'search' | 'command' | 'terminal',
   ComponentType<{ size?: number | string; style?: CSSProperties }>
 > = {
   file: RiEye2Line,
   dir: RiFolderOpenLine,
   search: RiSearchLine,
-  command: RiTerminalBoxLine
+  command: RiTerminalBoxLine,
+  terminal: RiTerminalBoxLine
 }
 
 /** Human-readable byte count (meta info on the right of the card) */

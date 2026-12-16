@@ -5,7 +5,7 @@ import { useTheme } from '@renderer/hooks/useTheme'
 import { useTranslation } from '@renderer/i18n'
 import { useHarness } from '../contexts/harness/HarnessContextCore'
 import HarnessHeader from '../components/harness/HarnessHeader'
-import TerminalPanel from '../components/harness/TerminalPanel'
+import TerminalPanel, { type TerminalPanelRequest } from '../components/harness/TerminalPanel'
 import BrowserPanel from '../components/harness/BrowserPanel'
 import StartPage, { type StartToolKind } from './StartPage'
 import ConversationPane from '../components/harness/ConversationPane'
@@ -410,6 +410,9 @@ const Harness: React.FC = () => {
    * panel width so they look consistent.
    */
   const [terminalOpen, setTerminalOpen] = useState(false)
+  /** Which terminal group to focus on open / from a chat card (AI monitor vs local PTY) */
+  const terminalRequestNonceRef = useRef(0)
+  const [terminalRequest, setTerminalRequest] = useState<TerminalPanelRequest | null>(null)
   /**
    * In-app browser panel: mutually exclusive in the same column with terminal/workspace (opened
    * from a start-page choice)
@@ -763,6 +766,10 @@ const Harness: React.FC = () => {
       setTerminalOpen(true)
       setPanelOpen(false)
       setBrowserOpen(false)
+      setTerminalRequest({
+        scope: 'local',
+        nonce: (terminalRequestNonceRef.current += 1)
+      })
     } else if (kind === 'browser') {
       setBrowserOpen(true)
       setPanelOpen(false)
@@ -797,6 +804,17 @@ const Harness: React.FC = () => {
       },
       openToolDetail: (request: ToolDetailRequest) => {
         runOnPanel((handle) => handle.openToolDetail(request))
+      },
+      openTerminal: (sessionId) => {
+        setTerminalOpen(true)
+        setPanelOpen(false)
+        setBrowserOpen(false)
+        setStartPanelOpen(false)
+        setTerminalRequest({
+          scope: 'ai',
+          ...(sessionId ? { sessionId } : {}),
+          nonce: (terminalRequestNonceRef.current += 1)
+        })
       }
     }),
     [runOnPanel, toRealPath, openChangeReview]
@@ -1816,6 +1834,7 @@ const Harness: React.FC = () => {
                         colorText={colorText}
                         colorTextSecondary={colorTextSecondary}
                         colorTextTertiary={colorTextTertiary}
+                        request={terminalRequest}
                         onClosePanel={toggleTerminalPanel}
                       />
                     </PanelErrorBoundary>

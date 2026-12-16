@@ -3,12 +3,19 @@ import logger from 'electron-log'
 import { changeRecorder, recordingEnabled } from '../../../data-platform/live.ts'
 import { withOrm } from '../../orm'
 import { todo_items } from '../../schema'
-import { addTodoItemTx, deleteTodoItemTx, updateTodoItemTx } from './todo-transaction'
+import {
+  addTodoItemTx,
+  deleteTodoItemTx,
+  updateTodoItemTx,
+  type TodoItemWriteInput,
+  type TodoItemWriteUpdate
+} from './todo-transaction'
 import {
   clampTodoListLimit,
   clampTodoListOffset,
   TODO_LIST_DEFAULT_LIMIT
 } from './todo-list-limits'
+import { libraryPlacementCondition } from './search'
 
 /** Todo item row (fields inferred from schema) */
 export type TodoItemRow = typeof todo_items.$inferSelect
@@ -26,11 +33,14 @@ export interface PaginatedResult<T> {
 export interface TodoListFilter {
   status?: number
   priority?: number
-  category?: string
-  /** Case-insensitive substring over title / content / category. */
+  /** Case-insensitive substring over title / content / summary / tags. */
   query?: string
   /** Defaults to `true` (the UI default); `false` hides completed rows. */
   includeDone?: boolean
+  /** Unified-library scope: todos placed anywhere in this library. */
+  libraryId?: number
+  /** Unified-library scope: todos in this folder and its nested subfolders. */
+  folderId?: number
 }
 
 /** One accurate page of todos: `total` is the exact size of the filtered set, not the page size. */
@@ -69,18 +79,23 @@ function todoFilterConditions(filter: TodoListFilter): SQL[] {
         : sql`${todo_items.priority} = ${filter.priority}`
     )
   }
-  const category = filter.category?.trim()
-  if (category) conditions.push(sql`${todo_items.category} = ${category}`)
   const query = filter.query?.trim().toLowerCase()
   if (query) {
     // `strpos` keeps the query literal (no LIKE wildcard interpretation) and matches the previous
-    // in-memory behaviour: case-insensitive substring of title, body or category.
+    // in-memory behaviour: case-insensitive substring of title, body, summary or tags.
     conditions.push(sql`(
       strpos(lower(coalesce(${todo_items.title}, '')), ${query}) > 0
       or strpos(lower(coalesce(${todo_items.content}, '')), ${query}) > 0
-      or strpos(lower(coalesce(${todo_items.category}, '')), ${query}) > 0
+      or strpos(lower(coalesce(${todo_items.summary}, '')), ${query}) > 0
+      or strpos(lower(coalesce(${todo_items.tags}, '')), ${query}) > 0
     )`)
   }
+  const placement = libraryPlacementCondition(
+    'todo',
+    sql`${todo_items.id}`,
+    { libraryId: filter.libraryId, folderId: filter.folderId }
+  )
+  if (placement) conditions.push(placement)
   return conditions
 }
 
@@ -262,25 +277,12 @@ async function getTodoItemsByDueDate(dueDate: string): Promise<TodoItemRow[]> {
   })
 }
 
-// --- Query by category ---
-async function getTodoItemsByCategory(category: string): Promise<TodoItemRow[]> {
-  return withOrm('getTodoItemsByCategory', async (db) => {
-    const rows = await db
-      .select()
-      .from(todo_items)
-      .where(eq(todo_items.category, category))
-      .orderBy(asc(todo_items.priority), asc(todo_items.due_date))
-    logger.info(`Query by category="${category}" returned ${rows.length} rows.`)
-    return rows
-  })
-}
-
 // --- Add a todo item ---
 // The write itself (domain row + transactional-outbox row in one transaction) lives in
 // `todo-transaction.ts`; this module supplies the app ORM, the process-wide change recorder and the
 // existing logging.
 async function addTodoItem(
-  todoItem: Omit<TodoItemRow, 'id' | 'created_at' | 'updated_at'>
+  todoItem: TodoItemWriteInput
 ): Promise<number> {
   return withOrm('addTodoItem', async (db) => {
     const newId = await addTodoItemTx(db, changeRecorder, todoItem, { record: recordingEnabled })
@@ -292,7 +294,7 @@ async function addTodoItem(
 // --- Update a todo item ---
 async function updateTodoItem(
   id: number,
-  updates: Partial<Omit<TodoItemRow, 'id' | 'created_at'>>
+  updates: TodoItemWriteUpdate
 ): Promise<boolean> {
   return withOrm('updateTodoItem', async (db) => {
     const updated = await updateTodoItemTx(db, changeRecorder, id, updates, {
@@ -329,8 +331,9 @@ export {
   getTodoItemsPaginated,
   queryTodoItems,
   getTodoItemsByDueDate,
-  getTodoItemsByCategory,
   addTodoItem,
   updateTodoItem,
-  deleteTodoItem
+  deleteTodoItem,
+  type TodoItemWriteInput,
+  type TodoItemWriteUpdate
 }

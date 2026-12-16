@@ -8,12 +8,7 @@ export const notesEnUS: typeof notesZhCN = {
   notes: {
     /* Nouns (shared by tree section titles, search groups, stat blocks, breadcrumb fallbacks) */
     term: {
-      doc: 'Document',
-      docLibrary: 'Document library',
-      todo: 'Todos',
-      wiki: 'Knowledge base',
-      directory: 'Directory',
-      graph: 'Knowledge graph',
+      library: 'Library',
       properties: 'Properties'
     },
     /* Todo / document status names */
@@ -24,7 +19,6 @@ export const notesEnUS: typeof notesZhCN = {
     },
     /* Breadcrumb */
     breadcrumb: {
-      root: 'Notes',
       docWithId: 'Document {{id}}',
       todoWithId: 'Todo {{id}}'
     },
@@ -34,59 +28,43 @@ export const notesEnUS: typeof notesZhCN = {
       summary: 'Summary',
       tags: 'Tags',
       cover: 'Cover',
-      coverImage: 'Cover image',
       coverAlt: 'Cover',
       dueDate: 'Due date',
       priority: 'Priority',
       status: 'Status',
-      category: 'Category',
-      startTime: 'Started',
-      completedTime: 'Completed',
-      createdTime: 'Created',
-      updatedTime: 'Updated',
-      directoryName: 'Directory name',
       tagPlaceholder: 'Type a tag and press Enter',
       tagPlaceholderMore: 'Add another…',
-      selectImage: 'Choose image',
       changeImage: 'Change image',
       uploadImage: 'Upload image',
-      removeImage: 'Remove image'
+      removeImage: 'Remove image',
+      coverUploadHint: 'Click to choose an image, then drag to crop'
     },
-    /* Left document tree */
-    tree: {
-      createNamed: 'New {{name}}'
+    crop: {
+      title: 'Crop cover',
+      hint: 'Drag the image to reposition, and use the slider or − / + to zoom; the framed area becomes the cover',
+      zoom: 'Zoom',
+      zoomIn: 'Zoom in',
+      zoomOut: 'Zoom out',
+      reset: 'Reset',
+      apply: 'Use image',
+      loading: 'Loading image…',
+      loadFailed: 'Failed to load image, please choose again'
     },
     /* In-tree search */
     search: {
-      placeholder: 'Search documents, todos, knowledge bases',
-      noResults: 'No matches',
-      /* Inline hint when the keyword (SQL) leg of hybrid search failed: results may be incomplete */
-      degraded: 'Keyword search is unavailable right now — results may be incomplete'
+      noResults: 'No matches'
     },
     /* Documents */
     doc: {
       untitled: 'Untitled document',
       create: 'New document',
-      import: 'Import document',
-      importing: 'Importing document...',
-      importSuccess: 'Document imported',
-      importFailed: 'Failed to import document',
-      importFailedWithReason: 'Failed to import document: {{reason}}',
       creating: 'Creating document...',
       createSuccess: 'Document created',
       createFailed: 'Failed to create document',
       delete: 'Delete document',
-      deleteHard: 'Delete permanently',
       deleteTitle: 'Delete "{{name}}"?',
-      deleting: 'Deleting document...',
-      deleteSuccess: 'Document deleted',
-      deleteFailed: 'Failed to delete document',
-      archiveToOtherDir: 'Archive to another directory',
-      archiveToWiki: 'Archive to knowledge base',
       createdAt: 'Created {{date}}',
-      titleWithId: 'Document {{id}}',
       notFound: 'Document not found or deleted',
-      empty: 'No documents',
       propsSaved: 'Document properties saved',
       propsSaveFailed: 'Failed to save document properties',
       flushFailed: 'Saving on document switch failed — recent edits may not be saved',
@@ -100,10 +78,8 @@ export const notesEnUS: typeof notesZhCN = {
     todo: {
       untitled: 'Untitled todo',
       create: 'New todo',
-      addTitle: 'Add todo',
       editTitle: 'Todo details',
       titlePlaceholder: 'Enter a todo title',
-      categoryPlaceholder: 'Enter a category',
       contentPlaceholder: 'Write something… Markdown supported (# heading, - list, ``` code block)',
       creating: 'Adding todo...',
       createSuccess: 'Todo added',
@@ -126,7 +102,6 @@ export const notesEnUS: typeof notesZhCN = {
       metaUpdated: 'Updated {{time}}',
       metaStarted: 'Started {{time}}',
       metaCompleted: 'Completed {{time}}',
-      empty: 'No todos',
       notFound: 'Todo not found or deleted',
       /* Task dependency editor (a task depends on prerequisite tasks) */
       dependency: {
@@ -135,58 +110,6 @@ export const notesEnUS: typeof notesZhCN = {
         addFailed: 'Failed to add the dependency',
         removeFailed: 'Failed to remove the dependency'
       }
-    },
-    /* Knowledge bases */
-    wiki: {
-      create: 'New knowledge base',
-      edit: 'Edit knowledge base',
-      titlePlaceholder: 'Knowledge base title',
-      summaryPlaceholder: 'Knowledge base summary',
-      creating: 'Creating knowledge base...',
-      createSuccess: 'Knowledge base created!',
-      createFailed: 'Failed to create knowledge base',
-      saving: 'Saving knowledge base...',
-      updated: 'Knowledge base updated',
-      saveFailed: 'Failed to save knowledge base',
-      delete: 'Delete knowledge base',
-      deleteTitle: 'Delete "{{name}}"?',
-      deleteContent:
-        'The knowledge base and its directories will be removed. Documents inside them are kept.',
-      deleting: 'Deleting knowledge base...',
-      deleted: 'Knowledge base deleted',
-      deleteFailed: 'Failed to delete knowledge base',
-      empty: 'No knowledge bases',
-      notFound: 'Knowledge base not found or deleted'
-    },
-    /* Knowledge base directories */
-    dir: {
-      create: 'New directory',
-      createChild: 'New subdirectory',
-      createSubTitle: 'New directory under "{{name}}"',
-      renameTitle: 'Rename directory',
-      defaultName: 'New directory',
-      creating: 'Creating directory...',
-      createSuccess: 'Directory created!',
-      saving: 'Saving directory...',
-      saved: 'Directory saved',
-      saveFailed: 'Failed to save directory',
-      delete: 'Delete directory',
-      deleteTitle: 'Delete "{{name}}"?',
-      deleteContent:
-        'Documents in the directory will not be deleted; they will only be unlinked from it.',
-      deleting: 'Deleting directory...',
-      deleteSuccess: 'Directory deleted',
-      deleteFailed: 'Failed to delete directory',
-      removeDoc: 'Remove from directory',
-      removeDocTitle: 'Remove "{{name}}" from "{{dir}}"?',
-      removeDocContent: 'Only the directory link is removed; the document itself is kept.',
-      removing: 'Removing...',
-      removed: 'Removed from directory',
-      removeFailed: 'Failed to remove'
-    },
-    /* Knowledge graph entry */
-    graph: {
-      view: 'View graph'
     },
     /* Save status bar of the document / todo editors */
     editor: {
@@ -204,43 +127,96 @@ export const notesEnUS: typeof notesZhCN = {
       created: 'Created',
       updated: 'Updated'
     },
-    /* Home dashboard */
-    dashboard: {
-      greetingNight: 'Working late',
-      greetingMorning: 'Good morning',
-      greetingAfternoon: 'Good afternoon',
-      greetingEvening: 'Good evening',
-      welcomeBack: '{{greeting}}, welcome back',
-      dateFormat: 'dddd, MMMM D, YYYY',
-      subtitle: 'Pick something from the document tree, or create a new one to start',
-      recentUpdate: 'Updated {{date}}',
-      pendingTodos: 'Open todos',
-      overdueCount_one: '{{count}} overdue',
-      overdueCount_other: '{{count}} overdue',
-      noOverdue: 'None overdue',
-      wikiSubtitle: 'Knowledge capture and archiving',
-      todoSection: 'Todos',
-      recentDocsSection: 'Recent documents',
-      noPendingTodos: 'No open todos',
-      noDocsHint: 'No documents yet — click "New document" to start writing'
-    },
-    /* Archive document modal */
-    archive: {
-      title: 'Archive "{{name}}" to a knowledge base directory',
-      ok: 'Archive',
-      stepWiki: '1. Choose a knowledge base',
-      stepDirectory: '2. Choose a directory',
-      selectWikiFirst: 'Choose a knowledge base first',
-      noDirectories: 'This knowledge base has no directories',
-      archiving: 'Archiving document...',
-      success: 'Document archived!',
-      failed: 'Failed to archive document'
-    },
+    /* Quiet-style library browser (folder cards, note cards, grid/list views) */
+    library: {
+      create: 'New',
+      more: 'More actions',
+      viewGraph: 'View knowledge graph',
+      viewLibraryGraph: 'Open library graph',
+      graphBreadcrumb: 'Knowledge graph',
+      search: 'Search',
+      refresh: 'Refresh library',
+      viewMenu: 'View and sort',
+      view: 'View',
+      viewGrid: 'Grid',
+      viewList: 'List',
+      sortBy: 'Sort by',
+      sortManual: 'Manual order',
+      sortModified: 'Last modified',
+      sortCreated: 'Date created',
+      sortTitle: 'Title',
+      foldersFirst: 'Folders first',
+      columns: {
+        title: 'Title',
+        modified: 'Date modified',
+        created: 'Date created'
+      },
+      itemCount_one: '{{count}} item',
+      itemCount_other: '{{count}} items',
+      wordCount_one: '{{count}} word',
+      wordCount_other: '{{count}} words',
+      updatedAt: 'Modified {{date}}',
+      dueAt: 'Due {{date}}',
+        loading: 'Loading…',
+        loadFailed: 'Failed to load the library',
+        switchLibrary: 'Switch library',
+        libraryName: 'Library name',
+        libraryNamePlaceholder: 'e.g. Work library',
+        newLibrary: 'New library',
+        newLibraryEllipsis: 'New library…',
+        newLibraryDesc: 'Each library has its own folder tree, documents, todos, search scope and view preferences.',
+        createLibrary: 'Create library',
+        manageLibraries: 'Manage libraries',
+        manageLibrariesDesc: 'Switch, create or delete libraries. Deleting a library also removes its folders, documents and todos.',
+        current: 'Current',
+        deleteLibrary: 'Delete library',
+        renameLibrary: 'Rename library',
+        lastLibraryHint: 'At least one library is required',
+        deleteLibraryTitle: 'Delete library "{{name}}"?',
+        deleteLibraryContent: 'All folders, documents and todos in this library will be permanently deleted.',
+        libraryMeta: '{{folders}} folders · {{items}} items',
+        searchPlaceholder: 'Search library…',
+        emptyTreeHint: 'This library is empty.\nUse + to create a document, todo or folder.',
+        emptyLibraryTitle: '"{{name}}" is still empty',
+        emptyLibraryHint: 'Create a document, todo or folder to start organizing this library',
+        emptyFolderTitle: 'This folder is empty',
+        emptyFolderHint: 'Create a document, todo or subfolder here',
+        newFolder: 'New folder',
+        createContent: 'Create content',
+        newFolderDesc: 'The folder is created inside the current folder and can hold documents, todos and subfolders.',
+        renameFolder: 'Rename',
+        renameFolderDesc: 'Update the folder name and description; its contents stay unchanged.',
+        createFolder: 'Create folder',
+        folderName: 'Folder name',
+        folderNamePlaceholder: 'e.g. 2027 budget',
+        folderSummary: 'Folder description',
+        folderSummaryPlaceholder: 'Describe this folder in one sentence…',
+        deleteFolder: 'Delete',
+        deleteFolderTitle: 'Delete folder "{{name}}"?',
+        deleteFolderContent: 'By default all subfolders, documents and todos inside move to the parent folder and are not deleted.',
+        deleteFolderContentsOption: 'Delete all content in this folder',
+        deleteFolderContentsHint: 'Permanently deletes this folder, all subfolders, and every document and todo inside them; this cannot be undone.',
+        deleteFolderMoveHint: 'All subfolders, documents and todos inside move to the parent folder.',
+        folderCreated: 'Folder "{{name}}" created',
+        folderUpdated: 'Folder updated',
+        folderSaveFailed: 'Failed to save folder',
+        folderDeleted: 'Folder "{{name}}" deleted; its contents moved to the parent folder',
+        folderDeletedWithContents: 'Folder "{{name}}" and all its contents deleted',
+        folderDeleteFailed: 'Failed to delete folder',
+        libraryCreated: 'Library "{{name}}" created',
+        libraryCreateFailed: 'Failed to create library',
+        libraryDeleted: 'Library "{{name}}" deleted',
+        libraryDeleteFailed: 'Failed to delete library',
+        libraryUpdated: 'Library renamed to "{{name}}"',
+        libraryUpdateFailed: 'Failed to rename library',
+        expandFolder: 'Expand folder',
+        collapseFolder: 'Collapse folder'
+      },
     /* Document properties modal */
     props: {
       title: 'Document properties',
       titleWithDoc: 'Properties · {{name}}',
-      summaryPlaceholder: 'Describe this document in one sentence…'
+      summaryPlaceholder: 'Write a short summary…'
     },
     /* Document preview modal */
     preview: {
@@ -305,11 +281,12 @@ export const notesEnUS: typeof notesZhCN = {
       kills: 'kills'
     },
     empty: {
-      noData: 'This knowledge base has no graph data yet',
+      noData: 'This scope has no graph data yet',
       startBuild: 'Start building the graph',
       noSelection: 'Click a node in the graph to view its details'
     },
     toolbar: {
+      back: 'Back',
       stats: 'Entities {{entityCount}} | Relations {{relationCount}}',
       searchPlaceholder: 'Search entities...',
       allDocs: 'All documents',
@@ -379,7 +356,7 @@ export const notesEnUS: typeof notesZhCN = {
         'Scan again after entity extraction so missed entities are still picked up',
       gleaningThresholdTitle: 'Gleaning document threshold',
       gleaningThresholdDescription:
-        'Gleaning only runs when the knowledge base has no more documents than this. Above it, the pass is skipped to save time.',
+        'Gleaning only runs when the library has no more documents than this. Above it, the pass is skipped to save time.',
       chunkSizeTitle: 'Text chunk size',
       chunkSizeDescription:
         'Maximum characters per chunk when splitting Markdown text by heading level'

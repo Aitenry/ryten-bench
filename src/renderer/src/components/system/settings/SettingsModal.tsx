@@ -22,7 +22,7 @@ import {
  * focused mode.
  *
  * - Core pages: general / model / system, always present;
- * - System pages: graph (knowledge base), web search and system data (vault / backups / sync) —
+ * - System pages: graph (notes library), web search and system data (vault / backups / sync) —
  *   launched with the app;
  * - **No** plugin-related pages: the plugin workshop, third-party plugins' own settings pages, and
  *   the former "plugins" management page are all folded into the "plugin repository" page (the
@@ -80,7 +80,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) => {
 
   const { t } = useTranslation()
 
-  // System-level settings pages (knowledge base graph). Assistant pages are not here, see pages/More.tsx.
+  // System-level settings pages (notes library graph). Assistant pages are not here, see pages/More.tsx.
   const allSections = systemSettingsSections.filter((section) => section.group !== 'assistant')
 
   /** Metadata for all tabs (icons are fixed, labels follow the language; system pages come from systemSettingsSections) */

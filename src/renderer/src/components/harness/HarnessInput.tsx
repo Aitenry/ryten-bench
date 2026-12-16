@@ -1776,12 +1776,18 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
           return true
         }
       },
-      onUpdate: ({ editor }) => {
+      onUpdate: ({ editor, transaction }) => {
         // A stale editor instance (the previous topic's composer being torn down, or its queued
         // clearContent) must not write into the composer of the topic that is now open. That late
         // empty update was resetting the freshly restored draft to '' right after it was loaded.
         if (editor.isDestroyed) return
         if (editorRef.current && editorRef.current !== editor) return
+        // TipTap also emits `update` for non-content changes: `setEditable` emits an unchanged
+        // transaction explicitly. On composer mount that event carries the empty initial document
+        // and overwrote the page's restored draft with '' (the draft loss when the inline approval
+        // panel unmounted the input and then restored it). Only real document changes are user
+        // content updates / quote-chip removals.
+        if (transaction && !transaction.docChanged) return
         // textSerializers: hardBreak outputs a newline and fileRef outputs its path, so the sent text
         // matches what is on screen. Note: the v3 serializer argument is a `{ node }` object, not
         // the node itself.
@@ -1908,7 +1914,9 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
   // Lock the input while plan review is pending: no editing, no sending; review feedback stays in the plan card.
   useEffect(() => {
     if (!editor || editor.isDestroyed) return
-    editor.setEditable(!locked)
+    // emitUpdate=false: editable is not content; emitting an update for it would report an empty
+    // text on mount and clear the controlled draft before the restore effect runs.
+    editor.setEditable(!locked, false)
   }, [editor, locked])
 
   // The placeholder must follow external mode changes (normal chat ↔ goal compose): TipTap's
@@ -2104,7 +2112,10 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
         suppressQuoteRemovalRef.current = false
       }
     }
-  }, [])
+    // Re-assert the restored text as the controlled value: a transient empty update emitted while
+    // the composer mounts must not leave the page's inputValue pointing at an empty draft.
+    onInputChangeRef.current(getEditorText(ed))
+  }, [getEditorText])
 
   // Sync the editor when the parent's inputValue changes (fix: previously only the "became empty →
   // clear editor" direction was handled, so restoring a non-empty cached draft left the editor

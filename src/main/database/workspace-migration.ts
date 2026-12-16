@@ -101,7 +101,7 @@ async function classifyLegacyPluginWorkspaces(db: Orm, pluginsRoot?: string): Pr
  * 3. Determine the active workspace: keep the activeWorkspaceId from settings (if it still exists), otherwise take the first one;
  *    return null when there is no workspace at all — the app no longer creates one automatically, so the chat page guides the user to pick a directory.
  *
- * Note: documents / knowledge base / todos are already global data (no workspace_id column) and take no part in any backfill or ownership handling.
+ * Note: documents / libraries / todos are already global data (no workspace_id column) and take no part in any backfill or ownership handling.
  */
 export async function migrateWorkspaceData(
   client: PGlite,

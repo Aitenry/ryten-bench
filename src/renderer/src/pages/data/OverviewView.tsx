@@ -148,7 +148,7 @@ const OverviewView: React.FC<{
       ? 'data.overview.maintenanceScheduled'
       : 'data.overview.maintenanceStopped'
   const maintenanceStatusColor = maintenanceState?.running
-    ? 'blue'
+    ? 'default'
     : maintenanceState?.started
       ? 'green'
       : undefined

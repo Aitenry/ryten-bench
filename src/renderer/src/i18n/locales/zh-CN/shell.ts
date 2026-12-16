@@ -173,7 +173,7 @@ export const zhCNShell = {
   build: {
     initializing: '初始化',
     initializingMessage: '初始化...',
-    unknownWiki: '知识库 #{{id}}',
+    unknownScope: '资料库图谱',
     progressSummary: '{{phase}} {{percent}}% — {{message}}',
     completedSummary: '{{entityCount}} 实体, {{relationCount}} 关系',
     completedSummary_one: '{{entityCount}} 实体, {{relationCount}} 关系',

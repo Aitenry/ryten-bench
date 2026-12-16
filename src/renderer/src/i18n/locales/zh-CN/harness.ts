@@ -395,13 +395,48 @@ export const harnessZhCN = {
     /** Right-side persistent terminal panel (user-facing) */
     terminalPanel: {
       title: '终端',
-      runningCount: '运行中 {{count}}',
+      tabTagAi: 'AI',
+      tabTagLocal: '本地',
+      newLocal: '新建本地终端',
+      agentEmpty: '当前话题还没有 AI 终端会话',
+      agentEmptyHint: '模型在完全权限模式下调用 terminal_open 后，会话会显示在这里，可实时查看运行中的命令和输出。',
+      agentStatusIdle: '空闲',
+      agentStatusExited: '已退出',
+      agentStatusTimedOut: '上次命令已超时（可能仍在运行）',
+      agentRunningFor: '运行中 · {{duration}}',
+      agentModelUnread: '模型未读 {{count}} 字符',
+      agentCopy: '复制输出',
+      agentClose: '关闭会话',
+      agentWaitingOutput: '等待输出…',
+      agentNoTranscript: '暂无输出',
       loading: '正在读取终端会话…',
       tooMany: '每个会话最多 3 个终端',
       noShell: '找不到可用的 shell（pwsh / cmd / bash）',
       failed: '终端操作失败，请重试',
       closed: '终端已关闭',
       exited: '进程已退出，退出码 {{code}}'
+    },
+    /** Dedicated cards for model-side terminal_* tool calls in the chat */
+    terminalCard: {
+      open: '打开终端',
+      read: '读取终端输出',
+      close: '关闭终端',
+      list: '终端会话列表',
+      running: '执行中…',
+      timedOut: '超时',
+      chars: '{{count}} 字符',
+      chars_one: '{{count}} 字符',
+      chars_other: '{{count}} 字符',
+      truncated: '已截断',
+      binary: '二进制输出',
+      alive: '存活',
+      closed: '已结束',
+      unread: '模型未读 {{count}} 字符',
+      sessionCount: '{{count}} 个会话',
+      sessionCount_one: '{{count}} 个会话',
+      sessionCount_other: '{{count}} 个会话',
+      openSession: '在终端面板中查看',
+      viewOutput: '查看调用输出'
     },
     /** Start page: tool launcher (sidebar "Start") */
     startPage: {
@@ -525,7 +560,7 @@ export const harnessZhCN = {
       subtitleWeather: '今天天气怎么样？要是还不错，我帮你把明天的日程也排了～',
       subtitleDocument: '我可以帮你分析文档，提取关键信息，理清它们之间的关系。',
       subtitleTodo: '有什么重要的事尽管说，我帮你记着，并形成代办事项。',
-      subtitleKnowledge: '我可以帮你整理零散的文档，构建相应的知识库。'
+      subtitleKnowledge: '我可以帮你整理零散的文档，构建相应的资料库。'
     },
     loading: {
       generating: '正在生成...'
@@ -580,7 +615,7 @@ export const harnessZhCN = {
       /** Deliverable card: a knowledge-base document whose title could not be resolved */
       workDocumentWithId: '资料库文档 #{{id}}',
       /** Deliverable card: second line of a knowledge-base document without a description */
-      workLibraryDocument: '知识库文档',
+      workLibraryDocument: '资料库文档',
       /** Under-reply summary card: which files this answer touched ("已编辑 4 个文件") */
       workEditedFiles: '已编辑 {{count}} 个文件',
       /** Diff ring tooltip / aria-label: absolute line counts plus the additions' share */

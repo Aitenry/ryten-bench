@@ -4,14 +4,13 @@
 // - Search no longer returns only "names": it adds entity ID, type, aliases, confidence and source
 //   documents, so after getting results the model can open the source via doc.get or inspect
 //   relations via graph.entity;
-// - Fix for "only the first 10 knowledge bases are searched": getAllWikis defaults to pageSize=10
-//   and the old implementation passed no arguments, so the 11th and later knowledge bases could
-//   never be found;
+// - Search spans every library, or narrows by library/folder scope via `libraryId` / `folderId`;
 // - New graph.entity: entity details + incoming/outgoing relations + source documents, completing
 //   the "what to do after a graph lookup" step.
 import logger from 'electron-log'
 import { mainFormat, mainPlural } from '../../i18n'
 import { getDocsToolTexts } from '../../i18n/tool-results-docs'
+import { getFoldersToolTexts } from '../../i18n/tool-results-folders'
 
 function parseStringArray(value: string | null | undefined): string[] {
   if (!value) return []
@@ -46,7 +45,7 @@ function confidenceText(confidence: number | null | undefined): string {
   })
 }
 
-/** Source-document line for one entity (the cross-wiki search batches titles itself). */
+/** Source-document line for one entity (the scoped search batches titles itself). */
 async function sourceDocsText(sourceIds: number[], max = 5): Promise<string> {
   if (!sourceIds.length) return ''
   const { getDocTitlesByIds } = await import('../../database/mapper/notes/document')
@@ -65,36 +64,67 @@ async function sourceDocsText(sourceIds: number[], max = 5): Promise<string> {
 
 export async function searchGraphHandler(params: {
   query?: string
-  wikiId?: number
+  libraryId?: number
+  folderId?: number
   type?: string
   limit?: number
 }): Promise<string> {
   const tr = getDocsToolTexts()
-  // Like materials_docs_search: an omitted / blank query lists entities (across the selected wiki
-  // or all wikis) instead of failing with "missing query".
+  const folderTr = getFoldersToolTexts()
+  // Like materials_docs_search: an omitted / blank query lists entities (across the selected scope
+  // or all libraries) instead of failing with "missing query".
   const query = params.query?.trim() ?? ''
   const isList = query === ''
-  const { getAllWikis, getWikiById } = await import('../../database/mapper/notes/wiki')
-  const { searchEntitiesAcrossWikis } = await import('../../database/mapper/notes/graph')
+  const { listLibraries, getFolderContext } = await import('../../database/mapper/notes/library')
+  const { searchEntitiesAcrossScopes } = await import('../../database/mapper/notes/graph')
   const { analyzeQuery, scoreDocument } = await import('../../search/text-search')
 
-  const wikis = params.wikiId
-    ? [await getWikiById(params.wikiId)].filter((wiki): wiki is NonNullable<typeof wiki> =>
-        Boolean(wiki)
-      )
-    : (await getAllWikis(1, 1000)).items
-  if (params.wikiId && wikis.length === 0) {
-    return mainFormat(tr.wikis.notFound, { wikiId: params.wikiId })
+  const libraries = await listLibraries()
+  let libraryIds: number[] | undefined
+  let folderId: number | undefined
+  if (params.folderId) {
+    const context = await getFolderContext(params.folderId)
+    if (!context) {
+      return mainFormat(folderTr.location.folderNotFound, { folderId: params.folderId })
+    }
+    if (params.libraryId && params.libraryId !== context.library.id) {
+      return mainFormat(folderTr.location.folderLibraryMismatch, {
+        folderId: params.folderId,
+        libraryId: params.libraryId
+      })
+    }
+    libraryIds = [context.library.id]
+    folderId = params.folderId
+  } else if (params.libraryId) {
+    if (!libraries.some((library) => library.id === params.libraryId)) {
+      return mainFormat(folderTr.location.libraryNotFound, { libraryId: params.libraryId })
+    }
+    libraryIds = [params.libraryId]
   }
-  const wikiById = new Map(wikis.map((wiki) => [wiki.id, wiki]))
 
-  // One query for every requested wiki (previously one query per wiki).
-  const candidates = await searchEntitiesAcrossWikis({
-    wikiIds: params.wikiId ? [params.wikiId] : undefined,
+  const candidates = await searchEntitiesAcrossScopes({
+    libraryIds,
+    folderId,
     query,
     type: params.type,
     limit: 1000
   })
+
+  let folderDocIds: Set<number> | null = null
+  if (folderId && libraryIds?.[0]) {
+    const { listDocumentIdsInScope } = await import('../../database/mapper/notes/search')
+    folderDocIds = new Set(await listDocumentIdsInScope({ libraryId: libraryIds[0], folderId }))
+  }
+  const entityInRequestedScope = (entity: {
+    library_id: number
+    source_note_ids: string | null
+  }): boolean => {
+    if (libraryIds && !libraryIds.includes(entity.library_id)) return false
+    if (folderDocIds) {
+      return parseNumberArray(entity.source_note_ids).some((id) => folderDocIds!.has(id))
+    }
+    return true
+  }
 
   const analysis = analyzeQuery(query)
   const semanticScores = new Map<number, number>()
@@ -131,7 +161,7 @@ export async function searchGraphHandler(params: {
   }
 
   // Merge lexical candidates with semantic-only hits, then score both. Semantic rows are fetched
-  // in one batch; their wiki/type filters are applied below.
+  // in one batch; their scope/type filters are applied below.
   const { getEntitiesByIds } = await import('../../database/mapper/notes/graph')
   const byId = new Map(candidates.map((entity) => [entity.id, entity]))
   if (semanticScores.size > 0) {
@@ -141,7 +171,7 @@ export async function searchGraphHandler(params: {
     }
   }
   const mergedEntities = [...byId.values()].filter((entity) => {
-    if (!wikiById.has(entity.wiki_id)) return false
+    if (!entityInRequestedScope(entity)) return false
     if (params.type && entity.type !== params.type) return false
     return true
   })
@@ -183,22 +213,25 @@ export async function searchGraphHandler(params: {
       ? await (await import('../../database/mapper/notes/document')).getDocTitlesByIds(sourceIds)
       : new Map<number, string>()
 
-  const grouped = new Map<number, typeof selected>()
+  const grouped = new Map<string, typeof selected>()
   for (const entry of selected) {
-    const list = grouped.get(entry.entity.wiki_id) ?? []
+    const key = `${entry.entity.library_id}:${entry.entity.folder_id ?? 'root'}`
+    const list = grouped.get(key) ?? []
     list.push(entry)
-    grouped.set(entry.entity.wiki_id, list)
+    grouped.set(key, list)
   }
 
   const lines: string[] = []
-  for (const [wikiId, entries] of grouped) {
-    const wiki = wikiById.get(wikiId)
-    lines.push(
-      mainFormat(tr.graph.wikiTitleLabel, {
-        wikiId,
-        title: wiki?.title ?? '?'
-      })
-    )
+  for (const entries of grouped.values()) {
+    const sample = entries[0].entity
+    const library = libraries.find((item) => item.id === sample.library_id)
+    let scopeTitle = library?.name ?? `#${sample.library_id}`
+    if (sample.folder_id != null) {
+      const context = await getFolderContext(sample.folder_id)
+      const folderPath = context?.path.map((node) => node.name).join(' / ')
+      scopeTitle += ` / ${folderPath ?? `#${sample.folder_id}`}`
+    }
+    lines.push(mainFormat(tr.graph.scopeTitleLabel, { title: scopeTitle }))
     for (const { entity, aliases } of entries) {
       const aliasText = aliases.length
         ? mainFormat(tr.graph.aliasSuffix, { aliases: aliases.join(', ') })
@@ -226,7 +259,7 @@ export async function searchGraphHandler(params: {
     isList ? tr.graph.listHeader : mainFormat(tr.graph.searchHeader, { query }),
     mainFormat(tr.graph.searchSummary, {
       count: mainPlural(tr.graph.entityCount_one, tr.graph.entityCount_other, selected.length),
-      wikis: grouped.size
+      scopes: grouped.size
     })
   ]
   if (ranked.length > selected.length) {
@@ -248,20 +281,26 @@ export async function getGraphEntityHandler(params: {
   limit?: number
 }): Promise<string> {
   const tr = getDocsToolTexts()
-  const { getEntityById, getRelationsByWikiId } = await import('../../database/mapper/notes/graph')
-  const { getWikiById } = await import('../../database/mapper/notes/wiki')
+  const { getEntityById, getRelationsByScope } = await import('../../database/mapper/notes/graph')
+  const { listLibraries, getFolderContext } = await import('../../database/mapper/notes/library')
   const entity = await getEntityById(params.entityId)
   if (!entity) return mainFormat(tr.graph.entityNotFound, { entityId: params.entityId })
 
-  const wiki = await getWikiById(entity.wiki_id)
+  const libraries = await listLibraries()
+  const library = libraries.find((item) => item.id === entity.library_id)
+  let scopeTitle = library?.name ?? `#${entity.library_id}`
+  if (entity.folder_id != null) {
+    const context = await getFolderContext(entity.folder_id)
+    const folderPath = context?.path.map((node) => node.name).join(' / ')
+    scopeTitle += ` / ${folderPath ?? `#${entity.folder_id}`}`
+  }
   const aliases = parseStringArray(entity.aliases)
   const sourceIds = parseNumberArray(entity.source_note_ids)
   const lines: string[] = [
     mainFormat(tr.graph.entityHeader, {
       entityId: entity.id,
       name: entity.name,
-      wikiId: entity.wiki_id,
-      wikiTitle: wiki?.title ?? ''
+      scope: scopeTitle
     }),
     mainFormat(tr.graph.entityMeta, {
       type: entity.type,
@@ -282,7 +321,9 @@ export async function getGraphEntityHandler(params: {
 
   if (params.includeRelations !== false) {
     const limit = Math.min(200, Math.max(1, Math.floor(params.limit ?? 50)))
-    const relations = (await getRelationsByWikiId(entity.wiki_id)).filter(
+    const relations = (
+      await getRelationsByScope({ libraryId: entity.library_id, folderId: entity.folder_id })
+    ).filter(
       (relation) => relation.source_id === entity.id || relation.target_id === entity.id
     )
     if (relations.length === 0) {

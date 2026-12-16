@@ -135,12 +135,13 @@ async function indexEntityBatch(
 }
 
 /**
- * Bring the entity index up to date (optionally for one wiki). Processes bounded batches so a large
+ * Bring the entity index up to date (optionally for one graph scope). Processes bounded batches so a large
  * graph does not block the caller; returns the number of entities indexed.
  */
 async function runIndexEntities(
   options: {
-    wikiId?: number
+    libraryId?: number
+    folderId?: number | null
     maxBatches?: number
   } = {}
 ): Promise<number> {
@@ -152,7 +153,8 @@ async function runIndexEntities(
     for (let batch = 0; batch < maxBatches; batch++) {
       const tasks = await listEntitiesNeedingIndex({
         modelKey: config.modelKey,
-        wikiId: options.wikiId,
+        libraryId: options.libraryId,
+        folderId: options.folderId,
         limit: 200
       })
       if (tasks.length === 0) break
@@ -177,7 +179,8 @@ let activeIndexPromise: Promise<number> | null = null
 
 export function indexEntities(
   options: {
-    wikiId?: number
+    libraryId?: number
+    folderId?: number | null
     maxBatches?: number
   } = {}
 ): Promise<number> {
@@ -193,9 +196,16 @@ export async function waitForEntityIndexing(): Promise<void> {
   if (activeIndexPromise) await activeIndexPromise
 }
 
-/** Index one wiki right after its graph was built or appended to. */
-export async function indexEntitiesForWiki(wikiId: number): Promise<number> {
-  return indexEntities({ wikiId, maxBatches: 40 })
+/** Index one graph scope right after its graph was built or appended to. */
+export async function indexEntitiesForScope(scope: {
+  libraryId: number
+  folderId?: number | null
+}): Promise<number> {
+  return indexEntities({
+    libraryId: scope.libraryId,
+    folderId: scope.folderId ?? null,
+    maxBatches: 40
+  })
 }
 
 /** Drop stale vectors when the model changed or the database was swapped. */

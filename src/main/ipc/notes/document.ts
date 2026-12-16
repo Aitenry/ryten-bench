@@ -13,16 +13,10 @@ import { mainMessages } from '../../i18n'
 import { workspaceImageDataUrl } from '../../services/harness/workspace-image'
 import { MAX_DOCUMENT_FILE_BYTES } from '../../runtime/harness/document-extract'
 import type { IpcHandlerMap } from '../register'
-import { deleteNodePosition } from '../../database/mapper/notes/node-position'
 import {
   getDocById,
-  getAllDocs,
-  getDocPage,
-  addDoc,
   updateDoc,
   deleteDoc,
-  getDocIdsByTimeRange,
-  deleteDocsByTimeRange,
   DocRow
 } from '../../database/mapper/notes/document'
 
@@ -607,64 +601,15 @@ export const documentIpcHandlers: IpcHandlerMap = {
     }
   },
 
-  'notes:doc-get-all': async (
-    page?: number,
-    pageSize?: number,
-    excludeWikiId?: number,
-    search?: string
-  ) => {
+  'notes:doc-list-in-scope': async (scope: {
+    libraryId?: number
+    folderId?: number
+  }) => {
     try {
-      return await getAllDocs(page, pageSize, excludeWikiId, search)
+      const { listDocumentTitlesInScope } = await import('../../database/mapper/notes/search')
+      return await listDocumentTitlesInScope(scope)
     } catch (error) {
-      logger.error('Error in notes:doc-get-all:', error)
-      throw error
-    }
-  },
-
-  'notes:doc-search-hybrid': async (
-    query: string,
-    page?: number,
-    pageSize?: number,
-    wikiId?: number
-  ) => {
-    try {
-      const { searchDocumentsHybrid } = await import('../../search/document-search')
-      return await searchDocumentsHybrid({ query, page, pageSize, wikiId })
-    } catch (error) {
-      logger.error('Error in notes:doc-search-hybrid:', error)
-      throw error
-    }
-  },
-
-  'notes:doc-list-in-wiki': async (wikiId: number) => {
-    try {
-      const { listDocumentTitlesInWiki } = await import('../../database/mapper/notes/search')
-      return await listDocumentTitlesInWiki(wikiId)
-    } catch (error) {
-      logger.error('Error in notes:doc-list-in-wiki:', error)
-      throw error
-    }
-  },
-
-  'notes:doc-page-get': async (query: string, page?: number, pageSize?: number) => {
-    try {
-      return await getDocPage(query, page, pageSize)
-    } catch (error) {
-      logger.error('Error in notes:doc-page-get:', error)
-      throw error
-    }
-  },
-
-  'notes:doc-add': async (
-    doc: Omit<DocRow, 'id' | 'created_at' | 'updated_at'> & {
-      image?: string | null
-      content?: string | null
-    }
-  ) => {
-    try {
-      return await addDoc(doc)
-    } catch (error) {
-      logger.error('Error in notes:doc-add:', error)
+      logger.error('Error in notes:doc-list-in-scope:', error)
       throw error
     }
   },
@@ -687,33 +632,9 @@ export const documentIpcHandlers: IpcHandlerMap = {
   'notes:doc-delete': async (id: number) => {
     try {
       const result = await deleteDoc(id)
-      deleteNodePosition(`doc-${id}`).catch((err) =>
-        logger.error('Failed to delete node position for doc:', err)
-      )
       return result
     } catch (error) {
       logger.error('Error in notes:doc-delete:', error)
-      throw error
-    }
-  },
-
-  'notes:doc-delete-by-time-range': async (startTime: string, endTime: string) => {
-    try {
-      // Query the ids that will be deleted first, so their node positions can be cleaned up
-      const deletedIds = await getDocIdsByTimeRange(startTime, endTime)
-
-      const result = await deleteDocsByTimeRange(startTime, endTime)
-
-      // Clean up the corresponding node positions
-      for (const id of deletedIds) {
-        deleteNodePosition(`doc-${id}`).catch((err) =>
-          logger.error('Failed to delete node position for doc:', err)
-        )
-      }
-
-      return result
-    } catch (error) {
-      logger.error('Error in notes:doc-delete-by-time-range:', error)
       throw error
     }
   },

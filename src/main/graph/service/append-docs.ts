@@ -4,8 +4,8 @@ import {
   batchUpsertRelations,
   batchUpdateEntityConfidence,
   getFullGraphData,
-  getBuildJobByWikiId,
-  getRelationsByWikiId,
+  getBuildJobByScope,
+  getRelationsByScope,
   updateBuildJob
 } from '../../database/mapper/notes/graph'
 import { getDocById } from '../../database/mapper/notes/document'
@@ -27,10 +27,12 @@ import { extractEntitiesAndRelations, gleanEntities } from './extraction'
 import { mergeEntities } from './merging'
 import { extractIncrementalCrossChunkRelations } from './cross-chunk'
 import { mainFormat, mainMessages } from '../../i18n'
+import type { GraphScope } from '../../../shared/notes/types'
+import { listDocumentIdsInScope } from '../../database/mapper/notes/search'
 
 export async function appendDocs(
   ctx: ServiceContext,
-  wikiId: number,
+  scope: GraphScope,
   docIds: number[],
   onProgress?: ProgressCallback,
   config?: BuildConfig
@@ -38,7 +40,15 @@ export async function appendDocs(
   const maxConcurrency = config?.maxConcurrency ?? 8
   const maxChunkSize = config?.maxChunkSize
   const startTime = Date.now()
-  const totalDocs = docIds.length
+  const allowed = new Set(
+    await listDocumentIdsInScope({
+      libraryId: scope.libraryId,
+      folderId: scope.folderId ?? undefined
+    })
+  )
+  const scopedDocIds = docIds.filter((id) => allowed.has(id))
+  const totalDocs = scopedDocIds.length
+  if (totalDocs === 0) return { entitiesAdded: 0, relationsAdded: 0 }
   const gp = mainMessages().graphProgress
 
   const PHASES = {
@@ -103,7 +113,7 @@ export async function appendDocs(
     overallProgress = Math.min(100, Math.round((overallProgress / TOTAL_WEIGHT) * 100))
 
     onProgress?.({
-      wikiId,
+      scope,
       phase,
       phaseLabel: currentPhase?.label || phase,
       phaseProgress: Math.round(phaseProgress * 100),
@@ -129,10 +139,10 @@ export async function appendDocs(
   sendProgress('collect', gp.messages.readingDocs, { totalDocs })
 
   const docEntries: { docId: number; content: string; title: string }[] = []
-  for (let i = 0; i < docIds.length; i++) {
-    const note = await getDocById(docIds[i])
+  for (const docId of scopedDocIds) {
+    const note = await getDocById(docId)
     if (!note || !note.content) {
-      logger.warn(`Doc ${docIds[i]} not found or empty, skipping`)
+      logger.warn(`Doc ${docId} not found or empty, skipping`)
       continue
     }
     docEntries.push({
@@ -150,7 +160,7 @@ export async function appendDocs(
   currentPhaseIndex = PHASE_ORDER.indexOf('extract')
   phaseProgress = 0
   sendProgress('extract', gp.messages.loadingExistingEntities, { totalDocs })
-  const { entities: existingEntities } = await getFullGraphData(wikiId)
+  const { entities: existingEntities } = await getFullGraphData(scope)
 
   // 3. Chunking + unified extraction (entities + relations)
   const allChunks: TextChunk[] = []
@@ -206,7 +216,8 @@ export async function appendDocs(
 
     const batchEntityNameToId = await batchUpsertEntities(
       batchEntities.map((e) => ({
-        wiki_id: wikiId,
+        library_id: scope.libraryId,
+        folder_id: scope.folderId ?? null,
         name: e.name,
         type: e.type,
         description: e.description,
@@ -236,7 +247,8 @@ export async function appendDocs(
     if (batchRelationSet.size > 0) {
       await batchUpsertRelations(
         Array.from(batchRelationSet.values()).map((rel) => ({
-          wiki_id: wikiId,
+          library_id: scope.libraryId,
+          folder_id: scope.folderId ?? null,
           source_id: entityNameToId.get(rel.source)!,
           target_id: entityNameToId.get(rel.target)!,
           relation_type: rel.relation_type,
@@ -303,7 +315,8 @@ export async function appendDocs(
 
           const gleanedNameToId = await batchUpsertEntities(
             gleanedEntities.map((e) => ({
-              wiki_id: wikiId,
+              library_id: scope.libraryId,
+              folder_id: scope.folderId ?? null,
               name: e.name,
               type: e.type,
               description: e.description,
@@ -518,7 +531,8 @@ export async function appendDocs(
 
   entityNameToId = await batchUpsertEntities(
     mergedEntities.map((e) => ({
-      wiki_id: wikiId,
+      library_id: scope.libraryId,
+      folder_id: scope.folderId ?? null,
       name: e.name,
       type: e.type,
       description: e.description,
@@ -543,7 +557,7 @@ export async function appendDocs(
     entityCount: entityNameToId.size,
     relationCount: allNewRelations.length
   })
-  const existingDbRelations = await getRelationsByWikiId(wikiId)
+  const existingDbRelations = await getRelationsByScope(scope)
   const entityIdToName = new Map<string, string>()
   for (const [name, id] of entityNameToId) {
     entityIdToName.set(String(id), name)
@@ -631,7 +645,8 @@ export async function appendDocs(
   const relationsToSave = Array.from(relationSet.values())
   const savedRelationCount = await batchUpsertRelations(
     relationsToSave.map((rel) => ({
-      wiki_id: wikiId,
+      library_id: scope.libraryId,
+      folder_id: scope.folderId ?? null,
       source_id: entityNameToId.get(rel.source)!,
       target_id: entityNameToId.get(rel.target)!,
       relation_type: rel.relation_type,
@@ -657,11 +672,11 @@ export async function appendDocs(
   )
 
   // Update the build job
-  const existingJob = await getBuildJobByWikiId(wikiId)
+  const existingJob = await getBuildJobByScope(scope)
   const existingDocIds: number[] = existingJob?.processed_note_ids
     ? JSON.parse(existingJob.processed_note_ids)
     : []
-  const mergedDocIds = [...new Set([...existingDocIds, ...docIds])]
+  const mergedDocIds = [...new Set([...existingDocIds, ...scopedDocIds])]
   if (existingJob) {
     await updateBuildJob(existingJob.id, {
       processed_note_ids: JSON.stringify(mergedDocIds)

@@ -7,15 +7,14 @@ import {
   ilike,
   inArray,
   lte,
-  notExists,
   or,
   sql,
   type SQL
 } from 'drizzle-orm'
 import logger from 'electron-log'
 import { changeRecorder, recordingEnabled } from '../../../data-platform/live.ts'
-import { withOrm, type Orm } from '../../orm'
-import { documents, documents_content, directory_documents, images } from '../../schema'
+import { withOrm } from '../../orm'
+import { documents, documents_content, images } from '../../schema'
 import { addDocTx, cleanGraphRefs, deleteDocTx, updateDocTx } from './document-transaction'
 
 type DocumentsTableRow = typeof documents.$inferSelect
@@ -83,23 +82,6 @@ function normalizeListItem<T extends { word_count: number | null }>(
   return { ...row, word_count: row.word_count || 0 }
 }
 
-/**
- * "Exclude documents already archived into a knowledge base" condition.
- * The original implementation used `LEFT JOIN directory_documents dd ... WHERE dd.doc_id IS NULL`
- * (when excludeWikiId > 0 it additionally hung wd.wiki_id = $1 on the ON clause, which had no
- * observable effect on the result); the semantics are "the document does not belong to any
- * directory". This version uses NOT EXISTS instead — identical results, and the JOIN no longer
- * has to be spliced into the SQL.
- */
-function notInAnyDirectory(db: Orm): SQL {
-  return notExists(
-    db
-      .select({ one: sql`1` })
-      .from(directory_documents)
-      .where(eq(directory_documents.doc_id, documents.id))
-  )
-}
-
 async function getDocById(id: number): Promise<DocWithContent | null> {
   return withOrm('getDocById', async (db) => {
     const rows = await db
@@ -118,17 +100,13 @@ async function getDocById(id: number): Promise<DocWithContent | null> {
 async function getAllDocs(
   page: number = 1,
   pageSize: number = DEFAULT_DOC_LIST_PAGE_SIZE,
-  excludeWikiId?: number,
   search?: string
 ): Promise<PaginatedResult<DocListItem>> {
   return withOrm('getAllDocs', async (db) => {
     const safePage = clampPage(page)
     const safePageSize = clampPageSize(pageSize, DEFAULT_DOC_LIST_PAGE_SIZE)
     const offset = (safePage - 1) * safePageSize
-    const hasExclude = excludeWikiId != null && (excludeWikiId === -1 || excludeWikiId > 0)
-
     const conditions: SQL[] = []
-    if (hasExclude) conditions.push(notInAnyDirectory(db))
     if (search) {
       const pattern = `%${search}%`
       conditions.push(

@@ -207,11 +207,24 @@ body.rb-ui .ant-input-textarea .ant-input-data-count {
 /*
  * Borderless inputs keep their own variant: no box, no outline.
  *
+ * The generic `.ant-input` rule above paints every input with the quaternary fill; without the
+ * resting override below, the borderless document / todo title fields showed a wide rounded box
+ * behind the text. Borderless means transparent at rest and on hover as well as when focused.
+ *
  * antd's borderless variant still paints a 1px `activeBorderColor` (blue) `:focus-visible`
  * outline — inside a decorated wrapper such as the document-properties tag field that reads as a
  * stray blue rectangle. Borderless means borderless; the caret and the surrounding control carry
  * the focus affordance (same rule as the notes editor).
  */
+body.rb-ui .ant-input-borderless,
+body.rb-ui .ant-input-affix-wrapper-borderless,
+body.rb-ui .ant-input-borderless:hover,
+body.rb-ui .ant-input-affix-wrapper-borderless:hover {
+  border-color: transparent;
+  box-shadow: none;
+  background: transparent;
+}
+
 body.rb-ui .ant-input-borderless:focus,
 body.rb-ui .ant-input-borderless:focus-visible,
 body.rb-ui .ant-input-borderless:has(input:focus-visible),
@@ -517,32 +530,49 @@ body.rb-ui .ant-switch.ant-switch-disabled {
   opacity: 0.45;
 }
 
-body.rb-ui .ant-checkbox .ant-checkbox-inner {
+/* antd v6 renders the checkbox box directly on `.ant-checkbox` (no `.ant-checkbox-inner`). */
+body.rb-ui .ant-checkbox {
   border-radius: 5px;
   border-color: var(--rb-border);
   background: transparent;
 }
 
-body.rb-ui .ant-checkbox:hover .ant-checkbox-inner {
+body.rb-ui .ant-checkbox:hover {
   border-color: var(--rb-border-strong);
 }
 
-body.rb-ui .ant-checkbox-checked .ant-checkbox-inner {
+body.rb-ui .ant-checkbox-checked {
   background: var(--rb-control-on);
   border-color: var(--rb-control-on);
 }
 
-body.rb-ui .ant-checkbox-checked .ant-checkbox-inner::after {
+body.rb-ui .ant-checkbox-checked::after {
   border-color: var(--rb-control-on-fg);
 }
 
-body.rb-ui .ant-checkbox-wrapper:hover .ant-checkbox-inner,
-body.rb-ui .ant-checkbox:hover .ant-checkbox-inner {
+body.rb-ui .ant-checkbox-wrapper:hover .ant-checkbox,
+body.rb-ui .ant-checkbox:hover {
   border-color: var(--rb-border-strong);
 }
 
-body.rb-ui .ant-checkbox-wrapper-checked:hover .ant-checkbox-checked .ant-checkbox-inner {
-  border-color: var(--rb-control-on);
+body.rb-ui .ant-checkbox-wrapper:hover .ant-checkbox-checked,
+body.rb-ui .ant-checkbox-checked:hover {
+  background: var(--rb-control-on-hover);
+  border-color: var(--rb-control-on-hover);
+}
+
+body.rb-ui .ant-checkbox-indeterminate {
+  background: transparent;
+  border-color: var(--rb-border);
+}
+
+body.rb-ui .ant-checkbox-indeterminate::after {
+  background: var(--rb-text-secondary);
+}
+
+body.rb-ui .ant-checkbox:has(.ant-checkbox-input:focus-visible) {
+  outline: 2px solid var(--rb-focus-ring);
+  outline-offset: 2px;
 }
 
 body.rb-ui .ant-radio .ant-radio-inner {
@@ -657,6 +687,16 @@ body.rb-ui .ant-tag {
 
 body.rb-ui .ant-tag.ant-tag-filled {
   border-color: transparent;
+}
+
+/* Blue/processing preset tags follow the neutral gray/white theme instead of antd's blue. */
+body.rb-ui .ant-tag.ant-tag-processing,
+body.rb-ui .ant-tag.ant-tag-blue,
+body.rb-ui .ant-tag.ant-tag-cyan,
+body.rb-ui .ant-tag.ant-tag-geekblue {
+  background: var(--rb-fill-tertiary);
+  border-color: var(--rb-border-secondary);
+  color: var(--rb-text-secondary);
 }
 
 body.rb-ui .ant-tag .ant-tag-close-icon {

@@ -18,42 +18,61 @@ const BreadcrumbBar: React.FC<BreadcrumbBarProps> = ({ items, actions }) => {
 
   return (
     <div
-      className="shell-topbar"
+      className="shell-topbar notes-breadcrumb"
       style={{
-        padding: '9px 12px',
+        padding: '10px 16px',
         gap: 2,
-        /* Separator row at the top of the main-area card; no longer a standalone card */
         borderBottom: `1px solid ${token.colorBorderSecondary}`
       }}
     >
       {items.map((item, index) => {
         const last = index === items.length - 1
         const clickable = Boolean(item.onClick) && !last
+        const color = last
+          ? token.colorText
+          : clickable
+            ? token.colorTextSecondary
+            : token.colorTextTertiary
         return (
           <React.Fragment key={`${item.label}-${index}`}>
             {index > 0 && (
               <RiArrowRightSLine
                 size={14}
-                style={{ color: token.colorTextTertiary, flexShrink: 0 }}
+                style={{ color: token.colorTextTertiary, flexShrink: 0, opacity: 0.7 }}
               />
             )}
             <span
-              onClick={item.onClick}
+              className={
+                clickable
+                  ? 'notes-breadcrumb-item notes-breadcrumb-item--clickable'
+                  : 'notes-breadcrumb-item'
+              }
+              role={clickable ? 'button' : undefined}
+              tabIndex={clickable ? 0 : undefined}
+              onClick={clickable ? item.onClick : undefined}
+              onKeyDown={
+                clickable
+                  ? (event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault()
+                        item.onClick?.()
+                      }
+                    }
+                  : undefined
+              }
               style={{
                 display: 'flex',
                 alignItems: 'center',
                 gap: 4,
                 fontSize: 13,
                 fontWeight: last ? 600 : 400,
-                color: last
-                  ? token.colorText
-                  : clickable
-                    ? token.colorTextSecondary
-                    : token.colorTextTertiary,
+                color,
                 cursor: clickable ? 'pointer' : 'default',
-                padding: '2px 5px',
+                padding: '3px 6px',
                 borderRadius: 6,
-                whiteSpace: 'nowrap'
+                whiteSpace: 'nowrap',
+                minWidth: 0,
+                flexShrink: 0
               }}
               onMouseEnter={
                 clickable
@@ -73,13 +92,13 @@ const BreadcrumbBar: React.FC<BreadcrumbBarProps> = ({ items, actions }) => {
               }
             >
               {index === 0 && <RiHome4Line size={14} />}
-              {item.label}
+              <span className="notes-breadcrumb-label">{item.label}</span>
             </span>
           </React.Fragment>
         )
       })}
       <span style={{ flex: 1 }} />
-      {actions}
+      {actions && <div className="notes-breadcrumb-actions">{actions}</div>}
     </div>
   )
 }

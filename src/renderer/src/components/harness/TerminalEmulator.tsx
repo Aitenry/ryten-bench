@@ -4,6 +4,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import { harnessApi } from '../../api/harness'
 import { i18n } from '@renderer/i18n'
+import { buildTerminalOptions, terminalTheme } from '../../utils/harness/terminalTheme'
 
 /**
  * Terminal component: open-source xterm.js (MIT) + main-process node-pty (a real PTY).
@@ -48,17 +49,7 @@ const TerminalEmulator = forwardRef<TerminalEmulatorHandle, TerminalEmulatorProp
     useEffect(() => {
       const container = containerRef.current
       if (!container) return
-      const terminal = new Terminal({
-        convertEol: false,
-        cursorBlink: true,
-        cursorStyle: 'bar',
-        fontSize: 12,
-        lineHeight: 1.2,
-        fontFamily: '"Cascadia Mono", Consolas, "SFMono-Regular", monospace',
-        scrollback: 5000,
-        allowTransparency: true,
-        theme: terminalTheme(isDarkMode)
-      })
+      const terminal = new Terminal(buildTerminalOptions(isDarkMode))
       const fit = new FitAddon()
       terminal.loadAddon(fit)
       terminal.open(container)
@@ -177,56 +168,6 @@ const TerminalEmulator = forwardRef<TerminalEmulatorHandle, TerminalEmulatorProp
     )
   }
 )
-
-function terminalTheme(isDarkMode: boolean): Record<string, string> {
-  return isDarkMode
-    ? {
-        background: '#16181d',
-        foreground: '#d7dae0',
-        cursor: '#7ee787',
-        cursorAccent: '#16181d',
-        selectionBackground: 'rgba(121,192,255,.28)',
-        black: '#484f58',
-        red: '#ff7b72',
-        green: '#7ee787',
-        yellow: '#e3b341',
-        blue: '#79c0ff',
-        magenta: '#d2a8ff',
-        cyan: '#56d4dd',
-        white: '#d7dae0',
-        brightBlack: '#8b949e',
-        brightRed: '#ffa198',
-        brightGreen: '#b3f0ae',
-        brightYellow: '#f2cc60',
-        brightBlue: '#a5d6ff',
-        brightMagenta: '#e2c5ff',
-        brightCyan: '#9aeef4',
-        brightWhite: '#ffffff'
-      }
-    : {
-        background: '#f7f8fa',
-        foreground: '#2b3038',
-        cursor: '#2b3038',
-        cursorAccent: '#f7f8fa',
-        selectionBackground: 'rgba(77,107,254,.18)',
-        black: '#2b3038',
-        red: '#c0392b',
-        green: '#0b7a3b',
-        yellow: '#a86f0d',
-        blue: '#0b5cad',
-        magenta: '#7b3fbf',
-        cyan: '#0d7f8f',
-        white: '#f7f8fa',
-        brightBlack: '#9298a4',
-        brightRed: '#d64545',
-        brightGreen: '#11994d',
-        brightYellow: '#c08a12',
-        brightBlue: '#1a74c9',
-        brightMagenta: '#9455d6',
-        brightCyan: '#1a9aab',
-        brightWhite: '#ffffff'
-      }
-}
 
 const terminalEmulatorStyles = `
 .terminal-emulator { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; margin: 10px; border-radius: 10px; overflow: hidden; border: 1px solid rgba(127,127,127,.22); }

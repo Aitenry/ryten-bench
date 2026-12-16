@@ -23,7 +23,7 @@ export const zhCNGraphProgress = {
   messages: {
     cleaningUp: '清理已有图谱数据...',
     cleanupDone: '清理完成',
-    collectingWikiDocs: '收集知识库文档...',
+    collectingScopeDocs: '收集资料库文档...',
     collectDone: '收集完成，共 {{count}} 篇文档',
     readingDocs: '读取文档内容...',
     preparingChunks: '准备文本分块...',
@@ -74,7 +74,7 @@ export const enUSGraphProgress: typeof zhCNGraphProgress = {
   messages: {
     cleaningUp: 'Cleaning up existing graph data...',
     cleanupDone: 'Cleanup complete',
-    collectingWikiDocs: 'Collecting knowledge base documents...',
+    collectingScopeDocs: 'Collecting library documents...',
     collectDone: 'Collection complete — {{count}} documents',
     readingDocs: 'Reading document contents...',
     preparingChunks: 'Preparing text chunks...',

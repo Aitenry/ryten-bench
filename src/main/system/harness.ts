@@ -63,7 +63,7 @@ import { workshopIpcHandlers } from '../ipc/harness/workshop'
 import { installWorkshopHost, uninstallWorkshopHost } from '../workshop/wiring'
 import { configureWorkshopDirReleaseHook } from '../workshop/dir-release'
 import { mcpIpcHandlers } from '../ipc/harness/mcp'
-import { terminalIpcHandlers } from '../ipc/harness/terminal'
+import { terminalIpcHandlers, wireTerminalEvents } from '../ipc/harness/terminal'
 import { ptyTerminalIpcHandlers, wirePtyTerminalEvents } from '../ipc/harness/terminal-pty'
 import { ptyTerminals } from '../runtime/harness/pty-terminal'
 import {
@@ -188,6 +188,8 @@ export function startHarness(): void {
   effects.effect(() => {
     // PTY terminal output/exit events → renderer xterm (pushed after batching)
     const unwirePtyTerminalEvents = wirePtyTerminalEvents()
+    // Model-side terminal session changes → observer panel / chat cards
+    const unwireTerminalEvents = wireTerminalEvents()
     // File change snapshot directory: keep it in userData, not in the workspace — the workspace
     // is mounted as a virtual '/', so writing there would pollute the user's project and show up
     // in the model's own ls/glob results
@@ -374,6 +376,7 @@ export function startHarness(): void {
       configureScheduleTargetLister(undefined)
       configureScheduleWorkspaceResolver(undefined)
       setWebSearchImplementation(undefined)
+      unwireTerminalEvents()
       // Close all persistent terminals before quit (kill the whole tree, leaving no orphan shells)
       terminalSessions.closeAll()
       // The user-side real terminals (PTY) must be closed cleanly too

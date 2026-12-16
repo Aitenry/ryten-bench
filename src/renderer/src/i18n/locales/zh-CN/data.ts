@@ -35,9 +35,9 @@ export const zhCNData = {
   },
   datasets: {
     notesDocuments: '笔记文档',
-    notesDocumentLinks: '笔记目录关联',
     notesImages: '笔记图片',
-    notesWikis: '知识库',
+    notesLibraries: '资料库与目录',
+    notesLibraryEntries: '资料库位置',
     notesTodos: '待办事项',
     notesTodoDependencies: '待办依赖',
     assistantTopics: '会话主题',

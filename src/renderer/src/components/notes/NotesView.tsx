@@ -4,46 +4,62 @@ import type { Editor } from '@tiptap/react'
 import { useMessage } from '@renderer/hooks/useMessage'
 import { useTranslation } from '@renderer/i18n'
 import { notesApi } from '../../api/notes'
-import type { DocListItem, TodoItemRow, WikiRow } from '../../../../shared/notes/types'
-import WikiEditModal from './wiki/WikiEditModal'
+import type {
+  LibraryFolderRow,
+  LibraryItemRow,
+  LibraryRow,
+  LibrarySnapshot,
+  TodoItemRow
+} from '../../../../shared/notes/types'
 import TodoEditModal, { type TodoFormValues } from './todo/TodoEditModal'
-import DocTreePanel from './DocTreePanel'
 import BreadcrumbBar, { type BreadcrumbItem } from './BreadcrumbBar'
 import DocEditorPane, { type DocMeta } from './DocEditorPane'
 import TodoPane from './TodoPane'
-import EmptyDashboard from './EmptyDashboard'
+import LibraryHome from './library/LibraryHome'
+import LibrarySidebar from './library/LibrarySidebar'
+import LibraryToolbar from './library/LibraryToolbar'
+import {
+  DeleteFolderDialog,
+  FolderDialog,
+  ManageLibrariesDialog,
+  NewLibraryDialog
+} from './library/LibraryDialogs'
+import { useLibraryPrefs } from './library/useLibraryPrefs'
+import {
+  activeLibraryFromList,
+  findEntryByItem,
+  folderChain,
+  parseLibraryTags,
+  readStoredActiveLibraryId,
+  storeActiveLibraryId
+} from './library/library-types'
 import { SkeletonDashboard, SkeletonGraph } from '@renderer/components/system/Skeleton'
 import OutlinePanel from './OutlinePanel'
-import ArchiveDocModal from './ArchiveDocModal'
-// Load the knowledge graph on demand (echarts is large; avoid slowing the first paint)
-const GraphView = lazy(() => import('./graph/GraphView'))
-import type { DocSourceInfo, Selection } from '../../types/notes'
-import { OPEN_WIKI_GRAPH_EVENT } from '../../providers/notes/build-progress'
+import type { Selection } from '../../types/notes'
 import { consumePendingDocument } from '../../utils/notes/open-doc-request'
-import { pickArchiveDirectory, toDocSource } from '../../utils/notes/doc-location'
 import { fetchAllTodoPages } from './todo-list-paging'
+import { OPEN_LIBRARY_GRAPH_EVENT } from '../../providers/notes/build-progress'
 
-/** How long the create-document guard stays armed after a creation finishes (see handleCreateDoc). */
+const GraphView = lazy(() => import('./graph/GraphView'))
+
+/** How long the create-document guard stays armed after a creation finishes (see handleNewDoc). */
 const CREATE_COOLDOWN_MS = 500
 
-/**
- * Readable reason of a rejected Notes import.
- *
- * The picker, size cap and format validation live in the main process, which rejects with a
- * human-readable reason ("the file is too large…", "not a valid .docx…"). Electron wraps IPC
- * rejections as `Error invoking remote method 'notes:doc-import': Error: <reason>` and the main
- * handler prefixes its own context; strip both wrappers so the toast can show the actionable
- * sentence (localized by main) instead of the generic fallback. Returns '' when no usable reason is
- * available, so callers keep the generic copy.
- */
-function importRejectionReason(error: unknown): string {
-  if (!(error instanceof Error)) return ''
-  const raw = error.message || ''
-  const ipcMarker = raw.lastIndexOf('Error: ')
-  const unwrapped = ipcMarker >= 0 ? raw.slice(ipcMarker + 'Error: '.length) : raw
-  return unwrapped
-    .replace(/^Notes import rejected:\s*/i, '')
-    .trim()
+type ItemSelection = { kind: 'doc'; docId: number } | { kind: 'todo'; todoId: number } | null
+
+type FolderDialogState =
+  | { mode: 'create'; parentId: number | null }
+  | { mode: 'rename'; folder: LibraryFolderRow }
+
+async function fetchAllTodos(): Promise<TodoItemRow[]> {
+  const result = await fetchAllTodoPages((limit, offset) => notesApi.todoItems.getAll(limit, offset))
+  if (result.truncated) {
+    console.warn(
+      `Todo list truncated after ${result.pages} pages (${result.items.length} rows); ` +
+        'the page safety cap was reached.'
+    )
+  }
+  return result.items
 }
 
 const NotesView: React.FC = () => {
@@ -52,42 +68,44 @@ const NotesView: React.FC = () => {
   const { modal } = App.useApp()
   const { t } = useTranslation()
 
-  /* ── Data ── */
-  /** All docs (used for in-tree title resolution and search) */
-  const [allDocs, setAllDocs] = useState<DocListItem[]>([])
-  /** Unarchived docs (the doc-library section only shows these) */
-  const [standaloneDocs, setStandaloneDocs] = useState<DocListItem[]>([])
+  /* ── Library data ── */
+  const [libraries, setLibraries] = useState<LibraryRow[]>([])
+  const [activeLibraryId, setActiveLibraryId] = useState<number | null>(null)
+  const [snapshot, setSnapshot] = useState<LibrarySnapshot | null>(null)
   const [todos, setTodos] = useState<TodoItemRow[]>([])
-  const [wikis, setWikis] = useState<WikiRow[]>([])
   const [loading, setLoading] = useState(true)
-  const [treeRefreshKey, setTreeRefreshKey] = useState(0)
-  /**
-   * In-flight guards for the two "create document" entry points.
-   *
-   * A habitual double-click on "New document" fired the handler twice before the first IPC call
-   * returned, creating two empty documents (observed in the GUI habit test). The guard is held for
-   * a short cooldown after the work finishes because the dashboard button is still painted for a
-   * frame after the editor selection commits: resetting the flag immediately let a fast second
-   * click slip through against the stale button.
-   */
-  const createDocLockRef = useRef(false)
-  const createDocInDirectoryLockRef = useRef(false)
+  const activeLibraryIdRef = useRef<number | null>(null)
+  activeLibraryIdRef.current = activeLibraryId
 
-  /* ── Selection state ── */
-  const [selection, setSelection] = useState<Selection>(null)
+  /* ── Page / selection state ── */
+  const [folderId, setFolderId] = useState<number | null>(null)
+  const [selection, setSelection] = useState<ItemSelection>(null)
+  const [graphScope, setGraphScope] = useState<{ folderId: number | null } | null>(null)
+  const [libraryPrefs, updateLibraryPrefs] = useLibraryPrefs()
+  const treeSearchRef = useRef<HTMLInputElement | null>(null)
 
-  /* ── Todos: editing/status transitions driven by the tree row "⋯" menu, plus the page data refresh token ── */
+  /* ── Dialogs ── */
+  const [newLibraryOpen, setNewLibraryOpen] = useState(false)
+  const [manageLibrariesOpen, setManageLibrariesOpen] = useState(false)
+  const [deleteFolderTarget, setDeleteFolderTarget] = useState<LibraryFolderRow | null>(null)
+  const [folderDialog, setFolderDialog] = useState<FolderDialogState | null>(null)
   const [editTodo, setEditTodo] = useState<TodoItemRow | null>(null)
   const [todoRefreshKey, setTodoRefreshKey] = useState(0)
 
-  /* ── Right panel wiring ── */
+  /* ── Doc editor wiring ── */
   const [docEditor, setDocEditor] = useState<Editor | null>(null)
   const [docMeta, setDocMeta] = useState<DocMeta | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
+  const [todoEditor, setTodoEditor] = useState<Editor | null>(null)
+  const [todoMeta, setTodoMeta] = useState<DocMeta | null>(null)
+  const todoScrollRef = useRef<HTMLDivElement | null>(null)
+  const [focusTitleDocId, setFocusTitleDocId] = useState<number | null>(null)
+  const createDocLockRef = useRef(false)
+  const snapshotRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  /* ── Panel widths (draggable) ── */
-  const [treeWidth, setTreeWidth] = useState(252)
-  const [outlineWidth, setOutlineWidth] = useState(236)
+  /* ── Panel widths (drag to resize) ── */
+  const [treeWidth, setTreeWidth] = useState(288)
+  const [outlineWidth, setOutlineWidth] = useState(248)
   const dragRef = useRef<{ type: 'tree' | 'outline'; startX: number; startW: number } | null>(null)
 
   const handleDragStart = useCallback(
@@ -105,7 +123,7 @@ const NotesView: React.FC = () => {
           if (!drag) return
           const delta = ev.clientX - drag.startX
           if (drag.type === 'tree') {
-            setTreeWidth(Math.min(420, Math.max(200, drag.startW + delta)))
+            setTreeWidth(Math.min(420, Math.max(220, drag.startW + delta)))
           } else {
             setOutlineWidth(Math.min(420, Math.max(180, drag.startW - delta)))
           }
@@ -122,327 +140,509 @@ const NotesView: React.FC = () => {
     [treeWidth, outlineWidth]
   )
 
-  /* ── Focus the title after creating a doc ── */
-  const [focusTitleDocId, setFocusTitleDocId] = useState<number | null>(null)
   useEffect(() => {
     if (selection?.kind !== 'doc') setFocusTitleDocId(null)
+    if (selection?.kind !== 'todo') {
+      setTodoEditor(null)
+      setTodoMeta(null)
+    }
   }, [selection])
 
-  /* ── Modal state ── */
-  const [newWikiOpen, setNewWikiOpen] = useState(false)
-  const [newTodoOpen, setNewTodoOpen] = useState(false)
-  const [editWiki, setEditWiki] = useState<WikiRow | null>(null)
-  const [archiveDoc, setArchiveDoc] = useState<DocListItem | null>(null)
-
-  /**
-   * Resolve the knowledge-base location of a document so a caller that only knows the document id
-   * (chat deliverable card, tree search) opens it exactly like a click in the wiki tree:
-   * knowledge-base breadcrumb plus the selected row under its directory. Unarchived documents have
-   * no rows here and keep the former "document library" context.
-   */
-  const resolveDocSource = useCallback(async (docId: number): Promise<DocSourceInfo | null> => {
-    try {
-      const directories = await notesApi.wikis.getDirectoriesByNote(docId)
-      const directory = pickArchiveDirectory(directories)
-      if (!directory) return null
-      let wikiTitle: string | undefined
-      try {
-        wikiTitle = (await notesApi.wikis.getById(directory.wiki_id))?.title
-      } catch (error) {
-        // The location is still usable without the title: the breadcrumb falls back to its generic
-        // knowledge-base label until the wiki list loads.
-        console.error('Failed to load the knowledge base of an archived document:', error)
-      }
-      return toDocSource(directory, wikiTitle)
-    } catch (error) {
-      console.error('Failed to resolve the archive location of a document:', error)
-      return null
+  useEffect(() => {
+    return () => {
+      if (snapshotRefreshTimerRef.current) clearTimeout(snapshotRefreshTimerRef.current)
     }
   }, [])
 
-  /**
-   * Selection entry point for every doc surface that does not already carry a source. The document
-   * opens immediately; the knowledge-base context is attached once the link lookup returns, so the
-   * editor is not held behind an extra IPC round-trip.
-   */
-  const handleSelect = useCallback(
-    (next: Selection): void => {
-      setSelection(next)
-      if (next?.kind !== 'doc' || next.source) return
-      const docId = next.docId
-      void resolveDocSource(docId).then((source) => {
-        if (!source) return
-        setSelection((current) =>
-          current?.kind === 'doc' && current.docId === docId && !current.source
-            ? { ...current, source }
-            : current
-        )
-      })
+  // Build-progress notification click: open the graph for the requested library/folder scope.
+  useEffect(() => {
+    const onOpenGraphEvent = (event: Event): void => {
+      const detail = (event as CustomEvent<{ scope?: { libraryId: number; folderId?: number | null } }>)
+        .detail
+      const scope = detail?.scope
+      if (!scope) return
+      void (async () => {
+        if (scope.libraryId !== activeLibraryIdRef.current) {
+          const nextSnapshot = await notesApi.library.snapshot(scope.libraryId)
+          const libraryList = await notesApi.library.list()
+          if (nextSnapshot) {
+            setLibraries(libraryList)
+            setActiveLibraryId(scope.libraryId)
+            activeLibraryIdRef.current = scope.libraryId
+            storeActiveLibraryId(scope.libraryId)
+            setSnapshot(nextSnapshot)
+          }
+        }
+        setSelection(null)
+        setFolderId(scope.folderId ?? null)
+        setGraphScope({ folderId: scope.folderId ?? null })
+      })()
+    }
+    window.addEventListener(OPEN_LIBRARY_GRAPH_EVENT, onOpenGraphEvent)
+    return () => window.removeEventListener(OPEN_LIBRARY_GRAPH_EVENT, onOpenGraphEvent)
+  }, [])
+
+  /* ── Data loading ── */
+  const refreshActiveData = useCallback(async (libraryId?: number | null): Promise<void> => {
+    try {
+      const targetId = libraryId ?? activeLibraryIdRef.current
+      const [libraryList, todoRows] = await Promise.all([notesApi.library.list(), fetchAllTodos()])
+      const active = activeLibraryFromList(libraryList, targetId)
+      if (!active) {
+        setLibraries([])
+        setActiveLibraryId(null)
+        setSnapshot(null)
+        setTodos(todoRows)
+        return
+      }
+      const nextSnapshot = await notesApi.library.snapshot(active.id)
+      setLibraries(libraryList)
+      setActiveLibraryId(active.id)
+      activeLibraryIdRef.current = active.id
+      storeActiveLibraryId(active.id)
+      setSnapshot(nextSnapshot)
+      setTodos(todoRows)
+    } catch (error) {
+      console.error('Failed to load library data:', error)
+    }
+  }, [])
+
+  const scheduleActiveRefresh = useCallback((): void => {
+    if (snapshotRefreshTimerRef.current) clearTimeout(snapshotRefreshTimerRef.current)
+    snapshotRefreshTimerRef.current = setTimeout(() => {
+      snapshotRefreshTimerRef.current = null
+      void refreshActiveData()
+    }, 250)
+  }, [refreshActiveData])
+
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      try {
+        // Wait for database readiness before querying the library (same warm-up guard as before).
+        await window.api.systemSettings.getAll()
+        if (cancelled) return
+        const preferred = readStoredActiveLibraryId()
+        await refreshActiveData(preferred)
+      } finally {
+        if (!cancelled) setLoading(false)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [refreshActiveData])
+
+  /* ── Cross-page handoff from chat deliverable cards ── */
+  useEffect(() => {
+    const pendingDocId = consumePendingDocument()
+    if (pendingDocId === null) return
+    void (async () => {
+      try {
+        const location = await notesApi.library.locateItem('doc', pendingDocId)
+        if (location) {
+          if (location.library_id !== activeLibraryIdRef.current) {
+            const nextSnapshot = await notesApi.library.snapshot(location.library_id)
+            const libraryList = await notesApi.library.list()
+            setLibraries(libraryList)
+            setActiveLibraryId(location.library_id)
+            activeLibraryIdRef.current = location.library_id
+            storeActiveLibraryId(location.library_id)
+            setSnapshot(nextSnapshot)
+          }
+          setFolderId(location.folder_id)
+        }
+        setSelection((current) => current ?? { kind: 'doc', docId: pendingDocId })
+      } catch (error) {
+        console.error('Failed to resolve the pending document location:', error)
+        setSelection((current) => current ?? { kind: 'doc', docId: pendingDocId })
+      }
+    })()
+  }, [])
+
+  /* ── Library switching / CRUD ── */
+  const handleSwitchLibrary = useCallback(async (libraryId: number): Promise<void> => {
+    if (libraryId === activeLibraryIdRef.current) return
+    try {
+      const [nextSnapshot, libraryList] = await Promise.all([
+        notesApi.library.snapshot(libraryId),
+        notesApi.library.list()
+      ])
+      if (!nextSnapshot) return
+      setLibraries(libraryList)
+      setActiveLibraryId(libraryId)
+      activeLibraryIdRef.current = libraryId
+      storeActiveLibraryId(libraryId)
+      setSnapshot(nextSnapshot)
+      setFolderId(null)
+      setSelection(null)
+      setGraphScope(null)
+      setDocEditor(null)
+      setDocMeta(null)
+    } catch (error) {
+      console.error('Failed to switch library:', error)
+      viewMessage('library-switch', 'error', t('notes.library.loadFailed'))
+    }
+  }, [t, viewMessage])
+
+  const handleCreateLibrary = useCallback(
+    async (name: string): Promise<void> => {
+      try {
+        const newId = await notesApi.library.add({ name })
+        setNewLibraryOpen(false)
+        setManageLibrariesOpen(false)
+        const [libraryList, nextSnapshot] = await Promise.all([
+          notesApi.library.list(),
+          notesApi.library.snapshot(newId)
+        ])
+        setLibraries(libraryList)
+        setActiveLibraryId(newId)
+        activeLibraryIdRef.current = newId
+        storeActiveLibraryId(newId)
+        setSnapshot(nextSnapshot)
+        setFolderId(null)
+        setSelection(null)
+        setGraphScope(null)
+        setDocEditor(null)
+        setDocMeta(null)
+        setTodos(await fetchAllTodos())
+        viewMessage('library-create', 'success', t('notes.library.libraryCreated', { name }), 2)
+      } catch (error) {
+        console.error('Failed to create library:', error)
+        viewMessage('library-create', 'error', t('notes.library.libraryCreateFailed'))
+        throw error
+      }
     },
-    [resolveDocSource]
+    [t, viewMessage]
   )
 
-  /* ── Load data ── */
-  const loadAll = useCallback(async (): Promise<void> => {
-    try {
-      // During main-window warm-up the renderer may start before database initialization finishes:
-      // wait for settings to be ready first (the active workspace has been migrated back), then query docs/wikis/todos.
-      await window.api.systemSettings.getAll()
-
-      // Page through everything (fix: a hardcoded 300-item cap left the rest unreachable in the tree/search/dashboard, with no entry point)
-      const fetchAllDocs = async (excludeWikiId?: number): Promise<DocListItem[]> => {
-        const items: DocListItem[] = []
-        let page = 1
-        for (;;) {
-          const result = await notesApi.docs.getAll(page, 500, excludeWikiId)
-          items.push(...result.items)
-          if (!result.hasMore || page > 200) break
-          page += 1
+  const handleDeleteLibrary = useCallback(
+    (library: LibraryRow): void => {
+      if (libraries.length <= 1) return
+      modal.confirm({
+        title: t('notes.library.deleteLibraryTitle', { name: library.name }),
+        content: t('notes.library.deleteLibraryContent'),
+        okText: t('common.action.delete'),
+        okButtonProps: { danger: true },
+        cancelText: t('common.action.cancel'),
+        onOk: async () => {
+          try {
+            const deleted = await notesApi.library.delete(library.id)
+            if (!deleted) return
+            const libraryList = await notesApi.library.list()
+            const nextActive = activeLibraryFromList(
+              libraryList,
+              library.id === activeLibraryIdRef.current ? null : activeLibraryIdRef.current
+            )
+            setLibraries(libraryList)
+            if (nextActive) {
+              setActiveLibraryId(nextActive.id)
+              activeLibraryIdRef.current = nextActive.id
+              storeActiveLibraryId(nextActive.id)
+              setSnapshot(await notesApi.library.snapshot(nextActive.id))
+              setTodos(await fetchAllTodos())
+            }
+            if (library.id === activeLibraryIdRef.current || !nextActive) {
+              setFolderId(null)
+              setSelection(null)
+              setGraphScope(null)
+              setDocEditor(null)
+              setDocMeta(null)
+            }
+            viewMessage(
+              'library-delete',
+              'success',
+              t('notes.library.libraryDeleted', { name: library.name }),
+              2
+            )
+          } catch (error) {
+            console.error('Failed to delete library:', error)
+            viewMessage('library-delete', 'error', t('notes.library.libraryDeleteFailed'))
+          }
         }
-        return items
-      }
-      const fetchAllTodos = async (): Promise<TodoItemRow[]> => {
-        // The list channel returns a bounded page (PERF-05); walk every page so the tree, dashboard
-        // and dependency selector can see all todos instead of the first page only (N4).
-        const result = await fetchAllTodoPages((limit, offset) =>
-          notesApi.todoItems.getAll(limit, offset)
-        )
-        if (result.truncated) {
-          console.warn(
-            `Todo list truncated after ${result.pages} pages (${result.items.length} rows); ` +
-              'the page safety cap was reached.'
-          )
-        }
-        return result.items
-      }
-      const fetchAllWikis = async (): Promise<WikiRow[]> => {
-        const items: WikiRow[] = []
-        let page = 1
-        for (;;) {
-          const result = await notesApi.wikis.getAll(page, 500)
-          items.push(...result.items)
-          if (!result.hasMore || page > 200) break
-          page += 1
-        }
-        return items
-      }
-      const [allResult, standaloneResult, todoResult, wikiResult] = await Promise.all([
-        /* All docs: in-tree title resolution and search */
-        fetchAllDocs(),
-        /* exclude=-1: only docs that are not archived (not linked to any wiki directory) */
-        fetchAllDocs(-1),
-        fetchAllTodos(),
-        fetchAllWikis()
-      ])
-      setAllDocs(allResult)
-      setStandaloneDocs(standaloneResult)
-      setTodos(todoResult)
-      setWikis(wikiResult)
-    } catch (error) {
-      console.error('Failed to load notes data:', error)
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
-  useEffect(() => {
-    loadAll().then()
-  }, [loadAll])
-
-  /**
-   * Cross-page handoff from a chat deliverable card ("open this knowledge-base document"):
-   * the card stores the document id and navigates here, and this page selects it once on mount.
-   *
-   * The archive location is resolved before the selection is published, so the first frame with a
-   * document already shows the knowledge-base breadcrumb instead of flashing "document library".
-   * The functional update keeps a selection the user made while the lookup was in flight.
-   */
-  useEffect(() => {
-    const docId = consumePendingDocument()
-    if (docId === null) return
-    void resolveDocSource(docId).then((source) => {
-      const next: Selection = source ? { kind: 'doc', docId, source } : { kind: 'doc', docId }
-      setSelection((current) => current ?? next)
-    })
-  }, [resolveDocSource])
-
-  /* ── Graph build completed notification → jump to that wiki's graph view (dispatched by BuildProgressProvider) ── */
-  useEffect(() => {
-    const handleOpenGraph = (e: Event): void => {
-      const detail = (e as CustomEvent<{ wikiId: number }>).detail
-      if (detail && typeof detail.wikiId === 'number') {
-        setSelection({ kind: 'wiki-graph', wikiId: detail.wikiId })
-      }
-    }
-    window.addEventListener(OPEN_WIKI_GRAPH_EVENT, handleOpenGraph)
-    return () => window.removeEventListener(OPEN_WIKI_GRAPH_EVENT, handleOpenGraph)
-  }, [])
-
-  /* ── New doc: create it and open the editor directly (no dialog) ── */
-  const handleCreateDoc = useCallback(async (): Promise<void> => {
-    if (createDocLockRef.current) return
-    createDocLockRef.current = true
-    const messageKey = 'notes-new-doc'
-    try {
-      viewMessage(messageKey, 'loading', t('notes.doc.creating'))
-      const docId = await notesApi.docs.add({
-        title: t('notes.doc.untitled'),
-        image: null,
-        summary: null,
-        content: '',
-        tags: null
       })
-      viewMessage(messageKey, 'success', t('notes.doc.createSuccess'), 1)
-      await loadAll()
-      setSelection({ kind: 'doc', docId })
-      setFocusTitleDocId(docId)
-    } catch (error) {
-      console.error('Failed to create doc:', error)
-      viewMessage(messageKey, 'error', t('notes.doc.createFailed'))
-    } finally {
-      window.setTimeout(() => {
-        createDocLockRef.current = false
-      }, CREATE_COOLDOWN_MS)
-    }
-  }, [viewMessage, loadAll, t])
+    },
+    [libraries.length, modal, t, viewMessage]
+  )
 
-  /* ── Create a doc inside a wiki directory (opens the editor directly) ── */
-  const handleCreateDocInDirectory = useCallback(
-    async (directoryId: number, context?: { wikiId: number; dirName: string }): Promise<void> => {
-      if (createDocInDirectoryLockRef.current) return
-      createDocInDirectoryLockRef.current = true
-      const messageKey = 'notes-new-doc-dir'
+  const handleRenameLibrary = useCallback(
+    async (library: LibraryRow, name: string): Promise<void> => {
+      try {
+        const updated = await notesApi.library.update(library.id, { name })
+        if (!updated) return
+        await refreshActiveData(
+          library.id === activeLibraryIdRef.current ? library.id : activeLibraryIdRef.current
+        )
+        viewMessage(
+          'library-rename',
+          'success',
+          t('notes.library.libraryUpdated', { name }),
+          2
+        )
+      } catch (error) {
+        console.error('Failed to rename library:', error)
+        viewMessage('library-rename', 'error', t('notes.library.libraryUpdateFailed'))
+      }
+    },
+    [refreshActiveData, t, viewMessage]
+  )
+
+  /* ── Navigation ── */
+  const handleRoot = useCallback((): void => {
+    setSelection(null)
+    setFolderId(null)
+    setGraphScope(null)
+  }, [])
+
+  const handleOpenFolder = useCallback((nextFolderId: number): void => {
+    setSelection(null)
+    setFolderId(nextFolderId)
+    setGraphScope(null)
+  }, [])
+
+  const handleOpenEntry = useCallback((entry: LibraryItemRow): void => {
+    setFolderId(entry.folder_id)
+    setGraphScope(null)
+    if (entry.kind === 'doc') setSelection({ kind: 'doc', docId: entry.item_id })
+    else setSelection({ kind: 'todo', todoId: entry.item_id })
+  }, [])
+
+  const handleOpenGraph = useCallback((targetFolderId: number | null): void => {
+    setSelection(null)
+    setFolderId(targetFolderId)
+    setGraphScope({ folderId: targetFolderId })
+  }, [])
+
+  const handleGraphOpenDoc = useCallback(
+    async (docId: number): Promise<void> => {
+      try {
+        const location = await notesApi.library.locateItem('doc', docId)
+        if (location) setFolderId(location.folder_id)
+      } catch {
+        // Open the document even when its location lookup fails.
+      }
+      setGraphScope(null)
+      setSelection({ kind: 'doc', docId })
+    },
+    []
+  )
+
+  /* ── Create content ── */
+  const handleNewDoc = useCallback(
+    async (targetFolderId: number | null = folderId): Promise<void> => {
+      if (createDocLockRef.current) return
+      createDocLockRef.current = true
+      const libraryId = activeLibraryIdRef.current
+      if (libraryId == null) {
+        createDocLockRef.current = false
+        return
+      }
+      const messageKey = 'notes-new-doc'
       try {
         viewMessage(messageKey, 'loading', t('notes.doc.creating'))
-        const docId = await notesApi.docs.add({
+        const docId = await notesApi.library.createDoc({
+          libraryId,
+          folderId: targetFolderId,
           title: t('notes.doc.untitled'),
-          image: null,
           summary: null,
-          content: '',
-          tags: null
+          tags: null,
+          content: ''
         })
-        await notesApi.wikis.addNoteToDirectory(directoryId, docId)
         viewMessage(messageKey, 'success', t('notes.doc.createSuccess'), 1)
-        await loadAll()
-        setTreeRefreshKey((k) => k + 1)
-        setSelection({
-          kind: 'doc',
-          docId,
-          source: context
-            ? {
-                wikiId: context.wikiId,
-                dirId: directoryId,
-                dirName: context.dirName,
-                wikiTitle: wikis.find((w) => w.id === context.wikiId)?.title
-              }
-            : undefined
-        })
+        await refreshActiveData(libraryId)
+        setFolderId(targetFolderId)
+        setSelection({ kind: 'doc', docId })
         setFocusTitleDocId(docId)
       } catch (error) {
-        console.error('Failed to create doc in directory:', error)
+        console.error('Failed to create doc:', error)
         viewMessage(messageKey, 'error', t('notes.doc.createFailed'))
       } finally {
         window.setTimeout(() => {
-          createDocInDirectoryLockRef.current = false
+          createDocLockRef.current = false
         }, CREATE_COOLDOWN_MS)
       }
     },
-    [viewMessage, loadAll, wikis, t]
+    [folderId, refreshActiveData, t, viewMessage]
   )
 
-  /* ── Import a doc from a local file into a wiki directory ── */
-  const handleImportDocToDirectory = useCallback(
-    async (directoryId: number, context?: { wikiId: number; dirName: string }): Promise<void> => {
-      const messageKey = 'notes-import-doc'
-      // Split the main-process import from the local write: only the import rejection carries a
-      // readable, actionable reason (file too large / unsupported or invalid document). Local write
-      // failures keep the generic copy so raw internal errors never reach the UI.
-      let imported: Awaited<ReturnType<typeof notesApi.docs.importDocument>>
-      try {
-        imported = await notesApi.docs.importDocument()
-      } catch (error) {
-        console.error('Failed to import document:', error)
-        const reason = importRejectionReason(error)
-        viewMessage(
-          messageKey,
-          'error',
-          reason
-            ? t('notes.doc.importFailedWithReason', { reason })
-            : t('notes.doc.importFailed')
-        )
-        return
-      }
-      if (!imported) return // user cancelled the file picker
-      try {
-        viewMessage(messageKey, 'loading', t('notes.doc.importing'))
-        const docId = await notesApi.docs.add({
-          title: imported.title,
-          image: null,
-          summary: null,
-          content: imported.content,
-          tags: null
-        })
-        await notesApi.wikis.addNoteToDirectory(directoryId, docId)
-        viewMessage(messageKey, 'success', t('notes.doc.importSuccess'), 2)
-        await loadAll()
-        setTreeRefreshKey((k) => k + 1)
-        setSelection({
-          kind: 'doc',
-          docId,
-          source: context
-            ? {
-                wikiId: context.wikiId,
-                dirId: directoryId,
-                dirName: context.dirName,
-                wikiTitle: wikis.find((w) => w.id === context.wikiId)?.title
-              }
-            : undefined
-        })
-      } catch (error) {
-        console.error('Failed to import doc to directory:', error)
-        viewMessage(messageKey, 'error', t('notes.doc.importFailed'))
-      }
-    },
-    [viewMessage, loadAll, wikis, t]
-  )
-
-  /* ── New todo ── */
-  const handleNewTodoSave = useCallback(
-    async (values: {
-      title: string
-      due_date: string | null
-      priority: number
-      category: string | null
-    }): Promise<void> => {
+  const handleNewTodo = useCallback(
+    async (targetFolderId: number | null = folderId): Promise<void> => {
+      const libraryId = activeLibraryIdRef.current
+      if (libraryId == null) return
       const messageKey = 'notes-new-todo'
       try {
         viewMessage(messageKey, 'loading', t('notes.todo.creating'))
-        const todoId = await notesApi.todoItems.add({
-          ...values,
-          /* Body content shares its source with docs: leave it empty on creation and write it in the inline editor once the page is open */
-          content: '',
-          status: 0,
-          due_date: values.due_date ?? null
+        const todoId = await notesApi.library.createTodo({
+          libraryId,
+          folderId: targetFolderId,
+          title: t('notes.todo.untitled'),
+          content: ''
         })
         viewMessage(messageKey, 'success', t('notes.todo.createSuccess'), 2)
-        setNewTodoOpen(false)
-        await loadAll()
+        await refreshActiveData(libraryId)
+        setFolderId(targetFolderId)
         setSelection({ kind: 'todo', todoId })
       } catch (error) {
         console.error('Failed to create todo:', error)
         viewMessage(messageKey, 'error', t('notes.todo.createFailed'))
       }
     },
-    [viewMessage, loadAll, t]
+    [folderId, refreshActiveData, t, viewMessage]
   )
 
-  /* ── Todo actions (all launched from the tree row "⋯" menu; the todo page only keeps content editing) ── */
-  const handleSetTodoStatus = useCallback(
-    async (todo: TodoItemRow, status: number): Promise<void> => {
+  /* ── Folder CRUD ── */
+  const handleFolderDialogSave = useCallback(
+    async (values: {
+      name: string
+      summary: string | null
+      tags: string[]
+      image: string | null
+    }): Promise<void> => {
+      const libraryId = activeLibraryIdRef.current
+      if (!folderDialog || libraryId == null) return
+      const tags = values.tags.length > 0 ? JSON.stringify(values.tags) : null
+      try {
+        if (folderDialog.mode === 'create') {
+          const newFolderId = await notesApi.library.addFolder({
+            libraryId,
+            parentId: folderDialog.parentId,
+            name: values.name,
+            summary: values.summary,
+            tags,
+            image: values.image
+          })
+          await refreshActiveData(libraryId)
+          setSelection(null)
+          setFolderId(newFolderId)
+          viewMessage('folder-create', 'success', t('notes.library.folderCreated', { name: values.name }), 2)
+        } else {
+          await notesApi.library.updateFolder(folderDialog.folder.id, {
+            name: values.name,
+            summary: values.summary,
+            tags,
+            image: values.image
+          })
+          await refreshActiveData(libraryId)
+          viewMessage('folder-rename', 'success', t('notes.library.folderUpdated'), 2)
+        }
+        setFolderDialog(null)
+      } catch (error) {
+        console.error('Failed to save folder:', error)
+        viewMessage('folder-save', 'error', t('notes.library.folderSaveFailed'))
+        throw error
+      }
+    },
+    [folderDialog, refreshActiveData, t, viewMessage]
+  )
+
+  const handleDeleteFolder = useCallback(
+    (folder: LibraryFolderRow): void => {
+      setDeleteFolderTarget(folder)
+    },
+    []
+  )
+
+  const handleDeleteFolderConfirm = useCallback(
+    async (deleteContents: boolean): Promise<boolean> => {
+      const folder = deleteFolderTarget
+      if (!folder) return false
+      try {
+        const deleted = await notesApi.library.deleteFolder(folder.id, { deleteContents })
+        if (!deleted) {
+          viewMessage('folder-delete', 'error', t('notes.library.folderDeleteFailed'))
+          return false
+        }
+        const foldersBefore = snapshot?.folders ?? []
+        const inSubtree = (id: number | null): boolean => {
+          let current = id
+          const seen = new Set<number>()
+          while (current != null && !seen.has(current)) {
+            seen.add(current)
+            if (current === folder.id) return true
+            current = foldersBefore.find((item) => item.id === current)?.parent_id ?? null
+          }
+          return false
+        }
+        if (deleteContents) {
+          setSelection((previous) => {
+            if (!previous) return previous
+            const entry = snapshot?.entries.find((item) =>
+              previous.kind === 'doc'
+                ? item.kind === 'doc' && item.item_id === previous.docId
+                : item.kind === 'todo' && item.item_id === previous.todoId
+            )
+            return entry && inSubtree(entry.folder_id) ? null : previous
+          })
+          setFolderId((current) => (inSubtree(current) ? folder.parent_id : current))
+        } else {
+          setFolderId((current) => (current === folder.id ? folder.parent_id : current))
+        }
+        const libraryId = activeLibraryIdRef.current
+        await refreshActiveData(libraryId)
+        viewMessage(
+          'folder-delete',
+          'success',
+          t(
+            deleteContents
+              ? 'notes.library.folderDeletedWithContents'
+              : 'notes.library.folderDeleted',
+            { name: folder.name }
+          ),
+          2
+        )
+        setDeleteFolderTarget(null)
+        return true
+      } catch (error) {
+        console.error('Failed to delete folder:', error)
+        viewMessage('folder-delete', 'error', t('notes.library.folderDeleteFailed'))
+        return false
+      }
+    },
+    [deleteFolderTarget, snapshot, refreshActiveData, t, viewMessage]
+  )
+
+  /* ── Item deletion / todo updates ── */
+  const handleDeleteEntry = useCallback(
+    (entry: LibraryItemRow): void => {
+      const isTodo = entry.kind === 'todo'
+      modal.confirm({
+        title: isTodo
+          ? t('notes.todo.deleteTitle')
+          : t('notes.doc.deleteTitle', { name: entry.title }),
+        content: t('common.message.irreversible'),
+        okText: t('common.action.delete'),
+        okButtonProps: { danger: true },
+        cancelText: t('common.action.cancel'),
+        onOk: async () => {
+          const messageKey = isTodo ? 'notes-delete-todo' : 'notes-delete-doc'
+          try {
+            viewMessage(messageKey, 'loading', t('common.action.deleting'))
+            if (isTodo) await notesApi.todoItems.delete(entry.item_id)
+            else await notesApi.docs.delete(entry.item_id)
+            viewMessage(messageKey, 'success', t('common.action.deleteSuccess'), 2)
+            setSelection((current) => {
+              if (current?.kind === 'doc' && !isTodo && current.docId === entry.item_id) return null
+              if (current?.kind === 'todo' && isTodo && current.todoId === entry.item_id) return null
+              return current
+            })
+            if (isTodo) setTodoRefreshKey((key) => key + 1)
+            await refreshActiveData(activeLibraryIdRef.current)
+          } catch (error) {
+            console.error('Failed to delete item:', error)
+            viewMessage(messageKey, 'error', t('common.action.deleteFailed'))
+          }
+        }
+      })
+    },
+    [modal, refreshActiveData, t, viewMessage]
+  )
+
+  const setTodoStatus = useCallback(
+    async (todoId: number, status: number): Promise<void> => {
       const messageKey = 'notes-todo-status'
       try {
         viewMessage(messageKey, 'loading', t('notes.todo.updatingStatus'))
-        await notesApi.todoItems.update(todo.id, { status })
+        await notesApi.todoItems.update(todoId, { status })
         viewMessage(
           messageKey,
           'success',
@@ -453,15 +653,14 @@ const NotesView: React.FC = () => {
               : t('notes.todo.reactivated'),
           2
         )
-        await loadAll()
-        // Re-read from the DB in the open todo page (body editing is unaffected: the page flushes unsaved content first)
+        await refreshActiveData(activeLibraryIdRef.current)
         setTodoRefreshKey((key) => key + 1)
       } catch (error) {
         console.error('Failed to update todo status:', error)
         viewMessage(messageKey, 'error', t('notes.todo.statusUpdateFailed'))
       }
     },
-    [viewMessage, loadAll, t]
+    [refreshActiveData, t, viewMessage]
   )
 
   const handleEditTodoSave = useCallback(
@@ -475,247 +674,159 @@ const NotesView: React.FC = () => {
           due_date: values.due_date,
           priority: values.priority,
           status: values.status,
-          category: values.category
+          summary: values.summary,
+          tags: values.tags.length > 0 ? JSON.stringify(values.tags) : null,
+          image: values.image
         })
         viewMessage(messageKey, 'success', t('notes.todo.updated'), 2)
         setEditTodo(null)
-        await loadAll()
+        await refreshActiveData(activeLibraryIdRef.current)
         setTodoRefreshKey((key) => key + 1)
       } catch (error) {
         console.error('Failed to update todo:', error)
         viewMessage(messageKey, 'error', t('notes.todo.saveFailed'))
       }
     },
-    [editTodo, viewMessage, loadAll, t]
+    [editTodo, refreshActiveData, t, viewMessage]
   )
 
-  /* Title edits on the todo page: update the list in place (tree row + breadcrumb) instead of running a full refresh for a single title input */
-  const handleTodoTitleSaved = useCallback((todoId: number, title: string): void => {
-    setTodos((prev) => prev.map((t) => (t.id === todoId ? { ...t, title } : t)))
-  }, [])
-
-  const handleDeleteTodo = useCallback(
-    (todo: TodoItemRow): void => {
-      modal.confirm({
-        title: t('notes.todo.deleteTitle'),
-        content: t('common.message.irreversible'),
-        okText: t('common.action.delete'),
-        okButtonProps: { danger: true },
-        cancelText: t('common.action.cancel'),
-        onOk: async () => {
-          const messageKey = 'notes-delete-todo'
-          try {
-            viewMessage(messageKey, 'loading', t('common.action.deleting'))
-            await notesApi.todoItems.delete(todo.id)
-            viewMessage(messageKey, 'success', t('common.action.deleteSuccess'), 2)
-            if (selection?.kind === 'todo' && selection.todoId === todo.id) setSelection(null)
-            await loadAll()
-          } catch (error) {
-            console.error('Failed to delete todo:', error)
-            viewMessage(messageKey, 'error', t('common.action.deleteFailed'))
-          }
+  /* ── Editor callbacks ── */
+  const handleDocSaved = useCallback(
+    (docId: number, title: string): void => {
+      setSnapshot((current) => {
+        if (!current) return current
+        return {
+          ...current,
+          entries: current.entries.map((entry) =>
+            entry.kind === 'doc' && entry.item_id === docId
+              ? { ...entry, title, updated_at: new Date().toISOString() }
+              : entry
+          )
         }
       })
+      // Cover/summary/word-count edits are persisted asynchronously; refresh the card snapshot after idle.
+      scheduleActiveRefresh()
     },
-    [viewMessage, loadAll, modal, selection, t]
+    [scheduleActiveRefresh]
   )
 
-  /* ── Create / edit wiki ── */
-  const handleNewWikiSave = useCallback(
-    async (data: {
-      title: string
-      summary: string | null
-      tags: string | null
-      image: string | null
-    }): Promise<void> => {
-      const messageKey = 'notes-new-wiki'
-      try {
-        viewMessage(messageKey, 'loading', t('notes.wiki.creating'))
-        await notesApi.wikis.add(data)
-        viewMessage(messageKey, 'success', t('notes.wiki.createSuccess'), 2)
-        setNewWikiOpen(false)
-        await loadAll()
-      } catch (error) {
-        console.error('Failed to create wiki:', error)
-        viewMessage(messageKey, 'error', t('notes.wiki.createFailed'))
-      }
-    },
-    [viewMessage, loadAll, t]
-  )
-
-  const handleEditWikiSave = useCallback(
-    async (data: {
-      title: string
-      summary: string | null
-      tags: string | null
-      image: string | null
-    }): Promise<void> => {
-      if (!editWiki) return
-      const messageKey = 'notes-edit-wiki'
-      try {
-        viewMessage(messageKey, 'loading', t('notes.wiki.saving'))
-        await notesApi.wikis.update(editWiki.id, data)
-        viewMessage(messageKey, 'success', t('notes.wiki.updated'), 2)
-        setEditWiki(null)
-        await loadAll()
-        setTreeRefreshKey((k) => k + 1)
-      } catch (error) {
-        console.error('Failed to update wiki:', error)
-        viewMessage(messageKey, 'error', t('notes.wiki.saveFailed'))
-      }
-    },
-    [viewMessage, loadAll, editWiki, t]
-  )
-
-  /* Delete a wiki (from the tree ⋯ menu) */
-  const handleDeleteWiki = useCallback(
-    (wiki: WikiRow): void => {
-      modal.confirm({
-        title: t('notes.wiki.deleteTitle', { name: wiki.title }),
-        content: t('notes.wiki.deleteContent'),
-        okText: t('common.action.delete'),
-        okButtonProps: { danger: true },
-        cancelText: t('common.action.cancel'),
-        onOk: async () => {
-          const messageKey = 'notes-delete-wiki'
-          try {
-            viewMessage(messageKey, 'loading', t('notes.wiki.deleting'))
-            await notesApi.wikis.delete(wiki.id)
-            viewMessage(messageKey, 'success', t('notes.wiki.deleted'), 2)
-            /* If this wiki's graph view is open (whole wiki or doc subgraph), go back to the dashboard after deletion */
-            setSelection((sel) =>
-              sel?.kind === 'wiki-graph' && sel.wikiId === wiki.id
-                ? null
-                : sel?.kind === 'doc-graph' && sel.wikiId === wiki.id
-                  ? null
-                  : sel
-            )
-            await loadAll()
-            setTreeRefreshKey((k) => k + 1)
-          } catch (error) {
-            console.error('Failed to delete wiki:', error)
-            viewMessage(messageKey, 'error', t('notes.wiki.deleteFailed'))
-          }
+  const handleTodoTitleSaved = useCallback(
+    (todoId: number, title: string): void => {
+      setSnapshot((current) => {
+        if (!current) return current
+        return {
+          ...current,
+          entries: current.entries.map((entry) =>
+            entry.kind === 'todo' && entry.item_id === todoId
+              ? { ...entry, title, updated_at: new Date().toISOString() }
+              : entry
+          )
         }
       })
+      setTodos((prev) => prev.map((todo) => (todo.id === todoId ? { ...todo, title } : todo)))
+      scheduleActiveRefresh()
     },
-    [viewMessage, loadAll, modal, t]
+    [scheduleActiveRefresh]
   )
 
-  /* ── Doc save / delete / archive ── */
-  const handleDocSaved = useCallback((docId: number, title: string): void => {
-    const patch = (d: DocListItem): DocListItem =>
-      d.id === docId ? { ...d, title, updated_at: new Date().toISOString() } : d
-    setAllDocs((prev) => prev.map(patch))
-    setStandaloneDocs((prev) => prev.map(patch))
-  }, [])
-
-  /* Delete a doc (from the tree ⋯ menu) */
-  const handleDeleteDoc = useCallback(
-    (doc: DocListItem): void => {
-      modal.confirm({
-        title: t('notes.doc.deleteTitle', { name: doc.title }),
-        content: t('common.message.irreversible'),
-        okText: t('common.action.delete'),
-        okButtonProps: { danger: true },
-        cancelText: t('common.action.cancel'),
-        onOk: async () => {
-          const messageKey = 'notes-delete-doc'
-          try {
-            viewMessage(messageKey, 'loading', t('notes.doc.deleting'))
-            await notesApi.docs.delete(doc.id)
-            viewMessage(messageKey, 'success', t('notes.doc.deleteSuccess'), 2)
-            setSelection((sel) =>
-              sel?.kind === 'doc' && sel.docId === doc.id
-                ? null
-                : sel?.kind === 'doc-graph' && sel.docId === doc.id
-                  ? null
-                  : sel
-            )
-            await loadAll()
-            setTreeRefreshKey((k) => k + 1)
-          } catch (error) {
-            console.error('Failed to delete doc:', error)
-            viewMessage(messageKey, 'error', t('notes.doc.deleteFailed'))
-          }
-        }
-      })
-    },
-    [viewMessage, loadAll, modal, t]
-  )
-
-  const handleArchived = useCallback(async (): Promise<void> => {
-    await loadAll()
-    setTreeRefreshKey((k) => k + 1)
-    // Fix: after archiving the doc being edited, it disappears from the "doc library" section but the editor
-    // stayed open, with no selection in the tree and no visible owner — close the editor and return to the dashboard
-    if (selection?.kind === 'doc') {
-      setSelection(null)
-    }
-  }, [loadAll, selection])
-
-  /* Tree actions changed the doc-to-directory links (directory deleted / doc removed from directory) → refresh the doc list */
-  const handleTreeDocsChanged = useCallback((): void => {
-    loadAll().then()
-  }, [loadAll])
-
-  /* ── Breadcrumb (path display only; clicking the root returns to the notes home) ── */
+  /* ── Breadcrumbs ── */
   const breadcrumbItems = useMemo((): BreadcrumbItem[] => {
-    const items: BreadcrumbItem[] = [
-      { label: t('notes.breadcrumb.root'), onClick: () => setSelection(null) }
-    ]
-    if (!selection) return items
-    if (selection.kind === 'doc') {
-      const doc = allDocs.find((d) => d.id === selection.docId)
-      if (selection.source) {
-        const wiki = wikis.find((w) => w.id === selection.source?.wikiId)
-        items.push({
-          label: wiki?.title ?? selection.source.wikiTitle ?? t('notes.term.wiki')
-        })
-        if (selection.source.dirId != null) {
-          items.push({ label: selection.source.dirName ?? t('notes.term.directory') })
-        }
-      } else {
-        items.push({ label: t('notes.term.docLibrary') })
+    const libraryName =
+      snapshot?.library.name ??
+      libraries.find((library) => library.id === activeLibraryId)?.name ??
+      t('notes.term.library')
+    const items: BreadcrumbItem[] = [{ label: libraryName, onClick: handleRoot }]
+    const folders = snapshot?.folders ?? []
+    let contextFolderId: number | null = folderId
+    if (graphScope) contextFolderId = graphScope.folderId
+    let selectedEntry: LibraryItemRow | null = null
+    if (selection?.kind === 'doc') {
+      selectedEntry = findEntryByItem(snapshot?.entries ?? [], 'doc', selection.docId)
+    } else if (selection?.kind === 'todo') {
+      selectedEntry = findEntryByItem(snapshot?.entries ?? [], 'todo', selection.todoId)
+    }
+    if (selectedEntry) contextFolderId = selectedEntry.folder_id
+
+    if (contextFolderId != null) {
+      for (const folder of folderChain(folders, contextFolderId)) {
+        items.push({ label: folder.name, onClick: () => handleOpenFolder(folder.id) })
       }
-      items.push({ label: doc?.title ?? t('notes.breadcrumb.docWithId', { id: selection.docId }) })
-    } else if (selection.kind === 'wiki-graph') {
-      const wiki = wikis.find((w) => w.id === selection.wikiId)
-      items.push({ label: wiki?.title ?? t('notes.term.wiki') })
-      items.push({ label: t('notes.term.graph') })
-    } else if (selection.kind === 'doc-graph') {
-      const wiki = wikis.find((w) => w.id === selection.wikiId)
-      const doc = allDocs.find((d) => d.id === selection.docId)
-      items.push({ label: wiki?.title ?? t('notes.term.wiki') })
-      items.push({ label: doc?.title ?? t('notes.breadcrumb.docWithId', { id: selection.docId }) })
-      items.push({ label: t('notes.term.graph') })
-    } else {
-      const todo = todos.find((t) => t.id === selection.todoId)
-      items.push({ label: t('notes.term.todo') })
+    }
+    if (selection?.kind === 'doc') {
       items.push({
-        label: todo?.title ?? t('notes.breadcrumb.todoWithId', { id: selection.todoId })
+        label:
+          selectedEntry?.title ??
+          t('notes.breadcrumb.docWithId', { id: selection.docId })
       })
+    } else if (selection?.kind === 'todo') {
+      items.push({
+        label:
+          selectedEntry?.title ??
+          t('notes.breadcrumb.todoWithId', { id: selection.todoId })
+      })
+    } else if (graphScope) {
+      items.push({ label: t('notes.library.graphBreadcrumb') })
     }
     return items
-  }, [selection, allDocs, todos, wikis, t])
+  }, [
+    snapshot,
+    libraries,
+    activeLibraryId,
+    folderId,
+    selection,
+    graphScope,
+    t,
+    handleRoot,
+    handleOpenFolder
+  ])
 
-  /* ── Center main-area content ── */
   const renderCenter = (): React.ReactNode => {
-    if (loading) {
-      /* First paint (docs / todos / wikis not loaded yet) uses the dashboard skeleton, matching EmptyDashboard's structure */
-      return <SkeletonDashboard />
+    if (loading) return <SkeletonDashboard />
+    if (!snapshot) {
+      return (
+        <div className="notes-lib-view">
+          <div className="notes-lib-inner">
+            <div className="notes-lib-tree-empty">{t('notes.library.loadFailed')}</div>
+          </div>
+        </div>
+      )
+    }
+    if (graphScope) {
+      const folders = snapshot.folders
+      const chain = graphScope.folderId != null ? folderChain(folders, graphScope.folderId) : []
+      const title = [snapshot.library.name, ...chain.map((folder) => folder.name)].join(' / ')
+      return (
+        <Suspense fallback={<SkeletonGraph />}>
+          <GraphView
+            libraryId={snapshot.library.id}
+            folderId={graphScope.folderId}
+            title={title}
+            onBack={() =>
+              graphScope.folderId != null
+                ? handleOpenFolder(graphScope.folderId)
+                : handleRoot()
+            }
+            onOpenDocInEditor={(docId) => void handleGraphOpenDoc(docId)}
+          />
+        </Suspense>
+      )
     }
     if (!selection) {
       return (
-        <EmptyDashboard
-          docs={standaloneDocs}
-          todos={todos}
-          wikis={wikis}
-          onOpenDoc={(docId) => setSelection({ kind: 'doc', docId })}
-          onOpenTodo={(todoId) => setSelection({ kind: 'todo', todoId })}
-          onCreateDoc={handleCreateDoc}
-          onCreateTodo={() => setNewTodoOpen(true)}
-          onCreateWiki={() => setNewWikiOpen(true)}
+        <LibraryHome
+          snapshot={snapshot}
+          folderId={folderId}
+          prefs={libraryPrefs}
+          onCreateDoc={(targetFolderId) => void handleNewDoc(targetFolderId)}
+          onCreateTodo={(targetFolderId) => void handleNewTodo(targetFolderId)}
+          onCreateFolder={(parentId) => setFolderDialog({ mode: 'create', parentId })}
+          onOpenFolder={handleOpenFolder}
+          onOpenEntry={handleOpenEntry}
+          onDeleteEntry={handleDeleteEntry}
+          onSetTodoStatus={(entry, status) => void setTodoStatus(entry.item_id, status)}
+          onRenameFolder={(folder) => setFolderDialog({ mode: 'rename', folder })}
+          onDeleteFolder={handleDeleteFolder}
+          onOpenGraph={handleOpenGraph}
         />
       )
     }
@@ -732,105 +843,74 @@ const NotesView: React.FC = () => {
         />
       )
     }
-    if (selection.kind === 'wiki-graph' || selection.kind === 'doc-graph') {
-      const wiki = wikis.find((w) => w.id === selection.wikiId)
-      if (!wiki) {
-        return (
-          <div
-            style={{
-              flex: 1,
-              minHeight: 0,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center'
-            }}
-          >
-            <span style={{ color: token.colorTextTertiary, fontSize: 13 }}>
-              {t('notes.wiki.notFound')}
-            </span>
-          </div>
-        )
-      }
-      /* Doc-level subgraph: pass initialDocFilter and key by docId so the filter is rebuilt when switching docs */
-      return (
-        <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
-          <Suspense fallback={<SkeletonGraph />}>
-            <GraphView
-              key={
-                selection.kind === 'doc-graph'
-                  ? `doc-graph-${selection.docId}`
-                  : `wiki-graph-${selection.wikiId}`
-              }
-              selectedWiki={wiki}
-              initialDocFilter={selection.kind === 'doc-graph' ? [selection.docId] : undefined}
-              onOpenDocInEditor={(docId) =>
-                setSelection({
-                  kind: 'doc',
-                  docId,
-                  source: { wikiId: wiki.id, wikiTitle: wiki.title }
-                })
-              }
-            />
-          </Suspense>
-        </div>
-      )
-    }
     return (
       <TodoPane
         key={selection.todoId}
         todoId={selection.todoId}
         allTodos={todos}
         reloadToken={todoRefreshKey}
-        onSetStatus={handleSetTodoStatus}
+        onSetStatus={(todo, status) => setTodoStatus(todo.id, status)}
         onOpenProperties={setEditTodo}
         onTitleSaved={handleTodoTitleSaved}
+        onEditorReady={setTodoEditor}
+        onMetaChange={setTodoMeta}
+        scrollRef={todoScrollRef}
       />
     )
   }
 
+  const toolbarActions = (
+    <LibraryToolbar
+      prefs={libraryPrefs}
+      onChange={updateLibraryPrefs}
+      showViewMenu
+      onNewDoc={() => void handleNewDoc(folderId)}
+      onNewTodo={() => void handleNewTodo(folderId)}
+      onNewFolder={() => setFolderDialog({ mode: 'create', parentId: folderId })}
+      onManageLibraries={() => setManageLibrariesOpen(true)}
+      onRefresh={() => void refreshActiveData()}
+      onOpenGraph={() => handleOpenGraph(null)}
+    />
+  )
+
+  const sidebarSelection: Selection = selection
+
   return (
     <div
+      className="notes-lib-shell"
       style={{
         width: '100%',
         height: '100%',
         display: 'flex',
-        /* Transparent: the notes page container supplies the base color, avoiding two sets of shades in blank areas and panels */
         background: 'transparent',
         boxSizing: 'border-box',
         minHeight: 0
       }}
     >
-      {/* Left doc tree (drag to resize) */}
-      <DocTreePanel
+      <LibrarySidebar
         width={treeWidth}
-        docs={standaloneDocs}
-        allDocs={allDocs}
-        todos={todos}
-        wikis={wikis}
-        selection={selection}
-        onSelect={handleSelect}
-        onCreateDoc={handleCreateDoc}
-        onCreateTodo={() => setNewTodoOpen(true)}
-        onCreateWiki={() => setNewWikiOpen(true)}
-        onEditWiki={setEditWiki}
-        onDeleteWiki={handleDeleteWiki}
-        onOpenGraph={(wiki) => setSelection({ kind: 'wiki-graph', wikiId: wiki.id })}
-        onOpenDocGraph={(wikiId, docId) => setSelection({ kind: 'doc-graph', wikiId, docId })}
-        onDeleteDoc={handleDeleteDoc}
-        onEditTodo={setEditTodo}
-        onDeleteTodo={handleDeleteTodo}
-        onSetTodoStatus={handleSetTodoStatus}
-        onArchiveDoc={setArchiveDoc}
-        onCreateDocInDirectory={handleCreateDocInDirectory}
-        onImportDocToDirectory={handleImportDocToDirectory}
-        onDocsChanged={handleTreeDocsChanged}
-        refreshKey={treeRefreshKey}
+        libraries={libraries}
+        activeLibraryId={activeLibraryId}
+        snapshot={snapshot}
+        selection={sidebarSelection}
+        currentFolderId={folderId}
+        searchInputRef={treeSearchRef}
+        onSwitchLibrary={(id) => void handleSwitchLibrary(id)}
+        onOpenNewLibrary={() => setNewLibraryOpen(true)}
+        onOpenManageLibraries={() => setManageLibrariesOpen(true)}
+        onOpenFolder={handleOpenFolder}
+        onOpenEntry={handleOpenEntry}
+        onNewDoc={(targetFolderId) => void handleNewDoc(targetFolderId)}
+        onNewTodo={(targetFolderId) => void handleNewTodo(targetFolderId)}
+        onNewFolder={(parentId) => setFolderDialog({ mode: 'create', parentId })}
+        onRenameFolder={(folder) => setFolderDialog({ mode: 'rename', folder })}
+        onDeleteFolder={handleDeleteFolder}
+        onDeleteEntry={handleDeleteEntry}
+        onSetTodoStatus={(entry, status) => void setTodoStatus(entry.item_id, status)}
+        onOpenGraph={handleOpenGraph}
       />
       <div className="notes-col-resizer" onMouseDown={handleDragStart('tree')} />
 
-      {/* Center main area: one card overall (breadcrumb + content), mirroring the main-area structure.
-          The home dashboard and graph view have no card shell (no border, no rounded corners) and blend with the side panels;
-          concrete content such as docs/todos is a separate card (bordered and rounded) */}
       <div
         style={{
           flex: 1,
@@ -842,11 +922,10 @@ const NotesView: React.FC = () => {
           overflow: 'hidden'
         }}
       >
-        <BreadcrumbBar items={breadcrumbItems} />
+        <BreadcrumbBar items={breadcrumbItems} actions={toolbarActions} />
         {renderCenter()}
       </div>
 
-      {/* Right outline / properties (mounted only once the editor is ready; the key rebuilds subscriptions on every doc switch) */}
       {selection?.kind === 'doc' && docEditor && (
         <>
           <div className="notes-col-resizer" onMouseDown={handleDragStart('outline')} />
@@ -859,42 +938,75 @@ const NotesView: React.FC = () => {
           />
         </>
       )}
+      {selection?.kind === 'todo' && todoEditor && (
+        <>
+          <div className="notes-col-resizer" onMouseDown={handleDragStart('outline')} />
+          <OutlinePanel
+            key={`todo-${selection.todoId}`}
+            width={outlineWidth}
+            editor={todoEditor}
+            scrollRef={todoScrollRef}
+            meta={todoMeta ?? undefined}
+          />
+        </>
+      )}
 
-      {/* ── Modals ── */}
-      <WikiEditModal
-        open={newWikiOpen}
-        isNew={true}
-        onSave={handleNewWikiSave}
-        onCancel={() => setNewWikiOpen(false)}
+      <NewLibraryDialog
+        open={newLibraryOpen}
+        onCancel={() => setNewLibraryOpen(false)}
+        onCreate={handleCreateLibrary}
       />
-
-      <WikiEditModal
-        open={editWiki !== null}
-        isNew={false}
-        initialTitle={editWiki?.title ?? ''}
-        initialSummary={editWiki?.summary ?? ''}
-        initialTags={editWiki?.tags ?? ''}
-        initialImage={editWiki?.image ?? null}
-        onSave={handleEditWikiSave}
-        onCancel={() => setEditWiki(null)}
+      <ManageLibrariesDialog
+        open={manageLibrariesOpen}
+        libraries={libraries}
+        activeLibraryId={activeLibraryId}
+        onCancel={() => setManageLibrariesOpen(false)}
+        onSelect={(id) => {
+          setManageLibrariesOpen(false)
+          void handleSwitchLibrary(id)
+        }}
+        onDeleteLibrary={handleDeleteLibrary}
+        onRenameLibrary={handleRenameLibrary}
       />
-
+      <FolderDialog
+        key={
+          folderDialog
+            ? folderDialog.mode === 'rename'
+              ? `rename-${folderDialog.folder.id}`
+              : `create-${folderDialog.parentId ?? 'root'}`
+            : 'closed'
+        }
+        open={folderDialog !== null}
+        mode={folderDialog?.mode ?? 'create'}
+        initialName={folderDialog?.mode === 'rename' ? folderDialog.folder.name : ''}
+        initialSummary={
+          folderDialog?.mode === 'rename' ? (folderDialog.folder.summary ?? '') : ''
+        }
+        initialTags={
+          folderDialog?.mode === 'rename' ? parseLibraryTags(folderDialog.folder.tags) : []
+        }
+        initialImage={folderDialog?.mode === 'rename' ? (folderDialog.folder.image ?? null) : null}
+        onCancel={() => setFolderDialog(null)}
+        onSave={handleFolderDialogSave}
+      />
+      <DeleteFolderDialog
+        open={deleteFolderTarget !== null}
+        folderName={deleteFolderTarget?.name ?? ''}
+        onCancel={() => setDeleteFolderTarget(null)}
+        onConfirm={handleDeleteFolderConfirm}
+      />
       <TodoEditModal
         editModalOpen={editTodo !== null}
         currentTodo={editTodo}
+        currentCover={
+          editTodo
+            ? (snapshot?.entries.find(
+                (entry) => entry.kind === 'todo' && entry.item_id === editTodo.id
+              )?.cover ?? null)
+            : null
+        }
         onEditClose={() => setEditTodo(null)}
         onEditSave={handleEditTodoSave}
-        addModalOpen={newTodoOpen}
-        onAddClose={() => setNewTodoOpen(false)}
-        onAddSave={handleNewTodoSave}
-      />
-
-      <ArchiveDocModal
-        open={archiveDoc !== null}
-        doc={archiveDoc}
-        wikis={wikis}
-        onArchived={handleArchived}
-        onClose={() => setArchiveDoc(null)}
       />
     </div>
   )

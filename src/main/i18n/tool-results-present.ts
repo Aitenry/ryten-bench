@@ -23,7 +23,7 @@ export const zhCNPresentToolTexts = {
   item: '- {{path}}{{description}}',
   docItem: '- 资料库文档 [{{id}}]《{{title}}》{{description}}',
   /** Note shown when the path needs fixing (virtual paths start with /) */
-  hint: '请使用工作区内的虚拟路径（如 /docs/report.pdf）；若交付物是知识库文档，请改传它的 documentId（materials_docs_write / materials_docs_read 返回的 ID），不要为它编造工作区路径。'
+  hint: '请使用工作区内的虚拟路径（如 /docs/report.pdf）；若交付物是资料库文档，请改传它的 documentId（materials_docs_write / materials_docs_read 返回的 ID），不要为它编造工作区路径。'
 }
 
 export const enUSPresentToolTexts: typeof zhCNPresentToolTexts = {
@@ -40,7 +40,7 @@ export const enUSPresentToolTexts: typeof zhCNPresentToolTexts = {
   presented: 'Declared {{count}} deliverable(s); the user sees them after the turn ends:\n{{list}}',
   item: '- {{path}}{{description}}',
   docItem: '- Knowledge-base document [{{id}}] "{{title}}"{{description}}',
-  hint: 'Use a workspace virtual path such as /docs/report.pdf. If the deliverable is a knowledge-base document, pass its documentId (the ID printed by materials_docs_write / materials_docs_read) instead of inventing a workspace path for it.'
+  hint: 'Use a workspace virtual path such as /docs/report.pdf. If the deliverable is a library document, pass its documentId (the ID printed by materials_docs_write / materials_docs_read) instead of inventing a workspace path for it.'
 }
 
 /** Return the present tool texts for the current UI language */

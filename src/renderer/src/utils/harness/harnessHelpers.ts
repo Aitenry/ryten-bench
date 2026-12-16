@@ -130,6 +130,14 @@ export interface TaskSegment {
   key: string
   /** Task name; null = not part of any task (header content / unplanned blocks) */
   task: string | null
+  /**
+   * Header title texts for this segment, in display order (empty for the null segment).
+   * The first/own task is always included; when one `write_todos` transition completes several
+   * items at once (for example the model marks task 1 and task 2 done while starting task 3), the
+   * additional newly completed tasks of the same segment are included too so the header does not
+   * claim only one of them was done.
+   */
+  taskTitles: string[]
   /** Status of this task in the snapshot; null for the null segment */
   status: 'completed' | 'in_progress' | 'pending' | null
   /** Indices of the segment's blocks in the merged block array (original order preserved) */
@@ -151,8 +159,9 @@ const todoSnapshotOf = (block: MessageBlock): { content: string; status: string 
 }
 
 /** Get the "current task" from a write_todos snapshot */
-const inProgressTaskOf = (block: MessageBlock): string | null => {
-  const todos = todoSnapshotOf(block)
+const inProgressTaskOfSnapshot = (
+  todos: { content: string; status: string }[] | null
+): string | null => {
   if (!todos) return null
   return todos.find((t) => t.status === 'in_progress')?.content ?? null
 }
@@ -167,9 +176,12 @@ export function buildTaskSegments(
 ): TaskSegment[] {
   const segments: TaskSegment[] = []
   const seen = new Map<string, number>()
+  /** Tasks already completed in each segment's opening snapshot (baseline for newly completed items) */
+  const completedAtStart = new Map<TaskSegment, Set<string>>()
   const fresh = (extra: Partial<TaskSegment>): TaskSegment => ({
     key: 'segment-head',
     task: null,
+    taskTitles: [],
     status: null,
     blockIndices: [],
     writeIndices: [],
@@ -180,7 +192,7 @@ export function buildTaskSegments(
 
   for (let i = 0; i < blocks.length; i += 1) {
     const snapshot = todoSnapshotOf(blocks[i])
-    const started = inProgressTaskOf(blocks[i])
+    const started = inProgressTaskOfSnapshot(snapshot)
     if (started) {
       // Close the current segment first if it has content (empty segments produce nothing, so consecutive write_todos don't create empty task headers)
       if (current.blockIndices.length > 0) {
@@ -196,6 +208,14 @@ export function buildTaskSegments(
       const nth = (seen.get(started) ?? 0) + 1
       seen.set(started, nth)
       current = fresh({ key: `segment-${nth}-${started}`, task: started, status: 'in_progress' })
+      completedAtStart.set(
+        current,
+        new Set(
+          (snapshot ?? [])
+            .filter((item) => item.status === 'completed')
+            .map((item) => item.content)
+        )
+      )
     }
     current.blockIndices.push(i)
     if (snapshot) {
@@ -222,13 +242,26 @@ export function buildTaskSegments(
    */
   return segments.map((segment, index) => {
     if (!segment.task) return segment
+    // Header title texts: tasks completed during this segment (not already completed when the
+    // segment opened) in snapshot order, with the segment's own task guaranteed as a fallback
+    // (e.g. while it is still in progress or failed to reach completed).
+    const baseline = completedAtStart.get(segment) ?? new Set<string>()
+    const taskTitles: string[] = []
+    for (const item of segment.snapshot) {
+      if (item.status !== 'completed') continue
+      if (!item.content || baseline.has(item.content)) continue
+      if (!taskTitles.includes(item.content)) taskTitles.push(item.content)
+    }
+    if (!taskTitles.includes(segment.task)) taskTitles.unshift(segment.task)
+
     const isLast = index === segments.length - 1
-    if (!isLast) return { ...segment, status: 'completed' as const }
+    if (!isLast) return { ...segment, taskTitles, status: 'completed' as const }
     const own = segment.snapshot.find((item) => item.content === segment.task)?.status
-    if (own === 'pending') return { ...segment, status: 'pending' as const }
-    if (own === 'completed') return { ...segment, status: 'completed' as const }
+    if (own === 'pending') return { ...segment, taskTitles, status: 'pending' as const }
+    if (own === 'completed') return { ...segment, taskTitles, status: 'completed' as const }
     return {
       ...segment,
+      taskTitles,
       status: options.streaming ? ('in_progress' as const) : ('completed' as const)
     }
   })

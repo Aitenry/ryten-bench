@@ -9,7 +9,7 @@
  *   declaration order (referenced tables must be defined first).
  * - After changing the structure, run `pnpm drizzle-kit generate`; the generated SQL goes into
  *   the drizzle/ directory and is applied by the migrator at startup.
- * - Tables for system features (AI assistant / knowledge base) also live in this repository; the
+ * - Tables for system features (AI assistant / notes library) also live in this repository; the
  *   single source of truth is `src/main/database/schema/{harness,notes}/*.ts`, aggregated here via
  *   export *; drizzle-kit does not resolve tsconfig paths, so `drizzle.config.ts` lists them
  *   explicitly with relative paths.
@@ -25,7 +25,7 @@
  */
 export * from './common'
 export * from './workspace'
-// System feature tables (AI assistant / knowledge base): ordered by foreign key dependency
+// System feature tables (AI assistant / notes library): ordered by foreign key dependency
 // AI assistant (file-change depends on harness_topic, agent depends on workspace)
 export * from './harness/harness'
 export * from './harness/topic-todo'
@@ -36,10 +36,9 @@ export * from './harness/team-board'
 export * from './harness/team-task-event'
 export * from './harness/scheduled'
 export * from './harness/topic-agent-config'
-// Knowledge base (document depends on wiki, graph depends on wiki)
 export * from './notes/todo'
-export * from './notes/wiki'
 export * from './notes/document'
+export * from './notes/library'
 export * from './notes/embedding'
 export * from './notes/graph'
 export * from './notes/entity-index'

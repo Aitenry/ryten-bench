@@ -1,7 +1,7 @@
 /**
  * Transactional write core for `images` rows.
  *
- * Every local write that creates an image row (a wiki cover, a document cover or a direct
+ * Every local write that creates an image row (a folder cover, a document cover or a direct
  * `saveImage` call) commits the row **and** its `notes.images` outbox row in one transaction, so a
  * crash can never persist one without the other.
  *
@@ -25,7 +25,7 @@
  * `recordUpsertPayload()` instead of the canonical-JSON upsert.
  *
  * Deleting an image is only safe when nothing references it: `documents_content.image_id` and
- * `wiki.image_id` are foreign keys, and plugins may add their own referencing tables. The delete is
+ * `library_folders.image_id` are foreign keys, and plugins may add their own referencing tables. The delete is
  * attempted inside a savepoint (like `ImagesApplier`) and a foreign-key rejection keeps the row —
  * exactly the applier's "referenced images are never deleted" rule. A tombstone is recorded **only**
  * when the row was actually removed; a referenced or already-missing image records nothing.
@@ -70,7 +70,7 @@ async function ensureImageMapping(tx: RecorderTransaction, imageId: string): Pro
  * Inserts the image row (deduplicated by md5) in the **caller's** transaction and records the
  * canonical upsert right after it. Returns the md5 image id, or `null` for "no image".
  *
- * Used by the other notes write cores (`wiki-transaction.ts`, `document-transaction.ts`) so an
+ * Used by the other notes write cores (`library-transaction.ts`, `document-transaction.ts`) so an
  * image that a cover references is part of that entity's transaction too.
  */
 export async function saveImageInTransaction(
@@ -139,7 +139,7 @@ export async function deleteImageInTransaction(
       deleted = result.rows.length > 0
     })
   } catch {
-    // A live foreign key still references the image (document body, wiki cover or a plugin table).
+    // A live foreign key still references the image (document body, folder cover or a plugin table).
     return 'referenced'
   }
   if (!deleted) return 'missing'

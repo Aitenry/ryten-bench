@@ -55,13 +55,28 @@ export type TerminalErrorCode =
   | 'nul-command'
   | 'spawn-failed'
 
+/** Observability status of a persistent terminal session */
+export type TerminalSessionStatus = 'idle' | 'running' | 'exited'
+
 export interface TerminalSessionView {
   sessionId: string
+  topicId: number
   shell: TerminalShell
   cwd: string
   createdAt: number
   alive: boolean
   unreadChars: number
+  /** running = a command is waiting for its completion marker; idle = shell ready; exited = process ended */
+  status: TerminalSessionStatus
+  /** Command currently waiting for completion (present only while status === 'running') */
+  runningCommand?: string
+  /** Timestamp when runningCommand was sent */
+  runningSince?: number
+  /** Most recent command sent to this session */
+  lastCommand?: string
+  /** The most recent command hit the wait timeout and may still be running in the shell */
+  lastCommandTimedOut?: boolean
+  lastActivityAt: number
 }
 
 export interface TerminalSendResult {
@@ -74,6 +89,34 @@ export interface TerminalSendResult {
   /** Still-unread output (characters) */
   unreadChars: number
 }
+
+/** Non-consuming transcript snapshot for the observability UI */
+export type TerminalTranscriptResult =
+  | {
+      ok: true
+      session: TerminalSessionView
+      /** Raw transcript (ANSI kept, completion markers removed) for xterm rendering */
+      text: string
+      /** Plain transcript (ANSI stripped) for copy / detail views */
+      plainText: string
+      truncated: boolean
+      droppedChars: number
+      binary: boolean
+    }
+  | { ok: false; error: TerminalErrorCode }
+
+/**
+ * Session change notification for the user-facing observer (wired to renderer events by IPC).
+ * `session` = opened/closed/status/unread change; `output` = transcript output arrived;
+ * `command` = command started or finished.
+ */
+export interface TerminalSessionEvent {
+  topicId: number
+  sessionId: string
+  kind: 'session' | 'output' | 'command'
+}
+
+export type TerminalSessionListener = (event: TerminalSessionEvent) => void
 
 interface PendingCommand {
   sentinel: string
@@ -89,11 +132,18 @@ interface SessionRecord {
   cwd: string
   child: ChildProcessWithoutNullStreams
   ring: OutputRing
+  /** Separate bounded scrollback for the observer UI; model `terminal_read` never drains it */
+  transcript: OutputRing
   pending: PendingCommand | null
   alive: boolean
   createdAt: number
   lastUsedAt: number
+  lastActivityAt: number
   exitCode: number | null
+  runningCommand: string | null
+  runningSince: number | null
+  lastCommand: string | null
+  lastCommandTimedOut: boolean
 }
 
 /** Session open result (error code and detail kept separate so the tool layer can localize) */
@@ -110,9 +160,28 @@ export type TerminalOpenResult =
  */
 export class TerminalSessionManager {
   private readonly sessions = new Map<string, SessionRecord>()
+  private readonly listeners = new Set<TerminalSessionListener>()
   private idleTimer: NodeJS.Timeout | null = null
   private pwshChecked = false
   private pwshAvailable = false
+
+  /** Subscribe to session changes (observability UI); returns an unsubscribe function */
+  subscribe(listener: TerminalSessionListener): () => void {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  private emit(event: TerminalSessionEvent): void {
+    for (const listener of [...this.listeners]) {
+      try {
+        listener(event)
+      } catch {
+        // Observer failures must never break the model's terminal I/O
+      }
+    }
+  }
 
   /** Whether pwsh (PowerShell 7+) is available (probe result cached) */
   hasPwsh(): boolean {
@@ -191,11 +260,17 @@ export class TerminalSessionManager {
       cwd,
       child,
       ring: new OutputRing(),
+      transcript: new OutputRing(),
       pending: null,
       alive: true,
       createdAt: Date.now(),
       lastUsedAt: Date.now(),
-      exitCode: null
+      lastActivityAt: Date.now(),
+      exitCode: null,
+      runningCommand: null,
+      runningSince: null,
+      lastCommand: null,
+      lastCommandTimedOut: false
     }
 
     child.stdout.on('data', (chunk: Buffer) => this.onData(session, chunk.toString('utf8')))
@@ -207,6 +282,11 @@ export class TerminalSessionManager {
     child.on('exit', (code) => {
       session.alive = false
       session.exitCode = code
+      const tracked = this.sessions.get(session.id) === session
+      if (session.runningCommand !== null) {
+        session.runningCommand = null
+        session.runningSince = null
+      }
       if (session.pending) {
         const pending = session.pending
         session.pending = null
@@ -218,18 +298,22 @@ export class TerminalSessionManager {
           unreadChars: session.ring.unreadChars
         })
       }
+      if (tracked) this.emit({ topicId: session.topicId, sessionId: session.id, kind: 'session' })
     })
 
+    // Register before init so the observer transcript captures shell initialization output.
+    this.sessions.set(session.id, session)
     // Inject the init commands (suppress the prompt) and wait for them to finish, so output is
     // clean once open returns
     const init = await this.runInit(session, options.initTimeoutMs ?? INIT_WAIT_MS)
     if (!init.ok) {
+      this.sessions.delete(session.id)
       this.terminate(session)
       return { ok: false, error: 'spawn-failed', detail: init.output }
     }
 
-    this.sessions.set(session.id, session)
     this.ensureIdleTimer()
+    this.emit({ topicId: session.topicId, sessionId: session.id, kind: 'session' })
     return {
       ok: true,
       session: this.viewOf(session),
@@ -262,6 +346,18 @@ export class TerminalSessionManager {
 
     const timeout = Math.max(200, Math.min(MAX_WAIT_MS, Math.floor(waitMs)))
     const sentinel = createSentinel(randomUUID())
+    const startedAt = Date.now()
+    // Append a prompt line to the observer transcript so commands stay readable even though
+    // piped shells do not echo input (the model-facing ring stays raw output only)
+    const promptPrefix = session.transcript.unreadChars > 0 ? '\r\n' : ''
+    session.transcript.push(
+      `${promptPrefix}\u001b[36m$ ${normalized.command.replace(/\r?\n/g, '\n$ ')}\u001b[0m\r\n`
+    )
+    session.lastCommand = normalized.command
+    session.lastCommandTimedOut = false
+    session.runningCommand = normalized.command
+    session.runningSince = startedAt
+    session.lastActivityAt = startedAt
     const result = new Promise<TerminalSendResult>((resolve) => {
       session.pending = {
         sentinel,
@@ -271,6 +367,11 @@ export class TerminalSessionManager {
           const pending = session.pending
           if (!pending) return
           session.pending = null
+          session.runningCommand = null
+          session.runningSince = null
+          session.lastCommandTimedOut = true
+          session.lastActivityAt = Date.now()
+          this.emit({ topicId: session.topicId, sessionId: session.id, kind: 'command' })
           pending.resolve({
             output: this.cleanOutput(pending.buffer),
             timedOut: true,
@@ -281,6 +382,7 @@ export class TerminalSessionManager {
       }
     })
     session.lastUsedAt = Date.now()
+    this.emit({ topicId: session.topicId, sessionId: session.id, kind: 'command' })
     try {
       session.child.stdin.write(buildCommandLine(normalized.command, sentinel, session.shell))
     } catch {
@@ -288,6 +390,9 @@ export class TerminalSessionManager {
       // executor, so annotate the type explicitly
       const pending = session.pending as PendingCommand | null
       session.pending = null
+      session.runningCommand = null
+      session.runningSince = null
+      this.emit({ topicId: session.topicId, sessionId: session.id, kind: 'command' })
       if (pending) {
         clearTimeout(pending.timer)
         pending.resolve({ output: '', timedOut: false, binary: false, unreadChars: 0 })
@@ -308,6 +413,7 @@ export class TerminalSessionManager {
     if (!session) return { ok: false, error: 'session-not-found' }
     const drained = session.ring.drain(maxChars)
     const text = stripSentinelLines(stripAnsi(drained.text))
+    this.emit({ topicId: session.topicId, sessionId: session.id, kind: 'session' })
     return {
       ok: true,
       text,
@@ -317,48 +423,25 @@ export class TerminalSessionManager {
     }
   }
 
-  /**
-   * Read-only snapshot (for polling by the user-facing terminal panel): returns the most recent
-   * maxChars of merged output **without consuming** the unread buffer, so it does not steal
-   * content that the model's `terminal_read` should read; it also returns session liveness and cwd
-   * for the panel.
-   *
-   * With `raw: true` ANSI escape sequences are kept (the xterm.js frontend renders colors/cursor
-   * control itself); the model-side `read()` and the default peek still use stripAnsi plain text.
-   */
-  peek(
+  /** Non-consuming snapshot of the observer transcript (full scrollback, not the unread ring) */
+  transcript(
     sessionId: string,
-    maxChars: number = MAX_RESULT_CHARS,
-    options?: { raw?: boolean }
-  ):
-    | {
-        ok: true
-        sessionId: string
-        alive: boolean
-        shell: TerminalShell
-        cwd: string
-        createdAt: number
-        text: string
-        truncated: boolean
-        droppedChars: number
-        binary: boolean
-      }
-    | { ok: false; error: TerminalErrorCode } {
+    maxChars: number = MAX_RESULT_CHARS
+  ): TerminalTranscriptResult {
     const session = this.sessions.get(sessionId)
     if (!session) return { ok: false, error: 'session-not-found' }
-    const snap = session.ring.snapshot(maxChars)
-    const stripped = stripSentinelLines(options?.raw ? snap.text : stripAnsi(snap.text))
+    const limit = Math.max(1, Math.floor(maxChars))
+    const snap = session.transcript.snapshot(limit)
+    const text = stripSentinelLines(snap.text)
+    const plainText = stripAnsi(text)
     return {
       ok: true,
-      sessionId: session.id,
-      alive: session.alive,
-      shell: session.shell.kind,
-      cwd: session.cwd,
-      createdAt: session.createdAt,
-      text: stripped,
+      session: this.viewOf(session),
+      text,
+      plainText,
       truncated: snap.truncated,
       droppedChars: snap.dropped,
-      binary: looksBinary(stripAnsi(stripped))
+      binary: looksBinary(plainText)
     }
   }
 
@@ -368,6 +451,7 @@ export class TerminalSessionManager {
     if (!session) return { ok: true, found: false, exitCode: null }
     this.terminate(session)
     this.sessions.delete(sessionId)
+    this.emit({ topicId: session.topicId, sessionId: session.id, kind: 'session' })
     return { ok: true, found: true, exitCode: session.exitCode }
   }
 
@@ -401,27 +485,50 @@ export class TerminalSessionManager {
 
   /** Session view */
   viewOf(session: SessionRecord): TerminalSessionView {
+    const status: TerminalSessionStatus = !session.alive
+      ? 'exited'
+      : session.runningCommand !== null
+        ? 'running'
+        : 'idle'
     return {
       sessionId: session.id,
+      topicId: session.topicId,
       shell: session.shell.kind,
       cwd: session.cwd,
       createdAt: session.createdAt,
       alive: session.alive,
-      unreadChars: session.ring.unreadChars
+      unreadChars: session.ring.unreadChars,
+      status,
+      ...(session.runningCommand !== null ? { runningCommand: session.runningCommand } : {}),
+      ...(session.runningSince !== null ? { runningSince: session.runningSince } : {}),
+      ...(session.lastCommand !== null ? { lastCommand: session.lastCommand } : {}),
+      ...(session.lastCommandTimedOut ? { lastCommandTimedOut: true } : {}),
+      lastActivityAt: session.lastActivityAt
     }
   }
 
   /** Output arrived: add it to the ring buffer + try to split out the completion marker if a command is waiting */
   private onData(session: SessionRecord, text: string): void {
     session.lastUsedAt = Date.now()
+    session.lastActivityAt = session.lastUsedAt
     session.ring.push(text)
+    const tracked = this.sessions.get(session.id) === session
+    if (tracked) {
+      session.transcript.push(text)
+      this.emit({ topicId: session.topicId, sessionId: session.id, kind: 'output' })
+    }
     const pending = session.pending
     if (!pending) return
     pending.buffer += text
     const split = splitAtSentinel(pending.buffer, pending.sentinel)
     if (!split) return
     session.pending = null
+    session.runningCommand = null
+    session.runningSince = null
+    session.lastCommandTimedOut = false
+    session.lastActivityAt = Date.now()
     clearTimeout(pending.timer)
+    if (tracked) this.emit({ topicId: session.topicId, sessionId: session.id, kind: 'command' })
     pending.resolve({
       output: this.cleanOutput(split.output),
       timedOut: false,
@@ -483,9 +590,18 @@ export class TerminalSessionManager {
   /** Terminate the whole tree */
   private terminate(session: SessionRecord): void {
     session.alive = false
+    session.runningCommand = null
+    session.runningSince = null
     if (session.pending) {
-      clearTimeout(session.pending.timer)
+      const pending = session.pending
       session.pending = null
+      clearTimeout(pending.timer)
+      pending.resolve({
+        output: this.cleanOutput(pending.buffer),
+        timedOut: false,
+        binary: false,
+        unreadChars: session.ring.unreadChars
+      })
     }
     if (process.platform === 'win32' && typeof session.child.pid === 'number') {
       try {

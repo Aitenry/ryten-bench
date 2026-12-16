@@ -256,7 +256,6 @@ const EntityDetail: React.FC<EntityDetailProps> = ({
             {sourceDocIds.map((id) => (
               <Tag
                 key={id}
-                color="blue"
                 style={{
                   cursor: onDocClick ? 'pointer' : 'default',
                   maxWidth: '100%',

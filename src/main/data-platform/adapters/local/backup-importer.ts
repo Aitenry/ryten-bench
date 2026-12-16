@@ -34,7 +34,7 @@
  * the domain tables byte-for-byte unchanged (including the timestamp bookkeeping columns the
  * appliers touch for real updates), creates no duplicates and reuses the existing `sync_id`s.
  *
- * The document links are restored after documents and wikis (`importPriority`): a link's row carries
+ * Library placements are restored after documents and todos (`importPriority`): a placement carries
  * foreign keys into both tables. The links applier also tolerates a missing reference, so an unusual
  * backup order still converges, but the ordering makes the common case a single materialising pass.
  *
@@ -55,7 +55,12 @@ import { canonicalJson, hashPayload, BACKUP_RESTORE_HLC } from '../../domain/cha
 import { getSettingsAppStore } from '../../app/settings-sync.ts'
 import type { RemoteChange } from '../../ports/cloud.ts'
 import { parseDocumentPayload } from './appliers/documents.ts'
-import { documentLinkSyncId, parseDocumentLinkPayload } from './appliers/document-links.ts'
+import { parseLibraryPayload } from './appliers/libraries.ts'
+import {
+  libraryEntrySyncId,
+  type LibraryEntryKind
+} from './appliers/library-entry-identity.ts'
+import { parseLibraryEntryPayload } from './appliers/library-entries.ts'
 import { parseImagePayload } from './appliers/images.ts'
 import { messageSyncId, parseMessagePayload } from './appliers/messages.ts'
 import { parseSchedulePayload } from './appliers/schedules.ts'
@@ -65,11 +70,12 @@ import { parseTodoDependencyPayload, todoDependencySyncId } from './appliers/tod
 import { parseTodoPayload } from './appliers/todos.ts'
 import { parseTopicPayload, workspaceKeyForPath } from './appliers/topics.ts'
 import { parseUsagePayload, usageSyncId } from './appliers/usage.ts'
-import { parseWikiPayload, WIKI_DIRECTORY_LOCAL_ID_PREFIX } from './appliers/wiki.ts'
 import { DatasetAdapterError } from './errors.ts'
 import {
-  documentLinkPayload,
   documentPayloadFromRow,
+  libraryEntryPayloadFromRow,
+  libraryFolderPayloads,
+  libraryPayloadFromRow,
   messagePayloadFromRow,
   schedulePayloadFromRow,
   scheduleRunPayloadFromRow,
@@ -78,15 +84,14 @@ import {
   todoPayloadFromRow,
   topicPayloadFromRow,
   usagePayloadFromRow,
-  wikiDirectoryPayloads,
-  wikiPayloadFromRow,
+  type LibraryFolderSourceRow,
   type MessagePayloadRow,
   type ScheduleRowPayloadSource,
   type ScheduleRunRowPayloadSource,
   type TopicPayloadRow,
-  type UsageRowPayloadSource,
-  type WikiDirectorySourceRow
+  type UsageRowPayloadSource
 } from './payloads.ts'
+import { LIBRARY_FOLDER_LOCAL_ID_PREFIX } from './appliers/library-identity.ts'
 import {
   buildPluginsStatePayload,
   listPluginsStateRows,
@@ -152,24 +157,25 @@ interface DocumentCurrentRow {
   content: string | null
 }
 
-interface WikiCurrentRow {
+interface LibraryCurrentRow {
   sync_id: string
   local_id: number
-  title: string
+  name: string
   summary: string | null
-  image_id: string | null
+  sort_order: number | null
 }
 
-interface WikiDirectoryCurrentRow extends WikiDirectorySourceRow {
-  sync_id: string
-  wiki_id: number
+interface LibraryFolderCurrentRow extends LibraryFolderSourceRow {
+  sync_id: string | null
 }
 
-/** One mapped document link plus the portable ids of the entities it references. */
-interface DocumentLinkCurrentRow {
+interface LibraryEntryCurrentRow {
   sync_id: string
-  document_id: string
-  directory_id: string
+  kind: LibraryEntryKind
+  item_sync_id: string | null
+  library_sync_id: string
+  folder_id: number | null
+  folder_sync_id: string | null
   sort_order: number | null
 }
 
@@ -223,10 +229,10 @@ function errorMessage(error: unknown): string {
 /**
  * Restore order within one import call: referenced datasets before the datasets that reference them.
  *
- * Images and topics go first (`documents_content.image_id` / `wiki.image_id` foreign keys, and a
- * message's `harness_dialogue.topic_id` foreign key), then the documents and wikis, then messages
- * (which need their topic) and only then the document links (which need both the document and the
- * wiki directory) and the assistant usage rows (which need the assistant reply they account for).
+ * Images, topics and libraries go first (`documents_content.image_id` / `todo_items.image_id` /
+ * `library_folders.image_id` foreign keys, a message's topic FK, and placement references), then
+ * documents/todos/messages/schedules, then library placements and assistant usage, and finally
+ * todo dependencies and schedule runs.
  * Datasets written through their appliers tolerate a missing reference by deferring it, but ordering
  * makes the restore materialise the referencing rows in its own transaction instead of relying on a
  * replay hook.
@@ -236,22 +242,20 @@ function importPriority(dataset: DatasetId): number {
     case 'notes.images':
     case 'assistant.topics':
       return 0
-    case 'notes.documents':
-    case 'notes.wikis':
-      return 1
-    case 'assistant.messages':
-    case 'notes.todo-dependencies':
-    case 'assistant.schedules':
-      return 2
-    case 'notes.document-links':
-    case 'assistant.usage':
-      return 3
-    case 'assistant.schedule-runs':
-      return 4
-    // `plugins.state` is self-contained (its payload references no other dataset) and its effect
-    // runner runs after all datasets are applied, so its position inside the restore is irrelevant.
+    case 'notes.libraries':
     case 'plugins.state':
       return 1
+    case 'notes.documents':
+    case 'notes.todos':
+    case 'assistant.messages':
+    case 'assistant.schedules':
+      return 2
+    case 'notes.library-entries':
+    case 'assistant.usage':
+      return 3
+    case 'notes.todo-dependencies':
+    case 'assistant.schedule-runs':
+      return 4
     default:
       return 1
   }
@@ -293,8 +297,9 @@ export class PgliteBackupImporter {
     // One transaction per dataset: the notes domains are independent, and a large restore does not
     // need one giant transaction. Every dataset is internally all-or-nothing.
     //
-    // Images go first: `documents_content.image_id` and `wiki.image_id` are foreign keys into
-    // `images`, so a backup restored in its stored order (which may list wikis before images) would
+    // Images go first: `documents_content.image_id`, `todo_items.image_id` and
+    // `library_folders.image_id` are foreign keys into `images`, so a backup restored in its stored
+    // order (which may list libraries before images) would otherwise fail.
     // otherwise drop a cover/document image reference because the referenced row does not exist
     // yet. The result order inside the reply is irrelevant to callers (they key by dataset id).
     const ordered = [...prepared].sort(
@@ -356,18 +361,6 @@ export class PgliteBackupImporter {
             })
           }
         }
-        case 'notes.document-links': {
-          // The entity id is derived from the two referenced portable ids; a payload that does not
-          // hash to it would restore a set member under the wrong identity.
-          const parsed = parseDocumentLinkPayload(payload)
-          if (documentLinkSyncId(parsed.documentId, parsed.directoryId) !== entity.entityId) {
-            throw new DatasetAdapterError(
-              'invalid-payload',
-              `${dataset} entity "${entity.entityId}" does not match its referenced pair`
-            )
-          }
-          return { entityId: entity.entityId, payload, canonical: canonicalJson(parsed) }
-        }
         case 'notes.todos':
           return {
             entityId: entity.entityId,
@@ -406,14 +399,22 @@ export class PgliteBackupImporter {
           }
           return { entityId: entity.entityId, payload, canonical: canonicalJson(parsed) }
         }
-        case 'notes.wikis':
-          // The normalized parse is the canonical shape (missing optional fields are defaulted), so
-          // comparing it with the re-exported payload is byte-safe.
+        case 'notes.libraries':
           return {
             entityId: entity.entityId,
             payload,
-            canonical: canonicalJson(parseWikiPayload(payload))
+            canonical: canonicalJson(parseLibraryPayload(payload))
           }
+        case 'notes.library-entries': {
+          const parsed = parseLibraryEntryPayload(payload)
+          if (libraryEntrySyncId(parsed.kind, parsed.itemId) !== entity.entityId) {
+            throw new DatasetAdapterError(
+              'invalid-payload',
+              `${dataset} entity "${entity.entityId}" does not match its item identity`
+            )
+          }
+          return { entityId: entity.entityId, payload, canonical: canonicalJson(parsed) }
+        }
         case 'notes.images':
           // The data URL is its own canonical form; parsing also proves the md5 matches the id.
           parseImagePayload(entity.entityId, payload)
@@ -504,7 +505,7 @@ export class PgliteBackupImporter {
           // is the same: a backup without a plugin's entity does not mean its local data should go.
           if (dataset.id === 'settings.app' || dataset.id === PLUGINS_STATE_DATASET) continue
           // Route the delete through the applier so the dataset owns what a removed entity means
-          // (documents also delete their body row, wikis their directories, images only when no
+          // (documents also delete their body row, libraries their folders, images only when no
           // foreign key still references them, ...).
           await this.appliers.apply(
             tx,
@@ -553,12 +554,12 @@ export class PgliteBackupImporter {
     tx: PgliteTransaction,
     dataset: DatasetId
   ): Promise<Map<string, string>> {
-    // Directory mappings share the `notes.wikis` dataset id but are not wiki entities: only the
-    // bare serial local ids name wikis, so a snapshot restore must never delete a directory as if
-    // it were a wiki (its owning wiki's payload already reconciles the tree).
-    const wikiRowsOnly = dataset === 'notes.wikis' ? sql` and local_id ~ '^[0-9]+$'` : sql``
+    // Folder mappings share the `notes.libraries` dataset id but are not library entities: only the
+    // bare serial local ids name libraries, so a snapshot restore must never delete a folder as if
+    // it were a library (its owning library's payload already reconciles the tree).
+    const libraryRowsOnly = dataset === 'notes.libraries' ? sql` and local_id ~ '^[0-9]+$'` : sql``
     const result = await tx.execute(sql`
-      select sync_id, local_id from data_entity_map where dataset = ${dataset}${wikiRowsOnly}
+      select sync_id, local_id from data_entity_map where dataset = ${dataset}${libraryRowsOnly}
     `)
     const mapped = new Map<string, string>()
     for (const row of result.rows as unknown as Array<{ sync_id: string; local_id: string }>) {
@@ -575,8 +576,8 @@ export class PgliteBackupImporter {
     switch (dataset) {
       case 'notes.documents':
         return this.readCurrentDocuments(tx)
-      case 'notes.document-links':
-        return this.readCurrentDocumentLinks(tx)
+      case 'notes.library-entries':
+        return this.readCurrentLibraryEntries(tx)
       case 'notes.todos':
         return this.readCurrentTodos(tx)
       case 'notes.todo-dependencies':
@@ -585,8 +586,8 @@ export class PgliteBackupImporter {
         return this.readCurrentSchedules(tx)
       case 'assistant.schedule-runs':
         return this.readCurrentScheduleRuns(tx)
-      case 'notes.wikis':
-        return this.readCurrentWikis(tx)
+      case 'notes.libraries':
+        return this.readCurrentLibraries(tx)
       case 'notes.images':
         return this.readCurrentImages(tx)
       case 'assistant.topics':
@@ -755,37 +756,46 @@ export class PgliteBackupImporter {
     return current
   }
 
-  /** Current canonical payload of every mapped wiki, including its embedded directory tree. */
-  private async readCurrentWikis(tx: PgliteTransaction): Promise<Map<string, string>> {
-    const wikiResult = await tx.execute(sql`
-      select m.sync_id as sync_id, w.id as local_id, w.title, w.summary, w.image_id
+  /** Current canonical payload of every mapped library, including its embedded folder tree. */
+  private async readCurrentLibraries(tx: PgliteTransaction): Promise<Map<string, string>> {
+    const libraryResult = await tx.execute(sql`
+      select m.sync_id as sync_id, l.id as local_id, l.name, l.summary, l.sort_order
       from data_entity_map m
-      join wiki w on w.id = cast(m.local_id as integer)
-      where m.dataset = 'notes.wikis' and m.local_id ~ '^[0-9]+$'
+      join libraries l on l.id = cast(m.local_id as integer)
+      where m.dataset = 'notes.libraries' and m.local_id ~ '^[0-9]+$'
     `)
-    const directoryResult = await tx.execute(sql`
-      select m.sync_id as sync_id, d.id, d.wiki_id, d.parent_id, d.name, d.sort_order
-      from data_entity_map m
-      join wiki_directories d
-        on m.local_id = ${WIKI_DIRECTORY_LOCAL_ID_PREFIX} || d.id::text
-      where m.dataset = 'notes.wikis'
-        and m.local_id like ${`${WIKI_DIRECTORY_LOCAL_ID_PREFIX}%`}
+    const folderResult = await tx.execute(sql`
+      select f.id, f.library_id, f.parent_id, f.name, f.summary, f.tags, f.image_id, f.sort_order,
+             m.sync_id as sync_id
+      from library_folders f
+      left join data_entity_map m
+        on m.dataset = 'notes.libraries'
+       and m.local_id = ${LIBRARY_FOLDER_LOCAL_ID_PREFIX} || f.id::text
     `)
-    const directoriesByWiki = new Map<number, WikiDirectoryCurrentRow[]>()
-    for (const row of directoryResult.rows as unknown as WikiDirectoryCurrentRow[]) {
-      const bucket = directoriesByWiki.get(row.wiki_id) ?? []
+    const foldersByLibrary = new Map<number, LibraryFolderCurrentRow[]>()
+    for (const row of folderResult.rows as unknown as Array<LibraryFolderCurrentRow & { library_id: number }>) {
+      const bucket = foldersByLibrary.get(row.library_id) ?? []
       bucket.push(row)
-      directoriesByWiki.set(row.wiki_id, bucket)
+      foldersByLibrary.set(row.library_id, bucket)
     }
     const current = new Map<string, string>()
-    for (const row of wikiResult.rows as unknown as WikiCurrentRow[]) {
-      const rows = directoriesByWiki.get(row.local_id) ?? []
-      const syncIdByLocalId = new Map(rows.map((directory) => [directory.id, directory.sync_id]))
-      const directories = wikiDirectoryPayloads(
-        rows,
+    for (const row of libraryResult.rows as unknown as LibraryCurrentRow[]) {
+      const folders = foldersByLibrary.get(row.local_id) ?? []
+      if (folders.some((folder) => !folder.sync_id)) continue
+      const syncIdByLocalId = new Map(folders.map((folder) => [folder.id, folder.sync_id as string]))
+      const payloadFolders = libraryFolderPayloads(
+        folders,
         (localId) => syncIdByLocalId.get(localId) as string
       )
-      current.set(row.sync_id, canonicalJson(wikiPayloadFromRow(row, directories)))
+      current.set(
+        row.sync_id,
+        canonicalJson(
+          libraryPayloadFromRow(
+            { name: row.name, summary: row.summary, sort_order: row.sort_order },
+            payloadFolders
+          )
+        )
+      )
     }
     return current
   }
@@ -806,34 +816,44 @@ export class PgliteBackupImporter {
     return current
   }
 
-  /**
-   * Current canonical payload of every mapped document link.
-   *
-   * A link's current payload is derived from the portable ids of the entities it references, so the
-   * query joins the document and directory mappings instead of storing a copy. A mapped link whose
-   * document/directory mapping is gone (or a still-deferred link, whose `local_id` is a `pending:`
-   * marker) has no current payload: the importer treats it as a stale mapping and re-applies the
-   * backup entity. The join on `local_id = dd.id::text` deliberately avoids a cast so the deferred
-   * markers cannot make the query fail.
-   */
-  private async readCurrentDocumentLinks(tx: PgliteTransaction): Promise<Map<string, string>> {
+  /** Current canonical payload of every mapped placement entry. */
+  private async readCurrentLibraryEntries(tx: PgliteTransaction): Promise<Map<string, string>> {
     const result = await tx.execute(sql`
-      select m.sync_id as sync_id, dm.sync_id as document_id,
-             dim.sync_id as directory_id, dd.sort_order as sort_order
+      select m.sync_id as sync_id,
+             case when e.document_id is not null then 'doc' else 'todo' end as kind,
+             case when e.document_id is not null then dm.sync_id else tm.sync_id end as item_sync_id,
+             lm.sync_id as library_sync_id,
+             e.folder_id,
+             fm.sync_id as folder_sync_id,
+             e.sort_order
       from data_entity_map m
-      join directory_documents dd on dd.id::text = m.local_id
-      join data_entity_map dm
-        on dm.dataset = 'notes.documents' and dm.local_id = dd.doc_id::text
-      join data_entity_map dim
-        on dim.dataset = 'notes.wikis'
-       and dim.local_id = ${WIKI_DIRECTORY_LOCAL_ID_PREFIX} || dd.directory_id::text
-      where m.dataset = 'notes.document-links'
+      join library_entries e on e.id::text = m.local_id
+      join data_entity_map lm
+        on lm.dataset = 'notes.libraries' and lm.local_id = e.library_id::text
+      left join data_entity_map dm
+        on dm.dataset = 'notes.documents' and dm.local_id = e.document_id::text
+      left join data_entity_map tm
+        on tm.dataset = 'notes.todos' and tm.local_id = e.todo_id::text
+      left join data_entity_map fm
+        on fm.dataset = 'notes.libraries'
+       and fm.local_id = ${LIBRARY_FOLDER_LOCAL_ID_PREFIX} || e.folder_id::text
+      where m.dataset = 'notes.library-entries' and m.local_id ~ '^[0-9]+$'
     `)
     const current = new Map<string, string>()
-    for (const row of result.rows as unknown as DocumentLinkCurrentRow[]) {
+    for (const row of result.rows as unknown as LibraryEntryCurrentRow[]) {
+      if (!row.item_sync_id) continue
+      if (row.folder_id !== null && row.folder_sync_id === null) continue
       current.set(
         row.sync_id,
-        canonicalJson(documentLinkPayload(row.document_id, row.directory_id, row.sort_order ?? 0))
+        canonicalJson(
+          libraryEntryPayloadFromRow({
+            kind: row.kind,
+            itemId: row.item_sync_id,
+            libraryId: row.library_sync_id,
+            folderId: row.folder_sync_id,
+            order: row.sort_order ?? 0
+          })
+        )
       )
     }
     return current

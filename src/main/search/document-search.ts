@@ -4,9 +4,12 @@ import { listChunksForDocuments } from '../database/mapper/notes/embedding'
 import type { DocumentIndexStatus } from '../database/schema'
 import {
   getDocumentsByIds,
-  listDocumentIdsInWiki,
+  listDocumentIdsInScope,
   listRecentDocumentIds,
-  searchDocumentIdsByTerms
+  listRecentDocumentIdsInScope,
+  searchDocumentIdsByTerms,
+  searchDocumentIdsByTermsInScope,
+  type LibraryPlacementScope
 } from '../database/mapper/notes/search'
 import {
   analyzeQuery,
@@ -60,7 +63,10 @@ export interface DocumentSearchOptions {
   query: string
   page?: number
   pageSize?: number
-  wikiId?: number
+  /** Unified-library scope: all documents placed in a library. */
+  libraryId?: number
+  /** Unified-library scope: documents in this folder and its nested subfolders. */
+  folderId?: number
 }
 
 function readTags(raw: string | null): string[] {
@@ -156,12 +162,17 @@ export async function searchDocumentsHybrid(
   const page = Math.max(1, rawPage)
   const pageSize = Math.min(50, Math.max(1, rawPageSize))
   const analysis = analyzeQuery(query)
+  const placementScope: LibraryPlacementScope | null =
+    (options.libraryId != null && options.libraryId > 0) ||
+    (options.folderId != null && options.folderId > 0)
+      ? { libraryId: options.libraryId, folderId: options.folderId }
+      : null
 
   if (!query) {
-    const ids = await listRecentDocumentIds(
-      Math.min(2_000, page * pageSize + pageSize),
-      options.wikiId
-    )
+    const limit = Math.min(2_000, page * pageSize + pageSize)
+    const ids = placementScope
+      ? await listRecentDocumentIdsInScope(limit, placementScope)
+      : await listRecentDocumentIds(limit)
     const rows = await getDocumentsByIds(ids.slice((page - 1) * pageSize, page * pageSize))
     const ordered = ids
       .slice((page - 1) * pageSize, page * pageSize)
@@ -200,11 +211,10 @@ export async function searchDocumentsHybrid(
   let lexicalIds: number[] = []
   let lexicalFailed = false
   try {
-    lexicalIds = await searchDocumentIdsByTerms(
-      analysis.terms.map((term) => term.text),
-      candidateLimit,
-      options.wikiId
-    )
+    const terms = analysis.terms.map((term) => term.text)
+    lexicalIds = placementScope
+      ? await searchDocumentIdsByTermsInScope(terms, candidateLimit, placementScope)
+      : await searchDocumentIdsByTerms(terms, candidateLimit)
   } catch (error) {
     // Degrade to semantic-only results, but keep the failure observable on the result object:
     // silently returning an empty list made a broken keyword query indistinguishable from a
@@ -223,8 +233,8 @@ export async function searchDocumentsHybrid(
       queryVector = await embedSearchQuery(config, query)
       await ensureVectorCache(config.modelKey)
       let semanticHits = queryVectorCache(queryVector, candidateLimit)
-      if (options.wikiId != null && options.wikiId > 0) {
-        const allowed = new Set(await listDocumentIdsInWiki(options.wikiId))
+      if (placementScope) {
+        const allowed = new Set(await listDocumentIdsInScope(placementScope))
         semanticHits = semanticHits.filter((hit) => allowed.has(hit.docId))
       }
       for (const hit of semanticHits) {

@@ -176,7 +176,7 @@ const ToolDetailView: React.FC<{ tab: ToolDetailTab; style: ToolDetailStyle }> =
           style={{
             color: style.colorTextSecondary,
             fontSize: 12,
-            fontFamily: tab.kind === 'command' ? MONO_FONT : undefined
+            fontFamily: tab.kind === 'command' || tab.kind === 'terminal' ? MONO_FONT : undefined
           }}
         />
       </span>
@@ -413,7 +413,7 @@ const ToolDetailView: React.FC<{ tab: ToolDetailTab; style: ToolDetailStyle }> =
       {header}
       <div className="flex-1 overflow-auto harness-scrollbar">
         {body()}
-        {tab.kind === 'command' ? (
+        {tab.kind === 'command' || tab.kind === 'terminal' ? (
           <div
             className="px-3 py-2 text-[11px]"
             style={{ color: style.colorTextTertiary, borderTop: `1px solid ${faintFill(style)}` }}

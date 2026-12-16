@@ -8,7 +8,7 @@ import { getMainLanguage } from './index'
  * same text), so they must follow the UI language.
  *
  * Split of responsibilities with `tool-results.ts` (mnemon tool group), `tool-results-fs.ts`
- * (files/overflow/questions), `tool-results-docs.ts` (knowledge bases/documents) and
+ * (files/overflow/questions), `tool-results-docs.ts` (libraries/documents) and
  * `tool-results-todos.ts` (to-dos): this file covers runtime tools, subagents and the goal driver.
  *
  * Chinese is the source language; `enUSAgentToolTexts` is constrained by

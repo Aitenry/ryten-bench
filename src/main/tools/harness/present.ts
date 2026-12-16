@@ -118,7 +118,7 @@ export function buildPresentTool(): StructuredToolInterface {
       name: 'present',
       isConcurrencySafe: () => true,
       description:
-        "Declare this turn's deliverables so the UI shows clickable cards under your reply. Pass 1-4 items: an existing workspace file (`path`, e.g. /docs/report.md) or a knowledge-base document (`documentId`, from materials_docs_write / materials_docs_read); each may carry a one-line description. Use documentId for library documents — never invent a workspace path like /knowledge/... . Files must already exist (present creates/copies nothing). If the turn produced no file or document, do not call it. Cards appear after the turn ends.",
+      "Declare this turn's deliverables so the UI shows clickable cards under your reply. Pass 1-4 items: an existing workspace file (`path`, e.g. /docs/report.md) or a library document (`documentId`, from materials_docs_write / materials_docs_read); each may carry a one-line description. Use documentId for library documents — never invent a workspace path like /knowledge/... . Files must already exist (present creates/copies nothing). If the turn produced no file or document, do not call it. Cards appear after the turn ends.",
       schema: z.object({
         files: z
           .array(
@@ -135,7 +135,7 @@ export function buildPresentTool(): StructuredToolInterface {
                 .positive()
                 .optional()
                 .describe(
-                  'Knowledge-base document id, e.g. the ID printed by materials_docs_write. Omit when presenting a workspace file.'
+          'Library document id, e.g. the ID printed by materials_docs_write. Omit when presenting a workspace file.'
                 ),
               description: z
                 .string()

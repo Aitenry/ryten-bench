@@ -10,15 +10,15 @@
  * - documents: `{ title, summary, tags: string[], content }` — `documents.tags` is TEXT, so the
  *   stored JSON array (or legacy raw string) is converted with the mapper's `tagsFromColumn`, and a
  *   NULL body becomes `''` because the applier requires a string;
- * - todos: `{ title, content, dueDate, priority, status, category, createdAt, updatedAt,
- *   startedAt, completedAt }` — built by the mapper's `todoPayloadFromRow`, so nullable
+ * - todos: `{ title, content, summary, tags: string[], imageId, dueDate, priority, status, createdAt,
+ *   updatedAt, startedAt, completedAt }` — built by the mapper's `todoPayloadFromRow`, so nullable
  *   `priority`/`status` become 0 exactly like a recorded local edit;
- * - wikis: `{ title, summary, coverImageId, directories }` — the directory rows are folded into the
- *   canonical tree in depth-first order, with sibling order `(sort_order, portable id)`, so the
- *   payload is independent of the local serial keys and replays byte-identically;
- * - document-links: `{ documentId, directoryId, order }` — the two ids are the portable identities
- *   of the referenced document and directory, so the member is device-independent and its entity id
- *   is the deterministic UUIDv5 of the pair (see `appliers/document-links.ts`);
+ * - libraries: `{ name, summary, order, folders: [{ id, parentId, name, summary, tags,
+ *   coverImageId, order }] }` — the folder tree is embedded, with folder ids mapped under
+ *   `notes.libraries` via a `folder:` local-id prefix and sibling order `(order, portable id)`;
+ * - library-entries: `{ kind, itemId, libraryId, folderId, order }` — one per document/todo
+ *   placement; entity id is the deterministic UUIDv5 of `(kind, itemId)` (see
+ *   `appliers/library-entry-identity.ts`);
  * - images: the data URL itself (the content-addressed md5 is the entity id, see
  *   `appliers/images.ts`);
  * - settings: canonical JSON of the whitelisted portable values only, built from the electron-store
@@ -50,12 +50,12 @@
 import { tagsFromColumn } from '../../../database/mapper/notes/document-transaction.ts'
 import { todoPayloadFromRow } from '../../../database/mapper/notes/todo-transaction.ts'
 import type { DocumentPayload } from './appliers/documents.ts'
-import type { DocumentLinkPayload } from './appliers/document-links.ts'
 import type { HarnessRole, MessagePayload } from './appliers/messages.ts'
 import { pickPortableSettings, portableSettingsPayload } from './appliers/settings.ts'
 import type { TodoDependencyPayload } from './appliers/todo-dependencies.ts'
 import type { TopicPayload } from './appliers/topics.ts'
-import type { WikiDirectoryPayload, WikiPayload } from './appliers/wiki.ts'
+import type { LibraryFolderPayload, LibraryPayload } from './appliers/libraries.ts'
+import type { LibraryEntryPayload } from './appliers/library-entries.ts'
 
 /** Canonical `notes.documents` value; `properties` is omitted because the table has no column. */
 export type DocumentChangeValue = Omit<DocumentPayload, 'properties'>
@@ -83,97 +83,85 @@ export function documentPayloadFromRow(
 
 export { todoPayloadFromRow }
 
-/** The `wiki` columns that participate in the canonical payload. */
-export interface WikiPayloadRow {
-  title: string
+/** The `libraries` columns that participate in the canonical payload. */
+export interface LibraryPayloadRow {
+  name: string
   summary: string | null
-  image_id: string | null
+  sort_order: number | null
 }
 
-/** The `wiki_directories` columns that participate in the canonical tree. */
-export interface WikiDirectorySourceRow {
+/** The `library_folders` columns that participate in the canonical tree. */
+export interface LibraryFolderSourceRow {
   id: number
   parent_id: number | null
   name: string
+  summary: string | null
+  tags: string | null
+  image_id: string | null
   sort_order: number | null
 }
 
 /**
- * Folds the directory rows of one wiki into the canonical tree.
- *
- * `syncIdForLocalId` returns the portable id of a directory row (created or read by the caller) and
- * is invoked for siblings during sorting, so the result does not depend on local serial ids. Rows
- * whose parent is outside the supplied set (a cross-wiki parent the FK allows but the UI never
- * creates) are treated as roots so the payload stays self-contained. A cycle cannot be represented
- * in the payload, so it is reported instead of producing a partial tree.
+ * Builds the canonical embedded folder list of one library. `syncIdForLocalId` returns the portable
+ * id of a folder row (created/read by the caller) and participates in sorting, so the result is
+ * independent of local serial ids. A parent outside the supplied set is treated as root; cycles are
+ * rejected.
  */
-export function wikiDirectoryPayloads(
-  rows: readonly WikiDirectorySourceRow[],
+export function libraryFolderPayloads(
+  rows: readonly LibraryFolderSourceRow[],
   syncIdForLocalId: (localId: number) => string
-): WikiDirectoryPayload[] {
+): LibraryFolderPayload[] {
   const byId = new Map(rows.map((row) => [row.id, row]))
-  const children = new Map<number | null, WikiDirectorySourceRow[]>()
-  for (const row of rows) {
-    const parentId = row.parent_id !== null && byId.has(row.parent_id) ? row.parent_id : null
-    const bucket = children.get(parentId) ?? []
-    bucket.push(row)
-    children.set(parentId, bucket)
-  }
-  const compare = (left: WikiDirectorySourceRow, right: WikiDirectorySourceRow): number => {
+  const ordered = [...rows].sort((left, right) => {
     const order = (left.sort_order ?? 0) - (right.sort_order ?? 0)
     if (order !== 0) return order
     return syncIdForLocalId(left.id).localeCompare(syncIdForLocalId(right.id))
-  }
-  const payloads: WikiDirectoryPayload[] = []
-  const visited = new Set<number>()
-  const visit = (parentId: number | null): void => {
-    const bucket = [...(children.get(parentId) ?? [])].sort(compare)
-    for (const row of bucket) {
-      if (visited.has(row.id)) throw new Error(`notes.wikis: directory ${row.id} forms a cycle`)
-      visited.add(row.id)
-      payloads.push({
-        id: syncIdForLocalId(row.id),
-        parentId: parentId === null ? null : syncIdForLocalId(parentId),
-        name: row.name,
-        order: row.sort_order ?? 0
-      })
-      visit(row.id)
+  })
+  const payloads: LibraryFolderPayload[] = ordered.map((row) => {
+    const parentId =
+      row.parent_id !== null && byId.has(row.parent_id) ? syncIdForLocalId(row.parent_id) : null
+    return {
+      id: syncIdForLocalId(row.id),
+      parentId,
+      name: row.name,
+      summary: row.summary,
+      tags: tagsFromColumn(row.tags),
+      coverImageId: row.image_id,
+      order: row.sort_order ?? 0
     }
-  }
-  visit(null)
-  if (visited.size !== rows.length) {
-    throw new Error('notes.wikis: the directory table contains a cycle and cannot be exported')
+  })
+  // Validate that the flat list is representable as a tree (no cycles).
+  const parentById = new Map(rows.map((row) => [row.id, row.parent_id]))
+  for (const row of rows) {
+    const visited = new Set<number>()
+    let current: number | null = row.id
+    while (current !== null && byId.has(current)) {
+      if (visited.has(current)) {
+        throw new Error(`notes.libraries: folder ${row.id} forms a cycle`)
+      }
+      visited.add(current)
+      current = parentById.get(current) ?? null
+    }
   }
   return payloads
 }
 
-/** Builds the canonical `notes.wikis` payload from the persisted metadata row and its tree. */
-export function wikiPayloadFromRow(
-  row: WikiPayloadRow,
-  directories: readonly WikiDirectoryPayload[]
-): WikiPayload {
+/** Builds the canonical `notes.libraries` payload from the persisted row and its folder tree. */
+export function libraryPayloadFromRow(
+  row: LibraryPayloadRow,
+  folders: readonly LibraryFolderPayload[]
+): LibraryPayload {
   return {
-    title: row.title,
+    name: row.name,
     summary: row.summary,
-    coverImageId: row.image_id,
-    directories: [...directories]
+    order: row.sort_order ?? 0,
+    folders: [...folders]
   }
 }
 
-/**
- * Builds the canonical `notes.document-links` payload for one `directory_documents` row.
- *
- * The ids are the portable identities of the referenced entities (`notes.documents` sync id and the
- * `notes.wikis` `dir:` sync id), never local serial keys, so the payload is device-independent. Both
- * the write core (local outbox row) and the backup exporter use this builder, so the recorded bytes
- * and the exported bytes are identical.
- */
-export function documentLinkPayload(
-  documentId: string,
-  directoryId: string,
-  order: number
-): DocumentLinkPayload {
-  return { documentId, directoryId, order }
+/** Builds the canonical `notes.library-entries` payload from resolved portable ids. */
+export function libraryEntryPayloadFromRow(entry: LibraryEntryPayload): LibraryEntryPayload {
+  return { ...entry }
 }
 
 /** The `images` columns that participate in the canonical payload. */
