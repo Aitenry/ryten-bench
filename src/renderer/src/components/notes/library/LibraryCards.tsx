@@ -1,9 +1,10 @@
-import React, { useEffect, useId, useState } from 'react'
+import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@renderer/ui'
 import type { MenuProps } from '@renderer/ui'
 import { RiAddLine, RiEditLine, RiMore2Line } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
 import LibraryDropdown from './LibraryDropdown'
+import { buildCardSkeletonLayout, buildPaperSkeletonLayout } from './card-skeleton'
 import { formatLibraryDate } from './library-types'
 
 /* Quiet's folder silhouette: a tab at the top-left flowing into the folder body. */
@@ -37,31 +38,13 @@ const PaperSketch: React.FC = () => (
   </div>
 )
 
-/* Virtual body copy: grouped paragraph lines with varied widths instead of evenly spaced rules. */
-const CARD_PARAGRAPHS: ReadonlyArray<ReadonlyArray<number>> = [
-  [96, 88, 64],
-  [92, 84, 58],
-  [95, 90, 76, 52],
-  [90, 82, 66],
-  [97, 86, 60],
-  [93, 80, 70, 48],
-  [95, 88, 62],
-  [91, 78, 56]
-]
-
-const FOLDER_PARAGRAPHS: ReadonlyArray<ReadonlyArray<number>> = [
-  [94, 82, 58],
-  [90, 78, 64],
-  [96, 86, 72, 50],
-  [88, 76, 58],
-  [92, 80, 55]
-]
-
 const VirtualParagraphs: React.FC<{
   widths: ReadonlyArray<ReadonlyArray<number>>
   className: string
-}> = ({ widths, className }) => (
-  <div className={className} aria-hidden>
+  containerRef?: React.Ref<HTMLDivElement>
+  style?: React.CSSProperties
+}> = ({ widths, className, containerRef, style }) => (
+  <div ref={containerRef} className={className} style={style} aria-hidden>
     {widths.map((lines, paragraphIndex) => (
       <div key={paragraphIndex} className="notes-skeleton-para">
         {lines.map((width, lineIndex) => (
@@ -78,9 +61,27 @@ const VirtualParagraphs: React.FC<{
 
 const FolderPaperPreview: React.FC<{ preview: FolderPreview }> = ({ preview }) => {
   const [coverFailed, setCoverFailed] = useState(false)
+  const sketchRef = useRef<HTMLDivElement | null>(null)
+  const [sketchHeight, setSketchHeight] = useState(0)
   useEffect(() => {
     setCoverFailed(false)
   }, [preview.cover])
+  useLayoutEffect(() => {
+    const element = sketchRef.current
+    if (!element) return
+    const measure = (): void => setSketchHeight(element.clientHeight)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [preview.cover])
+  const sketch = useMemo(() => buildPaperSkeletonLayout(sketchHeight), [sketchHeight])
+  const sketchStyle = sketch
+    ? ({
+        '--notes-skeleton-line-gap': `${sketch.lineGap}px`,
+        '--notes-skeleton-paragraph-gap': `${sketch.paragraphGap}px`
+      } as React.CSSProperties)
+    : undefined
   const cover = preview.cover && !coverFailed ? preview.cover : null
   return (
     <div className="notes-paper-preview">
@@ -101,8 +102,10 @@ const FolderPaperPreview: React.FC<{ preview: FolderPreview }> = ({ preview }) =
         </div>
       )}
       <VirtualParagraphs
-        widths={FOLDER_PARAGRAPHS}
-        className={`notes-paper-preview__sketch${cover ? ' notes-paper-preview__sketch--compact' : ''}`}
+        widths={sketch?.paragraphs ?? []}
+        className="notes-paper-preview__sketch"
+        containerRef={sketchRef}
+        style={sketchStyle}
       />
     </div>
   )
@@ -318,6 +321,24 @@ export const NoteCard: React.FC<NoteCardProps> = ({
   const hasCover = Boolean(cover) && !coverFailed
   const hasMenu = Boolean(menuItems && menuItems.length > 0)
   const hasEdit = Boolean(onEdit)
+  const fillerRef = useRef<HTMLDivElement | null>(null)
+  const [fillerHeight, setFillerHeight] = useState(0)
+  useLayoutEffect(() => {
+    const element = fillerRef.current
+    if (!element) return
+    const measure = (): void => setFillerHeight(element.clientHeight)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+  const skeleton = useMemo(() => buildCardSkeletonLayout(fillerHeight), [fillerHeight])
+  const skeletonStyle = skeleton
+    ? ({
+        '--notes-skeleton-line-gap': `${skeleton.lineGap}px`,
+        '--notes-skeleton-paragraph-gap': `${skeleton.paragraphGap}px`
+      } as React.CSSProperties)
+    : undefined
   return (
     <div
       className={`notes-note-card${hasCover ? ' notes-note-card--cover' : ''}`}
@@ -359,7 +380,12 @@ export const NoteCard: React.FC<NoteCardProps> = ({
           <img src={cover ?? ''} alt="" draggable={false} onError={() => setCoverFailed(true)} />
         </div>
       )}
-      <VirtualParagraphs widths={CARD_PARAGRAPHS} className="notes-note-card__filler" />
+      <VirtualParagraphs
+        widths={skeleton?.paragraphs ?? []}
+        className="notes-note-card__filler"
+        containerRef={fillerRef}
+        style={skeletonStyle}
+      />
       <div className="notes-note-card__foot">
         <span className="notes-note-card__foot-left">
           {footerLeft ?? (updatedAt ? formatLibraryDate(updatedAt) : null)}

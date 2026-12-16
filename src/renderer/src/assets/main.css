@@ -1783,7 +1783,9 @@ body.lock-screen-active > :not(#root):not(.lock-screen-overlay) {
   position: absolute;
   left: 16px;
   right: 16px;
-  bottom: 14px;
+  /* Keep the text stack above the 30px action row (bottom 14px + 4px clearance) so hover buttons
+     never cover the summary or item count. */
+  bottom: 48px;
   z-index: 5;
   display: flex;
   flex-direction: column;
@@ -1970,22 +1972,34 @@ body.lock-screen-active > :not(#root):not(.lock-screen-overlay) {
 }
 
 .notes-paper-preview__cover {
+  position: relative;
   width: 100%;
-  height: 36%;
-  min-height: 40px;
-  max-height: 96px;
+  /* Match COVER_ASPECT (12/5) so standard covers fill the frame edge-to-edge without side gaps. */
+  aspect-ratio: 12 / 5;
   flex-shrink: 0;
   border-radius: 6px;
-  border: 1px solid var(--rb-border-secondary);
+  /* Border is drawn as an overlay ring so the cover image fills the frame edge-to-edge. */
+  border: 0;
   background: var(--rb-fill-tertiary);
   overflow: hidden;
+}
+
+.notes-paper-preview__cover::after,
+.notes-note-card__cover::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--rb-border-secondary);
+  pointer-events: none;
 }
 
 .notes-paper-preview__cover > img {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  /* Keep non-standard cover ratios fully visible instead of cropping their content. */
+  object-fit: contain;
   pointer-events: none;
 }
 
@@ -2015,10 +2029,11 @@ body.lock-screen-active > :not(#root):not(.lock-screen-overlay) {
 }
 
 .notes-paper-preview__sketch {
+  --notes-skeleton-line-gap: 2px;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  gap: 5px;
+  justify-content: flex-start;
+  gap: calc(var(--notes-skeleton-line-gap) * 1.5);
   margin-top: 0;
   flex: 1;
   min-height: 0;
@@ -2026,7 +2041,7 @@ body.lock-screen-active > :not(#root):not(.lock-screen-overlay) {
 }
 
 .notes-paper-preview__sketch .notes-skeleton-para {
-  gap: 2px;
+  gap: var(--notes-skeleton-line-gap);
 }
 
 .notes-paper-preview__sketch .notes-skeleton-line {
@@ -2034,16 +2049,11 @@ body.lock-screen-active > :not(#root):not(.lock-screen-overlay) {
   border-radius: 2px;
 }
 
-.notes-paper-preview__sketch--compact {
-  gap: 3px;
-}
-
-.notes-paper-preview__sketch--compact .notes-skeleton-para:nth-child(n+3) {
-  display: none;
-}
-
 /* Note / document / todo card: compact 5:6 sheet matching folder cards so every grid item is equal height */
 .notes-note-card {
+  /* Virtual body skeleton rhythm: line gap = 1 unit, paragraph gap = 1.5 units. */
+  --notes-skeleton-line-gap: 4px;
+  --notes-skeleton-paragraph-gap: calc(var(--notes-skeleton-line-gap) * 1.5);
   position: relative;
   display: flex;
   flex-direction: column;
@@ -2116,13 +2126,16 @@ body.lock-screen-active > :not(#root):not(.lock-screen-overlay) {
 }
 
 .notes-note-card__cover {
+  position: relative;
   width: 100%;
-  aspect-ratio: 2.8 / 1;
+  /* Matches COVER_ASPECT (12/5) used by CoverUploader / ImageCropDialog so standard covers fill
+     the frame exactly; non-standard covers are contained instead of cropped below. */
+  aspect-ratio: 12 / 5;
   max-height: 160px;
   flex-shrink: 0;
   border-radius: 9px;
   margin-bottom: 8px;
-  border: 1px solid var(--rb-border-secondary);
+  border: 0;
   background: var(--rb-fill-tertiary);
   overflow: hidden;
 }
@@ -2131,7 +2144,7 @@ body.lock-screen-active > :not(#root):not(.lock-screen-overlay) {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   pointer-events: none;
 }
 
@@ -2183,8 +2196,8 @@ body.lock-screen-active > :not(#root):not(.lock-screen-overlay) {
 .notes-note-card__filler {
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  gap: 5px;
+  justify-content: flex-start;
+  gap: var(--notes-skeleton-paragraph-gap);
   margin: 2px 0 10px;
   flex: 1;
   min-height: 0;
@@ -2192,20 +2205,10 @@ body.lock-screen-active > :not(#root):not(.lock-screen-overlay) {
   opacity: 0.82;
 }
 
-.notes-note-card--cover .notes-note-card__filler .notes-skeleton-para:nth-child(n+4) {
-  display: none;
-}
-
-.notes-note-card:not(.notes-note-card--cover):has(.notes-note-card__body)
-  .notes-note-card__filler
-  .notes-skeleton-para:nth-child(n+7) {
-  display: none;
-}
-
 .notes-skeleton-para {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--notes-skeleton-line-gap, 4px);
   flex-shrink: 0;
 }
 
@@ -3276,13 +3279,22 @@ button.notes-graph-relation:focus-visible {
 }
 
 .notes-cover-uploader--filled {
-  border-style: solid;
-  border-color: var(--rb-border-secondary);
+  border-width: 0;
   background: var(--rb-fill-tertiary);
 }
 
-.notes-cover-uploader--filled:hover {
-  border-color: var(--rb-border-strong);
+.notes-cover-uploader--filled::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--rb-border-secondary);
+  pointer-events: none;
+  transition: box-shadow 0.16s ease;
+}
+
+.notes-cover-uploader--filled:hover::after {
+  box-shadow: inset 0 0 0 1px var(--rb-border-strong);
 }
 
 .notes-cover-uploader > img {
@@ -3290,7 +3302,7 @@ button.notes-graph-relation:focus-visible {
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   display: block;
   pointer-events: none;
   user-select: none;

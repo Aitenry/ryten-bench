@@ -5,6 +5,7 @@
  * - raw SVG markup (recommended: a clean 12:5 cover authored directly by the model);
  * - an image data URL (PNG/JPEG/WebP/GIF/SVG);
  * - a local image file path (absolute, `file://`, `~/...`, or relative to the process cwd).
+ * Every cover must use the shared 12:5 canvas (recommended 1200×500) with all content inside it.
  *
  * The output is always a canonical image data URL ready for the `images` table. Error codes are
  * returned instead of localized strings so this module stays pure and testable offline; the
@@ -14,7 +15,15 @@ import { promises as fs } from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { sniffImageMime } from '../../runtime/harness/image-tool'
+import {
+  COVER_ASPECT,
+  COVER_ASPECT_TOLERANCE,
+  COVER_HEIGHT,
+  COVER_WIDTH
+} from '../../../shared/cover'
+import { imageDimensions, sniffImageMime, type ImageMimeType } from '../../runtime/harness/image-tool'
+
+export { COVER_ASPECT, COVER_HEIGHT, COVER_WIDTH }
 
 /** Maximum accepted cover image size (bytes, after decoding). */
 export const MAX_COVER_BYTES = 5 * 1024 * 1024
@@ -25,6 +34,7 @@ export type CoverErrorCode =
   | 'empty'
   | 'invalid-format'
   | 'invalid-svg'
+  | 'invalid-aspect'
   | 'file-not-found'
   | 'unsupported-url'
   | 'too-large'
@@ -48,16 +58,79 @@ function stripXmlPreamble(input: string): string {
     .trim()
 }
 
-function validateSvg(input: string): { ok: true; svg: string } | { ok: false } {
+function aspectMatches(width: number, height: number): boolean {
+  if (!(width > 0 && height > 0)) return false
+  return Math.abs(width / height - COVER_ASPECT) / COVER_ASPECT <= COVER_ASPECT_TOLERANCE
+}
+
+function validateRaster(bytes: Buffer, mime: ImageMimeType): CoverImageResult | null {
+  const dimensions = imageDimensions(bytes, mime)
+  if (!dimensions) return failure('invalid-format')
+  if (!aspectMatches(dimensions.width, dimensions.height)) return failure('invalid-aspect')
+  return null
+}
+
+function parseSvgLength(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed.endsWith('%')) return undefined
+  const match = /^([0-9]*\.?[0-9]+)(?:px)?$/i.exec(trimmed)
+  if (!match) return undefined
+  const parsed = Number(match[1])
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined
+}
+
+function svgCanvasMatches(svg: string): boolean {
+  const openTag = /^<svg\b([^>]*)>/i.exec(svg)?.[1]
+  if (openTag === undefined) return false
+  const attributes = new Map<string, string>()
+  const attributePattern = /([a-zA-Z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g
+  for (let match = attributePattern.exec(openTag); match; match = attributePattern.exec(openTag)) {
+    attributes.set(match[1].toLowerCase(), match[2] ?? match[3] ?? '')
+  }
+  const widthAttr = attributes.get('width')
+  const heightAttr = attributes.get('height')
+  const width = parseSvgLength(widthAttr)
+  const height = parseSvgLength(heightAttr)
+  if (width !== undefined && height !== undefined) {
+    if (!aspectMatches(width, height)) return false
+  } else if (widthAttr !== undefined || heightAttr !== undefined) {
+    // One-sided or non-pixel dimensions are only acceptable when a valid viewBox carries the ratio.
+    if (attributes.get('viewbox') === undefined) return false
+  }
+  const viewBox = attributes.get('viewbox')
+  if (viewBox !== undefined) {
+    const parts = viewBox.trim().split(/[\s,]+/).map(Number)
+    if (
+      parts.length !== 4 ||
+      parts.some((part) => !Number.isFinite(part)) ||
+      parts[2] <= 0 ||
+      parts[3] <= 0 ||
+      !aspectMatches(parts[2], parts[3])
+    ) {
+      return false
+    }
+  }
+  return widthAttr !== undefined || heightAttr !== undefined || viewBox !== undefined
+}
+
+function validateSvg(
+  input: string
+): { ok: true; svg: string } | { ok: false; code: 'invalid-svg' | 'invalid-aspect' } {
   const svg = stripXmlPreamble(input)
-  if (!/^<svg(?:\s|>)/i.test(svg) || !/<\/svg>\s*$/i.test(svg)) return { ok: false }
-  if (/<script\b|<foreignObject\b|\son[a-z]+\s*=|javascript:/i.test(svg)) return { ok: false }
+  if (!/^<svg(?:\s|>)/i.test(svg) || !/<\/svg>\s*$/i.test(svg)) {
+    return { ok: false, code: 'invalid-svg' }
+  }
+  if (/<script\b|<foreignObject\b|\son[a-z]+\s*=|javascript:/i.test(svg)) {
+    return { ok: false, code: 'invalid-svg' }
+  }
+  if (!svgCanvasMatches(svg)) return { ok: false, code: 'invalid-aspect' }
   return { ok: true, svg }
 }
 
 function normalizeSvg(input: string): CoverImageResult {
   const checked = validateSvg(input)
-  if (!checked.ok) return failure('invalid-svg')
+  if (!checked.ok) return failure(checked.code)
   if (Buffer.byteLength(checked.svg, 'utf8') > MAX_COVER_BYTES) return failure('too-large')
   return {
     ok: true,
@@ -106,6 +179,8 @@ function normalizeDataUrl(raw: string): CoverImageResult {
   if (bytes.length > MAX_COVER_BYTES) return failure('too-large')
   const sniffed = sniffImageMime(bytes)
   if (!sniffed) return failure('invalid-format')
+  const aspectError = validateRaster(bytes, sniffed)
+  if (aspectError) return aspectError
   return {
     ok: true,
     provided: true,
@@ -152,6 +227,8 @@ async function normalizeFilePath(raw: string): Promise<CoverImageResult> {
   if (bytes.length > MAX_COVER_BYTES) return failure('too-large')
   const sniffed = sniffImageMime(bytes)
   if (sniffed) {
+    const aspectError = validateRaster(bytes, sniffed)
+    if (aspectError) return aspectError
     return {
       ok: true,
       provided: true,

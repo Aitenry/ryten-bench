@@ -2,12 +2,13 @@ import React, { useCallback, useState } from 'react'
 import { Typography } from '@renderer/ui'
 import { RiImageAddLine } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
+import { COVER_ASPECT } from '../../../../shared/cover'
 import ImageCropDialog from './ImageCropDialog'
 
 const { Text } = Typography
 
 /** Cover frame aspect ratio shared by the uploader placeholder, crop dialog and card covers. */
-export const COVER_ASPECT = 12 / 5
+export { COVER_ASPECT }
 
 interface CoverUploaderProps {
   value: string | null
