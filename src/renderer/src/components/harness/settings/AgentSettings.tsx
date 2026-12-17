@@ -995,8 +995,7 @@ const AgentSettings: React.FC = () => {
         styles={{
           body: {
             maxHeight: 'min(560px, calc(100vh - 220px))',
-            overflowY: 'auto',
-            padding: '16px 20px'
+            overflowY: 'auto'
           }
         }}
         classNames={{ body: 'custom-scrollbar' }}

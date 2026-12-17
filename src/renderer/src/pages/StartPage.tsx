@@ -10,6 +10,11 @@ import {
 import { useTranslation } from '@renderer/i18n'
 import { usePtyTerminalStats } from '../hooks/usePtyTerminalStats'
 import { HARNESS_TOP_BAR_HEIGHT } from '../utils/harness/topBarLayout'
+import {
+  formatShortcut,
+  isEditableTarget,
+  matchesShortcut
+} from '../utils/platform'
 import GitDetail from '../components/harness/GitDetail'
 
 /**
@@ -36,6 +41,7 @@ const StartPage: React.FC<StartPageProps> = ({ onSelect, workspacePath, isDarkMo
   const { t } = useTranslation()
   const terminalAlive = usePtyTerminalStats()
   const [view, setView] = useState<'home' | 'git'>('home')
+  const platform = window.api.platform
 
   // Shortcuts match the hints on the cards (Ctrl/Cmd + P / ` / T, and Ctrl/Cmd + Shift + G for Git).
   useEffect(() => {
@@ -53,40 +59,33 @@ const StartPage: React.FC<StartPageProps> = ({ onSelect, workspacePath, isDarkMo
         setView('home')
         return
       }
-      const mod = event.ctrlKey || event.metaKey
-      if (!mod || event.altKey) return
-      const key = event.key.toLowerCase()
-      if (key === 'g' && event.shiftKey) {
+      if (isEditableTarget(event.target) || isEditableTarget(document.activeElement)) return
+      if (matchesShortcut(event, { key: 'G', mod: true, shift: true }, platform)) {
         event.preventDefault()
         setView('git')
         return
       }
-      if (event.shiftKey) return
-      if (key === 'p') {
+      if (matchesShortcut(event, { key: 'P', mod: true }, platform)) {
         event.preventDefault()
         onSelect('workspace')
-      } else if (key === '`') {
+      } else if (matchesShortcut(event, { key: '`', mod: true }, platform)) {
         event.preventDefault()
         onSelect('terminal')
-      } else if (key === 't') {
+      } else if (matchesShortcut(event, { key: 'T', mod: true }, platform)) {
         event.preventDefault()
         onSelect('browser')
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [onSelect, view])
+  }, [onSelect, platform, view])
 
   const shortcut = useCallback(
-    (value: string): string =>
-      (window.navigator.platform || '').toLowerCase().includes('mac')
-        ? `⌘ ${value}`
-        : `Ctrl + ${value}`,
-    []
+    (value: string): string => formatShortcut(value, { mod: true }, platform),
+    [platform]
   )
 
-  const isMac = (window.navigator.platform || '').toLowerCase().includes('mac')
-  const gitShortcut = isMac ? '⌘ ⇧ G' : 'Ctrl + Shift + G'
+  const gitShortcut = formatShortcut('G', { mod: true, shift: true }, platform)
 
   const cardStyle: React.CSSProperties = {
     display: 'flex',

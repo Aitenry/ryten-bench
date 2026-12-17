@@ -16,6 +16,7 @@ import DocPropertiesModal from './DocPropertiesModal'
 import { getTagsArray } from '@renderer/utils/document'
 import { useMessage } from '@renderer/hooks/useMessage'
 import { useTranslation } from '@renderer/i18n'
+import { formatShortcut } from '@renderer/utils/platform'
 import SpinningIcon from '@renderer/components/SpinningIcon'
 import { notesApi } from '../../api/notes'
 import { subscribeDocChanged } from '../../events/doc-changed'
@@ -580,7 +581,7 @@ const DocEditorPane: React.FC<DocEditorPaneProps> = ({
           {saveIndicator}
           <span style={{ flex: 1 }} />
           <span style={{ color: token.colorTextQuaternary, fontSize: 11 }}>
-            {t('notes.editor.hint')}
+            {t('notes.editor.hint', { shortcut: formatShortcut('S', { mod: true }) })}
           </span>
         </div>
       </div>

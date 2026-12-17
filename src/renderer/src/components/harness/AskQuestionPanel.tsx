@@ -60,6 +60,7 @@ const AskQuestionPanel: React.FC<AskQuestionPanelProps> = ({
   const draft = question ? drafts[question.id] : undefined
   const hasChoices = question ? questionHasChoices(question) : false
   const choseOther = Boolean(draft?.selected.includes(QUESTION_OTHER_VALUE))
+  const skippedCurrent = Boolean(draft?.skipped)
   const canSubmitCurrent = question ? canSubmitQuestion(question, draft) : false
   const canSubmitAll = canSubmitAllQuestions(questions, drafts)
   const isLast = currentIndex >= questions.length - 1
@@ -74,6 +75,7 @@ const AskQuestionPanel: React.FC<AskQuestionPanelProps> = ({
   const toggleMulti = (id: string, label: string): void => {
     const current = drafts[id]?.selected ?? []
     updateDraft(id, {
+      skipped: false,
       selected: current.includes(label)
         ? current.filter((item) => item !== label)
         : [...current, label]
@@ -82,6 +84,23 @@ const AskQuestionPanel: React.FC<AskQuestionPanelProps> = ({
 
   const goNext = (): void => {
     if (!isLast && canSubmitCurrent) setStep((prev) => Math.min(prev + 1, questions.length - 1))
+  }
+
+  /** Skip the current question: mark it skipped, advance, and submit automatically when it was the last one */
+  const skipCurrent = (): void => {
+    if (!question || submitting) return
+    const nextDrafts: Record<string, QuestionDraft> = {
+      ...drafts,
+      [question.id]: { selected: [], custom: undefined, skipped: true }
+    }
+    setDrafts(nextDrafts)
+    if (!isLast) {
+      setStep((prev) => Math.min(prev + 1, questions.length - 1))
+      return
+    }
+    if (canSubmitAllQuestions(questions, nextDrafts)) {
+      onSubmit(buildQuestionAnswers(questions, nextDrafts))
+    }
   }
 
   const progressText = useMemo(() => {
@@ -99,14 +118,14 @@ const AskQuestionPanel: React.FC<AskQuestionPanelProps> = ({
       <div
         className="ask-inline"
         style={{
-          borderColor: token.colorPrimaryBorder,
-          background: `linear-gradient(180deg, ${token.colorPrimaryBg}, ${token.colorBgElevated} 40%)`
+          borderColor: 'var(--rb-accent-blue-border)',
+          background: `linear-gradient(180deg, var(--rb-accent-blue-bg), ${token.colorBgElevated} 40%)`
         }}
       >
         <div className="ask-inline-head">
           <span
             className="ask-inline-icon"
-            style={{ color: token.colorPrimary, background: token.colorPrimaryBg }}
+            style={{ color: 'var(--rb-accent-blue)', background: 'var(--rb-accent-blue-bg)' }}
           >
             <RiQuestionAnswerLine size={15} />
           </span>
@@ -152,17 +171,19 @@ const AskQuestionPanel: React.FC<AskQuestionPanelProps> = ({
                   onClick={() =>
                     question.multi_select
                       ? toggleMulti(question.id, label)
-                      : updateDraft(question.id, { selected: [label] })
+                      : updateDraft(question.id, { selected: [label], skipped: false })
                   }
                   className={`ask-inline-opt${checked ? ' is-selected' : ''}`}
                   style={{
-                    borderColor: checked ? token.colorPrimaryBorder : token.colorBorderSecondary,
-                    background: checked ? token.colorPrimaryBg : token.colorBgContainer
+                    borderColor: checked
+                      ? 'var(--rb-accent-blue-border)'
+                      : token.colorBorderSecondary,
+                    background: checked ? 'var(--rb-accent-blue-bg)' : token.colorBgContainer
                   }}
                 >
                   <span
                     className={`ask-inline-radio${question.multi_select ? ' is-multi' : ''}${checked ? ' is-checked' : ''}`}
-                    style={{ borderColor: checked ? token.colorPrimary : token.colorBorder }}
+                    style={{ borderColor: checked ? 'var(--rb-accent-blue)' : token.colorBorder }}
                   />
                   <span className="ask-inline-opt-text">
                     <span style={{ color: token.colorText }}>{label}</span>
@@ -179,17 +200,24 @@ const AskQuestionPanel: React.FC<AskQuestionPanelProps> = ({
               onClick={() =>
                 question.multi_select
                   ? toggleMulti(question.id, QUESTION_OTHER_VALUE)
-                  : updateDraft(question.id, { selected: [QUESTION_OTHER_VALUE] })
+                  : updateDraft(question.id, {
+                      selected: [QUESTION_OTHER_VALUE],
+                      skipped: false
+                    })
               }
               className={`ask-inline-opt${choseOther ? ' is-selected' : ''}`}
               style={{
-                borderColor: choseOther ? token.colorPrimaryBorder : token.colorBorderSecondary,
-                background: choseOther ? token.colorPrimaryBg : token.colorBgContainer
+                borderColor: choseOther
+                  ? 'var(--rb-accent-blue-border)'
+                  : token.colorBorderSecondary,
+                background: choseOther ? 'var(--rb-accent-blue-bg)' : token.colorBgContainer
               }}
             >
               <span
                 className={`ask-inline-radio${question.multi_select ? ' is-multi' : ''}${choseOther ? ' is-checked' : ''}`}
-                style={{ borderColor: choseOther ? token.colorPrimary : token.colorBorder }}
+                style={{
+                  borderColor: choseOther ? 'var(--rb-accent-blue)' : token.colorBorder
+                }}
               />
               <span className="ask-inline-opt-text">
                 <span style={{ color: token.colorText }}>
@@ -204,7 +232,9 @@ const AskQuestionPanel: React.FC<AskQuestionPanelProps> = ({
                 rows={2}
                 placeholder={t('harness.askQuestion.customPlaceholder')}
                 value={draft?.custom ?? ''}
-                onChange={(event) => updateDraft(question.id, { custom: event.target.value })}
+                onChange={(event) =>
+                  updateDraft(question.id, { custom: event.target.value, skipped: false })
+                }
                 className="custom-scrollbar"
                 style={{
                   borderColor: token.colorBorderSecondary,
@@ -221,7 +251,9 @@ const AskQuestionPanel: React.FC<AskQuestionPanelProps> = ({
             rows={2}
             placeholder={t('harness.askQuestion.customPlaceholder')}
             value={draft?.custom ?? ''}
-            onChange={(event) => updateDraft(question.id, { custom: event.target.value })}
+            onChange={(event) =>
+              updateDraft(question.id, { custom: event.target.value, skipped: false })
+            }
             className="custom-scrollbar"
             style={{
               borderColor: token.colorBorderSecondary,
@@ -244,7 +276,9 @@ const AskQuestionPanel: React.FC<AskQuestionPanelProps> = ({
           </button>
           <span className="ask-inline-hint" style={{ color: token.colorTextTertiary }}>
             {canSubmitCurrent
-              ? t('harness.askQuestion.cancelHint')
+              ? skippedCurrent
+                ? t('harness.askQuestion.skipped')
+                : t('harness.askQuestion.cancelHint')
               : t('harness.askQuestion.required')}
           </span>
           <span className="ask-inline-actions">
@@ -259,6 +293,15 @@ const AskQuestionPanel: React.FC<AskQuestionPanelProps> = ({
                 {t('harness.askQuestion.prev')}
               </button>
             ) : null}
+            <button
+              type="button"
+              className="ask-inline-btn"
+              data-ask-skip="1"
+              disabled={submitting}
+              onClick={skipCurrent}
+            >
+              {t('harness.askQuestion.skip')}
+            </button>
             {isLast ? (
               <button
                 type="button"
@@ -290,21 +333,21 @@ const AskQuestionPanel: React.FC<AskQuestionPanelProps> = ({
 
 const askInlineStyles = `
 .ask-inline-wrap { position: relative; }
-.ask-inline { display: flex; flex-direction: column; border: 1px solid; border-radius: 16px; padding: 13px 15px 12px; box-shadow: 0 12px 30px rgba(77,107,254,.08); }
+.ask-inline { display: flex; flex-direction: column; border: 1px solid; border-radius: 16px; padding: 13px 15px 12px; box-shadow: 0 12px 30px color-mix(in srgb, var(--rb-accent-blue) 8%, transparent); }
 .ask-inline-head { display: flex; align-items: center; gap: 8px; }
 .ask-inline-icon { width: 26px; height: 26px; border-radius: 9px; display: grid; place-items: center; flex: 0 0 auto; }
 .ask-inline-title { font-size: 13px; font-weight: 600; }
 .ask-inline-progress { font-size: 10.5px; }
 .ask-inline-dots { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; }
 .ask-inline-dot { width: 6px; height: 6px; border-radius: 50%; background: rgba(127,127,127,.28); }
-.ask-inline-dot.is-active { width: 14px; border-radius: 4px; background: #4d6bfe; }
+.ask-inline-dot.is-active { width: 14px; border-radius: 4px; background: var(--rb-accent-blue); }
 .ask-inline-question { margin-top: 10px; font-size: 12.5px; font-weight: 500; line-height: 1.6; }
 .ask-inline-options { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
 .ask-inline-opt { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; border: 1px solid; border-radius: 10px; padding: 8px 11px; cursor: pointer; font: inherit; }
 .ask-inline-opt:hover { opacity: .92; }
 .ask-inline-radio { width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid; flex: 0 0 auto; position: relative; }
 .ask-inline-radio.is-multi { border-radius: 4px; }
-.ask-inline-radio.is-checked::after { content: ""; position: absolute; inset: 2.5px; border-radius: inherit; background: #4d6bfe; }
+.ask-inline-radio.is-checked::after { content: ""; position: absolute; inset: 2.5px; border-radius: inherit; background: var(--rb-accent-blue); }
 .ask-inline-opt-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .ask-inline-opt-text > span:first-child { font-size: 12px; }
 .ask-inline-opt-text > span:last-child:not(:first-child) { font-size: 10.5px; }

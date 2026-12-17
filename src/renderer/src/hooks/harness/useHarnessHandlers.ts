@@ -31,7 +31,6 @@ import type { Attachment, HarnessToolInfo, Message } from '../../types/harness/t
 import type { LlmProviderConfig } from '../../../../shared/provider/types'
 import { harnessApi, type AgentSelectionView } from '../../api/harness'
 import { getMemoryScope, setMemoryScope } from '../../utils/harness/memory-scope'
-import { isChatScope } from '../../../../shared/harness/memory-scope'
 import { resolveDialogueId } from '../../utils/harness/dialogue-id'
 import { resolveExchangeDeleteTargets } from '../../utils/harness/delete-targets'
 import {
@@ -75,6 +74,12 @@ export interface UseHarnessHandlersReturn {
   messages: Message[]
   inputValue: string
   setInputValue: React.Dispatch<React.SetStateAction<string>>
+  /**
+   * Composer editor change handler (user typing, chip insert/remove, drag & drop, history,
+   * slash command): same as `setInputValue`, plus clearing the persisted/cached draft when the
+   * user removes everything (including `@` / dropped file and folder chips).
+   */
+  handleComposerInputChange: (value: string) => void
   /**
    * Quotes attached to the next message, in attachment order. Each is shown as a chip inside the
    * composer and sent as its own Markdown blockquote (file quotes also carry address + line range).
@@ -169,6 +174,13 @@ export interface UseHarnessHandlersReturn {
    */
   handleEnsureTopic: (title: string, options?: { planMode?: boolean }) => Promise<number | null>
   handleNewHarness: () => void
+  /**
+   * Monotonic token bumped whenever the composer must forget the previous session's local
+   * selections (new conversation, topic switch). HarnessInput lists it in the dependency arrays
+   * of its permission / team / tools-skills-MCP effects so a blank-to-blank "new conversation"
+   * (where `currentTopicId` stays null) still reloads defaults instead of keeping stale state.
+   */
+  sessionResetToken: number
   /** Incremented on every external "focus the input" request (see the harness-focus-input listener); the input uses it to place the caret */
   focusInputToken: number
   handleDeleteMessagePair: (msgIndex: number) => Promise<void>
@@ -269,6 +281,9 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
   const [inputValue, setInputValueState] = useState('')
   const inputValueTraceRef = useRef('')
   inputValueTraceRef.current = inputValue
+  /** Latest composer text, readable from async callbacks (a failed send restores it). */
+  const inputValueLiveRef = useRef(inputValue)
+  inputValueLiveRef.current = inputValue
   /**
    * While a just-restored draft is settling, a transient empty update from the editor must not
    * erase it (the composer can emit `''` right after a topic switch). This window only *ignores*
@@ -285,6 +300,11 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
     ) {
       return
     }
+    // Keep the synchronous mirrors in step with the write: callers often clear the composer and
+    // immediately start an async draft restore in the same tick; a stale "still has text" mirror
+    // made the restore abandon itself and the blank draft looked lost.
+    inputValueTraceRef.current = resolved
+    inputValueLiveRef.current = resolved
     setInputValueState(value)
   }, [])
   /**
@@ -367,25 +387,39 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
     }
   }, [])
 
-  /**
-   * After creating a topic in "chat" mode, make the UI follow the **new active working directory**.
-   *
-   * The main process already switched the active workspace to `<userData>/chat/<topic id>/` in
-   * `harness-topic-create` (see ipc/harness-topic.ts), but that is the main process's setting; the
-   * renderer's workspace path (explorer root, tool card → real path mapping) and the sidebar
-   * active state re-read it from this event. Without it, files written by the first message would
-   * open in the panel against the **previous** directory (reporting "file not found").
-   */
-  const notifyChatTopicActivated = useCallback((workspaceId: number): void => {
-    if (!workspaceId) return
-    window.dispatchEvent(new CustomEvent('workspace-changed', { detail: { workspaceId } }))
-  }, [])
-
   const [currentTopicId, setCurrentTopicId] = useState<number | null>(null)
   const currentTopicIdRef = useRef<number | null>(null)
-  /** Latest composer text, readable from async callbacks (a failed send restores it). */
-  const inputValueLiveRef = useRef(inputValue)
-  inputValueLiveRef.current = inputValue
+  /**
+   * New-session / topic-switch token for the composer's session-scoped selections (see
+   * UseHarnessHandlersReturn.sessionResetToken).
+   */
+  const [sessionResetToken, setSessionResetToken] = useState(0)
+  const bumpSessionResetToken = useCallback((): void => {
+    setSessionResetToken((value) => value + 1)
+  }, [])
+  /** Monotonic token for async composer-draft restores: an older read must not overwrite a newer state. */
+  const composerRestoreSeqRef = useRef(0)
+  /**
+   * Restore the persisted composer draft for a session when the live value is empty. Used after
+   * clearing a session (new conversation) and when the chat page mounts again after a route switch
+   * (the page and its editor are unmounted while another page is visible; the provider normally
+   * keeps the live text, and this recovers it from the durable draft if anything cleared it).
+   */
+  const restorePersistedDraft = useCallback(
+    async (expectedTopicId: number | null, seq: number): Promise<void> => {
+      const draft =
+        expectedTopicId == null
+          ? await loadBlankDraft()
+          : await loadComposerDraft(expectedTopicId)
+      if (seq !== composerRestoreSeqRef.current) return
+      if (currentTopicIdRef.current !== expectedTopicId) return
+      if (!draft) return
+      if (inputValueLiveRef.current.trim()) return
+      ignoreEmptyInputUntilRef.current = Date.now() + 1000
+      setInputValue(draft)
+    },
+    []
+  )
   /**
    * Monotonic token for "which topic is being opened". A slow database/history read for topic B
    * must not overwrite the screen after the user has already switched to topic A — a real race that
@@ -399,12 +433,12 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
    */
   useEffect(() => {
     const topicId = currentTopicIdRef.current
-    // Only mirror **non-empty** text. An empty value is ambiguous: it can be the user deleting the
-    // text, but it is also what transient resets set while a topic/conversation is loading — and
-    // clearing the durable draft there destroyed exactly the draft this feature is meant to keep
-    // (GUI test: restored draft was wiped ~300ms after it was loaded). Sends clear the draft
-    // explicitly; a manually cleared composer may come back on the next open, which is the safer
-    // failure mode for a crash-recovery feature.
+    // Mirror non-empty text here. An empty value is ambiguous in this state effect: it can be the
+    // user deleting everything, but it is also what transient resets set while a topic/conversation
+    // is loading — and clearing the durable draft there destroyed exactly the draft this feature is
+    // meant to keep (GUI test: restored draft was wiped ~300ms after it was loaded). Explicit user
+    // clears go through `handleComposerInputChange`, which drops the durable + cached draft;
+    // sends clear it explicitly too.
     if (!inputValue.trim()) return
     if (topicId == null) saveBlankDraft(inputValue)
     else saveComposerDraft(topicId, inputValue)
@@ -429,13 +463,9 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
   // Restore the blank-session draft once at mount (the app may open on the welcome screen).
   useEffect(() => {
     if (currentTopicIdRef.current != null) return
-    void loadBlankDraft().then((draft) => {
-      if (!draft) return
-      if (currentTopicIdRef.current != null) return
-      if (inputValueLiveRef.current.trim()) return
-      setInputValue(draft)
-    })
-  }, [])
+    const seq = ++composerRestoreSeqRef.current
+    void restorePersistedDraft(null, seq)
+  }, [restorePersistedDraft])
 
   /**
    * Quotes attached to the next message (each rendered as an inline chip in the composer).
@@ -500,6 +530,22 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
     location.pathname === ROUTES.harness || location.pathname.startsWith('/harness/')
   const conversationVisibleRef = useRef(conversationVisible)
   conversationVisibleRef.current = conversationVisible
+  /**
+   * Returning from another page (library / plugin repository / schedules / more): the chat page
+   * and its TipTap editor were unmounted while that page was shown. The provider state normally
+   * keeps the live draft, but if it is empty (or was cleared during the transition) recover the
+   * persisted draft for the active session. A restore already in flight is invalidated by the
+   * sequence token.
+   */
+  const wasConversationVisibleRef = useRef(conversationVisible)
+  useEffect(() => {
+    const wasVisible = wasConversationVisibleRef.current
+    wasConversationVisibleRef.current = conversationVisible
+    if (!conversationVisible || wasVisible) return
+    if (inputValueLiveRef.current.trim()) return
+    const seq = ++composerRestoreSeqRef.current
+    void restorePersistedDraft(currentTopicIdRef.current, seq)
+  }, [conversationVisible, restorePersistedDraft])
   /** Which topic the messages React state actually belongs to — detects cross-topic pollution during handleSelectTopic's async gap */
   const messagesBelongToTopicRef = useRef<number | null>(null)
   // Hold the latest message snapshot in a ref (fix: handleDeleteMessagePair used to depend on
@@ -846,9 +892,42 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
     beginTopicTurn
   })
 
+  /**
+   * Composer edits from `HarnessInput`.
+   *
+   * Non-empty content is mirrored to the durable draft by the effect below. An empty value is
+   * ambiguous in that effect (it can be a transient reset while a topic/draft is loading), so the
+   * explicit user clear path clears the durable and cached draft here. Without this, removing all
+   * text/chips showed an empty composer at first, but reopening the conversation or app restored
+   * the deleted draft (including `@` and dropped file/folder chips) from disk.
+   */
+  const handleComposerInputChange = useCallback(
+    (value: string): void => {
+      if (!value.trim()) {
+        // A real user clear wins over the post-restore settle guard; otherwise the empty update
+        // could be swallowed and the old draft re-synced into the editor.
+        ignoreEmptyInputUntilRef.current = 0
+      }
+      setInputValue(value)
+      if (value.trim()) return
+      const topicId = currentTopicIdRef.current
+      if (topicId == null) {
+        clearBlankDraft()
+      } else {
+        clearComposerDraft(topicId)
+        clearSessionDraft(topicId)
+      }
+    },
+    [clearSessionDraft, setInputValue]
+  )
+
   // ── Handlers ──
 
   const handleNewHarness = useCallback((): void => {
+    const wasBlankSession = currentTopicIdRef.current == null
+    // Reaching chat from another page in the same blank session (e.g. library → "+") is a
+    // navigation back, not an explicit reset of what the user typed there.
+    const keepBlankDraft = !conversationVisibleRef.current && wasBlankSession
     saveSessionToCache()
     setMessages([])
     setCurrentTopicId(null)
@@ -857,14 +936,16 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
     currentTopicArchivedRef.current = false
     setCurrentTopicArchived(false)
     messagesBelongToTopicRef.current = null
-    // Restore what was typed in a previous blank session (no topic row yet → its own draft slot).
-    setInputValue('')
-    void loadBlankDraft().then((draft) => {
-      if (!draft) return
-      if (currentTopicIdRef.current != null) return
-      if (inputValueLiveRef.current.trim()) return
-      setInputValue(draft)
-    })
+    // Starting a new conversation on the chat page clears both the composer and its remembered
+    // blank draft immediately; the draft must not wait for the first send to reset. When the
+    // action is only bringing the chat page back from another page inside the same blank session,
+    // the live text (and its persisted draft) is kept so switching pages never drops it.
+    composerRestoreSeqRef.current += 1
+    if (!keepBlankDraft) {
+      ignoreEmptyInputUntilRef.current = 0
+      setInputValue('')
+      clearBlankDraft()
+    }
     setAttachments([])
     // A quote belongs to the conversation it was selected from; the new session starts clean
     setPendingQuotes([])
@@ -881,6 +962,13 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
     selectedProviderIdRef.current = defaultProviderIdRef.current
     setPendingPermissionMode(null)
     pendingPermissionModeRef.current = null
+    // Tools / skills / MCP follow the same rule: reset the selection immediately (a send in the
+    // same tick, or a new session opened while the chat page is unmounted, must not inherit the
+    // previous conversation's picks). The input reloads defaults and emits an empty selection too;
+    // the reset token makes it reload even when `currentTopicId` stays null.
+    setAgentSelection(null)
+    agentSelectionRef.current = null
+    bumpSessionResetToken()
     // Abandon in-bubble editing when switching / creating a session (that question does not belong to the new session)
     setEditingOrphanId(null)
     // A new session has no steering queue; reset the current segment pointer as well
@@ -893,7 +981,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
     // Reset the memory-scope store too: an empty session uses the workspace scope (a plugin row's
     // "+" is dispatched synchronously right after and overwrites it immediately)
     setMemoryScope(null)
-  }, [saveSessionToCache])
+  }, [bumpSessionResetToken, saveSessionToCache])
 
   /**
    * Pin the permission mode of a conversation that was just created.
@@ -987,7 +1075,6 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
         sessionModelRef.current = modelSpec
         setPendingPermissionMode(null)
         pendingPermissionModeRef.current = null
-        if (isChatScope(memoryScope)) notifyChatTopicActivated(workspaceId)
         refreshTopics().then()
         return topicId
       })()
@@ -1004,7 +1091,6 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
     },
     [
       getActiveWorkspaceId,
-      notifyChatTopicActivated,
       pendingTeamMode,
       pinNewTopicPermission,
       refreshTopics
@@ -1054,6 +1140,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
       // Every open claims a token; an older load that resolves later must not write its topic's
       // messages/draft into the conversation the user is looking at now.
       const loadSeq = ++topicLoadSeqRef.current
+      const restoreSeq = ++composerRestoreSeqRef.current
 
       // The user opened this session = the just-completed green dot can go away (user requirement,
       // 2026-11-23: the green dot disappears when the user clicks the session; the yellow dot is
@@ -1062,6 +1149,18 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
 
       // Save the current topic state to the cache
       saveSessionToCache()
+      // A topic switch is an explicit clear/restore, not a transient editor update.
+      ignoreEmptyInputUntilRef.current = 0
+
+      // The next session starts from its own stored selection: clear the previous session's
+      // tools/skills/MCP immediately so a send issued before the input has re-read the new
+      // topic cannot carry the old selection over.
+      const previousTopicId = currentTopicIdRef.current
+      if (previousTopicId !== topic.id) {
+        setAgentSelection(null)
+        agentSelectionRef.current = null
+        bumpSessionResetToken()
+      }
 
       // Abandon in-bubble editing when switching topics: that question belongs to the previous topic
       setEditingOrphanId(null)
@@ -1111,6 +1210,14 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
         currentSessionIdRef.current = null
         setMessagesPage(0)
         setMessagesHasMore(true)
+        // The cache can hold an empty draft (e.g. it was written right after a send, before the
+        // user typed the unsent text). Never let that hide the persisted draft of a session
+        // reopened from another page or the sidebar.
+        if (!inputValueLiveRef.current.trim()) {
+          void restorePersistedDraft(topic.id, restoreSeq)
+        } else {
+          ignoreEmptyInputUntilRef.current = Date.now() + 1000
+        }
         return
       }
 
@@ -1214,11 +1321,25 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
       // Restore a draft persisted before the app was closed/crashed (the in-memory session cache
       // starts empty on a fresh process). See utils/harness/composer-draft-store.ts.
       const restoredDraft = await loadComposerDraft(topic.id)
+      if (
+        restoreSeq !== composerRestoreSeqRef.current ||
+        loadSeq !== topicLoadSeqRef.current ||
+        currentTopicIdRef.current !== topic.id
+      ) {
+        return
+      }
       if (restoredDraft) ignoreEmptyInputUntilRef.current = Date.now() + 1000
       setInputValue(restoredDraft)
       setAttachments([])
     },
-    [saveSessionToCache, restoreSessionFromCache, acknowledgeTopic, markTopicArchived]
+    [
+      bumpSessionResetToken,
+      restorePersistedDraft,
+      saveSessionToCache,
+      restoreSessionFromCache,
+      acknowledgeTopic,
+      markTopicArchived
+    ]
   )
 
   /**
@@ -1272,7 +1393,6 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
             : pendingPermissionModeRef.current
 
         let newTopicId: number
-        let branchMemoryScope: string | null
         if (sourceTopicId != null && throughDialogueId != null) {
           const forked = await harnessApi.harness.forkTopic(sourceTopicId, title, {
             throughDialogueId
@@ -1282,7 +1402,6 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
             return
           }
           newTopicId = forked.id
-          branchMemoryScope = forked.memory_scope
         } else {
           // Fallback for a branch point that was never persisted: copy the visible slice. Its
           // usage rows and checkpoint cannot be remapped, but the branch still contains the text.
@@ -1297,7 +1416,6 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
           const branchModelSpec = modelSpecOf(
             providersRef.current.find((item) => item.id === selectedProviderIdRef.current)
           )
-          branchMemoryScope = branchScope
           newTopicId = await harnessApi.harness.createTopic(
             workspaceId,
             title,
@@ -1320,9 +1438,6 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
             .setPermission({ topicId: newTopicId, mode: branchPermissionMode, scope: 'topic' })
             .catch(() => undefined)
         }
-        // A "chat" mode branch is **another session** with its own directory; the main process
-        // switched it when forking, so only the renderer's path mapping needs the event.
-        if (isChatScope(branchMemoryScope)) notifyChatTopicActivated(workspaceId)
         // Refresh the list first (the new topic has the newest updated_at and sits at the top of
         // page 0), then take its row from the refreshed result and switch to it
         const result = await harnessApi.harness.getAllTopicsPaginated(
@@ -1357,7 +1472,6 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
       messages,
       getActiveWorkspaceId,
       handleSelectTopic,
-      notifyChatTopicActivated,
       refreshTopics,
       viewMessage,
       t
@@ -1662,10 +1776,6 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
           pendingPermissionModeRef.current = null
           setSessionModel(modelSpecNow)
           sessionModelRef.current = modelSpecNow
-          // "Chat" mode session directories are per topic id: the main process already switched
-          // the active directory when creating the topic, so broadcast once here so the explorer /
-          // file path mapping catch up (see notifyChatTopicActivated)
-          if (isChatScope(memoryScope)) notifyChatTopicActivated(workspaceId)
           refreshTopics().then()
         } else if (sessionModelRef.current == null && modelSpecNow) {
           /**
@@ -1826,7 +1936,6 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
       startStreamListener,
       syncLoadingTopics,
       getActiveWorkspaceId,
-      notifyChatTopicActivated,
       refreshTopics,
       beginTopicTurn,
       // Team collaboration draft flipped in the blank session: passed to createTopic when creating the topic
@@ -2313,6 +2422,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
     messages,
     inputValue,
     setInputValue,
+    handleComposerInputChange,
     pendingQuotes,
     handleQuoteSelection,
     handleRemoveQuote,
@@ -2387,6 +2497,7 @@ export const useHarnessHandlers = (): UseHarnessHandlersReturn => {
     setAgentSelection,
     pendingTeamMode,
     setPendingTeamMode,
+    sessionResetToken,
     // Session-search hit navigation
     pendingJumpDialogueId,
     setPendingJumpDialogueId,

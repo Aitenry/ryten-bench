@@ -16,7 +16,7 @@ import { useMessage } from '@renderer/hooks/useMessage'
 import { useTranslation } from '@renderer/i18n'
 
 import UsagePanel from './UsagePanel'
-import { buildUsageDetails } from '../../../utils/harness/usage'
+import { buildUsageDetails, formatCompactTokens } from '../../../utils/harness/usage'
 import type { HarnessDialogueUsageRow } from '../../../../../shared/harness/types'
 import type { Message } from '../../../types/harness/types'
 import { harnessApi } from '../../../api/harness'
@@ -309,15 +309,9 @@ const MessageActions: React.FC<MessageActionsProps> = ({
   })()
 
   /** Usage: show only tokens actually returned by the model (nothing when nothing is returned, never estimate) */
-  const formatTokens = (value: number): string =>
-    value >= 10_000
-      ? `${Math.round(value / 1000)}k`
-      : value >= 1000
-        ? `${(value / 1000).toFixed(1)}k`
-        : String(value)
   const usageText =
     usage?.total_tokens != null
-      ? t('harness.usagePanel.tokensValue', { value: formatTokens(usage.total_tokens) })
+      ? t('harness.usagePanel.tokensValue', { value: formatCompactTokens(usage.total_tokens) })
       : ''
   /** "This turn's usage" panel shown when hovering the usage badge (cache hits/reasoning details live in usage_metadata) */
   const usageDetails = useMemo(() => buildUsageDetails(usage), [usage])

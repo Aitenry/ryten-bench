@@ -231,6 +231,72 @@ async function listPendingChangesOfFile(filePath: string): Promise<FileChangeRow
   })
 }
 
+export interface RebaseFileChangePathsInput {
+  oldPath: string
+  newPath: string
+  oldRelPath: string
+  newRelPath: string
+  isDirectory: boolean
+}
+
+/**
+ * Move every change-history row of a renamed file (or everything below a renamed directory) to
+ * the new path, keeping review badges and revert/apply targets attached to the renamed entry.
+ */
+async function rebaseFileChangePaths(input: RebaseFileChangePathsInput): Promise<number> {
+  return withOrm('rebaseFileChangePaths', async (db) => {
+    const separator = input.oldPath.includes('\\') ? '\\' : '/'
+    const oldPrefix = `${input.oldPath}${separator}`
+    const when = input.isDirectory
+      ? sql`(${file_change.path} = ${input.oldPath} OR substr(${file_change.path}, 1, ${oldPrefix.length}) = ${oldPrefix})`
+      : sql`${file_change.path} = ${input.oldPath}`
+    const nextPath = input.isDirectory
+      ? sql<string>`${input.newPath} || substr(${file_change.path}, ${input.oldPath.length + 1})`
+      : sql<string>`${input.newPath}`
+    const nextRelPath = input.isDirectory
+      ? sql<string>`${input.newRelPath} || substr(${file_change.rel_path}, ${input.oldRelPath.length + 1})`
+      : sql<string>`${input.newRelPath}`
+    const rows = await db
+      .update(file_change)
+      .set({ path: nextPath, rel_path: nextRelPath })
+      .where(when)
+      .returning({ id: file_change.id })
+    return rows.length
+  })
+}
+
+/**
+ * Mark pending-review rows of a deleted file (or below a deleted directory) as obsolete.
+ *
+ * The deleted target no longer exists, so keeping pending rows would leave badges and review
+ * counts pointing at an invisible entry; the historical rows remain in the table.
+ */
+async function obsoletePendingFileChangesUnderPath(input: {
+  workspaceId: number
+  targetPath: string
+  isDirectory: boolean
+}): Promise<number[]> {
+  return withOrm('obsoletePendingFileChangesUnderPath', async (db) => {
+    const separator = input.targetPath.includes('\\') ? '\\' : '/'
+    const prefix = `${input.targetPath}${separator}`
+    const pathCondition = input.isDirectory
+      ? sql`(${file_change.path} = ${input.targetPath} OR substr(${file_change.path}, 1, ${prefix.length}) = ${prefix})`
+      : sql`${file_change.path} = ${input.targetPath}`
+    const rows = await db
+      .update(file_change)
+      .set({ status: 'obsolete', reviewed_at: sql`now()` })
+      .where(
+        and(
+          eq(file_change.workspace_id, input.workspaceId),
+          eq(file_change.status, 'pending'),
+          pathCondition
+        )
+      )
+      .returning({ id: file_change.id })
+    return rows.map((row) => row.id)
+  })
+}
+
 export {
   insertFileChange,
   listPendingChanges,
@@ -242,5 +308,7 @@ export {
   markFileChangeSnapshot,
   keepPendingChanges,
   listProtectedSnapshotIds,
-  obsoleteChangesAfter
+  obsoleteChangesAfter,
+  rebaseFileChangePaths,
+  obsoletePendingFileChangesUnderPath
 }

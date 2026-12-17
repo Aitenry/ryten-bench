@@ -852,14 +852,14 @@ const tabBarStyles = `
 .ws-tabbar-all[data-open='1'] { background: var(--ws-tab-hover); color: var(--ws-tab-text); }
 .ws-tab-popover {
   z-index: 80;
-  border: 1px solid var(--ws-tab-border);
-  border-radius: 10px;
-  background: var(--ws-tab-bg);
+  border: 1px solid var(--rb-confirm-border, var(--ws-tab-border));
+  border-radius: 14px;
+  background: var(--rb-popup-bg, var(--ws-tab-bg));
   color: var(--ws-tab-text);
-  box-shadow: 0 14px 38px var(--ws-tab-shadow);
+  box-shadow: var(--rb-shadow-secondary, 0 14px 38px var(--ws-tab-shadow));
   padding: 6px;
   overflow: hidden;
-  font-size: 12px;
+  font-size: 13px;
 }
 .ws-tab-popover--all { display: flex; flex-direction: column; }
 .ws-tab-popover__head {
@@ -893,12 +893,12 @@ const tabBarStyles = `
   height: 32px;
   padding: 0 7px;
   border: 0;
-  border-radius: 7px;
+  border-radius: 8px;
   background: transparent;
   color: var(--ws-tab-muted);
   text-align: left;
   font: inherit;
-  font-size: 12px;
+  font-size: 13px;
   cursor: pointer;
 }
 .ws-tab-all-row:hover,
@@ -906,7 +906,7 @@ const tabBarStyles = `
 .ws-tab-all-row[data-active='1'] { background: var(--ws-tab-hover); color: var(--ws-tab-text); }
 .ws-tab-all-row__icon { position: relative; display: flex; flex: 0 0 auto; }
 .ws-tab-all-row__name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ws-tab-context { padding: 5px; display: flex; flex-direction: column; }
+.ws-tab-context { padding: 6px; display: flex; flex-direction: column; }
 .ws-tab-context__item {
   display: flex;
   align-items: center;
@@ -915,11 +915,11 @@ const tabBarStyles = `
   height: 30px;
   padding: 0 9px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 8px;
   background: transparent;
   color: var(--ws-tab-muted);
   font: inherit;
-  font-size: 12px;
+  font-size: 13px;
   text-align: left;
   cursor: pointer;
   white-space: nowrap;

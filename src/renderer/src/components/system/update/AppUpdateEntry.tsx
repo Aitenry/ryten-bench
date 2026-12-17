@@ -168,24 +168,20 @@ const AppUpdateEntry: React.FC<AppUpdateEntryProps> = ({ currentVersion }) => {
   const readyTitle = contentUpdate
     ? t('shell.update.contentReadyTitle', { version: versionLabel })
     : t('shell.update.readyTitle', { version: versionLabel })
-  /* Custom dialog palette: a quiet frosted card in the app's own language, not an antd Modal.
-     The action uses the shared star-light button chrome (the running background-jobs entry). */
-  const surface = isDark ? 'rgba(24, 25, 29, 0.97)' : 'rgba(255, 255, 255, 0.97)'
+  /* Custom dialog adopting the shared popup card language (confirm surface, 20px radius,
+     amber/neutral tokens, translucent action button) while keeping the update-specific layout. */
+  const surface = isDark ? '#2c2c2e' : '#ffffff'
   const dialogVars = {
     '--app-update-panel': surface,
-    '--app-update-dialog-border': isDark ? 'rgba(255, 255, 255, 0.1)' : 'rgba(15, 23, 42, 0.08)',
-    '--app-update-dialog-shadow': isDark
-      ? '0 34px 100px rgba(0, 0, 0, 0.68), 0 4px 16px rgba(0, 0, 0, 0.4)'
-      : '0 34px 100px rgba(15, 23, 42, 0.22), 0 4px 16px rgba(15, 23, 42, 0.08)',
-    '--app-update-dialog-text': token.colorText,
-    '--app-update-dialog-muted': token.colorTextSecondary,
-    '--app-update-dialog-faint': token.colorTextTertiary,
-    '--app-update-dialog-chip': isDark ? 'rgba(255, 255, 255, 0.045)' : 'rgba(15, 23, 42, 0.035)',
-    '--app-update-dialog-highlight': isDark
-      ? 'rgba(255, 255, 255, 0.18)'
-      : 'rgba(255, 255, 255, 0.9)',
-    '--app-update-dialog-focus': token.colorPrimary,
-    '--app-update-accent': token.colorSuccess
+    '--app-update-dialog-border': 'var(--rb-confirm-border)',
+    '--app-update-dialog-shadow': 'var(--rb-shadow-secondary)',
+    '--app-update-dialog-text': 'var(--rb-confirm-title)',
+    '--app-update-dialog-muted': 'var(--rb-confirm-body)',
+    '--app-update-dialog-faint': 'var(--rb-confirm-close)',
+    '--app-update-dialog-chip': 'var(--rb-fill-quaternary)',
+    '--app-update-dialog-highlight': 'transparent',
+    '--app-update-dialog-focus': 'var(--rb-focus-ring)',
+    '--app-update-accent': 'var(--rb-success)'
   } as React.CSSProperties
 
   return (

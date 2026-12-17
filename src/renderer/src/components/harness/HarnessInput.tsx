@@ -1,6 +1,6 @@
 import React, { useMemo, useState, useCallback, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
-import { App, Button, Input, Modal, Popover, Switch, Tooltip, theme } from '@renderer/ui'
+import { App, Button, Input, Popover, RiskConfirmDialog, Switch, Tooltip, theme } from '@renderer/ui'
 import type { InputRef } from '@renderer/ui'
 import {
   RiArrowUpLine,
@@ -306,6 +306,13 @@ interface HarnessInputProps {
    */
   currentTopicId: number | null
   /**
+   * Monotonic token bumped on "new conversation" / topic switches. It makes the session-scoped
+   * effects (permission / team / tools-skills-MCP) reload even when `currentTopicId` stays null
+   * (starting another blank conversation), so no choice from the previous session remains shown
+   * or is sent with the next message.
+   */
+  sessionResetToken?: number
+  /**
    * **Draft** team-collaboration value for a blank session: there is no topic to persist to yet, so
    * it is kept on the page (`useHarnessHandlers`) and saved together with the INSERT when the first
    * message creates the topic; once a topic exists this value no longer participates in rendering.
@@ -425,6 +432,7 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
   groupedProviderOptions,
   modelSupportsVision,
   currentTopicId,
+  sessionResetToken = 0,
   pendingTeamMode = false,
   onPendingTeamModeChange,
   pendingPermissionMode = null,
@@ -545,7 +553,7 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
       cancelled = true
       unsubscribe()
     }
-  }, [currentTopicId, simpleMode])
+  }, [currentTopicId, sessionResetToken, simpleMode])
 
   const handleToggleTeamMode = useCallback(
     async (next: boolean): Promise<void> => {
@@ -680,7 +688,7 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
     return () => {
       cancelled = true
     }
-  }, [currentTopicId])
+  }, [currentTopicId, sessionResetToken])
 
   // The catalog above is loaded when the session changes. Skills can be created *during* a
   // conversation by the model (`skill_manage`), so refresh the list every time the picker opens;
@@ -704,6 +712,13 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
   // enabled (2026-11-27 decision).
   useEffect(() => {
     let cancelled = false
+    // Start from an empty selection while the next session's catalog and stored selection load:
+    // the previous conversation's checkmarks must not remain visible (or be sent) during the gap.
+    setAutoPanelValues(new Set())
+    setAutoPanelPacks(new Map())
+    setSelectedTools([])
+    setSelectedSkills([])
+    setSelectedMcp([])
     void (async () => {
       try {
         const [main, tools, skills, servers, topicSelection, topicPacks, panelCatalog] =
@@ -784,7 +799,7 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
     return () => {
       cancelled = true
     }
-  }, [currentTopicId, emitSelection])
+  }, [currentTopicId, emitSelection, sessionResetToken])
 
   /**
    * A model-loaded panel pack writes the session selection while the turn is running. Refresh the
@@ -1325,6 +1340,8 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
   const [fileIndex, setFileIndex] = useState(0)
   const [fileEntries, setFileEntries] = useState<WorkspaceFileIndexEntry[] | null>(null)
   const [fileLoading, setFileLoading] = useState(false)
+  /** Bumped when the workspace filesystem changes so an open picker refetches the index */
+  const [fileIndexRefresh, setFileIndexRefresh] = useState(0)
   const fileMenuRef = useRef<HTMLDivElement | null>(null)
   /** The editor is created once: the key handler reads the latest list/query through this ref */
   const fileStateRef = useRef<{
@@ -1339,6 +1356,18 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
   const previousFileQueryRef = useRef('')
   /** File index cached per workspace path (one main-process walk per workspace) */
   const fileCacheRef = useRef<Map<string, WorkspaceFileIndexEntry[]>>(new Map())
+  /**
+   * Disk changes (model writes, command execution, external editors) invalidate the cached index:
+   * otherwise deleted files/folders keep appearing in the `@` picker until the app restarts.
+   * An open picker refetches immediately through the refresh counter.
+   */
+  useEffect(() => {
+    const off = harnessApi.workspace.onFsChanged(() => {
+      fileCacheRef.current.clear()
+      setFileIndexRefresh((value) => value + 1)
+    })
+    return off
+  }, [])
   /** Assigned once `pickFileMention` exists (it needs `insertFileRef`, defined further down) */
   const pickFileMentionRef = useRef<(entry: WorkspaceFileIndexEntry) => void>(() => {})
   /** Assigned once `enterFileMentionDirectory` exists (Tab on a folder) */
@@ -1409,7 +1438,8 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
     setFileEntries(workspacePath ? (fileCacheRef.current.get(workspacePath) ?? null) : null)
   }, [workspacePath])
 
-  // Load the bounded index lazily, the first time the picker opens for this workspace.
+  // Load the bounded index when the picker opens and always revalidate it against disk (deleted or
+  // renamed entries must disappear). Cached rows render immediately while the fresh walk runs.
   // The workspace path prop can still be empty right after a mode switch: the IPC resolves the
   // active workspace in the main process, so the request works and its `root` becomes the cache key.
   useEffect(() => {
@@ -1418,23 +1448,22 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
     if (cached) {
       setFileEntries(cached)
       setFileLoading(false)
-      return
+    } else {
+      setFileLoading(true)
     }
     let cancelled = false
-    setFileLoading(true)
     void harnessApi.workspace
       .listFiles()
       .then((result) => {
-        if (cancelled) return
         const key = result.root || workspacePath
         if (key) fileCacheRef.current.set(key, result.entries)
         if (workspacePath && key !== workspacePath) {
           fileCacheRef.current.set(workspacePath, result.entries)
         }
-        setFileEntries(result.entries)
+        if (!cancelled) setFileEntries(result.entries)
       })
       .catch(() => {
-        if (!cancelled) setFileEntries([])
+        if (!cancelled && !cached) setFileEntries([])
       })
       .finally(() => {
         if (!cancelled) setFileLoading(false)
@@ -1442,7 +1471,7 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
     return () => {
       cancelled = true
     }
-  }, [fileMenuOpen, workspacePath])
+  }, [fileMenuOpen, workspacePath, fileIndexRefresh])
 
   // Click outside the panel and the composer: close, and do not reopen until the token changes
   useEffect(() => {
@@ -1606,8 +1635,8 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
         handleKeyDown: (view, event) => {
           if (event.isComposing || event.keyCode === 229) return false
           // While the `@` file picker is open it owns the navigation keys: ↑/↓ move the highlight,
-          // Enter / Tab insert the referenced file, Esc closes. Enter must not send the message
-          // while a row is highlighted.
+          // Enter selects the highlighted entry (file or folder), Tab enters a folder (or selects a
+          // file), Esc closes. Enter must not send the message while a row is highlighted.
           if (fileStateRef.current.open) {
             const rows = fileStateRef.current.rows
             if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -1625,10 +1654,10 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
               event.preventDefault()
               const row = rows[Math.min(fileStateRef.current.index, Math.max(0, rows.length - 1))]
               if (row) {
-                // Folders are navigation only: Enter or Tab opens the folder and keeps the picker
-                // open at its children (user report 2026-12-12: pressing Enter on a folder used to
-                // insert a folder chip, so picking a file inside produced two references).
-                if (row.isDirectory) {
+                // Tab walks into a folder and keeps the picker open at its children; Enter selects
+                // the highlighted entry — folders included (a folder chip references the folder
+                // itself). Tab on a file still accepts that file.
+                if (event.key === 'Tab' && row.isDirectory) {
                   enterFileMentionDirectoryRef.current(row)
                 } else {
                   pickFileMentionRef.current(row)
@@ -2150,7 +2179,7 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
       historyIndexRef.current = -1
     }
     updateCaret()
-  }, [inputValue, updateCaret, getEditorText, restorePlainText])
+  }, [editor, inputValue, updateCaret, getEditorText, restorePlainText])
 
   /**
    * External focus request (plugin row + "new session"): put the caret in the input and **write no
@@ -2262,8 +2291,8 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
    *
    * The chip stores the **virtual** path (`/relPath`), not the index's absolute `path`: that is what
    * drag & drop writes, what the agent mount resolves and what the user expects to read in the
-   * prompt (`@/src/a.ts`). Folders only navigate (see the key handler), so they do not reach here
-   * from the picker.
+   * prompt (`@/src/a.ts`). Folders reach this path through Enter/click (Tab enters the folder
+   * instead).
    */
   const pickFileMention = useCallback(
     (entry: WorkspaceFileIndexEntry): void => {
@@ -2279,7 +2308,7 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
       const virtualPath = virtualWorkspacePath(entry.relPath)
       insertFileRef(
         virtualPath,
-        entry.isDirectory ? `${entry.name}/` : entry.name,
+        entry.name,
         entry.isDirectory,
         { from: start, to: from }
       )
@@ -2597,10 +2626,10 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
 
   const effortTriggerText = effectiveEffort ? reasoningEffortLabel(effectiveEffort) : ''
 
-  /** Mode icon coloring: neutral → primary → warning; color carries only the "broader = riskier" signal */
+  /** Mode icon coloring: neutral → blue → warning; color carries only the "broader = riskier" signal */
   const permissionToneColor = (tone: 'neutral' | 'primary' | 'warning'): string =>
     tone === 'primary'
-      ? token.colorPrimary
+      ? 'var(--rb-accent-blue)'
       : tone === 'warning'
         ? token.colorWarning
         : token.colorTextTertiary
@@ -3565,21 +3594,21 @@ const HarnessInput: React.FC<HarnessInputProps> = ({
         </div>
 
         {/* Full access: the mode itself has no interception, so switching requires an explicit risk confirmation first */}
-        <Modal
+        <RiskConfirmDialog
           open={confirmFullAccess}
           title={t('harness.permission.confirmTitle')}
           okText={t('harness.permission.confirmOk')}
           cancelText={t('harness.permission.confirmCancel')}
-          okButtonProps={{ danger: true, loading: savingPermission }}
+          danger
+          loading={savingPermission}
           onOk={() => {
             setConfirmFullAccess(false)
             void applyPermissionMode('danger-full-access')
           }}
           onCancel={() => setConfirmFullAccess(false)}
-          width={440}
         >
-          <div style={{ fontSize: 13, lineHeight: 1.6 }}>{t('harness.permission.confirmBody')}</div>
-        </Modal>
+          {t('harness.permission.confirmBody')}
+        </RiskConfirmDialog>
       </div>
       <div
         style={{

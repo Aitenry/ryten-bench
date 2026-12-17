@@ -35,7 +35,8 @@ import {
   AnthropicFilled,
   GeminiFilled,
   CheckSquareOutlined,
-  MinusSquareOutlined
+  MinusSquareOutlined,
+  CloseOutlined
 } from '@ant-design/icons'
 import { useMessage } from '@renderer/hooks/useMessage'
 import { useTranslation, Trans } from '@renderer/i18n'
@@ -159,6 +160,9 @@ const SAMPLING_PLACEHOLDER_KEYS = {
  * of the page's text (the system UI font) and simply look broken.
  */
 const MONO_FONT = "'JetBrains Mono', 'Cascadia Code', Consolas, 'Courier New', monospace"
+
+/** Fixed height of the model list header so the unselected and selection states never jump */
+const LIST_HEADER_HEIGHT = 42
 
 // provider → @ant-design/icons mapping; null when no icon matches (falls back to a letter mark)
 const providerIconMap: Record<string, React.ComponentType<{ style?: React.CSSProperties }> | null> =
@@ -1241,8 +1245,8 @@ const ModelSettings: React.FC = () => {
       <SettingsSection bodyPadding={0}>
         {/* Directory header: counts + batch-delete action bar */}
         <div
-          className="flex items-center justify-between px-4 py-2"
-          style={{ borderBottom: `1px solid ${colorSplit}` }}
+          className="flex items-center justify-between px-4"
+          style={{ borderBottom: `1px solid ${colorSplit}`, height: LIST_HEADER_HEIGHT }}
         >
           <span style={{ color: colorTextSecondary, fontSize: 12 }}>
             <Trans
@@ -1260,18 +1264,24 @@ const ModelSettings: React.FC = () => {
                   components={{ mono: <span style={{ fontFamily: MONO_FONT }} /> }}
                 />
               </span>
-              <Button
-                danger
-                size="small"
-                icon={<DeleteOutlined />}
-                loading={deletingBatch}
-                onClick={handleBatchDelete}
-              >
-                {t('modelSettings.actions.batchDelete')}
-              </Button>
-              <Button type="text" size="small" onClick={() => setCheckedKeys([])}>
-                {t('modelSettings.actions.clearSelection')}
-              </Button>
+              <Tooltip title={t('modelSettings.actions.batchDelete')}>
+                <Button
+                  danger
+                  size="small"
+                  icon={<DeleteOutlined />}
+                  loading={deletingBatch}
+                  aria-label={t('modelSettings.actions.batchDelete')}
+                  onClick={handleBatchDelete}
+                />
+              </Tooltip>
+              <Tooltip title={t('modelSettings.actions.clearSelection')}>
+                <Button
+                  size="small"
+                  icon={<CloseOutlined />}
+                  aria-label={t('modelSettings.actions.clearSelection')}
+                  onClick={() => setCheckedKeys([])}
+                />
+              </Tooltip>
             </Space>
           )}
         </div>
@@ -1314,7 +1324,7 @@ const ModelSettings: React.FC = () => {
         okText={t('common.action.save')}
         cancelText={t('common.action.cancel')}
         width={560}
-        styles={{ body: { maxHeight: 560, padding: 16, overflowY: 'auto' } }}
+        styles={{ body: { maxHeight: 560, overflowY: 'auto' } }}
         classNames={{ body: 'custom-scrollbar' }}
       >
         <Form
@@ -1664,7 +1674,7 @@ const ModelSettings: React.FC = () => {
         ]}
         width={520}
         destroyOnHidden
-        styles={{ body: { maxHeight: 480, padding: 12, overflowY: 'auto' } }}
+        styles={{ body: { maxHeight: 480, overflowY: 'auto' } }}
         classNames={{ body: 'custom-scrollbar' }}
       >
         <Space orientation="vertical" style={{ width: '100%' }} size="middle">

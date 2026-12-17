@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import { App, Button, Checkbox, Modal, Switch, theme } from '@renderer/ui'
+import { App, Button, Checkbox, Modal, RiskConfirmDialog, Switch, theme } from '@renderer/ui'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
   RiArrowLeftLine,
@@ -400,51 +400,41 @@ const LocalPluginDetail: React.FC = () => {
       </Modal>
 
       {/* Uninstall confirmation: code and data are separate (unchecked by default = keep data) */}
-      <Modal
+      <RiskConfirmDialog
         open={uninstallOpen}
         title={t('settings.plugins.uninstallTitle', { name: entry.name })}
         okText={t('settings.plugins.uninstallConfirm')}
         cancelText={t('common.action.cancel')}
-        okButtonProps={{ danger: true }}
-        confirmLoading={uninstalling}
+        danger
+        loading={uninstalling}
         onOk={() => void confirmUninstall()}
         onCancel={() => {
           if (!uninstalling) setUninstallOpen(false)
         }}
-        width={460}
-        destroyOnHidden
       >
-        <div style={{ fontSize: 12.5, color: token.colorTextSecondary, lineHeight: 1.7 }}>
-          {t('settings.plugins.uninstallBody')}
-        </div>
-        <div style={{ display: 'flex', gap: 8, marginTop: 16, alignItems: 'flex-start' }}>
+        <p>{t('settings.plugins.uninstallBody')}</p>
+        <div className="rb-confirm-options">
           <Checkbox
+            className="rb-confirm-option"
             checked={purgeData}
             disabled={!canPurgePluginData}
             onChange={(event) => setPurgeData(event.target.checked)}
-            style={{ marginTop: 1 }}
-          />
-          <div
-            style={{
-              cursor: canPurgePluginData ? 'pointer' : 'not-allowed',
-              userSelect: 'none',
-              opacity: canPurgePluginData ? 1 : 0.6
-            }}
-            onClick={() => canPurgePluginData && setPurgeData((value) => !value)}
           >
-            <div style={{ fontSize: 13, color: token.colorText }}>
-              {canPurgePluginData
-                ? t('settings.plugins.purgeCheckbox')
-                : t('settings.plugins.purgeUnavailable')}
-            </div>
-            <div style={{ marginTop: 3, fontSize: 11.5, color: token.colorTextTertiary }}>
-              {canPurgePluginData
-                ? t('settings.plugins.purgeDetail')
-                : t('settings.plugins.purgeUnavailableDetail')}
-            </div>
-          </div>
+            <span className="rb-confirm-option__text">
+              <span className="rb-confirm-option__title">
+                {canPurgePluginData
+                  ? t('settings.plugins.purgeCheckbox')
+                  : t('settings.plugins.purgeUnavailable')}
+              </span>
+              <span className="rb-confirm-option__hint">
+                {canPurgePluginData
+                  ? t('settings.plugins.purgeDetail')
+                  : t('settings.plugins.purgeUnavailableDetail')}
+              </span>
+            </span>
+          </Checkbox>
         </div>
-      </Modal>
+      </RiskConfirmDialog>
     </div>
   )
 }

@@ -53,7 +53,7 @@ type MnemonSnapshot = Awaited<ReturnType<typeof harnessApi.harness.mnemonSnapsho
 /** Priority dot colors (editorial style: restrained color use) */
 const IMPORTANCE_DOT: Record<string, string> = {
   critical: '#d4380d',
-  normal: '#8c8c8c',
+  normal: '#1677ff',
   low: '#bfbfbf'
 }
 
@@ -784,7 +784,7 @@ const MemorySettings: React.FC = () => {
               onClick={() => setAddImportance('critical')}
             />
             <ImportancePill
-              color="#8c8c8c"
+              color="#1677ff"
               label={translate('memorySettings.importance.normal')}
               selected={addImportance === 'normal'}
               onClick={() => setAddImportance('normal')}
@@ -819,7 +819,7 @@ const MemorySettings: React.FC = () => {
       {/* User profile */}
       <RuntimeGroupCard
         title={translate('memorySettings.targets.userLabel')}
-        accent="#8c8c8c"
+        accent="#1677ff"
         entries={userEntries}
         usage={runtime ? runtime.targets.user : { used: 0, limit: 4096 }}
         emptyText={translate('memorySettings.runtime.emptyUser')}

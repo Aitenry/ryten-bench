@@ -1,5 +1,5 @@
-import { join, resolve, isAbsolute, relative, sep } from 'path'
-import { BrowserWindow, dialog, type OpenDialogOptions } from 'electron'
+import { join, resolve, isAbsolute, sep } from 'path'
+import { BrowserWindow, dialog, shell, type OpenDialogOptions } from 'electron'
 import type { IpcHandlerMap } from '../register'
 import * as fs from 'fs'
 import logger from 'electron-log'
@@ -7,11 +7,9 @@ import { mainMessages } from '../../i18n'
 import { settingsStore } from '../../context'
 import { isDatabaseReady } from '../../database/instance'
 import { activeWorkspace, syncWorkspaceWatcher } from '../../workspace'
-import { isReallyInsideRoot, workspacePathKey } from '../../workspace/selected-roots'
-import { chatWorkspaceRoot } from '../../services/harness/chat/workspace'
+import { isReallyInsideRoot } from '../../workspace/selected-roots'
 import { getMainWindow } from '../../windows/window-manager'
 import { pickUiWindow } from '../../windows/ui-window'
-import { visibleChatRootEntries } from '../../services/harness/chat/listing'
 import { openFileWithTarget, listFileOpenTargets } from '../../services/harness/file-open'
 import {
   MAX_WORKSPACE_IMAGE_BYTES,
@@ -23,10 +21,21 @@ import {
   keepFileChanges,
   listFileChangeHistory,
   listWorkspacePendingChanges,
+  obsoleteFileHistoryUnderPath,
   readFileChangeContent,
+  rebaseFileHistoryPaths,
   revertFileChange
 } from '../../workspace/file-history'
 import { markPathWritten } from '../../workspace/file-history'
+import {
+  createWorkspaceEntry,
+  deleteWorkspaceEntry,
+  renameWorkspaceEntry
+} from '../../workspace/entry-ops'
+import type {
+  WorkspaceEntryKind,
+  WorkspaceEntryOpResult
+} from '../../../shared/harness/workspace-entry'
 import type {
   ApplyReviewInput,
   ApplyReviewResult,
@@ -45,17 +54,22 @@ import type {
  * boundary: non-absolute paths and out-of-bounds paths are rejected.
  * Returns the normalized absolute path.
  */
-function assertInsideWorkspace(inputPath: string): string {
+function configuredWorkspaceRoot(): string {
   const m = mainMessages().error
-  if (typeof inputPath !== 'string' || !isAbsolute(inputPath)) {
-    throw new Error(m.invalidPathAbsolute)
-  }
   const harnessSettings = settingsStore.get('harness') as { workspacePath?: string } | undefined
   const root = harnessSettings?.workspacePath
   if (!root) {
     throw new Error(m.workspaceDirNotConfigured)
   }
-  const normalizedRoot = resolve(root)
+  return resolve(root)
+}
+
+function assertInsideWorkspace(inputPath: string): string {
+  const m = mainMessages().error
+  if (typeof inputPath !== 'string' || !isAbsolute(inputPath)) {
+    throw new Error(m.invalidPathAbsolute)
+  }
+  const normalizedRoot = configuredWorkspaceRoot()
   const target = resolve(inputPath)
   if (target !== normalizedRoot && !target.startsWith(normalizedRoot + sep)) {
     throw new Error(m.pathOutsideWorkspace)
@@ -67,6 +81,36 @@ function assertInsideWorkspace(inputPath: string): string {
     throw new Error(m.pathOutsideWorkspace)
   }
   return target
+}
+
+/** Run one explorer entry operation, mapping boundary rejections to the shared typed result. */
+async function runEntryOperation(
+  inputPath: string,
+  run: (safePath: string, workspaceRoot: string) => Promise<WorkspaceEntryOpResult>,
+  label: string
+): Promise<WorkspaceEntryOpResult> {
+  let safePath: string
+  let workspaceRoot: string
+  try {
+    workspaceRoot = configuredWorkspaceRoot()
+    safePath = assertInsideWorkspace(inputPath)
+  } catch (error) {
+    return {
+      ok: false,
+      code: 'outside-workspace',
+      message: error instanceof Error ? error.message : String(error)
+    }
+  }
+  try {
+    return await run(safePath, workspaceRoot)
+  } catch (error) {
+    logger.error(`Error in workspace-${label}-entry:`, error)
+    return {
+      ok: false,
+      code: 'failed',
+      message: error instanceof Error ? error.message : String(error)
+    }
+  }
 }
 
 /**
@@ -121,19 +165,7 @@ export function workspaceIpcHandlers(): IpcHandlerMap {
         isDirectory: d.isDirectory(),
         path: join(safePath, d.name)
       }))
-      /**
-       * Chat mode's blank session uses the chat root as its working directory (there is no topic
-       * id yet, so there is no `<chat>/<topic id>/`), and the root's children are exactly the
-       * other sessions' directories, named by topic id. Listing them shows internal ids in the
-       * explorer ("the explorer read the id itself in", user report) and exposes one session's
-       * files to another, so they are hidden **only** when the chat root itself is listed.
-       * Files in the root and the contents of a session directory stay visible.
-       */
-      const visible =
-        workspacePathKey(safePath) === workspacePathKey(chatWorkspaceRoot())
-          ? visibleChatRootEntries(projected)
-          : projected
-      return visible
+      return projected
         .filter((d) => !d.name.startsWith('.') || d.name === '.gitignore')
         .sort((a, b) => {
           if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1
@@ -283,7 +315,8 @@ export function workspaceIpcHandlers(): IpcHandlerMap {
    * Why main-side instead of N × `workspace-list-dir` calls from the renderer: one round-trip
    * walks the tree (directory listings are synchronous-ish filesystem work, but the renderer would
    * need hundreds of IPC calls for a real repository, each with its own boundary check). The index
-   * is cached by the renderer per workspace path, so this runs at most once per workspace switch.
+   * is cached by the renderer per workspace path and revalidated whenever the picker opens or the
+   * workspace filesystem changes.
    *
    * Reasons for the caps: a mention picker only needs to reach source files, so build output and
    * dependency trees are skipped, hidden directories are ignored, and the walk stops at
@@ -361,6 +394,108 @@ export function workspaceIpcHandlers(): IpcHandlerMap {
     }
   })
 
+  handle(
+    'workspace-create-entry',
+    async (
+      parentPath: string,
+      name: string,
+      kind: WorkspaceEntryKind
+    ): Promise<WorkspaceEntryOpResult> => {
+      const result = await runEntryOperation(
+        parentPath,
+        (safeParent, workspaceRoot) =>
+          createWorkspaceEntry({ workspaceRoot, parentPath: safeParent, name, kind }),
+        'create'
+      )
+      if (result.ok) {
+        markPathWritten(result.path)
+        logger.info(
+          `[Workspace] Created ${result.isDirectory ? 'directory' : 'file'} in the explorer: ${result.path}`
+        )
+      }
+      return result
+    }
+  )
+
+  handle(
+    'workspace-rename-entry',
+    async (targetPath: string, newName: string): Promise<WorkspaceEntryOpResult> => {
+      const result = await runEntryOperation(
+        targetPath,
+        (safeTarget, workspaceRoot) =>
+          renameWorkspaceEntry({ workspaceRoot, targetPath: safeTarget, newName }),
+        'rename'
+      )
+      if (result.ok) {
+        if (result.oldPath) markPathWritten(result.oldPath)
+        markPathWritten(result.path)
+        logger.info(`[Workspace] Renamed in the explorer: ${result.oldPath} -> ${result.path}`)
+        if (result.oldPath && result.oldPath !== result.path) {
+          try {
+            await rebaseFileHistoryPaths(
+              configuredWorkspaceRoot(),
+              result.oldPath,
+              result.path,
+              result.isDirectory
+            )
+          } catch (error) {
+            logger.warn('[Workspace] Failed to rebase file history after rename:', error)
+          }
+        }
+      }
+      return result
+    }
+  )
+
+  handle('workspace-delete-entry', async (targetPath: string): Promise<WorkspaceEntryOpResult> => {
+    const result = await runEntryOperation(
+      targetPath,
+      (safeTarget, workspaceRoot) =>
+        deleteWorkspaceEntry({ workspaceRoot, targetPath: safeTarget }),
+      'delete'
+    )
+    if (result.ok) {
+      markPathWritten(result.path)
+      logger.info(
+        `[Workspace] Deleted ${result.isDirectory ? 'directory' : 'file'} from the explorer: ${result.path}`
+      )
+      const active = activeWorkspace()
+      if (active) {
+        try {
+          await obsoleteFileHistoryUnderPath(active.id, result.path, result.isDirectory)
+        } catch (error) {
+          logger.warn('[Workspace] Failed to clear file history after delete:', error)
+        }
+      }
+    }
+    return result
+  })
+
+  /** Reveal a workspace file/folder in the OS file manager (selects the entry when supported) */
+  handle('workspace-reveal-entry', async (targetPath: string): Promise<WorkspaceEntryOpResult> => {
+    return await runEntryOperation(
+      targetPath,
+      async (safePath) => {
+        let stat: fs.Stats
+        try {
+          stat = await fs.promises.lstat(safePath)
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+            return { ok: false, code: 'not-found' }
+          }
+          return {
+            ok: false,
+            code: 'failed',
+            message: error instanceof Error ? error.message : String(error)
+          }
+        }
+        shell.showItemInFolder(safePath)
+        return { ok: true, path: safePath, isDirectory: stat.isDirectory() }
+      },
+      'reveal'
+    )
+  })
+
   // --- File change history (traceable / revertible) ---
   //
   // One typed result per channel: a failure must be distinguishable from "nothing pending"
@@ -374,18 +509,9 @@ export function workspaceIpcHandlers(): IpcHandlerMap {
       syncWorkspaceWatcher()
       const active = activeWorkspace()
       if (!active) return { ok: true, changes: [] }
-      // Chat mode uses one workspace row for all sessions; the root scopes the list to the
-      // session directory the user is actually looking at. The blank chat session sits at the
-      // chat root, whose numeric subdirectories are other sessions' directories (hidden in the
-      // explorer) — exclude their pending changes as well, or the badge would count files that
-      // cannot be opened from this view.
-      let changes = await listWorkspacePendingChanges(active.id, active.path)
-      if (workspacePathKey(active.path) === workspacePathKey(chatWorkspaceRoot())) {
-        changes = changes.filter((view) => {
-          const rel = relative(active.path, view.path).split(sep)
-          return !(rel.length > 1 && /^\d+$/.test(rel[0]))
-        })
-      }
+      // All chat sessions share the same chat workspace root, so the active workspace path scopes
+      // the pending changes to exactly what the explorer currently shows.
+      const changes = await listWorkspacePendingChanges(active.id, active.path)
       return { ok: true, changes }
     } catch (error) {
       // While the profile is sealed by the lock screen (the database is deliberately closed) or the

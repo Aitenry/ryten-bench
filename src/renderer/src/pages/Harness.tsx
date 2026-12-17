@@ -89,6 +89,7 @@ const Harness: React.FC = () => {
     messages,
     inputValue,
     setInputValue,
+    handleComposerInputChange,
     pendingQuotes,
     handleQuoteSelection,
     handleRemoveQuote,
@@ -152,6 +153,7 @@ const Harness: React.FC = () => {
      */
     pendingPermissionMode,
     setPendingPermissionMode,
+    sessionResetToken,
     /**
      * Message to jump to after a conversation search hit (sidebar search → open topic and scroll to
      * it)
@@ -359,7 +361,9 @@ const Harness: React.FC = () => {
     })
   const [questionSubmitting, setQuestionSubmitting] = useState(false)
   const handleSubmitQuestion = useCallback(
-    async (answers: Array<{ id: string; selected: string[]; custom?: string }>): Promise<void> => {
+    async (
+      answers: Array<{ id: string; selected: string[]; custom?: string; skipped?: boolean }>
+    ): Promise<void> => {
       if (!questionPending || questionSubmitting) return
       setQuestionSubmitting(true)
       try {
@@ -1282,7 +1286,7 @@ const Harness: React.FC = () => {
     >
       <HarnessInput
         inputValue={inputValue}
-        onInputChange={setInputValue}
+        onInputChange={handleComposerInputChange}
         pendingQuotes={pendingQuotes}
         onRemoveQuote={handleRemoveQuote}
         sendContentRef={composerComposeRef}
@@ -1301,6 +1305,7 @@ const Harness: React.FC = () => {
         modelSupportsTools={modelSupportsTools}
         modelSupportsVision={modelSupportsVision}
         currentTopicId={currentTopicId}
+        sessionResetToken={sessionResetToken}
         /* The assistant mascot is welcome-page decoration only: any content (messages, a composer
            card, a draft) removes it so it never sits on top of real content */
         showMascot={showWelcomeMascot}

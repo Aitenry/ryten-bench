@@ -21,7 +21,6 @@ import {
   setTopicRuntimePacks
 } from '../../database/mapper/topic-agent-config'
 import { isDatabaseReady } from '../../database/instance'
-import { chatTopicDir, ensureChatTopicDir } from '../../services/harness/chat/workspace'
 import { scheduleRunner } from '../../runtime/harness/schedule-runner'
 import { isScheduleStoreConfigured, scheduleStore } from '../../runtime/harness/schedule-store'
 import type { ScheduledTurnResult } from '../../runtime/harness/schedule-runner'
@@ -157,7 +156,7 @@ import {
   startRendererMemorySampling,
   stopRendererMemorySampling
 } from '../../services/harness/renderer-memory'
-import { activateChatTopic } from '../../services/harness/chat/activation'
+import { activateChatWorkspace } from '../../services/harness/chat/activation'
 import { hasPersistableFailure, sanitizeFailedBlocks } from '../../runtime/harness/partial-turn'
 import { abortableStream } from '../../runtime/harness/stream-abort'
 import { withDeadline } from '../../runtime/harness/deadline'
@@ -277,12 +276,6 @@ async function resolveScheduledTarget(task: ScheduledTask): Promise<{
     const topic = rows[0]
     if (!topic) return null
     const workspaceId = topic.workspace_id ?? task.workspaceId ?? task.targetWorkspaceId ?? 0
-    if (String(topic.memory_scope ?? '') === 'chat') {
-      return {
-        topicId: task.topicId,
-        workspaceContext: { workspaceId, workspacePath: chatTopicDir(task.topicId) }
-      }
-    }
     const workspace = workspaceId ? await getWorkspaceById(workspaceId) : null
     return {
       topicId: task.topicId,
@@ -303,20 +296,6 @@ async function resolveScheduledTarget(task: ScheduledTask): Promise<{
   // The sidebar must be able to show (and the user to open) this run's conversation while it is
   // still streaming, not only once the run has finished.
   broadcastTopicCreated(topicId, task.targetWorkspaceId, (task.title || task.prompt).slice(0, 50))
-  if (memoryScope === 'chat') {
-    try {
-      await ensureChatTopicDir(topicId)
-    } catch (err) {
-      logger.warn('[Chat] Failed to prepare scheduled session directory:', err)
-    }
-    return {
-      topicId,
-      workspaceContext: {
-        workspaceId: task.targetWorkspaceId,
-        workspacePath: chatTopicDir(topicId)
-      }
-    }
-  }
   const workspace = await getWorkspaceById(task.targetWorkspaceId)
   return {
     topicId,
@@ -694,23 +673,11 @@ async function persistTurnUsage(params: {
  */
 async function resolveTrustedWorkspacePath(
   requested: string | undefined,
-  fallback: string | undefined,
-  topicId?: number
+  fallback: string | undefined
 ): Promise<string | undefined> {
   if (!requested) return fallback
   try {
     if (isUserSelectedRoot(requested)) return requested
-    // Chat sessions work in `<chat root>/<topic id>`, a directory the app creates itself and never
-    // asks the user to pick, so it has no row in the workspace table (only the chat root does).
-    // Scheduled runs pass it as the turn's mount root; without this check it was rejected and the
-    // turn silently fell back to whichever workspace the UI happened to sit on.
-    if (
-      topicId != null &&
-      topicId > 0 &&
-      workspacePathKey(requested) === workspacePathKey(chatTopicDir(topicId))
-    ) {
-      return requested
-    }
     const rows = await getAllWorkspaces()
     if (rows.some((row) => workspacePathKey(row.path) === workspacePathKey(requested))) {
       return requested
@@ -787,8 +754,7 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
     options?.workspaceContext?.workspaceId ?? harnessSettings?.activeWorkspaceId ?? 0
   const turnWorkspacePath = await resolveTrustedWorkspacePath(
     options?.workspaceContext?.workspacePath,
-    harnessSettings?.workspacePath,
-    options?.topicId
+    harnessSettings?.workspacePath
   )
 
   // 0. This turn's memory scope and "plugin mode". **Must be fixed before creating the topic and tools**:
@@ -857,15 +823,15 @@ async function runHarnessTurn(params: RunHarnessTurnParams): Promise<TurnOutcome
         // Memory scope: persisted when the plugin / chat topic is created (see memory-scope.ts)
         serializeMemoryScope(memoryScope)
       )
-      // "Chat" mode: this topic's directory is the working directory for this turn (the renderer usually created and switched the topic already;
-      // this is the fallback path, ensuring the first send without a topic id does not write files into the root directory).
+      // "Chat" mode: all sessions share the chat workspace root; ensure that workspace is still
+      // the active one (idempotent, and covers a first send without a topic id).
       if (memoryScope.kind === 'chat' && topicId) {
         try {
-          await activateChatTopic(topicId)
+          await activateChatWorkspace()
           harnessSettings = settingsStore.get('harness') as HarnessSettings | undefined
         } catch (err) {
           logger.warn(
-            '[Chat] Failed to switch session directory for this turn (turn unaffected):',
+            '[Chat] Failed to ensure the shared chat workspace for this turn (turn unaffected):',
             err
           )
         }
@@ -2415,8 +2381,7 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
         options?.workspaceContext?.workspaceId ?? harnessSettings?.activeWorkspaceId ?? 0
       const syncWorkspacePath = await resolveTrustedWorkspacePath(
         options?.workspaceContext?.workspacePath,
-        harnessSettings?.workspacePath,
-        options?.topicId
+        harnessSettings?.workspacePath
       )
       const syncRequestSelection = normalizeAgentSelection(options?.agentConfig)
       const syncTopicSelection = options?.topicId
@@ -3214,7 +3179,7 @@ export function registerHarnessIpc(scope: EffectScope): () => void {
   handle('harness-question-answer', (requestId: string, answers: unknown) => {
     return questionService.answer(
       requestId,
-      (answers ?? []) as Array<{ id: string; selected: string[]; custom?: string }>
+      (answers ?? []) as Array<{ id: string; selected: string[]; custom?: string; skipped?: boolean }>
     )
   })
   handle('harness-question-get', (topicId: number) => {

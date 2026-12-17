@@ -17,9 +17,10 @@ export const zhCNTerminalTexts = {
   openFailed: '打开终端失败：{{message}}',
   tooMany: '每个话题最多 {{limit}} 个终端会话。请先关闭不用的会话（terminal_list 可查看）。',
   invalidCwd: '工作目录不存在或不是目录：{{cwd}}',
-  noShell: '没有可用的 shell（Windows 需要 pwsh 或 cmd）。',
+  noShell: '没有可用的 shell。',
   opened:
     '已打开终端 {{id}}（{{shell}}，工作目录 {{cwd}}）。会话在关闭前一直保持；用 terminal_send 执行命令。',
+  shellFallback: '请求的 shell {{requested}} 当前不可用，已改用 {{shell}}。',
   notFound: '找不到终端会话 {{id}}（可能已关闭或空闲超时）。',
   busy: '该终端上一条命令还没结束。用 terminal_read 可以继续读取它的输出，稍后再试。',
   exited: '终端进程已结束（退出码 {{code}}）。请重新 terminal_open。',
@@ -62,9 +63,10 @@ export const enUSTerminalTexts: typeof zhCNTerminalTexts = {
   tooMany:
     'At most {{limit}} terminal sessions per conversation. Close one first (terminal_list shows them).',
   invalidCwd: 'The working directory does not exist or is not a directory: {{cwd}}',
-  noShell: 'No usable shell found (Windows needs pwsh or cmd).',
+  noShell: 'No usable shell is available.',
   opened:
     'Opened terminal {{id}} ({{shell}}, cwd {{cwd}}). It stays alive until closed; use terminal_send to run commands.',
+  shellFallback: 'Requested shell {{requested}} is unavailable; using {{shell}} instead.',
   notFound: 'Terminal session {{id}} was not found (it may be closed or idle-timed-out).',
   busy: 'The previous command on this terminal is still running. Use terminal_read to fetch its output and retry later.',
   exited: 'The terminal process has exited (code {{code}}). Open a new terminal.',

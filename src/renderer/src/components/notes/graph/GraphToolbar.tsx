@@ -70,7 +70,12 @@ const GraphToolbar: React.FC<GraphToolbarProps> = ({
   }): React.ReactElement => {
     const { label, closable, onClose } = props
     return (
-      <Tag closable={closable} onClose={onClose} className="notes-graph-select-tag">
+      <Tag
+        closable={closable}
+        onClose={onClose}
+        className="notes-graph-select-tag"
+        style={{ background: '#1677ff12', border: '1px solid #1677ff30', color: '#1677ff' }}
+      >
         <span className="notes-graph-select-tag__text">{label}</span>
       </Tag>
     )

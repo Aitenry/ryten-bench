@@ -226,13 +226,14 @@ export function buildUsageSummary(rows: HarnessDialogueUsageRow[]): UsageSummary
 /** Compact counts for the status bar: 912 / 2.5k / 845k / 2.5M (exact values live in the "usage for this round" panel) */
 export function formatCompactTokens(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return '0'
-  if (value >= 1_000_000) {
+  // 999_500+ would round to 1000k, so promote it to the M unit instead
+  if (value >= 999_500) {
     const millions = value / 1_000_000
-    return `${millions >= 10 ? Math.round(millions) : millions.toFixed(1).replace(/\.0$/, '')}M`
+    return `${millions >= 10 ? Math.round(millions) : Number(millions.toFixed(1))}M`
   }
   if (value >= 1_000) {
     const thousands = value / 1_000
-    return `${thousands >= 100 ? Math.round(thousands) : thousands.toFixed(1).replace(/\.0$/, '')}k`
+    return `${thousands >= 100 ? Math.round(thousands) : Number(thousands.toFixed(1))}k`
   }
   return String(Math.round(value))
 }

@@ -11,6 +11,7 @@ import {
   RiArrowUpSLine
 } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
+import { formatShortcut, isEditableTarget, matchesShortcut } from '@renderer/utils/platform'
 import SpinningIcon from '@renderer/components/SpinningIcon'
 import { HARNESS_TOP_BAR_HEIGHT } from '../../utils/harness/topBarLayout'
 import {
@@ -276,21 +277,31 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({
     setAddress(activeTab?.displayUrl || activeTab?.url || '')
   }, [activeId, activeTab?.displayUrl, activeTab?.url])
 
-  // Ctrl+Shift+A opens tab search (matching the hint in the UI); Ctrl+T creates a new tab
+  // Mod+Shift+A opens tab search (matching the hint in the UI); Mod+T creates a new tab.
+  // Capture phase + stopPropagation: while this panel is mounted it owns these chords so the
+  // sidebar archive shortcut (same Mod+Shift+A) cannot fire on the same keypress.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      const mod = event.ctrlKey || event.metaKey
-      if (!mod) return
-      if (event.shiftKey && event.key.toLowerCase() === 'a') {
-        event.preventDefault()
-        setTabSearchOpen(true)
-      } else if (!event.shiftKey && event.key.toLowerCase() === 't') {
-        event.preventDefault()
-        openNewTab()
-      }
+      const platform = window.api.platform
+      const active = document.activeElement
+      const insideBrowser = (target: EventTarget | null): boolean =>
+        target instanceof Element && Boolean(target.closest('[data-browser-panel]'))
+      if (isEditableTarget(event.target) && !insideBrowser(event.target)) return
+      if (isEditableTarget(active) && !insideBrowser(active)) return
+      const tabSearch = matchesShortcut(
+        event,
+        { key: 'A', mod: true, shift: true },
+        platform
+      )
+      const newTab = matchesShortcut(event, { key: 'T', mod: true }, platform)
+      if (!tabSearch && !newTab) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (tabSearch) setTabSearchOpen(true)
+      else openNewTab()
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [])
 
   // Focus the input once tab search opens; close on outside click / Esc
@@ -731,7 +742,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({
               }}
             />
             <span style={{ fontSize: 10.5, color: colorTextTertiary }}>
-              {t('harness.browserPanel.tabSearchShortcut')}
+              {formatShortcut('A', { mod: true, shift: true })}
             </span>
           </div>
           <div className="browser-tabsearch-list" style={{ overflowY: 'auto', minHeight: 0 }}>

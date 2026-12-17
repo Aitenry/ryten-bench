@@ -35,6 +35,7 @@ import {
 import ChaseDots from './ChaseDots'
 import TopicStatusDot from './TopicStatusDot'
 import { useTranslation } from '@renderer/i18n'
+import { formatShortcut } from '@renderer/utils/platform'
 import type { MenuProps } from '@renderer/ui'
 import type { TFunction } from 'i18next'
 import type { HarnessTopicRow } from '../../../../shared/harness/types'
@@ -112,11 +113,14 @@ function buildTopicMenuItems({
   const archived = Boolean(topic.archived_at)
   const pinned = Boolean(topic.pinned_at)
   const stop = (domEvent: { stopPropagation(): void }): void => domEvent.stopPropagation()
-  /** Shortcut hint text: Ctrl + Alt on Windows/Linux, ⌘ + ⌥ on macOS */
+  /** Shortcut hint text using the shared platform formatter (⌘/⌥/⇧ on macOS, Ctrl/Alt/Shift elsewhere) */
+  const shortcutPlatform = isMacPlatform ? 'darwin' : 'win32'
   const shortcutHint = (key: string, shift = false): string => {
-    const mod = isMacPlatform ? '⌘' : 'Ctrl'
-    const alt = shift ? 'Shift' : isMacPlatform ? '⌥' : 'Alt'
-    return `${mod} + ${alt} + ${key}`
+    return formatShortcut(
+      key,
+      shift ? { mod: true, shift: true } : { mod: true, alt: true },
+      shortcutPlatform
+    )
   }
 
   const openInChildren: NonNullable<MenuProps['items']> = openInApps.length

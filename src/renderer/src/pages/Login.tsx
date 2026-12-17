@@ -172,14 +172,14 @@ const Login: React.FC = () => {
         '--login-panel-bg': token.colorBgContainer,
         '--login-border': token.colorBorderSecondary,
         '--login-grid-line': token.colorFillQuaternary,
-        '--login-glow-a': token.colorPrimaryBg,
+        '--login-glow-a': 'var(--rb-accent-blue-bg)',
         '--login-glow-b': token.colorFillTertiary,
         '--login-text': token.colorText,
         '--login-text-secondary': token.colorTextSecondary,
         '--login-text-tertiary': token.colorTextTertiary,
-        '--login-primary': token.colorPrimary,
-        '--login-primary-bg': token.colorPrimaryBg,
-        '--login-primary-border': token.colorPrimaryBorder,
+        '--login-primary': 'var(--rb-accent-blue)',
+        '--login-primary-bg': 'var(--rb-accent-blue-bg)',
+        '--login-primary-border': 'var(--rb-accent-blue-border)',
         '--login-card-shadow': token.boxShadow
       }) as React.CSSProperties,
     [token]

@@ -42,14 +42,20 @@ export interface AskQuestion {
   abandonLabel?: string
 }
 
-/** Answer (single choice takes the first item; multi-select is an array; empty selected with custom = user-typed "other") */
+/** Answer (single choice takes the first item; multi-select is an array; empty selected with custom = user-typed "other"; skipped = user skipped the question) */
 export interface AskAnswer {
-  answers: Array<{ id: string; selected: string[]; custom?: string }>
+  answers: Array<{ id: string; selected: string[]; custom?: string; skipped?: boolean }>
   /**
    * The user clicked Cancel: this turn is **not aborted**; the tool returns this answer with
    * cancelled set and the model continues from it (see question-cancel.ts).
    */
   cancelled?: boolean
+  /**
+   * Set by the ask tool result when one or more questions were skipped (no answer). This is NOT
+   * a cancellation and must never end the task: continue and finish the remaining work with the
+   * best, most thorough approach available.
+   */
+  skipped?: boolean
 }
 
 /** View of a pending question (broadcast to the frontend) */
@@ -260,7 +266,8 @@ export function buildAskUserTool(fallbackTopicId = 0): StructuredToolInterface {
           : fallbackTopicId
       try {
         const answer = await questionService.ask(topicId, questions, config?.signal)
-        return JSON.stringify(answer)
+        const skipped = answer.answers.some((item) => item.skipped === true)
+        return JSON.stringify(skipped ? { ...answer, skipped: true } : answer)
       } catch (err) {
         const tr = getFsToolTexts()
         if ((err as Error)?.name === 'AskAbortedError') {
@@ -272,7 +279,7 @@ export function buildAskUserTool(fallbackTopicId = 0): StructuredToolInterface {
     {
       name: 'ask_user_question',
       description:
-        'Ask the user one or more questions and wait for the answers within the same turn. Use it only when you cannot proceed without input: choosing between approaches, confirming a permission or destructive action, or filling missing critical information. Group related questions in one call. Put the recommended option first and append "(Recommended)" to its label; for choice questions the UI already adds an "Other" free-text option, so do not add your own. Answers: { answers: [{ id, selected: string[], custom? }] } — selected holds one element (single) or the checked ones (multi); a free-form/"Other" answer may leave selected empty and put the text in custom. If the user cancels: { answers: [], cancelled: true } — continue on your best judgment without asking again.',
+        'Ask the user one or more questions and wait for the answers within the same turn. Use it only when you cannot proceed without input: choosing between approaches, confirming a permission or destructive action, or filling missing critical information. Group related questions in one call. Put the recommended option first and append "(Recommended)" to its label; for choice questions the UI already adds an "Other" free-text option, so do not add your own. Answers: { answers: [{ id, selected: string[], custom?, skipped? }] } — selected holds one element (single) or the checked ones (multi); a free-form/"Other" answer may leave selected empty and put the text in custom; a question the user skipped has selected empty and skipped: true, and the result also carries top-level skipped: true. Skipped or cancelled answers are NEVER a reason to end, abort, pause or give up the task and are NOT permission to stop: do not end the turn, do not repeat the question — continue and complete the task end-to-end with your best judgment and the most thorough, robust approach you can, even if every question was skipped or the result is { answers: [], cancelled: true }.',
       schema: z.object({
         questions: z
           .array(askQuestionSchema)

@@ -68,6 +68,10 @@ import type {
   GitScopeRequest,
   GitCommitDetailResult
 } from '../../../shared/harness/git'
+import type {
+  WorkspaceEntryKind,
+  WorkspaceEntryOpResult
+} from '../../../shared/harness/workspace-entry'
 
 /** Permission mode state view (main process is source of truth: current topic mode +
  * new-session default) */
@@ -937,25 +941,19 @@ export const harnessApi = {
     deleteWorkspace: (id: number) => invoke('harness:workspace-delete', id) as Promise<boolean>,
 
     /**
-     * "Chat" mode: it has no workspace concept, but the model needs a writable root directory (see
-     * main/chat/workspace.ts). `ensureWorkspace` = enter this mode (or create a new topic in it);
-     * `activateTopic` = open a topic (the active directory switches to `chat/<topic id>/`);
-     * `removeTopicDir` = clean up that topic's directory after deletion.
+     * "Chat" mode: all sessions share one app-initialized directory workspace (see
+     * main/services/harness/chat/workspace.ts). `ensureWorkspace` ensures that workspace row exists
+     * and activates it; `chatWorkspaces` exposes its ids to the sidebar. Deleting a chat session
+     * never deletes files from the shared directory.
      */
     ensureChatWorkspace: () =>
       invoke('harness:chat-ensure-workspace') as Promise<
-        ChatActionResult<{ workspaceId: number; dir: string }>
-      >,
-    activateChatTopic: (topicId: number) =>
-      invoke('harness:chat-activate-topic', topicId) as Promise<
         ChatActionResult<{ workspaceId: number; dir: string }>
       >,
     chatWorkspaces: () =>
       invoke('harness:chat-workspaces') as Promise<
         ChatActionResult<{ ids: number[]; rootWorkspaceId: number | null }>
       >,
-    removeChatTopicDir: (topicId: number) =>
-      invoke('harness:chat-remove-topic-dir', topicId) as Promise<ChatActionResult<boolean>>,
 
     // Topic management
     getAllTopics: (workspaceId: number) =>
@@ -1400,6 +1398,27 @@ export const harnessApi = {
     chooseOpenApp: () => invoke('harness:workspace-choose-open-app') as Promise<string | null>,
     saveFile: (filePath: string, content: string) =>
       invoke('harness:workspace-save-file', filePath, content) as Promise<boolean>,
+    /** Explorer: create an empty file or directory directly inside `parentPath` */
+    createEntry: (parentPath: string, name: string, kind: WorkspaceEntryKind) =>
+      invoke(
+        'harness:workspace-create-entry',
+        parentPath,
+        name,
+        kind
+      ) as Promise<WorkspaceEntryOpResult>,
+    /** Explorer: rename an entry in place (the workspace root itself is protected in main) */
+    renameEntry: (targetPath: string, newName: string) =>
+      invoke(
+        'harness:workspace-rename-entry',
+        targetPath,
+        newName
+      ) as Promise<WorkspaceEntryOpResult>,
+    /** Explorer: delete a file, symlink, or directory tree */
+    deleteEntry: (targetPath: string) =>
+      invoke('harness:workspace-delete-entry', targetPath) as Promise<WorkspaceEntryOpResult>,
+    /** Explorer: reveal an entry in the operating system's file manager */
+    revealEntry: (targetPath: string) =>
+      invoke('harness:workspace-reveal-entry', targetPath) as Promise<WorkspaceEntryOpResult>,
 
     // --- File change history (traceable / revertible) ---
     /** Pending changes in the current workspace awaiting review (typed: an error is not "none") */

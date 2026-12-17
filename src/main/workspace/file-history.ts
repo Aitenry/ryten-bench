@@ -15,6 +15,8 @@ import {
   markChangesStatus,
   markFileChangeSnapshot,
   obsoleteChangesAfter,
+  obsoletePendingFileChangesUnderPath,
+  rebaseFileChangePaths,
   type FileChangeRow
 } from '../database/mapper/harness/file-change'
 import { changeStats } from './line-diff'
@@ -549,8 +551,7 @@ export async function recordFileChange(
  * **Only changes that can render a diff are returned** (see isReviewableChange): records captured
  * by the watcher during command execution or missing snapshots are still stored for traceability
  * but are excluded from this list — otherwise the user would see "it says changed, but opening
- * it shows no diff". `rootDir` additionally scopes the list to the visible session directory
- * (chat mode shares one workspace row across per-session directories).
+ * it shows no diff". `rootDir` additionally scopes the list to the active workspace directory.
  */
 export async function listWorkspacePendingChanges(
   workspaceId: number,
@@ -578,6 +579,72 @@ export async function listFileChangeHistory(
     rows = await listFileChangesByPathKey(canonical, limit)
   }
   return rows.map((row) => toChangeView(row))
+}
+
+/**
+ * Keep change-history rows attached after the explorer renames a file or directory.
+ *
+ * Returns the number of rebased rows. The broadcast (when anything moved) asks renderers to
+ * refetch pending badges; paths outside the renamed branch are untouched.
+ */
+export async function rebaseFileHistoryPaths(
+  workspaceRoot: string,
+  oldPath: string,
+  newPath: string,
+  isDirectory: boolean
+): Promise<number> {
+  const [canonicalRoot, canonicalOld, canonicalNew] = await Promise.all([
+    canonicalizePath(workspaceRoot),
+    canonicalizePath(oldPath),
+    canonicalizePath(newPath)
+  ])
+  const count = await rebaseFileChangePaths({
+    oldPath: canonicalOld,
+    newPath: canonicalNew,
+    oldRelPath: toRelPath(canonicalRoot, canonicalOld),
+    newRelPath: toRelPath(canonicalRoot, canonicalNew),
+    isDirectory
+  })
+  if (count > 0) {
+    broadcast(WORKSPACE_CHANGES_UPDATED, {
+      ids: []
+    } satisfies ChangesUpdatedEvent)
+    logger.info(
+      `[FileHistory] Rebased ${count} change record(s): ${canonicalOld} -> ${canonicalNew}`
+    )
+  }
+  return count
+}
+
+/**
+ * Clear pending-review badges for an entry the user deleted from the explorer.
+ *
+ * The rows stay for traceability as `obsolete`; only pending records of the active workspace
+ * under the deleted path are touched.
+ */
+export async function obsoleteFileHistoryUnderPath(
+  workspaceId: number,
+  targetPath: string,
+  isDirectory: boolean
+): Promise<number> {
+  // The caller already scoped the delete to the active workspace; canonicalize the target so it
+  // matches recorded row paths (POSIX realpath / Windows casing).
+  const canonicalTarget = await canonicalizePath(targetPath)
+  const ids = await obsoletePendingFileChangesUnderPath({
+    workspaceId,
+    targetPath: canonicalTarget,
+    isDirectory
+  })
+  if (ids.length > 0) {
+    broadcast(WORKSPACE_CHANGES_UPDATED, {
+      ids,
+      status: 'obsolete'
+    } satisfies ChangesUpdatedEvent)
+    logger.info(
+      `[FileHistory] Obsoleted ${ids.length} pending change(s) under deleted path: ${canonicalTarget}`
+    )
+  }
+  return ids.length
 }
 
 /** Read the before/after content of one change (for the diff view) */

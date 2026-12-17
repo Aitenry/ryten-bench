@@ -55,7 +55,7 @@ const BuildProgress: React.FC<BuildProgressProps> = ({
           <Progress
             percent={overallProgress}
             status="active"
-            strokeColor="var(--rb-text)"
+            strokeColor="#1677ff"
             showInfo={false}
             strokeWidth={8}
           />
@@ -71,7 +71,7 @@ const BuildProgress: React.FC<BuildProgressProps> = ({
           <Progress
             percent={phaseProgress}
             status="active"
-            strokeColor="var(--rb-text-secondary)"
+            strokeColor="#52c41a"
             showInfo={false}
             strokeWidth={4}
           />
@@ -81,14 +81,14 @@ const BuildProgress: React.FC<BuildProgressProps> = ({
 
         <div className="notes-graph-progress__stats">
           <div className="notes-graph-progress__stat">
-            <DatabaseOutlined />
+            <DatabaseOutlined style={{ color: '#1677ff' }} />
             <span className="notes-graph-progress__stat-label">
               {t('graph.progress.entityLabel')}
             </span>
             <span className="notes-graph-progress__stat-value">{entityCount}</span>
           </div>
           <div className="notes-graph-progress__stat">
-            <LinkOutlined />
+            <LinkOutlined style={{ color: '#52c41a' }} />
             <span className="notes-graph-progress__stat-label">
               {t('graph.progress.relationLabel')}
             </span>

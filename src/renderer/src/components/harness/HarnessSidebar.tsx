@@ -55,6 +55,7 @@ import { OPEN_TOPIC_EVENT, type OpenTopicDetail } from '../../utils/harness/open
 import { resolveTopicRunStatus } from '../../hooks/harness/useTopicRunStatus'
 import { ROUTES, isHarnessHash, moreTabPath } from '@renderer/route/paths'
 import { shouldOpenConversationFind } from '@renderer/utils/find-shortcut'
+import { isEditableTarget, matchesShortcut } from '@renderer/utils/platform'
 
 interface HarnessSidebarProps {
   /** Conversation list for the current workspace (live + paged, maintained by useHarness) */
@@ -433,9 +434,9 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
     { draftId: string; workspaceId: number; path: string }[]
   >([])
   /**
-   * The "chat" mode workspace (a directory the app initializes itself, see main/chat/workspace.ts):
+   * The "chat" mode workspace (the shared directory the app initializes for every chat session, see main/services/harness/chat/workspace.ts):
    * - `ids`: all workspace ids of this kind (the sidebar uses them to filter these rows out of the "work" list);
-   * - `rootWorkspaceId`: the root directory row (the active workspace when there are no conversations yet).
+   * - `rootWorkspaceId`: the shared chat workspace row (used by the chat session list and schedules).
    *
    * Same approach as plugin workspaces: only the main process knows how paths are computed; the renderer only gets an id to judge the kind.
    */
@@ -1391,19 +1392,16 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
   )
 
   /**
-   * Open a conversation in "chat" mode (or this mode's blank conversation): the main process computes the directory from the topic id (root directory /
-   * `chat/<topic id>/`) and writes it as the active workspace.
+   * Open "chat" mode (or any of its sessions): the main process ensures the one shared chat directory workspace
+   * (`<userData>/chat/`) and writes it as the active workspace. Every chat session uses that same directory.
    *
    * Why not look up the local list first and then switch like a normal workspace: chat workspaces are **created on demand**, and their paths
    * are known only to the main process (resolved per OS). This channel does "create directory + create workspace row + switch active workspace" in one go,
    * and the renderer only places the caret in the input box — this is also the chain behind "clicking any conversation in the chat list can work with files".
    */
-  const activateChatTopic = useCallback(
-    async (topicId?: number): Promise<{ workspaceId: number; dir: string } | null> => {
-      const result =
-        topicId != null
-          ? await harnessApi.harness.activateChatTopic(topicId)
-          : await harnessApi.harness.ensureChatWorkspace()
+  const activateChatWorkspace = useCallback(
+    async (): Promise<{ workspaceId: number; dir: string } | null> => {
+      const result = await harnessApi.harness.ensureChatWorkspace()
       if (!result.ok || !result.data) {
         viewMessage('chat-session-dir', 'error', result.error ?? '', 6)
         return null
@@ -1558,7 +1556,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
       }
       if (isChatSession) {
         // Chat workspaces are created on demand and their paths are known only to the main process: use their own channel, do not rely on the local list alone
-        const activated = await activateChatTopic(topic.id)
+        const activated = await activateChatWorkspace()
         if (!activated) return
       } else {
         const cached = workspaces.find((w) => w.id === workspaceId)
@@ -1584,7 +1582,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
       activeWorkspaceId,
       workspaces,
       loadWorkspaces,
-      activateChatTopic,
+      activateChatWorkspace,
       switchWorkspace,
       onSelectTopic,
       onOpenHarness,
@@ -1659,10 +1657,10 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
    * "Chat" mode's + (and entering this mode): open a clean blank conversation.
    *
    * Same mechanism as the plugin row's +, only the working directory is the **app-initialized chat directory**:
-   * - with no conversation, the active workspace = the "chat" root directory (`<userData>/chat/`);
-   * - when opening a conversation, the active workspace = that conversation's own subdirectory (`<userData>/chat/<topic id>/`).
+   * every chat session shares the same directory (`<userData>/chat/`), so switching sessions never changes
+   * the active workspace path.
    *
-   * Both paths are resolved by the main process (see main/chat/workspace.ts); the renderer only writes settings + dispatches events.
+    * Both paths are resolved by the main process (see main/services/harness/chat/workspace.ts); the renderer only writes settings + dispatches events.
    * The memory scope carries `chat`: this mode has no workspace, and memory should not hang off a workspace either.
    *
    * @param options.topic open this conversation directly (used when switching back into this mode: the conversation still exists, just continue reading it)
@@ -1679,8 +1677,8 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
       const topic = options?.topic
       // When the user clicks + (navigate), the swapped-out conversation may be the generating one: show a hint, do not block
       const replacingRunningTopic = Boolean(options?.navigate) && currentTopicRunningRef.current
-      // Directory + workspace row + active workspace: the main process decides by topic id whether to use the root directory or the conversation subdirectory
-      const activated = await activateChatTopic(topic?.id)
+      // Directory + workspace row + active workspace: the main process ensures the shared chat workspace
+      const activated = await activateChatWorkspace()
       if (!activated) return
       // Record "chat mode current content": continue reading it when switching modes back + on next launch
       rememberChat({ workspaceId: activated.workspaceId, topicId: topic?.id ?? null })
@@ -1700,7 +1698,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
       if (options?.navigate) onOpenHarness()
     },
     [
-      activateChatTopic,
+      activateChatWorkspace,
       onNewHarness,
       onOpenHarness,
       onSelectTopic,
@@ -2122,17 +2120,16 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
       deletedTopicIdsRef.current.add(topic.id)
       await onDeleteTopic(topic.id)
       if (isChatTopic) {
-        // Chat mode: remove it from the local list (useHarness does not refresh when it does not belong to the current active workspace),
-        // and also delete this conversation's own directory (the main process has two safeguards; failure does not affect deleting the topic)
+        // Chat mode: remove it from the local list (useHarness does not refresh when it does not belong to the current active workspace).
+        // Files live in the shared chat directory, so deleting a conversation never deletes files.
         setChatWorkspaceTopics((prev) => prev.filter((item) => item.id !== topic.id))
-        void harnessApi.harness.removeChatTopicDir(topic.id)
         if (wasCurrent) {
           // Deleting the one **currently being viewed**: `onDeleteTopic → onNewHarness` only cleared the view,
-          // the active directory still points at this conversation's subdirectory (now deleted -> the model gets ENOENT on the first file write),
-          // and the pending memory scope was cleared to "workspace". Both must be reset in place:
-          // the directory back to the chat root, the memory back to chat (the next new topic falls back by workspace kind in the main process;
-          // here the UI side is synced back to chat too, so the sidebar memory block shows the right set).
-          const activation = await activateChatTopic()
+          // and the pending memory scope was cleared to "workspace". Reset both in place:
+          // re-ensure the shared chat workspace is active, and remember the mode's blank session with the chat scope
+          // (the next new topic also falls back by workspace kind in the main process; here the UI side is
+          // synced back to chat too, so the sidebar memory block shows the right set).
+          const activation = await activateChatWorkspace()
           if (activation) {
             rememberChat({ workspaceId: activation.workspaceId, topicId: null })
           }
@@ -2160,7 +2157,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
       void loadArchivedTopics()
     },
     [
-      activateChatTopic,
+      activateChatWorkspace,
       activeWorkspaceId,
       chatWorkspaceIds,
       currentTopicId,
@@ -2195,28 +2192,38 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       // Holding the key repeats: fork/archive must not be triggered by auto-repeat
-      if (event.repeat) return
-      if (!(event.ctrlKey || event.metaKey)) return
+      if (event.repeat || event.defaultPrevented) return
+      // Never hijack shortcuts while typing (search boxes, rename dialog, composer, etc.)
+      if (isEditableTarget(event.target) || isEditableTarget(document.activeElement)) return
       // The app uses hash routing (`#/harness`): the URL pathname is always `/`, only the hash matters
       if (!isHarnessHash(window.location.hash)) return
       if (currentTopicId == null) return
       const topic = findTopicById(currentTopicId)
       if (!topic) return
-      const key = event.key.toLowerCase()
-      if (event.altKey && !event.shiftKey && key === 'g') {
+      if (matchesShortcut(event, { key: 'G', mod: true, alt: true }, platform)) {
         event.preventDefault()
         openRenameTopic(topic)
-      } else if (event.altKey && !event.shiftKey && key === 'f') {
+      } else if (matchesShortcut(event, { key: 'F', mod: true, alt: true }, platform)) {
         event.preventDefault()
         void handleForkTopic(topic.workspace_id, topic)
-      } else if (!event.altKey && event.shiftKey && key === 'a') {
+      } else if (matchesShortcut(event, { key: 'A', mod: true, shift: true }, platform)) {
+        // Match the menu's blocked state: a running conversation cannot be archived
+        if (!topic.archived_at && loadingTopicIds.has(topic.id)) return
         event.preventDefault()
         void handleToggleTopicArchive(topic.workspace_id, topic)
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [currentTopicId, findTopicById, openRenameTopic, handleForkTopic, handleToggleTopicArchive])
+  }, [
+    currentTopicId,
+    findTopicById,
+    openRenameTopic,
+    handleForkTopic,
+    handleToggleTopicArchive,
+    loadingTopicIds,
+    platform
+  ])
 
   const handleScroll = useCallback(() => {
     const el = scrollRef.current
@@ -2955,7 +2962,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
    * — that is this mode's default landing spot.
    *
    * Same criterion as the plugin side: **trust only the remembered record** (topic id), read the topic fresh by id;
-   * the directory is computed fresh by the main process from the topic id (`activateChatTopic`), not from the cached workspace list
+   * the shared chat directory workspace is ensured fresh by the main process (`activateChatWorkspace`), not from the cached workspace list
    * (which may have just been refreshed; using it as a gate would make "switching back" occasionally degrade into a blank conversation).
    */
   const enterChatModeContent = useCallback(async (): Promise<void> => {
@@ -3445,7 +3452,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
                 <button
                   onClick={handleOpenMemoryPage}
                   className="flex items-center justify-center gap-1 w-full py-2 rounded text-xs transition-colors"
-                  style={{ color: 'var(--rb-text-secondary)', background: colorFillAlter }}
+                  style={{ color: '#1677ff', background: colorFillAlter }}
                 >
                   <RiSettings4Line size={13} />
                   {t('harness.sidebar.memoryGoSettings')}
@@ -3463,7 +3470,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
                       <span className="flex items-center gap-1.5">
                         <span
                           className="rounded-sm"
-                          style={{ width: 3, height: 12, background: 'var(--rb-text-tertiary)' }}
+                          style={{ width: 3, height: 12, background: '#1677ff' }}
                         />
                         {t('harness.sidebar.memoryUserProfile')}
                       </span>
@@ -3537,7 +3544,7 @@ const HarnessSidebar: React.FC<HarnessSidebarProps> = ({
                 <button
                   onClick={handleOpenMemoryPage}
                   className="flex items-center justify-center gap-1.5 w-full py-2 mt-2.5 rounded text-xs transition-colors"
-                  style={{ color: 'var(--rb-text-secondary)', background: colorFillAlter }}
+                  style={{ color: '#1677ff', background: colorFillAlter }}
                 >
                   <RiSettings4Line size={13} />
                   {t('harness.sidebar.memoryManage')}

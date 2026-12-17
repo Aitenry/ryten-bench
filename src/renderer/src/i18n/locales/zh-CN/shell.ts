@@ -23,7 +23,6 @@ export const zhCNShell = {
     placeholder: '搜索插件名称或描述…',
     empty: '没有匹配的插件（只有启用的、带页面的插件会出现在这里）',
     hint: '↑↓ 选择 · Enter 打开 · Esc 关闭',
-    shortcut: 'Ctrl/Cmd + K',
     menuItem: '插件搜索'
   },
   titleBar: {

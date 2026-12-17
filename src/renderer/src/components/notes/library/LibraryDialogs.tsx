@@ -1,5 +1,15 @@
 import React, { useEffect, useState } from 'react'
-import { Button, Checkbox, Input, Modal, Space, Tooltip, Typography, theme } from '@renderer/ui'
+import {
+  Button,
+  Checkbox,
+  Input,
+  Modal,
+  RiskConfirmDialog,
+  Space,
+  Tooltip,
+  Typography,
+  theme
+} from '@renderer/ui'
 import { RiBook2Line, RiCheckLine, RiDeleteBinLine, RiEditLine } from '@remixicon/react'
 import { useTranslation } from '@renderer/i18n'
 import type { LibraryRow } from '../../../../../shared/notes/types'
@@ -381,7 +391,6 @@ export const DeleteFolderDialog: React.FC<DeleteFolderDialogProps> = ({
   onConfirm
 }) => {
   const { t } = useTranslation()
-  const { token } = theme.useToken()
   const [deleteContents, setDeleteContents] = useState(false)
   const [saving, setSaving] = useState(false)
 
@@ -403,51 +412,41 @@ export const DeleteFolderDialog: React.FC<DeleteFolderDialogProps> = ({
   }
 
   return (
-    <Modal
+    <RiskConfirmDialog
       open={open}
       title={t('notes.library.deleteFolderTitle', { name: folderName })}
+      okText={t('common.action.delete')}
+      cancelText={t('common.action.cancel')}
+      danger
+      loading={saving}
       onCancel={onCancel}
       onOk={() => void submit()}
-      okText={t('common.action.delete')}
-      okButtonProps={{ danger: true }}
-      cancelText={t('common.action.cancel')}
-      confirmLoading={saving}
-      width={440}
-      destroyOnHidden
     >
-      <div style={{ fontSize: 12.5, color: token.colorTextSecondary, lineHeight: 1.6 }}>
-        {t('notes.library.deleteFolderContent')}
-      </div>
-      <div
-        style={{
-          marginTop: 12,
-          padding: '10px 12px',
-          borderRadius: 8,
-          border: `1px solid ${deleteContents ? token.colorErrorBorder : token.colorBorderSecondary}`,
-          background: deleteContents ? token.colorErrorBg : token.colorFillQuaternary
-        }}
-      >
+      <p>{t('notes.library.deleteFolderContent')}</p>
+      <div className="rb-confirm-options">
         <Checkbox
+          className="rb-confirm-option"
           checked={deleteContents}
           onChange={(event) => setDeleteContents(event.target.checked)}
         >
-          <span style={{ fontSize: 13, color: token.colorText }}>
-            {t('notes.library.deleteFolderContentsOption')}
+          <span className="rb-confirm-option__text">
+            <span className="rb-confirm-option__title">
+              {t('notes.library.deleteFolderContentsOption')}
+            </span>
+            <span
+              className={
+                deleteContents
+                  ? 'rb-confirm-option__hint rb-confirm-option__hint--danger'
+                  : 'rb-confirm-option__hint'
+              }
+            >
+              {deleteContents
+                ? t('notes.library.deleteFolderContentsHint')
+                : t('notes.library.deleteFolderMoveHint')}
+            </span>
           </span>
         </Checkbox>
-        <div
-          style={{
-            marginTop: 6,
-            fontSize: 12,
-            lineHeight: 1.5,
-            color: deleteContents ? token.colorError : token.colorTextTertiary
-          }}
-        >
-          {deleteContents
-            ? t('notes.library.deleteFolderContentsHint')
-            : t('notes.library.deleteFolderMoveHint')}
-        </div>
       </div>
-    </Modal>
+    </RiskConfirmDialog>
   )
 }

@@ -1172,7 +1172,7 @@ const ServerFormModal: React.FC<{
        * the height is locked and **only the form area scrolls**, keeping the title and buttons on
        * screen and preventing the modal from jumping with content.
        */
-      styles={{ body: { maxHeight: 560, padding: '16px 20px', overflowY: 'auto' } }}
+      styles={{ body: { maxHeight: 560, overflowY: 'auto' } }}
       classNames={{ body: 'custom-scrollbar' }}
     >
       <Form form={form} layout="vertical" size="small" initialValues={initialValues}>

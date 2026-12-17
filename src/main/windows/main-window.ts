@@ -524,11 +524,14 @@ export function createMainWindow(): void {
 
   win.on('closed', () => {
     if (getMainWindow() === win) setMainWindow(null)
-    // Closing the last *visible* window must end the process when "close to system tray" is off.
-    // `window-all-closed` is not enough: the custom tray menu is a hidden BrowserWindow that is
-    // reused for every popup, so it keeps the "all windows closed" event from ever firing and the
-    // app used to stay alive until the user picked "quit" from the tray.
-    if (!isCloseToTrayEnabled() && !isQuittingNow()) {
+    // Closing the last *visible* window must end the process on Windows/Linux unless the window was
+    // actually hidden to an available tray. `window-all-closed` is not enough: the tray menu and
+    // pet are hidden BrowserWindows, so they keep that event from firing. If the tray setting is
+    // on but tray creation failed, the close is not intercepted and the app must quit instead of
+    // leaving an invisible process behind. macOS keeps running in the dock (app 'activate'
+    // recreates or shows the window).
+    const hidesToTray = isCloseToTrayEnabled() && isTrayAvailable() && !isQuittingNow()
+    if (process.platform !== 'darwin' && !hidesToTray && !isQuittingNow()) {
       // Do NOT call markQuitting() here: it sets the same flag `before-quit` uses to refuse
       // re-entrant quits, which would cancel this quit before the teardown even starts.
       app.quit()

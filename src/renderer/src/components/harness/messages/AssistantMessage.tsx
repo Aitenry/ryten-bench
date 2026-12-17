@@ -1113,7 +1113,7 @@ const AssistantMessage: React.FC<AssistantMessageProps> = React.memo(
             : isError
               ? t('harness.assistantMessage.subAgentError', { name: sa.name })
               : t('harness.assistantMessage.subAgentCompleted', { name: sa.name })
-          const saIconColor = isError ? '#ef4444' : isActive ? 'var(--rb-text)' : '#52c41a'
+          const saIconColor = isError ? '#ef4444' : isActive ? '#1677ff' : '#52c41a'
           // Controlled folding (key = causeId, a unique id; falls back to position when absent)
           const saPanelKey = sa.causeId ?? `sa-${blockIndex}`
           const saOpen = isActive ? true : (saOpenOverride[saPanelKey] ?? false)
@@ -1304,7 +1304,7 @@ const AssistantMessage: React.FC<AssistantMessageProps> = React.memo(
                 const childSaIconColor = childIsError
                   ? '#ef4444'
                   : childIsActive
-                    ? 'var(--rb-text)'
+                    ? '#1677ff'
                     : '#52c41a'
                 // Nested fold is controlled (key = child conversation causeId, or parent id +
                 // position fallback)

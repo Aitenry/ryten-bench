@@ -26,12 +26,15 @@ export interface QuestionLike {
 export interface QuestionDraft {
   selected: string[]
   custom?: string
+  /** The user explicitly skipped this question (counts as resolved, sent to the model as skipped) */
+  skipped?: boolean
 }
 
 export interface QuestionAnswerItem {
   id: string
   selected: string[]
   custom?: string
+  skipped?: boolean
 }
 
 /** Only choice questions (with options) get an extra "Other"; a plain-text question is free input in itself */
@@ -41,6 +44,7 @@ export function questionHasChoices(question: QuestionLike): boolean {
 
 /** Whether the current question can be submitted (choosing "Other" requires content, otherwise it counts as unanswered) */
 export function canSubmitQuestion(question: QuestionLike, draft?: QuestionDraft): boolean {
+  if (draft?.skipped) return true
   const selected = draft?.selected ?? []
   const hasCustom = Boolean(draft?.custom && draft.custom.trim())
   if (questionHasChoices(question)) {
@@ -54,6 +58,7 @@ export function buildQuestionAnswer(
   question: QuestionLike,
   draft?: QuestionDraft
 ): QuestionAnswerItem {
+  if (draft?.skipped) return { id: question.id, selected: [], skipped: true }
   const selected = draft?.selected ?? []
   const choseOther = questionHasChoices(question) && selected.includes(QUESTION_OTHER_VALUE)
   const custom =

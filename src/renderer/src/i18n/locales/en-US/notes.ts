@@ -118,7 +118,7 @@ export const notesEnUS: typeof notesZhCN = {
       unsaved: 'Unsaved',
       saved: 'Saved',
       savedWithTime: 'Saved {{time}}',
-      hint: 'Ctrl+S to save now · auto-save after editing'
+      hint: '{{shortcut}} to save now · auto-save after editing'
     },
     /* Right outline panel */
     outline: {

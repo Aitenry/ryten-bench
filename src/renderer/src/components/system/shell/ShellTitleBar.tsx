@@ -3,6 +3,7 @@ import { Dropdown, theme } from '@renderer/ui'
 import type { MenuProps } from '@renderer/ui'
 import { useTranslation } from '@renderer/i18n'
 import { useTheme } from '@renderer/hooks/useTheme'
+import { formatShortcut } from '@renderer/utils/platform'
 
 /**
  * Custom-drawn title bar (Window Controls Overlay approach for Windows / macOS).
@@ -85,14 +86,22 @@ const ShellTitleBar: React.FC = () => {
   ]
 
   const editItems: MenuProps['items'] = [
-    { key: 'undo', label: t('shell.titleBar.undo'), extra: 'Ctrl+Z' },
-    { key: 'redo', label: t('shell.titleBar.redo'), extra: 'Ctrl+Shift+Z' },
+    { key: 'undo', label: t('shell.titleBar.undo'), extra: formatShortcut('Z', { mod: true }, platform) },
+    {
+      key: 'redo',
+      label: t('shell.titleBar.redo'),
+      extra: formatShortcut('Z', { mod: true, shift: true }, platform)
+    },
     { type: 'divider' },
-    { key: 'cut', label: t('shell.titleBar.cut'), extra: 'Ctrl+X' },
-    { key: 'copy', label: t('shell.titleBar.copy'), extra: 'Ctrl+C' },
-    { key: 'paste', label: t('shell.titleBar.paste'), extra: 'Ctrl+V' },
+    { key: 'cut', label: t('shell.titleBar.cut'), extra: formatShortcut('X', { mod: true }, platform) },
+    { key: 'copy', label: t('shell.titleBar.copy'), extra: formatShortcut('C', { mod: true }, platform) },
+    { key: 'paste', label: t('shell.titleBar.paste'), extra: formatShortcut('V', { mod: true }, platform) },
     { type: 'divider' },
-    { key: 'selectAll', label: t('shell.titleBar.selectAll'), extra: 'Ctrl+A' }
+    {
+      key: 'selectAll',
+      label: t('shell.titleBar.selectAll'),
+      extra: formatShortcut('A', { mod: true }, platform)
+    }
   ]
 
   return (

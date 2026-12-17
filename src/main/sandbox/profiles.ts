@@ -100,9 +100,17 @@ function sbplString(path: string): string {
   return `"${path.replaceAll('\\', String.raw`\\`).replaceAll('"', String.raw`\"`)}"`
 }
 
-/** Build a Seatbelt profile: allow by default, deny all writes, then open writable directories per mode */
+/**
+ * Build a Seatbelt profile: allow by default, deny all writes, then open writable directories per
+ * mode. Under workspace-write both the workspace and the private temp root are writable: npm/tsc
+ * and similar CLIs write caches and temp files outside the workspace (Linux bwrap/Landlock and the
+ * Windows runner already grant /tmp or --temp).
+ */
 export function macosSeatbeltProfile(policy: SandboxPolicy): string {
-  const writable = policy.mode === 'workspace-write' ? [policy.workspaceRoot] : []
+  const writable =
+    policy.mode === 'workspace-write'
+      ? [policy.workspaceRoot, ...(policy.tempRoot ? [policy.tempRoot] : [])]
+      : []
   const forms = [
     '(version 1)',
     '(allow default)',

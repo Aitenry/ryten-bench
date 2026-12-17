@@ -1,17 +1,30 @@
-/* IntelliJ-style project view for the workspace explorer: compact rows, full-width selection. */
+/*
+ * Workspace explorer tree: compact rows, full-width neutral selection.
+ *
+ * Selection is a quiet grey fill (never a brand-blue slab) with a theme-aware foreground so the
+ * label, chevrons and file-type icons stay readable in both dark and light themes.
+ */
 .rb-file-explorer {
   --rb-row-height: 22px;
   --rb-text: #d6d9df;
   --rb-muted: #8b9098;
   --rb-hover: rgba(255, 255, 255, 0.06);
-  --rb-selection: #4e78cc;
-  --rb-focus: #6f9fe8;
+  --rb-selection-bg: rgba(255, 255, 255, 0.14);
+  --rb-selection-hover: rgba(255, 255, 255, 0.19);
+  --rb-selection-fg: #f7f7f8;
+  --rb-selection-muted: rgba(255, 255, 255, 0.74);
+  --rb-focus: rgba(255, 255, 255, 0.42);
+  --rb-input-bg: #1e1e1e;
 }
 
 .rb-file-explorer.is-light {
-  --rb-hover: rgba(0, 0, 0, 0.055);
-  --rb-selection: #3574f0;
-  --rb-focus: #3574f0;
+  --rb-hover: rgba(17, 17, 19, 0.055);
+  --rb-selection-bg: rgba(17, 17, 19, 0.11);
+  --rb-selection-hover: rgba(17, 17, 19, 0.16);
+  --rb-selection-fg: #141416;
+  --rb-selection-muted: rgba(17, 17, 19, 0.62);
+  --rb-focus: rgba(17, 17, 19, 0.38);
+  --rb-input-bg: #ffffff;
 }
 
 .rb-file-explorer:focus-visible {
@@ -38,24 +51,20 @@
 }
 
 .rb-file-explorer-row.is-selected {
-  background: var(--rb-selection);
+  background: var(--rb-selection-bg);
+  color: var(--rb-selection-fg);
+}
+
+.rb-file-explorer-row.is-selected:hover {
+  background: var(--rb-selection-hover);
 }
 
 .rb-file-explorer-row.is-selected .rb-tree-label {
-  color: #fff;
+  color: var(--rb-selection-fg);
 }
 
 .rb-file-explorer-row.is-selected .rb-tree-chevron {
-  color: rgba(255, 255, 255, 0.82);
-}
-
-.rb-file-explorer-row.is-selected .rb-pending-count {
-  color: #fff !important;
-  background: rgba(255, 255, 255, 0.2) !important;
-}
-
-.rb-file-explorer-row.is-selected .rb-pending-dot {
-  background: #fff !important;
+  color: var(--rb-selection-muted);
 }
 
 .rb-file-explorer-row:focus-visible {
@@ -120,4 +129,157 @@
   height: 7px;
   border-radius: 1px;
   background: #f3d08a;
+}
+
+/* Toolbar icon actions (new file / new folder / collapse all / refresh). */
+.rb-explorer-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 0.12s ease, opacity 0.12s ease;
+}
+
+.rb-explorer-tool:hover {
+  background: var(--rb-fill-tertiary, rgba(255, 255, 255, 0.08));
+}
+
+.rb-explorer-tool:focus-visible {
+  outline: 2px solid var(--rb-focus-ring, rgba(242, 242, 242, 0.34));
+  outline-offset: -2px;
+}
+
+/* Inline create / rename input inside a tree row. */
+.rb-tree-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 18px;
+  margin: 0 2px 0 0;
+  padding: 0 4px;
+  border: 1px solid var(--rb-focus);
+  border-radius: 3px;
+  background: var(--rb-input-bg, #1e1e1e);
+  color: var(--rb-text);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 16px;
+  outline: none;
+  user-select: text;
+}
+
+.rb-tree-input::placeholder {
+  color: var(--rb-muted);
+  opacity: 0.7;
+}
+
+.rb-file-explorer-row--editing {
+  cursor: default;
+}
+
+.rb-file-explorer-row--editing:hover {
+  background: transparent;
+}
+
+/* Context menu portal: shared popup surface, hairline border, clamped to the viewport. */
+.rb-explorer-menu {
+  position: fixed;
+  z-index: 1200;
+  box-sizing: border-box;
+  padding: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--rb-confirm-border, rgba(255, 255, 255, 0.06));
+  border-radius: 14px;
+  background: var(--rb-popup-bg, #2c2c2e);
+  color: var(--rb-confirm-title, #e6e6e6);
+  box-shadow: var(--rb-shadow-secondary, 0 18px 44px -12px rgba(0, 0, 0, 0.68));
+  font-size: 13px;
+}
+
+.rb-explorer-menu__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.rb-explorer-menu__item:hover:not(:disabled),
+.rb-explorer-menu__item:focus-visible:not(:disabled) {
+  background: var(--rb-fill-tertiary, rgba(255, 255, 255, 0.08));
+  outline: none;
+}
+
+.rb-explorer-menu__item:hover:not(:disabled):not(.rb-explorer-menu__item--danger) .rb-explorer-menu__icon,
+.rb-explorer-menu__item:focus-visible:not(:disabled):not(.rb-explorer-menu__item--danger) .rb-explorer-menu__icon {
+  color: var(--rb-confirm-body, #cfd3d6);
+}
+
+.rb-explorer-menu__item:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.rb-explorer-menu__item--danger {
+  color: var(--rb-danger-text, #ff9a9a);
+}
+
+.rb-explorer-menu__item--danger:hover:not(:disabled),
+.rb-explorer-menu__item--danger:focus-visible:not(:disabled) {
+  background: var(--rb-danger-hover-bg, rgba(255, 99, 99, 0.16));
+  color: var(--rb-danger-text-hover, #ffd0d0);
+}
+
+.rb-explorer-menu__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 15px;
+  width: 15px;
+  color: var(--rb-text-tertiary, #8b9098);
+}
+
+.rb-explorer-menu__item--danger .rb-explorer-menu__icon {
+  color: inherit;
+}
+
+.rb-explorer-menu__label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rb-explorer-menu__hint {
+  flex: 0 0 auto;
+  margin-left: 12px;
+  color: var(--rb-confirm-close, #c9cdd1);
+  font-size: 10.5px;
+}
+
+.rb-explorer-menu__item--danger:hover:not(:disabled) .rb-explorer-menu__hint,
+.rb-explorer-menu__item--danger:focus-visible:not(:disabled) .rb-explorer-menu__hint {
+  color: inherit;
+  opacity: 0.78;
+}
+
+.rb-explorer-menu__separator {
+  height: 1px;
+  margin: 5px 6px;
+  background: var(--rb-confirm-border, rgba(255, 255, 255, 0.06));
 }

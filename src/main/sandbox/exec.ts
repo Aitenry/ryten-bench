@@ -2,6 +2,7 @@ import { spawn, type ChildProcess, type ChildProcessByStdio } from 'node:child_p
 import type { Readable } from 'node:stream'
 import { sandboxLog } from './log'
 import { sandboxService } from './service'
+import { resolveProcessPath } from '../platform/shell-path'
 import {
   SANDBOX_ESCALATION_HINT,
   SANDBOX_UNAVAILABLE_MARKER,
@@ -83,8 +84,9 @@ export function shellArgv(command: string, platform: string = process.platform):
  * On Windows, execute really runs `cmd.exe /c <command>`: commands such as npm/pnpm spawn their
  * own node child processes, so killing only the direct child leaves orphans holding the port —
  * the user pressed "stop" but the dev server keeps running (especially visible for background
- * jobs). Windows therefore uses `taskkill /T /F` to kill the whole tree, while other platforms
- * keep the `child.kill()` (SIGTERM) semantics.
+ * jobs). Windows therefore uses `taskkill /T /F` to kill the whole tree. On POSIX the child is
+ * spawned as its own process-group leader (detached) and the whole group receives SIGTERM via
+ * `process.kill(-pid)`, so shell children do not survive either.
  *
  * If taskkill itself fails (trimmed-down system, extreme permissions), fall back to
  * `child.kill()`: at least the pending Promise can settle; a failing cleanup must never wedge a
@@ -119,6 +121,15 @@ function terminateChild(child: ChildProcess): void {
       // Fall through to the direct kill below
     }
   }
+  const pid = child.pid
+  if (process.platform !== 'win32' && typeof pid === 'number') {
+    try {
+      process.kill(-pid, 'SIGTERM')
+      return
+    } catch {
+      // Process group unavailable: fall through to the direct kill below
+    }
+  }
   try {
     child.kill()
   } catch {
@@ -149,6 +160,8 @@ function runProcess(
         env: options.env,
         shell: false,
         windowsHide: true,
+        // POSIX: own process group so terminateChild() can signal the whole tree
+        detached: process.platform !== 'win32',
         stdio: ['ignore', 'pipe', 'pipe']
       })
     } catch (error) {
@@ -223,7 +236,9 @@ function runProcess(
 export async function runConfinedShell(options: ConfinedRunOptions): Promise<ConfinedRunResult> {
   const platform = options.platform ?? process.platform
   const argv = shellArgv(options.command, platform)
-  const baseEnv: NodeJS.ProcessEnv = { ...process.env }
+  // GUI launches on macOS/Linux have a minimal PATH: merge the login-shell PATH so user-installed
+  // CLIs (node, git, Homebrew packages, nvm) are visible to model-executed commands.
+  const baseEnv: NodeJS.ProcessEnv = { ...process.env, PATH: resolveProcessPath() }
 
   // Full access: the mode means "no isolation", so run directly
   if (options.mode === 'danger-full-access') {

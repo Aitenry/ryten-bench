@@ -5,7 +5,9 @@ allowBuilds:
   electron-winstaller: true
   esbuild: true
   koffi: true
+  node-pty: true
 
 onlyBuiltDependencies:
   - electron
   - esbuild
+  - node-pty

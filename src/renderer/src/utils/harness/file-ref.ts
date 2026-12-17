@@ -7,17 +7,18 @@
  * ordinary path-shaped word and matches the composer's `@` picker. The bubble parser strips the
  * marker again for the visible chip.
  *
- * The label is the last path segment, the same text the composer chip shows; the full path stays in
- * the chip's tooltip. Kept outside `FileRefNode.tsx` because that file is a React component module
- * (fast-refresh rule: a component file must only export components).
+ * The visible label is the last path segment for files and folders alike (no trailing slash; the
+ * folder icon and `isDirectory` attribute carry the kind), the same text the composer chip shows;
+ * the full path stays in the chip's tooltip. Kept outside `FileRefNode.tsx` because that file is a
+ * React component module (fast-refresh rule: a component file must only export components).
  */
 
-/** Display label of a chip: the last path segment, with a trailing `/` for folders. */
+/** Display label of a chip: the last path segment (folders show no trailing `/`). */
 export function fileRefLabel(path: string, isDirectory: boolean | null): string {
   const clean = path.replace(/[\\/]+$/, '')
   const base = clean.split(/[\\/]/).filter(Boolean).pop()
   if (!base) return isDirectory === true ? '/' : path
-  return isDirectory === true ? `${base}/` : base
+  return base
 }
 
 /**

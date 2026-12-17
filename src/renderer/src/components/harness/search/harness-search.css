@@ -1,7 +1,8 @@
 /* =============================================================================
  * Centred conversation search (harness)
  * -----------------------------------------------------------------------------
- * Full-screen overlay with a frosted mask, a centred flat result list and keyboard hints.
+ * Full-screen overlay with the shared non-blurred mask, a centred flat result list matching the
+ * risk-confirm card language (20px radius, confirm surface, 16px/600 title scale) and keyboard hints.
  * Every row starts with a scope tag (workspace/plugin name), so results from different scopes are
  * distinguishable without a tree. Colours come from the design-system `--rb-*` variables.
  * ========================================================================== */
@@ -14,14 +15,8 @@
   justify-content: center;
   align-items: center;
   padding: 40px 24px;
-  background: rgba(8, 8, 10, 0.55);
-  -webkit-backdrop-filter: blur(18px) saturate(1.15);
-  backdrop-filter: blur(18px) saturate(1.15);
+  background: var(--rb-mask);
   animation: hs-fade-in 140ms ease-out;
-}
-
-:root:not(.dark) .hs-overlay {
-  background: rgba(240, 240, 243, 0.55);
 }
 
 .hs-panel {
@@ -30,9 +25,9 @@
   width: min(720px, calc(100vw - 48px));
   max-height: min(72vh, 720px);
   overflow: hidden;
-  border: 1px solid var(--rb-border-secondary);
-  border-radius: var(--rb-radius-lg);
-  background: var(--rb-bg-elevated);
+  border: 1px solid var(--rb-confirm-border);
+  border-radius: 20px;
+  background: var(--rb-confirm-surface);
   box-shadow: var(--rb-shadow-secondary);
   animation: hs-pop-in 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
@@ -44,8 +39,8 @@
   align-items: center;
   gap: 10px;
   flex-shrink: 0;
-  padding: 14px 16px;
-  border-bottom: 1px solid var(--rb-border-secondary);
+  padding: 18px 20px;
+  border-bottom: 1px solid var(--rb-confirm-border);
 }
 
 .hs-search-icon {
@@ -60,7 +55,7 @@
   border: 0;
   outline: 0;
   background: transparent;
-  color: var(--rb-text);
+  color: var(--rb-confirm-title);
   font-family: inherit;
   font-size: 16px;
   line-height: 24px;
@@ -73,8 +68,8 @@
 .hs-kbd {
   flex-shrink: 0;
   padding: 1px 6px;
-  border: 1px solid var(--rb-border-secondary);
-  border-radius: 5px;
+  border: 1px solid var(--rb-confirm-border);
+  border-radius: 6px;
   background: var(--rb-fill-quaternary);
   color: var(--rb-text-quaternary);
   font-family: inherit;
@@ -88,7 +83,7 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 6px;
+  padding: 8px;
 }
 
 .hs-skeleton {
@@ -115,7 +110,7 @@
   margin: 0;
   padding: 8px 10px;
   border: 0;
-  border-radius: var(--rb-radius);
+  border-radius: 10px;
   background: transparent;
   color: inherit;
   font-family: inherit;
@@ -162,7 +157,7 @@
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  color: var(--rb-text);
+  color: var(--rb-confirm-title);
   font-size: 13px;
   line-height: 20px;
   text-overflow: ellipsis;
@@ -180,7 +175,7 @@
 .hs-row-snippet {
   display: -webkit-box;
   overflow: hidden;
-  color: var(--rb-text-secondary);
+  color: var(--rb-confirm-body);
   font-size: 12px;
   line-height: 1.55;
   word-break: break-word;
@@ -210,9 +205,9 @@
   align-items: center;
   gap: 16px;
   flex-shrink: 0;
-  padding: 8px 14px;
-  border-top: 1px solid var(--rb-border-secondary);
-  color: var(--rb-text-quaternary);
+  padding: 10px 18px;
+  border-top: 1px solid var(--rb-confirm-border);
+  color: var(--rb-confirm-close);
   font-size: 11px;
   line-height: 16px;
 }

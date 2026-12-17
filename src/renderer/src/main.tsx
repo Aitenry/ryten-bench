@@ -8,12 +8,14 @@ import Root from './Root'
 import { LanguageProvider } from './contexts/LanguageContext'
 import { ThemeProvider } from './contexts/ThemeContext'
 import { installHostUi } from './plugin-host/host-ui'
+import { installPlatformClass } from './utils/platform'
 
 /**
  * Mark `<body>` before the first render so the design-language stylesheet (scoped to
  * `body.rb-ui`) also covers portalled overlays (modal, message, dropdown, tooltip).
  */
 installUiRootClass()
+installPlatformClass()
 
 /**
  * Host UI table (plugin render bundles take `@host/**` and vendor instances such as react/antd

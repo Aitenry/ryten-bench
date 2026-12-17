@@ -474,7 +474,7 @@ const VaultView: React.FC<{
   const vaultVars = useMemo(
     () =>
       ({
-        '--vault-accent': token.colorPrimary,
+        '--vault-accent': 'var(--rb-accent-blue)',
         '--vault-accent-soft': isDark
           ? 'rgba(255, 255, 255, 0.06)'
           : 'rgba(15, 23, 42, 0.035)',
@@ -780,7 +780,7 @@ const VaultView: React.FC<{
       <span className="vault-hero-glow" aria-hidden="true" />
       <div className="vault-hero-emblem">
         <RiShieldKeyholeLine size={26} color={token.colorTextSecondary} />
-        <span className="vault-hero-badge" style={{ background: token.colorPrimary }}>
+        <span className="vault-hero-badge" style={{ background: 'var(--rb-accent-blue)' }}>
           {state === 'unlocked' ? (
             <RiLockUnlockLine size={11} color="#fff" />
           ) : (

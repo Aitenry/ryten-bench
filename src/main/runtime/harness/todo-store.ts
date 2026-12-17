@@ -10,9 +10,11 @@
  * - Isolated by topicId: each conversation topic has its own list, with no cross-talk;
  * - A write triggers onChange immediately (the main process broadcasts it and drives live updates
  *   of the task card above the composer);
- * - Visibility is turn-scoped for **finished** work: `beginTurn` hides a fully completed previous
- *   checklist from the card without discarding it, and a new write makes it visible again. A list
- *   with pending / in-progress items stays visible because it is still outstanding work.
+ * - Visibility is turn-scoped: `beginTurn` hides the previous turn's list from the card without
+ *   discarding it, and a new write in this turn makes the new list visible again. The hidden list
+ *   stays readable for `read_todos` / compaction but can no longer appear as a later reply's result.
+ *   A new turn that starts before a persisted list is hydrated remembers that yield and hides the
+ *   hydrated list too (no stale content popping back after a reply ends).
  * - Persistence is injected (`attachPersistence`): the store itself stays Electron-free, and the
  *   main process wires the database port at startup. `ensure(topicId)` hydrates from storage once
  *   per process; writes are debounced, and a storage failure never blocks a turn.
@@ -60,6 +62,16 @@ export class TodoStore {
    */
   private readonly staleTopics = new Set<number>()
 
+  /**
+   * Topics whose new turn started before their persisted list was hydrated.
+   *
+   * `beginTurn` cannot see a list that is not in memory yet; without this marker the later
+   * hydration would broadcast the previous session's list and make old task content appear in the
+   * new reply. Hydration therefore retires the loaded list from the card (still readable via
+   * `get` / `read_todos`) until the current turn writes a new one.
+   */
+  private readonly pendingBeginTurn = new Set<number>()
+
   /** Injected storage port; absent means the list is process-only (tests, headless). */
   private persistence?: TodoPersistencePort
   /** Topics already hydrated (or written before hydration finished). */
@@ -104,6 +116,11 @@ export class TodoStore {
         if (items && !this.written.has(topicId)) {
           this.itemsByTopic.set(topicId, items)
           this.loaded.add(topicId)
+          if (this.pendingBeginTurn.delete(topicId)) {
+            this.staleTopics.add(topicId)
+            this.onChange?.(topicId, [])
+            return
+          }
           this.onChange?.(topicId, this.getVisible(topicId))
           return
         }
@@ -111,6 +128,7 @@ export class TodoStore {
         // Best effort: an unavailable database must not break the turn.
       }
       this.loaded.add(topicId)
+      this.pendingBeginTurn.delete(topicId)
     })().finally(() => this.loads.delete(topicId))
     this.loads.set(topicId, run)
     return run
@@ -128,6 +146,7 @@ export class TodoStore {
     const reveal = options?.reveal ?? true
     this.itemsByTopic.set(topicId, todos)
     this.written.add(topicId)
+    this.pendingBeginTurn.delete(topicId)
     if (reveal) this.staleTopics.delete(topicId)
     if (reveal || !wasStale) this.onChange?.(topicId, todos)
     this.scheduleSave(topicId)
@@ -145,12 +164,12 @@ export class TodoStore {
   }
 
   /**
-   * Start a new turn: let a **completed** previous checklist yield to the new turn without
-   * discarding it.
+   * Start a new turn: let the previous checklist yield to the new turn without discarding it.
    *
-   * An unfinished list is deliberately left visible: it is still the user's outstanding work, and
-   * hiding it would make the next question look like the work disappeared. The model's next
-   * `write_todos` replaces it; until then the card keeps showing the pending items.
+   * Any previous list yields to the new turn (finished or not): the card belongs to this turn and
+   * must not show the previous reply's task content once a new reply starts/ends. The list itself
+   * stays available to the model (`get` / `read_todos` / work-state prompt), and the model's next
+   * `write_todos` replaces and reveals it.
    *
    * Broadcasts an empty list when something was actually hidden, so every mounted card (including
    * one remounted after a question/approval) clears immediately instead of re-reading the old list.
@@ -158,11 +177,15 @@ export class TodoStore {
    */
   beginTurn(topicId: number): boolean {
     const todos = this.itemsByTopic.get(topicId)
-    if (!todos || todos.length === 0) return false
+    if (!todos) {
+      // Not hydrated yet: remember the yield so hydration retires the persisted previous list
+      if (this.persistence && !this.loaded.has(topicId) && !this.written.has(topicId)) {
+        this.pendingBeginTurn.add(topicId)
+      }
+      return false
+    }
+    if (todos.length === 0) return false
     if (this.staleTopics.has(topicId)) return false
-    // Unfinished work must survive the turn boundary: only a list whose items are all completed is
-    // stale. (The turn-end close-out normally leaves only pending items here, never a spinner.)
-    if (todos.some((todo) => todo.status !== 'completed')) return false
     this.staleTopics.add(topicId)
     this.onChange?.(topicId, [])
     return true
@@ -172,6 +195,7 @@ export class TodoStore {
   clear(topicId: number): void {
     this.itemsByTopic.delete(topicId)
     this.staleTopics.delete(topicId)
+    this.pendingBeginTurn.delete(topicId)
     this.loaded.delete(topicId)
     this.written.delete(topicId)
     this.cancelSave(topicId)
@@ -194,6 +218,7 @@ export class TodoStore {
     for (const topicId of [...this.saveTimers.keys()]) this.cancelSave(topicId)
     this.itemsByTopic.clear()
     this.staleTopics.clear()
+    this.pendingBeginTurn.clear()
     this.loaded.clear()
     this.written.clear()
     this.loads.clear()

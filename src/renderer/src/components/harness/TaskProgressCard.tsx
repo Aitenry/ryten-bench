@@ -9,6 +9,18 @@ import { harnessApi } from '../../api/harness'
 /** Monospace digits: counts use monospace glyphs so the row does not jitter as digit counts change */
 const MONO_FONT = "'JetBrains Mono', 'Cascadia Code', Consolas, 'Courier New', monospace"
 
+/** Remember the collapsed/expanded state across app restarts */
+const EXPANDED_STORAGE_KEY = 'harness-task-card-expanded'
+
+function readInitialExpanded(): boolean {
+  try {
+    const raw = window.localStorage.getItem(EXPANDED_STORAGE_KEY)
+    return raw === null ? true : raw === '1'
+  } catch {
+    return true
+  }
+}
+
 /**
  * In-progress task card — shows above the input the plan the model made during the conversation
  *
@@ -16,11 +28,11 @@ const MONO_FONT = "'JetBrains Mono', 'Cascadia Code', Consolas, 'Courier New', m
  * singleton in the main process, isolated by topicId); each write broadcasts a
  * harness-todos-updated event, which this component listens to live.
  * - Only the visible list of the current conversation (matching topicId) is shown. Visibility is
- *   turn-scoped in the main process: a **fully completed** previous list is hidden when the next
- *   turn starts (and an empty one is broadcast), so a finished checklist cannot linger above the
- *   composer after the user asks the next question. An unfinished list stays visible across the
- *   turn boundary and is replaced by the model's next write_todos. Remounting (question/approval
- *   branch) reads the same turn-scoped view instead of the old list;
+ *   turn-scoped in the main process: the previous list (finished or not, including a persisted one
+ *   hydrated after the turn starts) is hidden when the next turn starts (and an empty one is
+ *   broadcast), so old task content cannot linger or reappear above the composer. The model's next
+ *   write_todos reveals the new turn's list. Remounting (question/approval branch) reads the same
+ *   turn-scoped view instead of the old list;
  * - The card **stays visible after the turn ends** (6/6 completed) until the next turn starts;
  * - The header can be clicked to collapse/expand; completed tasks are grayed out (kept in the list
  *   for counting).
@@ -40,7 +52,17 @@ const TaskProgressCard: React.FC<{ currentTopicId: number | null }> = ({ current
   } = theme.useToken()
 
   const [todos, setTodos] = useState<TodoItem[]>([])
-  const [expanded, setExpanded] = useState(true)
+  const [expanded, setExpanded] = useState(readInitialExpanded)
+
+  const toggleExpanded = (): void => {
+    const next = !expanded
+    setExpanded(next)
+    try {
+      window.localStorage.setItem(EXPANDED_STORAGE_KEY, next ? '1' : '0')
+    } catch {
+      // Storage unavailable: keep the in-memory state for this session
+    }
+  }
 
   // Hold the current topicId in a ref so changes do not resubscribe
   const currentTopicIdRef = useRef(currentTopicId)
@@ -120,7 +142,9 @@ const TaskProgressCard: React.FC<{ currentTopicId: number | null }> = ({ current
       {/* Header bar: click to collapse/expand */}
       <button
         type="button"
-        onClick={() => setExpanded((v) => !v)}
+        onClick={toggleExpanded}
+        aria-expanded={expanded}
+        data-task-card-expanded={expanded ? '1' : '0'}
         className="flex items-center w-full border-none cursor-pointer transition-colors"
         style={{
           gap: 8,

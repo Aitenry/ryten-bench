@@ -126,7 +126,7 @@ export const notesZhCN = {
       unsaved: '未保存',
       saved: '已保存',
       savedWithTime: '已保存 {{time}}',
-      hint: 'Ctrl+S 立即保存 · 编辑后自动保存'
+      hint: '{{shortcut}} 立即保存 · 编辑后自动保存'
     },
     /* Right-hand outline panel */
     outline: {

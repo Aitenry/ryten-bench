@@ -3,6 +3,7 @@ import { Input, Modal, theme } from '@renderer/ui'
 import { RiSearchLine } from '@remixicon/react'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from '@renderer/i18n'
+import { formatShortcut, isEditableTarget, matchesShortcut } from '@renderer/utils/platform'
 import PluginIcon from '@renderer/components/system/PluginIcon'
 import {
   usePluginBadges,
@@ -94,19 +95,10 @@ export const PluginQuickSwitcher: React.FC = () => {
   // Ctrl/Cmd+K toggles the switcher from anywhere in the shell
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      const mod = event.ctrlKey || event.metaKey
-      if (!mod || event.altKey || event.shiftKey) return
-      if (event.key.toLowerCase() !== 'k') return
+      if (!matchesShortcut(event, { key: 'K', mod: true }, window.api.platform)) return
       // Do not hijack Ctrl/Cmd+K inside editors/inputs: TipTap uses it for "insert link", and a
       // rich-text editor losing that shortcut is worse than the switcher being one Esc away.
-      const target = event.target as HTMLElement | null
-      const inEditable =
-        !!target &&
-        (target.isContentEditable ||
-          target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT')
-      if (inEditable && !open) return
+      if (isEditableTarget(event.target) && !open) return
       event.preventDefault()
       setOpen((value) => !value)
     }
@@ -304,7 +296,7 @@ export const PluginQuickSwitcher: React.FC = () => {
           }}
         >
           <span>{t('shell.quickSwitcher.hint')}</span>
-          <span>{t('shell.quickSwitcher.shortcut')}</span>
+          <span>{formatShortcut('K', { mod: true })}</span>
         </div>
       </div>
     </Modal>

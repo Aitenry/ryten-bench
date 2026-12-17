@@ -29,6 +29,13 @@ import {
   canCloseExplorerTab
 } from '../../utils/harness/workspaceTabs'
 import { moveTabBefore } from '../../utils/harness/workspaceTabLayout'
+import { isPathAtOrBelow, replacePathPrefix } from '../../utils/harness/workspaceTree'
+import type {
+  WorkspaceEntryKind,
+  WorkspaceEntryNameIssue,
+  WorkspaceEntryOpFailure,
+  WorkspaceEntryOpResult
+} from '@shared/harness/workspace-entry'
 
 interface WorkspacePanelProps {
   workspacePath: string
@@ -77,6 +84,15 @@ function baseName(filePath: string): string {
   return parts[parts.length - 1] || filePath
 }
 
+/** Normalize an unexpected IPC rejection into the same typed failure shape as file operations */
+function entryOpException(error: unknown): WorkspaceEntryOpFailure {
+  return {
+    ok: false,
+    code: 'failed',
+    message: error instanceof Error ? error.message : String(error)
+  }
+}
+
 /**
  * Right-hand workspace panel: one tab strip owns the explorer and every open file tab.
  *
@@ -115,6 +131,7 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
     const { t } = useTranslation()
     const { viewMessage } = useMessage()
     const [modal, modalContextHolder] = Modal.useModal()
+    const refreshChanges = changes.refresh
     const [openFiles, setOpenFiles] = useState<OpenFile[]>([])
     /**
      * Active tab key: the pinned explorer tab or a file path.
@@ -196,7 +213,11 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
       )
     }, [])
 
-    /** Modal confirm promise wrapper (antd imperative confirm; resolves to the user's choice) */
+    /**
+     * Risk-confirmation promise wrapper (antd imperative confirm; resolves to the user's choice).
+     * Card geometry, amber alert icon, close button and initial focus on Cancel come from the
+     * design-system confirm defaults in `@renderer/ui`.
+     */
     const confirmAction = useCallback(
       (options: {
         title: React.ReactNode
@@ -982,6 +1003,180 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
       await handleKeepChanges(ids)
     }, [changes, confirmAction, handleKeepChanges, t])
 
+    /** Translate a typed file-operation failure into the toast detail copy */
+    const entryFailureReason = useCallback(
+      (result: WorkspaceEntryOpFailure, entryName?: string): string => {
+        const nameIssue = (reason?: WorkspaceEntryNameIssue): string => {
+          switch (reason) {
+            case 'empty':
+              return t('harness.fileExplorer.nameIssueEmpty')
+            case 'separator':
+              return t('harness.fileExplorer.nameIssueSeparator')
+            case 'invalid-characters':
+              return t('harness.fileExplorer.nameIssueInvalidCharacters')
+            case 'too-long':
+              return t('harness.fileExplorer.nameIssueTooLong')
+            case 'reserved':
+            default:
+              return t('harness.fileExplorer.nameIssueReserved')
+          }
+        }
+        switch (result.code) {
+          case 'invalid-name':
+            return nameIssue(result.reason)
+          case 'exists':
+            return t('harness.fileExplorer.alreadyExists', { name: entryName ?? '' })
+          case 'not-found':
+            return t('harness.fileExplorer.notFound')
+          case 'not-allowed':
+            return t('harness.fileExplorer.operationNotAllowed')
+          case 'outside-workspace':
+            return result.message || t('harness.fileExplorer.outsideWorkspace')
+          case 'cancelled':
+            return ''
+          case 'failed':
+          default:
+            return result.message || t('common.message.operationFailed')
+        }
+      },
+      [t]
+    )
+
+    const handleCreateEntry = useCallback(
+      async (
+        parentPath: string,
+        name: string,
+        kind: WorkspaceEntryKind
+      ): Promise<WorkspaceEntryOpResult> => {
+        const result = await harnessApi.workspace
+          .createEntry(parentPath, name, kind)
+          .catch(entryOpException)
+        if (!result.ok) {
+          viewMessage(
+            'workspace-create-entry',
+            'error',
+            t('harness.fileExplorer.createFailed', {
+              reason: entryFailureReason(result, name)
+            })
+          )
+        }
+        return result
+      },
+      [entryFailureReason, t, viewMessage]
+    )
+
+    const handleRenameEntry = useCallback(
+      async (
+        targetPath: string,
+        newName: string,
+        isDirectory: boolean
+      ): Promise<WorkspaceEntryOpResult> => {
+        const result = await harnessApi.workspace
+          .renameEntry(targetPath, newName)
+          .catch(entryOpException)
+        if (!result.ok) {
+          viewMessage(
+            'workspace-rename-entry',
+            'error',
+            t('harness.fileExplorer.renameFailed', {
+              reason: entryFailureReason(result, newName)
+            })
+          )
+          return result
+        }
+        const oldPath = result.oldPath ?? targetPath
+        const newPath = result.path
+        const platform = window.api.platform
+        setOpenFiles((prev) =>
+          prev.map((file) => {
+            const nextPath = replacePathPrefix(file.path, oldPath, newPath, isDirectory, platform)
+            if (nextPath === file.path) return file
+            return { ...file, path: nextPath, name: baseName(nextPath) }
+          })
+        )
+        setActiveTab((current) =>
+          replacePathPrefix(current, oldPath, newPath, isDirectory, platform)
+        )
+        void refreshChanges()
+        return result
+      },
+      [entryFailureReason, refreshChanges, t, viewMessage]
+    )
+
+    const handleDeleteEntry = useCallback(
+      async (
+        targetPath: string,
+        name: string,
+        isDirectory: boolean
+      ): Promise<WorkspaceEntryOpResult> => {
+        const platform = window.api.platform
+        const affected = (candidate: string): boolean =>
+          isPathAtOrBelow(candidate, targetPath, isDirectory, platform)
+        const openBefore = openFilesRef.current
+        const affectedOpen = openBefore.filter((file) => affected(file.path))
+        const hasDirty = affectedOpen.some((file) => file.isDirty)
+        const details = [
+          t(
+            isDirectory
+              ? 'harness.fileExplorer.deleteFolderBody'
+              : 'harness.fileExplorer.deleteFileBody'
+          )
+        ]
+        if (affectedOpen.length > 0) {
+          details.push(t('harness.fileExplorer.deleteOpenTabsNote', { count: affectedOpen.length }))
+        }
+        if (hasDirty) details.push(t('harness.fileExplorer.deleteDirtyNote'))
+        const confirmed = await confirmAction({
+          title: t('harness.fileExplorer.deleteTitle', { name }),
+          content: details.join(' '),
+          okText: t('common.action.delete'),
+          danger: true
+        })
+        if (!confirmed) return { ok: false, code: 'cancelled' }
+
+        const result = await harnessApi.workspace.deleteEntry(targetPath).catch(entryOpException)
+        if (!result.ok) {
+          viewMessage(
+            'workspace-delete-entry',
+            'error',
+            t('harness.fileExplorer.deleteFailed', {
+              reason: entryFailureReason(result, name)
+            })
+          )
+          return result
+        }
+        const remaining = openBefore.filter((file) => !affected(file.path))
+        setOpenFiles(remaining)
+        setActiveTab((current) => {
+          if (!affected(current)) return current
+          if (remaining.length === 0) return WORKSPACE_EXPLORER_TAB
+          const index = openBefore.findIndex((file) => file.path === current)
+          const nextIndex = index < 0 ? 0 : Math.min(index, remaining.length - 1)
+          return remaining[nextIndex]?.path ?? WORKSPACE_EXPLORER_TAB
+        })
+        void refreshChanges()
+        return result
+      },
+      [confirmAction, entryFailureReason, refreshChanges, t, viewMessage]
+    )
+
+    const handleRevealEntry = useCallback(
+      async (targetPath: string): Promise<WorkspaceEntryOpResult> => {
+        const result = await harnessApi.workspace.revealEntry(targetPath).catch(entryOpException)
+        if (!result.ok) {
+          viewMessage(
+            'workspace-reveal-entry',
+            'error',
+            t('harness.fileExplorer.revealFailed', {
+              reason: entryFailureReason(result)
+            })
+          )
+        }
+        return result
+      },
+      [entryFailureReason, t, viewMessage]
+    )
+
     return (
       <div
         data-workspace-panel="1"
@@ -1020,6 +1215,10 @@ const WorkspacePanel = forwardRef<WorkspacePanelHandle, WorkspacePanelProps>(
               pendingFiles={changes.pendingFiles}
               onKeepAllPending={() => void handleKeepAllPending()}
               fsEvent={fsEvent}
+              onCreateEntry={handleCreateEntry}
+              onRenameEntry={handleRenameEntry}
+              onDeleteEntry={handleDeleteEntry}
+              onRevealEntry={handleRevealEntry}
             />
           }
           isDarkMode={isDarkMode}

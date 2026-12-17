@@ -211,13 +211,13 @@ const COMPONENT_TOKENS = (mode: ThemeMode): NonNullable<ThemeConfig['components'
   Modal: {
     titleFontSize: 15,
     titleColor: mode === 'dark' ? '#f2f2f2' : '#18181b',
-    contentBg: mode === 'dark' ? '#1f1f1f' : '#ffffff',
-    headerBg: mode === 'dark' ? '#1f1f1f' : '#ffffff',
+    contentBg: mode === 'dark' ? '#2c2c2e' : '#ffffff',
+    headerBg: mode === 'dark' ? '#2c2c2e' : '#ffffff',
     footerBg: 'transparent'
   },
   Message: {
     contentPadding: '8px 12px',
-    contentBg: mode === 'dark' ? '#26262b' : '#ffffff'
+    contentBg: mode === 'dark' ? '#2c2c2e' : '#ffffff'
   },
   Notification: {
     width: 360
@@ -266,7 +266,10 @@ export function buildAntdTheme(mode: ThemeMode): ThemeConfig {
       ...GEOMETRY_TOKENS,
       ...NEUTRAL_ACCENT_TOKENS[mode],
       ...BORDER_TOKENS[mode],
-      ...SHADOW_TOKENS[mode]
+      ...SHADOW_TOKENS[mode],
+      // Elevated / popup surface: the confirmation card surface (#2c2c2e in dark mode) is the
+      // single elevated layer for modals, drawers, popovers and floating panels.
+      colorBgElevated: isDark ? '#2c2c2e' : '#ffffff'
     },
     components: COMPONENT_TOKENS(mode)
   }
@@ -361,6 +364,39 @@ const SURFACE_TOKENS: Record<
     focusRingStrong: string
     skeleton: string
     skeletonHighlight: string
+    /** Restored semantic blue for color markers that must stand out from the neutral accent */
+    accentBlue: string
+    accentBlueBg: string
+    accentBlueBorder: string
+    /** Risk-confirmation (Modal.confirm) dialog palette; mirrors the shared risk-confirm surface */
+    confirmSurface: string
+    confirmBorder: string
+    confirmTitle: string
+    confirmBody: string
+    confirmWarning: string
+    confirmClose: string
+    confirmCancelBorder: string
+    confirmCancelText: string
+    /** Translucent action-button fills used inside popup windows (confirm / save / delete) */
+    actionSurface: string
+    actionSurfaceHover: string
+    actionSurfaceActive: string
+    actionBorder: string
+    actionFg: string
+    actionHighlight: string
+    dangerSurface: string
+    dangerSurfaceHover: string
+    dangerSurfaceActive: string
+    dangerBorder: string
+    dangerFg: string
+    dangerHighlight: string
+    /** Readable danger text / soft hover fill for danger menu rows (both themes) */
+    dangerText: string
+    dangerTextHover: string
+    dangerHoverBg: string
+    cancelSurface: string
+    cancelSurfaceHover: string
+    cancelHighlight: string
   }
 > = {
   dark: {
@@ -370,14 +406,51 @@ const SURFACE_TOKENS: Record<
     controlOnFg: '#141414',
     controlOff: 'rgba(255, 255, 255, 0.18)',
     borderStrong: 'rgba(255, 255, 255, 0.24)',
-    popupBg: '#1f1f1f',
-    tooltipBg: '#1f1f1f',
+    popupBg: '#2c2c2e',
+    tooltipBg: '#2c2c2e',
     tooltipFg: '#f2f2f2',
     mask: 'rgba(0, 0, 0, 0.55)',
     focusRing: 'rgba(242, 242, 242, 0.34)',
     focusRingStrong: 'rgba(242, 242, 242, 0.5)',
     skeleton: 'rgba(255, 255, 255, 0.06)',
-    skeletonHighlight: 'rgba(255, 255, 255, 0.1)'
+    skeletonHighlight: 'rgba(255, 255, 255, 0.1)',
+    accentBlue: '#1668dc',
+    accentBlueBg: '#15325b',
+    accentBlueBorder: '#15325b',
+    confirmSurface: '#2c2c2e',
+    confirmBorder: 'rgba(255, 255, 255, 0.055)',
+    confirmTitle: '#f9fafb',
+    confirmBody: '#cfd3d6',
+    confirmWarning: '#f59e0b',
+    confirmClose: '#c9cdd1',
+    confirmCancelBorder: 'rgba(255, 255, 255, 0.14)',
+    confirmCancelText: '#ececef',
+    actionSurface:
+      'linear-gradient(180deg, rgba(255, 255, 255, 0.19), rgba(255, 255, 255, 0.10))',
+    actionSurfaceHover:
+      'linear-gradient(180deg, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0.15))',
+    actionSurfaceActive:
+      'linear-gradient(180deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.12))',
+    actionBorder: 'rgba(255, 255, 255, 0.17)',
+    actionFg: '#ffffff',
+    actionHighlight: 'rgba(255, 255, 255, 0.15)',
+    dangerSurface:
+      'linear-gradient(180deg, rgba(255, 99, 99, 0.56), rgba(214, 58, 61, 0.48))',
+    dangerSurfaceHover:
+      'linear-gradient(180deg, rgba(255, 104, 104, 0.68), rgba(220, 64, 67, 0.60))',
+    dangerSurfaceActive:
+      'linear-gradient(180deg, rgba(230, 82, 82, 0.64), rgba(196, 54, 57, 0.58))',
+    dangerBorder: 'rgba(255, 138, 138, 0.45)',
+    dangerFg: '#ffffff',
+    dangerHighlight: 'rgba(255, 255, 255, 0.18)',
+    dangerText: '#ff9a9a',
+    dangerTextHover: '#ffd0d0',
+    dangerHoverBg: 'rgba(255, 99, 99, 0.16)',
+    cancelSurface:
+      'linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.035))',
+    cancelSurfaceHover:
+      'linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.07))',
+    cancelHighlight: 'rgba(255, 255, 255, 0.06)'
   },
   light: {
     controlOn: '#1f1f1f',
@@ -393,9 +466,44 @@ const SURFACE_TOKENS: Record<
     focusRing: 'rgba(17, 17, 19, 0.24)',
     focusRingStrong: 'rgba(17, 17, 19, 0.4)',
     skeleton: 'rgba(17, 17, 19, 0.06)',
-    skeletonHighlight: 'rgba(17, 17, 19, 0.1)'
+    skeletonHighlight: 'rgba(17, 17, 19, 0.1)',
+    accentBlue: '#1677ff',
+    accentBlueBg: '#e6f4ff',
+    accentBlueBorder: '#91caff',
+    confirmSurface: '#ffffff',
+    confirmBorder: 'rgba(17, 17, 19, 0.08)',
+    confirmTitle: '#18181b',
+    confirmBody: 'rgba(17, 17, 19, 0.65)',
+    confirmWarning: '#d97706',
+    confirmClose: 'rgba(17, 17, 19, 0.5)',
+    confirmCancelBorder: 'rgba(17, 17, 19, 0.14)',
+    confirmCancelText: '#1f1f1f',
+    actionSurface: 'linear-gradient(180deg, rgba(17, 17, 19, 0.12), rgba(17, 17, 19, 0.07))',
+    actionSurfaceHover: 'linear-gradient(180deg, rgba(17, 17, 19, 0.16), rgba(17, 17, 19, 0.10))',
+    actionSurfaceActive: 'linear-gradient(180deg, rgba(17, 17, 19, 0.20), rgba(17, 17, 19, 0.13))',
+    actionBorder: 'rgba(17, 17, 19, 0.12)',
+    actionFg: '#18181b',
+    actionHighlight: 'rgba(255, 255, 255, 0.5)',
+    dangerSurface: 'linear-gradient(180deg, rgba(255, 77, 79, 0.18), rgba(255, 77, 79, 0.10))',
+    dangerSurfaceHover: 'linear-gradient(180deg, rgba(255, 77, 79, 0.26), rgba(255, 77, 79, 0.16))',
+    dangerSurfaceActive: 'linear-gradient(180deg, rgba(255, 77, 79, 0.32), rgba(255, 77, 79, 0.22))',
+    dangerBorder: 'rgba(255, 77, 79, 0.36)',
+    dangerFg: '#c92a2f',
+    dangerHighlight: 'rgba(255, 255, 255, 0.65)',
+    dangerText: '#c92a2f',
+    dangerTextHover: '#a61f24',
+    dangerHoverBg: 'rgba(255, 77, 79, 0.10)',
+    cancelSurface: 'linear-gradient(180deg, rgba(17, 17, 19, 0.05), rgba(17, 17, 19, 0.025))',
+    cancelSurfaceHover: 'linear-gradient(180deg, rgba(17, 17, 19, 0.09), rgba(17, 17, 19, 0.05))',
+    cancelHighlight: 'rgba(255, 255, 255, 0.5)'
   }
 }
+
+/**
+ * Width of a risk-confirmation dialog (Modal.confirm). Shared by call sites that configure the
+ * imperative confirm API and pinned against `ui.css` by the design-system contract test.
+ */
+export const CONFIRM_DIALOG_WIDTH = 440
 
 /** Map a computed antd token to the CSS custom property the stylesheet reads. */
 const CSS_VAR_MAP: Record<string, string> = {

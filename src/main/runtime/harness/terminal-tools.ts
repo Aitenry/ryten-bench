@@ -112,16 +112,24 @@ export function buildTerminalTools(options: { workspacePath?: string }): Structu
           alive: true
         }
       })
-      return mainFormat(texts.opened, {
+      const opened = mainFormat(texts.opened, {
         id: result.session.sessionId,
         shell: result.session.shell,
         cwd: result.session.cwd
       })
+      if (!result.fallbackFrom) return opened
+      return [
+        opened,
+        mainFormat(texts.shellFallback, {
+          requested: result.fallbackFrom,
+          shell: result.session.shell
+        })
+      ].join('\n')
     },
     {
       name: 'terminal_open',
       description:
-        'Open a persistent shell (pwsh/cmd on Windows, bash on POSIX) whose state survives between calls (cd, env vars, venv). danger-full-access only (the shell is unsandboxed). Max 3 sessions per conversation; 10-minute idle timeout.',
+        'Open a persistent shell whose state survives between calls (cd, env vars, venv). The shell is detected automatically for the host system: on Windows PowerShell 7+ (pwsh.exe) if installed, otherwise cmd.exe; on macOS/Linux the user shell ($SHELL) when it is a POSIX shell, otherwise zsh on macOS or bash/sh elsewhere. Omit shell unless a specific shell is required; an unavailable preference falls back to the detected default and reports the shell actually used. danger-full-access only (the shell is unsandboxed). Max 3 sessions per conversation; 10-minute idle timeout.',
       schema: z.object({
         cwd: z
           .string()
@@ -132,7 +140,9 @@ export function buildTerminalTools(options: { workspacePath?: string }): Structu
         shell: z
           .enum(['pwsh', 'cmd', 'sh'])
           .optional()
-          .describe('Force a shell; omit to pick the best available one')
+          .describe(
+            'Optional shell preference: pwsh = PowerShell 7+ (pwsh.exe, not Windows PowerShell 5.1), cmd = Windows cmd.exe, sh = POSIX shell (bash/zsh/sh auto-detected). Omit to auto-select; if unavailable, the platform default is used instead.'
+          )
       })
     }
   )

@@ -254,7 +254,11 @@ const ActivityDock: React.FC = () => {
     meta = translate(vaultLabel)
   }
 
-  const iconColor = failed ? token.colorError : idle ? token.colorTextTertiary : token.colorPrimary
+  const iconColor = failed
+    ? token.colorError
+    : idle
+      ? token.colorTextTertiary
+      : 'var(--rb-accent-blue)'
 
   return (
     <div className="activity-dock-root" ref={rootRef}>

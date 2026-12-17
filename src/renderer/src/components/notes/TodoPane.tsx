@@ -54,11 +54,7 @@ interface TodoPaneProps {
 type TodoStatusKey = 'notes.status.pending' | 'notes.status.doing' | 'notes.status.done'
 
 const STATUS_META: Record<number, { labelKey: TodoStatusKey; color: string; bg: string }> = {
-  0: {
-    labelKey: 'notes.status.pending',
-    color: 'var(--rb-text-secondary)',
-    bg: 'var(--rb-fill-tertiary)'
-  },
+  0: { labelKey: 'notes.status.pending', color: '#1677ff', bg: 'rgba(22,119,255,0.1)' },
   1: { labelKey: 'notes.status.doing', color: '#fa8c16', bg: 'rgba(250,140,22,0.12)' },
   2: { labelKey: 'notes.status.done', color: '#52c41a', bg: 'rgba(82,196,26,0.12)' }
 }
@@ -68,10 +64,10 @@ const PRIORITY_COLORS: Record<number, string> = {
   1: '#fa8c16',
   2: '#fadb14',
   3: '#52c41a',
-  4: 'var(--rb-text-secondary)',
-  5: 'var(--rb-text)',
-  6: 'var(--rb-text-secondary)',
-  7: 'var(--rb-text-tertiary)'
+  4: '#13c2c2',
+  5: '#1677ff',
+  6: '#2f54eb',
+  7: '#722ed1'
 }
 
 type SaveState = 'saved' | 'saving' | 'dirty' | 'error'

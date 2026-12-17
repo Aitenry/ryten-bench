@@ -153,7 +153,7 @@ const UnlockPanel: React.FC<UnlockPanelProps> = ({
         )}
         <span
           className="lock-screen-emblem-badge"
-          style={{ background: token.colorPrimary, boxShadow: `0 0 0 3px ${surface}` }}
+          style={{ background: 'var(--rb-accent-blue)', boxShadow: `0 0 0 3px ${surface}` }}
         >
           <RiLock2Line size={11} color="#fff" />
         </span>
@@ -290,7 +290,7 @@ const UnlockPanel: React.FC<UnlockPanelProps> = ({
         className="lock-screen-glow"
         aria-hidden="true"
         style={{
-          background: `radial-gradient(circle, color-mix(in srgb, ${token.colorPrimary} 24%, transparent) 0%, transparent 68%)`
+          background: `radial-gradient(circle, color-mix(in srgb, var(--rb-accent-blue) 24%, transparent) 0%, transparent 68%)`
         }}
       />
       {card}

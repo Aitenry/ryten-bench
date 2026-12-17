@@ -63,7 +63,7 @@ const HarnessFileMentionMenu: React.FC<HarnessFileMentionMenuProps> = ({
         : t('harness.input.fileMention.title'),
     [query, t]
   )
-  /** Footer hint follows the highlighted row: folders open, files are referenced */
+  /** Footer hint follows the highlighted row: folders can be entered with Tab or referenced with Enter */
   const activeEntry = active >= 0 ? rows[active] : undefined
 
   return (
@@ -170,7 +170,6 @@ const HarnessFileMentionMenu: React.FC<HarnessFileMentionMenuProps> = ({
                   }}
                 >
                   {entry.name}
-                  {entry.isDirectory ? '/' : ''}
                 </span>
                 <span
                   style={{
@@ -188,7 +187,7 @@ const HarnessFileMentionMenu: React.FC<HarnessFileMentionMenuProps> = ({
                   title={entry.relPath}
                 >
                   {/* Every row is a direct child of the current level, so the right side only
-                      advertises that Tab walks into a folder */}
+                      advertises that Tab walks into a folder; Enter references it */}
                   {entry.isDirectory ? t('harness.input.fileMention.enterHint') : ''}
                 </span>
               </button>

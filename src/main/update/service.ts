@@ -95,6 +95,12 @@ class UpdateService {
       logger.info('[Update] Skipped: development build')
       return
     }
+    if (process.platform === 'linux' && !process.env.APPIMAGE) {
+      // electron-updater only supports AppImage on Linux (deb/rpm installs update through the
+      // system package manager); avoid failing background checks every few hours.
+      logger.info('[Update] Skipped: Linux updates are only supported for AppImage builds')
+      return
+    }
     this.started = true
 
     try {

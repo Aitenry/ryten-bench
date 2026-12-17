@@ -17,7 +17,7 @@ import { createMainWindow } from './windows/main-window'
 import { getMainWindow } from './windows/window-manager'
 import { pickUiWindow } from './windows/ui-window'
 import { registerMermaidPreviewIpc } from './windows/mermaid-preview'
-import { createTray } from './tray'
+import { createTray, showMainWindow } from './tray'
 import { setupWeather } from './weather'
 import { updateService } from './update/service'
 import { bootstrapStorageLayout } from './storage'
@@ -260,11 +260,14 @@ app
     // controlled by General settings -> System tray)
     createTray()
 
-    // macOS activate: rebuild only the main window after all windows close (initialization runs
-    // once; previously re-running createMainWindow created the database twice and re-registered
-    // IPC, which crashed)
+    // macOS activate (dock icon click): show the hidden/minimized main window, or rebuild it after
+    // the window was closed while the app stayed in the dock. Initialization runs once; previously
+    // re-running createMainWindow created the database twice and re-registered IPC, which crashed.
     app.on('activate', function () {
-      if (BrowserWindow.getAllWindows().length === 0) {
+      const main = getMainWindow()
+      if (main && !main.isDestroyed()) {
+        showMainWindow()
+      } else {
         createMainWindow()
       }
     })

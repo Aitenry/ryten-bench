@@ -24,7 +24,7 @@ import type { HarnessSettings } from '../../types/settings'
 import { isChatScope } from '../../../shared/harness/memory-scope'
 import { memoryScopeRoot, parseMemoryScope } from '../../services/harness/memory-scope'
 import { resolveTopicMemoryScope } from '../../services/harness/topic-scope'
-import { activateChatTopic } from '../../services/harness/chat/activation'
+import { activateChatWorkspace } from '../../services/harness/chat/activation'
 import { isUserSelectedRoot, workspacePathKey } from '../../workspace/selected-roots'
 import {
   getAllWorkspaces,
@@ -214,21 +214,16 @@ export function harnessTopicIpcHandlers(): IpcHandlerMap {
         // memory just because the renderer's pending value is empty).
         const scope = await resolveTopicMemoryScope(workspaceId, memoryScope)
         const topicId = await createTopic(workspaceId, title, model, selectedTools, scope, teamMode)
-        // Each session in "Chat" mode has its own working directory: switch the active
-        // directory as soon as the topic is created.
-        // Do it **here** (not only in the renderer): the first message of a new session, forked
-        // sessions, and any other topic-creation path all go through this channel, so the
-        // model's file tools do not scatter files into the "root" directory and then fail to
-        // find them after switching sessions (observed 2026-10-11: files written in the first
-        // round landed in chat/ and were gone after switching to chat/<id>/).
-        // A failed switch must not affect topic creation: log it and retry on the next turn or
-        // when the session is opened.
+        // All "Chat" mode sessions share one working directory, so creating a topic does not
+        // switch paths; still ensure the chat workspace row exists and is active (idempotent).
+        // A failure must not affect topic creation: log it and retry on the next turn or when the
+        // session is opened.
         if (isChatScope(scope)) {
           try {
-            await activateChatTopic(topicId)
+            await activateChatWorkspace()
           } catch (err) {
             logger.warn(
-              '[Chat] Failed to switch session directory for new topic (topic creation unaffected):',
+              '[Chat] Failed to ensure the shared chat workspace for new topic (topic creation unaffected):',
               err
             )
           }
@@ -321,15 +316,14 @@ export function harnessTopicIpcHandlers(): IpcHandlerMap {
         const forked = await forkTopic(id, title, {
           throughDialogueId: requestedThrough ?? null
         })
-        // "Chat" sessions each own a working directory. Forking creates a new topic id, so the
-        // active directory must follow it just like `harness-topic-create` does; otherwise the
-        // first message in the branch would write into the parent session's directory.
+        // All "Chat" mode sessions share one working directory, so the branch stays in the same
+        // workspace as its parent; ensure it is active (idempotent).
         if (forked && isChatScope(forked.memory_scope)) {
           try {
-            await activateChatTopic(forked.id)
+            await activateChatWorkspace()
           } catch (err) {
             logger.warn(
-              '[Chat] Failed to switch session directory for the forked topic (fork unaffected):',
+              '[Chat] Failed to ensure the shared chat workspace for the forked topic (fork unaffected):',
               err
             )
           }

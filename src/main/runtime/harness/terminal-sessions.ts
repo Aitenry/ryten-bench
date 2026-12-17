@@ -1,6 +1,6 @@
 /**
- * Persistent terminal session layer: really starts a long-lived shell (pwsh / cmd / bash) and
- * splits output at the completion marker.
+ * Persistent terminal session layer: really starts a long-lived shell (pwsh / cmd / POSIX
+ * bash/zsh/sh) and splits output at the completion marker.
  *
  * Security boundary: **usable only in the `danger-full-access` tier** — this module performs no
  * isolation and matches the existing `execute` behavior at the full-permission tier; the tier
@@ -21,11 +21,13 @@ import {
   createSentinel,
   looksBinary,
   normalizeCommand,
-  resolveShell,
+  posixShellCandidates,
+  selectTerminalShell,
   splitAtSentinel,
   stripAnsi,
   stripSentinelLines,
   truncateTail,
+  type PosixShellSpec,
   type ShellSpec,
   type TerminalShell
 } from './terminal-core'
@@ -148,8 +150,20 @@ interface SessionRecord {
 
 /** Session open result (error code and detail kept separate so the tool layer can localize) */
 export type TerminalOpenResult =
-  | { ok: true; session: TerminalSessionView; initOutput: string }
+  | {
+      ok: true
+      session: TerminalSessionView
+      initOutput: string
+      /** Set when the requested shell was unavailable and the platform default was used */
+      fallbackFrom?: TerminalShell
+    }
   | { ok: false; error: TerminalErrorCode; detail?: string }
+
+/** Cached result of runtime shell discovery */
+interface ShellProbeState {
+  pwshAvailable: boolean
+  posixShell: PosixShellSpec | null
+}
 
 /**
  * Process-level terminal session manager.
@@ -162,8 +176,7 @@ export class TerminalSessionManager {
   private readonly sessions = new Map<string, SessionRecord>()
   private readonly listeners = new Set<TerminalSessionListener>()
   private idleTimer: NodeJS.Timeout | null = null
-  private pwshChecked = false
-  private pwshAvailable = false
+  private shellProbe: ShellProbeState | null = null
 
   /** Subscribe to session changes (observability UI); returns an unsubscribe function */
   subscribe(listener: TerminalSessionListener): () => void {
@@ -183,21 +196,58 @@ export class TerminalSessionManager {
     }
   }
 
-  /** Whether pwsh (PowerShell 7+) is available (probe result cached) */
+  /**
+   * Whether pwsh (PowerShell 7+, `pwsh.exe`) is available (probe result cached).
+   * Windows PowerShell 5.1 (`powershell.exe`) is not pwsh; when it is the only PowerShell present
+   * the shell selection falls back to cmd.
+   */
   hasPwsh(): boolean {
-    if (this.pwshChecked) return this.pwshAvailable
-    this.pwshChecked = true
+    return this.probeShells().pwshAvailable
+  }
+
+  /** Probe `pwsh.exe` once on Windows; skipped elsewhere because it is Windows-only */
+  private probePwsh(): boolean {
     try {
       const probe = spawnSync('pwsh.exe', ['-NoLogo', '-NoProfile', '-Command', 'exit 0'], {
         timeout: 3_000,
         windowsHide: true,
         stdio: 'ignore'
       })
-      this.pwshAvailable = probe.status === 0
+      return probe.status === 0
     } catch {
-      this.pwshAvailable = false
+      return false
     }
-    return this.pwshAvailable
+  }
+
+  /**
+   * Probe POSIX shell candidates in preference order and return the first one that actually runs.
+   * Honors `$SHELL` when it is a supported POSIX shell, then falls back to the platform default
+   * (zsh on macOS, bash elsewhere) and finally sh (Alpine/BusyBox).
+   */
+  private probePosixShell(): PosixShellSpec | null {
+    for (const candidate of posixShellCandidates(process.platform, process.env.SHELL)) {
+      try {
+        const probe = spawnSync(candidate.command, ['-c', 'exit 0'], {
+          timeout: 3_000,
+          windowsHide: true,
+          stdio: 'ignore'
+        })
+        if (probe.status === 0) return candidate
+      } catch {
+        // Missing / non-executable candidate: try the next one
+      }
+    }
+    return null
+  }
+
+  /** Cached shell discovery for the current platform */
+  private probeShells(): ShellProbeState {
+    if (this.shellProbe) return this.shellProbe
+    this.shellProbe =
+      process.platform === 'win32'
+        ? { pwshAvailable: this.probePwsh(), posixShell: null }
+        : { pwshAvailable: false, posixShell: this.probePosixShell() }
+    return this.shellProbe
   }
 
   /** Open a session (used by tools and tests) */
@@ -215,20 +265,18 @@ export class TerminalSessionManager {
     }
 
     const requested: TerminalShell | undefined = options.shell
-    const pwsh = this.hasPwsh()
-    if (requested === 'pwsh' && (process.platform !== 'win32' || !pwsh)) {
-      return { ok: false, error: 'no-shell' }
-    }
-    if (requested === 'cmd' && process.platform !== 'win32') return { ok: false, error: 'no-shell' }
-    if (requested === 'sh' && process.platform === 'win32') return { ok: false, error: 'no-shell' }
-    const shell: ShellSpec =
-      requested === 'pwsh'
-        ? resolveShell('win32', true)
-        : requested === 'cmd'
-          ? resolveShell('win32', false)
-          : requested === 'sh'
-            ? resolveShell(process.platform, false)
-            : resolveShell(process.platform, pwsh)
+    const probe = this.probeShells()
+    const selection = selectTerminalShell(
+      process.platform,
+      requested,
+      probe.pwshAvailable,
+      {
+        posixShell: probe.posixShell,
+        cmdCommand: process.env.ComSpec || 'cmd.exe'
+      }
+    )
+    if (!selection) return { ok: false, error: 'no-shell' }
+    const shell: ShellSpec = selection.shell
 
     const cwd = path.resolve(options.workspaceRoot, options.cwd ?? '.')
     try {
@@ -243,6 +291,8 @@ export class TerminalSessionManager {
         cwd,
         env: { ...process.env, TERM: 'dumb', NO_COLOR: '1' },
         windowsHide: true,
+        // POSIX: own process group so terminate() can kill the whole tree via kill(-pid)
+        detached: process.platform !== 'win32',
         stdio: ['pipe', 'pipe', 'pipe']
       })
     } catch (err) {
@@ -317,7 +367,8 @@ export class TerminalSessionManager {
     return {
       ok: true,
       session: this.viewOf(session),
-      initOutput: init.output
+      initOutput: init.output,
+      ...(selection.fallbackFrom ? { fallbackFrom: selection.fallbackFrom } : {})
     }
   }
 
@@ -613,6 +664,16 @@ export class TerminalSessionManager {
         // Ignore: the process may have already exited
       }
       return
+    }
+    const pid = session.child.pid
+    if (process.platform !== 'win32' && typeof pid === 'number') {
+      try {
+        // The shell is a detached process-group leader on POSIX: negative pid targets its tree
+        process.kill(-pid, 'SIGKILL')
+        return
+      } catch {
+        // Process group already gone or not a group leader: fall back to the direct child
+      }
     }
     try {
       session.child.kill('SIGKILL')

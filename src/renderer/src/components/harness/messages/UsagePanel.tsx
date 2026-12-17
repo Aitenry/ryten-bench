@@ -72,10 +72,10 @@ const UsagePanel: React.FC<{ details: UsageDetails; width: number }> = ({ detail
       aria-label={t('harness.usagePanel.title')}
       style={{
         width,
-        background: token.colorBgElevated,
-        border: `1px solid ${token.colorBorderSecondary}`,
-        borderRadius: 10,
-        padding: '10px 12px',
+        background: 'var(--rb-confirm-surface)',
+        border: '1px solid var(--rb-confirm-border)',
+        borderRadius: 14,
+        padding: '12px 14px',
         boxShadow: token.boxShadowSecondary,
         pointerEvents: 'none'
       }}

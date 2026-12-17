@@ -1,10 +1,11 @@
 import { execFile } from 'child_process'
-import { existsSync, readdirSync } from 'fs'
-import { join } from 'path'
+import { accessSync, constants, existsSync, readdirSync, statSync } from 'fs'
+import { delimiter, join } from 'path'
 import { promisify } from 'util'
 import { app as electronApp, shell } from 'electron'
 import logger from 'electron-log'
 import { mainMessages } from '../../i18n'
+import { resolveProcessPath } from '../../platform/shell-path'
 import {
   detectApps,
   EXPLORER_ID,
@@ -83,15 +84,19 @@ async function scanWindowsInstallEntries(): Promise<WindowsInstallEntry[]> {
   }
 }
 
-/** Linux: `which <cmd>` → absolute path (not found / not executable both count as absent) */
+/** Linux: resolve a command on PATH without depending on an external `which` binary (minimal distros) */
 async function whichCommand(command: string): Promise<string | null> {
-  try {
-    const { stdout } = await execFileAsync('which', [command], { timeout: 5_000 })
-    const path = String(stdout).trim()
-    return path && existsSync(path) ? path : null
-  } catch {
-    return null
+  const dirs = resolveProcessPath().split(delimiter).filter(Boolean)
+  for (const dir of dirs) {
+    const candidate = join(dir, command)
+    try {
+      accessSync(candidate, constants.X_OK)
+      if (statSync(candidate).isFile()) return candidate
+    } catch {
+      // Missing / not executable in this directory: try the next PATH entry
+    }
   }
+  return null
 }
 
 /** Linux: ids of installed flatpak apps (no flatpak installed means none) */

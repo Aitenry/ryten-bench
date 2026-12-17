@@ -53,6 +53,78 @@ export function isJavaResourceRoot(path: string): boolean {
   return JAVA_RESOURCE_ROOT.test(stripTrailingSeparators(path))
 }
 
+/** Last segment of a path on either separator (`C:\repo\src` / `/repo/src/` → `src`). */
+export function basenameOfPath(inputPath: string): string {
+  const normalized = stripTrailingSeparators(inputPath.replace(/\\/g, '/'))
+  const index = normalized.lastIndexOf('/')
+  return index >= 0 ? normalized.slice(index + 1) : normalized
+}
+
+/** Platform-aware slash-normalized comparison key (used by the copy/rename helpers). */
+function comparablePath(value: string, platform: string): string {
+  const slashed = value.replace(/\\/g, '/').replace(/\/+$/, '')
+  return platform === 'win32' ? slashed.toLowerCase() : slashed
+}
+
+/**
+ * Workspace-relative path for display / clipboard copy: forward slashes, no leading slash, and
+ * an empty string for the workspace root itself.
+ */
+export function workspaceRelativePath(
+  workspacePath: string,
+  targetPath: string,
+  platform: string
+): string {
+  const root = workspacePath.replace(/\\/g, '/').replace(/\/+$/, '')
+  const target = targetPath.replace(/\\/g, '/').replace(/\/+$/, '')
+  const comparableRoot = comparablePath(root, platform)
+  const comparableTarget = comparablePath(target, platform)
+  if (comparableTarget === comparableRoot) return ''
+  if (comparableRoot && comparableTarget.startsWith(`${comparableRoot}/`)) {
+    return target.slice(root.length + 1)
+  }
+  return target.replace(/^\/+/, '')
+}
+
+/**
+ * Rewrite `targetPath` when it is `oldPrefix` itself or (for directories) below it.
+ *
+ * Used after a rename to keep expanded-tree keys, open tabs and selected paths pointing at the
+ * new entry. Paths outside the renamed branch are returned unchanged.
+ */
+export function replacePathPrefix(
+  targetPath: string,
+  oldPrefix: string,
+  newPrefix: string,
+  isDirectory: boolean,
+  platform: string
+): string {
+  const target = targetPath.replace(/\\/g, '/').replace(/\/+$/, '')
+  const old = oldPrefix.replace(/\\/g, '/').replace(/\/+$/, '')
+  const comparableTarget = comparablePath(target, platform)
+  const comparableOld = comparablePath(old, platform)
+  const matches = isDirectory
+    ? comparableTarget === comparableOld || comparableTarget.startsWith(`${comparableOld}/`)
+    : comparableTarget === comparableOld
+  if (!matches) return targetPath
+  const suffix = target.slice(old.length)
+  const separator = newPrefix.includes('\\') ? '\\' : '/'
+  const nextBase = newPrefix.replace(/[\\/]+$/, '')
+  return nextBase + (separator === '/' ? suffix : suffix.replace(/\//g, '\\'))
+}
+
+/** Whether `candidate` is `target` itself or (when `target` is a directory) lies below it. */
+export function isPathAtOrBelow(
+  candidate: string,
+  target: string,
+  isDirectory: boolean,
+  platform: string
+): boolean {
+  const candidateKey = comparablePath(candidate, platform)
+  const targetKey = comparablePath(target, platform)
+  return candidateKey === targetKey || (isDirectory && candidateKey.startsWith(`${targetKey}/`))
+}
+
 /** A package continues the chain only while it holds exactly one directory and nothing else */
 export function hasSingleDirectoryChild(entries: WorkspaceDirEntry[]): boolean {
   return entries.length === 1 && entries[0].isDirectory

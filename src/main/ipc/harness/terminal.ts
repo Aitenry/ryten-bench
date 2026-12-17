@@ -20,7 +20,6 @@ import logger from 'electron-log'
 import type { IpcHandlerMap } from '../register'
 import { MAX_SESSIONS_PER_TOPIC, terminalSessions } from '../../runtime/harness/terminal-sessions'
 import { getTopicById, getWorkspaceById } from '../../database/mapper/harness/harness'
-import { chatTopicDir, ensureChatTopicDir } from '../../services/harness/chat/workspace'
 import { safeSend } from '../../safe-send'
 
 export const TERMINAL_EVENTS = {
@@ -74,10 +73,6 @@ async function resolveScope(
   if (!topic) return fallback
   const workspace = await getWorkspaceById(topic.workspace_id).catch(() => null)
   if (!workspace?.path) return fallback
-  if (workspace.kind === 'chat') {
-    const cwd = await ensureChatTopicDir(topic.id).catch(() => chatTopicDir(topic.id))
-    return { ok: true, workspaceRoot: workspace.path, cwd }
-  }
   return { ok: true, workspaceRoot: workspace.path, cwd: workspace.path }
 }
 

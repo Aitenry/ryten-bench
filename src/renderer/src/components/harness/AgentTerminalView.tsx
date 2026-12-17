@@ -202,7 +202,7 @@ const AgentTerminalView: React.FC<AgentTerminalViewProps> = ({
   }
 
   const statusColor = running
-    ? token.colorPrimary
+    ? 'var(--rb-accent-blue)'
     : timedOut
       ? '#c98a2b'
       : session.status === 'exited'

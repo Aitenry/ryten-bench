@@ -28,7 +28,7 @@ const headerSubagentStatusText = (t: TFunction, breadcrumb: HeaderSubagentBreadc
 
 /** Subagent status color for the top bar breadcrumb (one semantic palette for dark/light, matching the background agent list) */
 const headerSubagentStatusColor = (breadcrumb: HeaderSubagentBreadcrumb): string => {
-  if (breadcrumb.status === 'running') return 'var(--rb-text)'
+  if (breadcrumb.status === 'running') return '#1677ff'
   if (breadcrumb.status === 'inactive') return '#8c8c8c'
   if (breadcrumb.lastStatus === 'failed') return '#ef4444'
   if (breadcrumb.lastStatus === 'killed') return '#8c8c8c'

@@ -396,7 +396,11 @@ const TerminalPanel: React.FC<TerminalPanelProps> = ({
       title: session.cwd,
       active: activeTabKind === 'ai' && session.sessionId === activeAgentSession?.sessionId,
       dotColor:
-        session.status === 'running' ? token.colorPrimary : session.alive ? '#49aa19' : '#b9bec7'
+        session.status === 'running'
+          ? 'var(--rb-accent-blue)'
+          : session.alive
+            ? '#49aa19'
+            : '#b9bec7'
     })),
     ...localSessions.map((session) => ({
       kind: 'local' as const,

@@ -133,7 +133,7 @@ const NotificationList: React.FC<NotificationListProps> = ({ onClose }) => {
           <Badge
             count={unreadCount}
             size="small"
-            style={{ background: token.colorPrimary, boxShadow: 'none' }}
+            style={{ background: 'var(--rb-accent-blue)', boxShadow: 'none' }}
           />
         )}
         <span style={{ flex: 1 }} />
@@ -174,12 +174,12 @@ const NotificationList: React.FC<NotificationListProps> = ({ onClose }) => {
             const iconColor = isDone
               ? token.colorSuccess
               : isBuilding
-                ? token.colorPrimary
+                ? 'var(--rb-accent-blue)'
                 : token.colorTextSecondary
             const iconBg = isDone
               ? token.colorSuccessBg
               : isBuilding
-                ? token.colorPrimaryBg
+                ? 'var(--rb-accent-blue-bg)'
                 : token.colorFillSecondary
 
             return (
@@ -255,7 +255,7 @@ const NotificationList: React.FC<NotificationListProps> = ({ onClose }) => {
                           height: 6,
                           flexShrink: 0,
                           borderRadius: '50%',
-                          background: token.colorPrimary
+                          background: 'var(--rb-accent-blue)'
                         }}
                       />
                     )}
@@ -319,7 +319,7 @@ const NotificationList: React.FC<NotificationListProps> = ({ onClose }) => {
                           <Progress
                             percent={percent}
                             size="small"
-                            strokeColor={token.colorPrimary}
+                            strokeColor="var(--rb-accent-blue)"
                             showInfo={false}
                             style={{ flex: 1, margin: 0 }}
                           />

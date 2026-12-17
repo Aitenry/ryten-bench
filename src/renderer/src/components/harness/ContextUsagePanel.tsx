@@ -78,10 +78,10 @@ const ContextUsagePanel: React.FC<ContextUsagePanelProps> = ({
       aria-label={t('harness.usageMeter.contextDetails')}
       style={{
         width: 320,
-        padding: '13px 14px 12px',
-        border: `1px solid ${token.colorBorderSecondary}`,
-        borderRadius: 12,
-        background: token.colorBgElevated,
+        padding: '14px 15px 13px',
+        border: '1px solid var(--rb-confirm-border)',
+        borderRadius: 14,
+        background: 'var(--rb-confirm-surface)',
         boxShadow: token.boxShadowSecondary
       }}
     >

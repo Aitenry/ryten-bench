@@ -144,6 +144,9 @@ async function fetchAuthorizedUserToken(
 
 /** Default gcloud ADC file location */
 function defaultAdcPath(): string {
+  if (process.env.CLOUDSDK_CONFIG) {
+    return join(process.env.CLOUDSDK_CONFIG, 'application_default_credentials.json')
+  }
   if (process.platform === 'win32' && process.env.APPDATA) {
     return join(process.env.APPDATA, 'gcloud', 'application_default_credentials.json')
   }

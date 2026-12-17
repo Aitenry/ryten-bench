@@ -12,6 +12,7 @@ import type {
 } from '../../../../shared/harness/types'
 import { harnessApi } from '../../api/harness'
 import { topBarEntryAriaLabel } from '../../utils/harness/topBarEntry'
+import { formatCompactTokens } from '../../utils/harness/usage'
 import { HARNESS_MENU_MAX_HEIGHT, HARNESS_MENU_WIDTH } from './menuSizing'
 import TopBarEntryContent from './TopBarEntryContent'
 
@@ -50,7 +51,7 @@ interface CollabButtonProps {
 /** Subagent status: text / color (same scheme as the old top-bar entry, minus the colored pills) */
 const agentStatus = (t: TFunction, agent: SubagentSessionRow): { text: string; color: string } => {
   if (agent.status === 'running')
-    return { text: t('harness.backgroundAgents.running'), color: 'var(--rb-text-secondary)' }
+    return { text: t('harness.backgroundAgents.running'), color: '#4096ff' }
   if (agent.status === 'inactive')
     return { text: t('harness.backgroundAgents.inactive'), color: '#8c8c8c' }
   if (agent.lastStatus === 'failed')
@@ -62,7 +63,7 @@ const agentStatus = (t: TFunction, agent: SubagentSessionRow): { text: string; c
 
 /** Task status dot colors: in progress blue / pending gold / completed green */
 const taskDotColor = (task: TeamTaskView): string => {
-  if (task.status === 'in_progress') return 'var(--rb-text-secondary)'
+  if (task.status === 'in_progress') return '#4096ff'
   if (task.status === 'completed') return '#73d13d'
   return '#d4a72c'
 }
@@ -70,7 +71,7 @@ const taskDotColor = (task: TeamTaskView): string => {
 /** Task status label + color (right side of a task row, same palette as the dot) */
 const taskStatusMeta = (t: TFunction, task: TeamTaskView): { text: string; color: string } => {
   if (task.status === 'in_progress') {
-    return { text: t('harness.collab.taskStatusInProgress'), color: 'var(--rb-text-secondary)' }
+    return { text: t('harness.collab.taskStatusInProgress'), color: '#4096ff' }
   }
   if (task.status === 'completed') {
     return { text: t('harness.collab.taskStatusCompleted'), color: '#73d13d' }
@@ -95,13 +96,6 @@ function splitAgentLabel(agent: SubagentSessionRow): { name: string; brief: stri
     return { name: agent.label.slice(0, enIndex), brief: agent.label.slice(enIndex + 2) }
   }
   return { name: agent.label, brief: '' }
-}
-
-/** Compact token count: raw below 1000, otherwise k with one decimal */
-function formatTokenCount(tokens: number): string {
-  if (tokens < 1000) return String(tokens)
-  if (tokens < 1_000_000) return `${(tokens / 1000).toFixed(1)}k`
-  return `${(tokens / 1_000_000).toFixed(1)}m`
 }
 
 const CollabButton: React.FC<CollabButtonProps> = ({
@@ -386,7 +380,7 @@ const CollabButton: React.FC<CollabButtonProps> = ({
                         }}
                       >
                         {t('harness.collab.agentUsage', {
-                          tokens: formatTokenCount(agent.totalTokens)
+                          tokens: formatCompactTokens(agent.totalTokens)
                         })}
                       </span>
                     ) : null}

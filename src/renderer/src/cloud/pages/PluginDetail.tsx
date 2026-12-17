@@ -7,7 +7,17 @@
  * pages under `pages/local/`.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { App, Button, Checkbox, Input, Modal, Table, Tooltip, theme } from '@renderer/ui'
+import {
+  App,
+  Button,
+  Checkbox,
+  Input,
+  Modal,
+  RiskConfirmDialog,
+  Table,
+  Tooltip,
+  theme
+} from '@renderer/ui'
 import type { TableProps } from '@renderer/ui'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
@@ -102,8 +112,9 @@ const PluginDetail: React.FC = () => {
   /**
    * Uninstall confirmation (user 2026-11-23: "uninstalling no longer has the checkbox to clear local data, it used to").
    *
-   * A controlled Modal instead of `modal.confirm`: the checkbox decides the `purgeData` passed to the main process,
-   * so it needs real state; the confirm button also needs a loading state (uninstall first revokes the cloud install record, up to a few seconds).
+   * Uses the shared RiskConfirmDialog instead of `modal.confirm`: the checkbox decides the
+   * `purgeData` passed to the main process, so it needs real state; the confirm button also needs
+   * a loading state (uninstall first revokes the cloud install record, up to a few seconds).
    */
   const [uninstallOpen, setUninstallOpen] = useState(false)
   const [purgeData, setPurgeData] = useState(false)
@@ -1393,62 +1404,43 @@ const PluginDetail: React.FC = () => {
       </Modal>
 
       {/* Uninstall confirmation: code and data are separate (the checkbox decides whether to purge data too) — unchecked by default = keep data */}
-      <Modal
+      <RiskConfirmDialog
         open={uninstallOpen}
         title={t('settings.plugins.uninstallTitle', { name })}
         okText={t('settings.plugins.uninstallConfirm')}
         cancelText={t('common.action.cancel')}
-        okButtonProps={{ danger: true }}
-        confirmLoading={uninstalling}
+        danger
+        loading={uninstalling}
         onOk={() => void confirmUninstall()}
         onCancel={() => {
           if (!uninstalling) setUninstallOpen(false)
         }}
-        width={460}
-        destroyOnHidden
       >
-        <div style={{ fontSize: 12.5, color: token.colorTextSecondary, lineHeight: 1.7 }}>
-          {t('settings.plugins.uninstallBody')}
-        </div>
-
-        <div style={{ display: 'flex', gap: 8, marginTop: 16, alignItems: 'flex-start' }}>
+        <p>{t('settings.plugins.uninstallBody')}</p>
+        <div className="rb-confirm-options">
           <Checkbox
+            className="rb-confirm-option"
             checked={purgeData}
             disabled={!canPurgePluginData}
             onChange={(event) => setPurgeData(event.target.checked)}
-            style={{ marginTop: 1 }}
-          />
-          {/* The whole text area is clickable: clicking the title/description is equivalent to clicking the box (no need to hit the 16px box precisely) */}
-          <div
-            style={{
-              cursor: canPurgePluginData ? 'pointer' : 'not-allowed',
-              userSelect: 'none',
-              opacity: canPurgePluginData ? 1 : 0.6
-            }}
-            onClick={() => canPurgePluginData && setPurgeData((value) => !value)}
           >
-            <div style={{ fontSize: 13, color: token.colorText }}>
-              {canPurgePluginData
-                ? t('settings.plugins.purgeCheckbox')
-                : t('settings.plugins.purgeUnavailable')}
-            </div>
-            <div
-              style={{
-                fontSize: 12,
-                color: token.colorTextTertiary,
-                lineHeight: 1.6,
-                marginTop: 2
-              }}
-            >
-              {!canPurgePluginData
-                ? t('settings.plugins.purgeUnavailableDetail')
-                : latticeReady && loggedIn
-                  ? t('settings.plugins.purgeDetailCloud')
-                  : t('settings.plugins.purgeDetail')}
-            </div>
-          </div>
+            <span className="rb-confirm-option__text">
+              <span className="rb-confirm-option__title">
+                {canPurgePluginData
+                  ? t('settings.plugins.purgeCheckbox')
+                  : t('settings.plugins.purgeUnavailable')}
+              </span>
+              <span className="rb-confirm-option__hint">
+                {!canPurgePluginData
+                  ? t('settings.plugins.purgeUnavailableDetail')
+                  : latticeReady && loggedIn
+                    ? t('settings.plugins.purgeDetailCloud')
+                    : t('settings.plugins.purgeDetail')}
+              </span>
+            </span>
+          </Checkbox>
         </div>
-      </Modal>
+      </RiskConfirmDialog>
 
       {/* Upload progress for publishing to the plugin hub (shares the same modal component as the plugin repository page) */}
       <UploadProgressModal open={uploadOpen} />

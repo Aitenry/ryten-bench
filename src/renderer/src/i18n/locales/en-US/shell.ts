@@ -19,7 +19,6 @@ export const enUSShell: typeof zhCNShell = {
     placeholder: 'Search plugins by name or description…',
     empty: 'No matching plugins (only enabled plugins with a page appear here)',
     hint: '↑↓ select · Enter open · Esc close',
-    shortcut: 'Ctrl/Cmd + K',
     menuItem: 'Plugin search'
   },
   titleBar: {

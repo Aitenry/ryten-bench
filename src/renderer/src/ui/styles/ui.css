@@ -242,18 +242,18 @@ body.rb-ui .ant-input-affix-wrapper-borderless:has(input:focus-visible) {
  * ------------------------------------------------------------------------ */
 
 body.rb-ui .ant-select-dropdown {
-  padding: 4px;
-  border: 1px solid var(--rb-border-secondary);
-  border-radius: 10px;
+  padding: 6px;
+  border: 1px solid var(--rb-confirm-border);
+  border-radius: 14px;
   background: var(--rb-popup-bg);
   box-shadow: var(--rb-shadow-secondary);
 }
 
 body.rb-ui .ant-select-dropdown .ant-select-item {
   min-height: 28px;
-  border-radius: 6px;
-  padding: 4px 8px;
-  font-size: 12.5px;
+  border-radius: 8px;
+  padding: 4px 10px;
+  font-size: 13px;
 }
 
 body.rb-ui .ant-select-dropdown .ant-select-item.ant-select-item-option-active:not(.ant-select-item-option-disabled) {
@@ -292,23 +292,30 @@ body.rb-ui .ant-select-multiple .ant-select-selection-item {
  * ------------------------------------------------------------------------ */
 
 body.rb-ui .ant-dropdown .ant-dropdown-menu {
-  padding: 4px;
-  border: 1px solid var(--rb-border-secondary);
-  border-radius: 10px;
+  padding: 6px;
+  border: 1px solid var(--rb-confirm-border);
+  border-radius: 14px;
   background: var(--rb-popup-bg);
   box-shadow: var(--rb-shadow-secondary);
+  /* Tighter than antd's stock `calc(100vh - 85px)` cap, which still lets a menu anchored
+     mid-page run past the bottom edge. Long menus (e.g. a segment's changed-file list) stay
+     inside the viewport and scroll internally so every item remains reachable. */
+  max-height: min(420px, calc(100vh - 24px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 body.rb-ui .ant-dropdown .ant-dropdown-menu-item,
 body.rb-ui .ant-dropdown .ant-dropdown-menu-submenu-title {
   min-height: 30px;
-  padding: 5px 8px;
-  border-radius: 6px;
-  font-size: 12.5px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  font-size: 13px;
   gap: 8px;
 }
 
 body.rb-ui .ant-dropdown .ant-dropdown-menu-item:hover,
+body.rb-ui .ant-dropdown .ant-dropdown-menu-item.ant-dropdown-menu-item-active,
 body.rb-ui .ant-dropdown .ant-dropdown-menu-submenu-title:hover {
   background: var(--rb-fill-tertiary);
 }
@@ -318,13 +325,48 @@ body.rb-ui .ant-dropdown .ant-dropdown-menu-submenu-title .anticon {
   color: var(--rb-text-tertiary);
 }
 
-body.rb-ui .ant-dropdown .ant-dropdown-menu-item-danger {
-  color: var(--rb-error);
+body.rb-ui .ant-dropdown .ant-dropdown-menu-item:hover .ant-dropdown-menu-item-icon,
+body.rb-ui .ant-dropdown .ant-dropdown-menu-item.ant-dropdown-menu-item-active .ant-dropdown-menu-item-icon,
+body.rb-ui .ant-dropdown .ant-dropdown-menu-submenu-title:hover .anticon {
+  color: var(--rb-confirm-body);
+}
+
+body.rb-ui .ant-dropdown .ant-dropdown-menu-item-extra,
+body.rb-ui .ant-dropdown .ant-dropdown-menu-submenu-title .ant-dropdown-menu-item-extra {
+  color: var(--rb-confirm-close);
+  font-size: 11.5px;
+}
+
+/*
+ * Danger rows: antd v6's status style paints a solid error slab with white text on hover
+ * (`.ant-dropdown .ant-dropdown-menu .ant-dropdown-menu-item-danger:not(...):hover`), which both
+ * clashed with the translucent popup language and left the icon grey. Use a stronger selector to
+ * keep the icon and label in the same readable danger hue with a soft tinted hover fill in both
+ * themes.
+ */
+body.rb-ui .ant-dropdown .ant-dropdown-menu .ant-dropdown-menu-item.ant-dropdown-menu-item-danger:not(.ant-dropdown-menu-item-disabled) {
+  color: var(--rb-danger-text);
+}
+
+body.rb-ui .ant-dropdown .ant-dropdown-menu .ant-dropdown-menu-item.ant-dropdown-menu-item-danger:not(.ant-dropdown-menu-item-disabled) .ant-dropdown-menu-item-icon,
+body.rb-ui .ant-dropdown .ant-dropdown-menu .ant-dropdown-menu-item.ant-dropdown-menu-item-danger:not(.ant-dropdown-menu-item-disabled) .ant-dropdown-menu-item-icon .anticon,
+body.rb-ui .ant-dropdown .ant-dropdown-menu .ant-dropdown-menu-item.ant-dropdown-menu-item-danger:not(.ant-dropdown-menu-item-disabled) .anticon {
+  color: inherit;
+}
+
+body.rb-ui .ant-dropdown .ant-dropdown-menu .ant-dropdown-menu-item.ant-dropdown-menu-item-danger:not(.ant-dropdown-menu-item-disabled):hover,
+body.rb-ui .ant-dropdown .ant-dropdown-menu .ant-dropdown-menu-item.ant-dropdown-menu-item-danger:not(.ant-dropdown-menu-item-disabled).ant-dropdown-menu-item-active {
+  color: var(--rb-danger-text-hover);
+  background: var(--rb-danger-hover-bg);
+}
+
+body.rb-ui .ant-dropdown .ant-dropdown-menu .ant-dropdown-menu-item.ant-dropdown-menu-item-danger.ant-dropdown-menu-item-disabled {
+  color: var(--rb-text-quaternary);
 }
 
 body.rb-ui .ant-dropdown .ant-dropdown-menu-item-divider,
 body.rb-ui .ant-dropdown .ant-dropdown-menu-item-group-title {
-  border-color: var(--rb-border-secondary);
+  border-color: var(--rb-confirm-border);
   color: var(--rb-text-quaternary);
   font-size: 11px;
 }
@@ -339,11 +381,11 @@ body.rb-ui .ant-dropdown .ant-dropdown-menu-submenu-title {
  * ------------------------------------------------------------------------ */
 
 body.rb-ui .ant-tooltip .ant-tooltip-container {
-  border: 1px solid var(--rb-border-secondary);
-  border-radius: 8px;
+  border: 1px solid var(--rb-confirm-border);
+  border-radius: 10px;
   background: var(--rb-tooltip-bg);
   color: var(--rb-tooltip-fg);
-  padding: 5px 8px;
+  padding: 6px 9px;
   font-size: 12px;
   line-height: 1.5;
   box-shadow: var(--rb-shadow-secondary);
@@ -359,27 +401,105 @@ body.rb-ui .ant-tooltip .ant-tooltip-arrow::before {
 
 body.rb-ui .ant-popover .ant-popover-container,
 body.rb-ui .ant-popover .ant-popover-inner {
-  border: 1px solid var(--rb-border-secondary);
-  border-radius: 10px;
+  border: 1px solid var(--rb-confirm-border);
+  border-radius: 14px;
   background: var(--rb-popup-bg);
   box-shadow: var(--rb-shadow-secondary);
 }
 
 body.rb-ui .ant-popover .ant-popover-title {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
-  border-bottom: 1px solid var(--rb-border-secondary);
+  border-bottom: 1px solid var(--rb-confirm-border);
   padding-bottom: 8px;
   margin-bottom: 8px;
 }
 
 body.rb-ui .ant-popover .ant-popover-inner-content {
-  font-size: 12.5px;
-  color: var(--rb-text-secondary);
+  font-size: 13px;
+  color: var(--rb-confirm-body);
+}
+
+/*
+ * Popconfirm shares the risk-confirmation card language in compact anchored form: confirm
+ * surface, 16px radius, amber outline alert icon, 14px/600 title, 13px description and the
+ * same outlined-cancel/danger-primary buttons.
+ */
+body.rb-ui .ant-popconfirm .ant-popover-container,
+body.rb-ui .ant-popconfirm .ant-popover-inner {
+  padding: 16px;
+  border: 1px solid var(--rb-confirm-border);
+  border-radius: 16px;
+  background: var(--rb-confirm-surface);
+  box-shadow: var(--rb-shadow-secondary);
+}
+
+body.rb-ui .ant-popconfirm .ant-popover-arrow::before {
+  background: var(--rb-confirm-surface);
 }
 
 body.rb-ui .ant-popconfirm .ant-popconfirm-inner-content {
-  font-size: 12.5px;
+  color: var(--rb-confirm-body);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+body.rb-ui .ant-popconfirm .ant-popconfirm-message {
+  margin-bottom: 0;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+body.rb-ui .ant-popconfirm .ant-popconfirm-message-icon {
+  flex: 0 0 16px;
+  display: inline-flex;
+  margin-top: 1px;
+  color: var(--rb-confirm-warning);
+}
+
+body.rb-ui .ant-popconfirm .ant-popconfirm-message-icon svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+
+body.rb-ui .ant-popconfirm .ant-popconfirm-message-icon .anticon {
+  margin-inline-end: 0;
+  font-size: 16px;
+}
+
+body.rb-ui .ant-popconfirm .ant-popconfirm-title {
+  color: var(--rb-confirm-title);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 22px;
+}
+
+body.rb-ui .ant-popconfirm .ant-popconfirm-description {
+  margin-top: 4px;
+  color: var(--rb-confirm-body);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+body.rb-ui .ant-popconfirm .ant-popconfirm-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+body.rb-ui .ant-popconfirm .ant-popconfirm-buttons .ant-btn + .ant-btn {
+  margin-inline-start: 0;
+}
+
+body.rb-ui .ant-popconfirm .ant-popconfirm-buttons .ant-btn {
+  height: 32px;
+  min-width: 60px;
+  padding: 0 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
 }
 
 /* ---------------------------------------------------------------------------
@@ -387,52 +507,80 @@ body.rb-ui .ant-popconfirm .ant-popconfirm-inner-content {
  * ------------------------------------------------------------------------ */
 
 body.rb-ui .ant-modal .ant-modal-container {
-  border: 1px solid var(--rb-border-secondary);
-  border-radius: 12px;
-  background: var(--rb-bg-elevated);
+  border: 1px solid var(--rb-confirm-border);
+  border-radius: 20px;
+  background: var(--rb-confirm-surface);
   box-shadow: var(--rb-shadow-secondary);
   padding: 0;
   overflow: hidden;
 }
 
 body.rb-ui .ant-modal .ant-modal-header {
-  padding: 16px 20px 0;
+  margin: 0;
+  padding: 24px 60px 0 24px;
   border-bottom: none;
   background: transparent;
 }
 
 body.rb-ui .ant-modal .ant-modal-title {
-  font-size: 15px;
+  color: var(--rb-confirm-title);
+  font-size: 16px;
   font-weight: 600;
-  letter-spacing: -0.01em;
-  color: var(--rb-text);
+  line-height: 24px;
+  letter-spacing: -0.003em;
 }
 
 body.rb-ui .ant-modal .ant-modal-body {
-  padding: 14px 20px;
-  font-size: 12.5px;
-  color: var(--rb-text-secondary);
+  padding: 16px 24px 20px;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--rb-confirm-body);
+}
+
+body.rb-ui .ant-modal .ant-modal-body:last-child {
+  padding-bottom: 24px;
 }
 
 body.rb-ui .ant-modal .ant-modal-footer {
   margin-top: 0;
-  padding: 12px 20px 16px;
-  border-top: 1px solid var(--rb-border-secondary);
+  padding: 0 24px 24px;
+  border-top: none;
   background: transparent;
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+body.rb-ui .ant-modal .ant-modal-footer > .ant-btn + .ant-btn {
+  margin-inline-start: 0;
+}
+
+body.rb-ui .ant-modal .ant-modal-footer .ant-btn {
+  height: 36px;
+  min-width: 72px;
+  padding: 0 24px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1;
 }
 
 body.rb-ui .ant-modal .ant-modal-close {
-  top: 13px;
-  inset-inline-end: 13px;
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
-  color: var(--rb-text-tertiary);
+  top: 22px;
+  inset-inline-end: 24px;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  color: var(--rb-confirm-close);
 }
 
 body.rb-ui .ant-modal .ant-modal-close:hover {
   background: var(--rb-fill-tertiary);
-  color: var(--rb-text);
+  color: var(--rb-confirm-title);
+}
+
+body.rb-ui .ant-modal .ant-modal-close-icon {
+  font-size: 14px;
 }
 
 body.rb-ui .ant-modal .ant-modal-close:focus-visible {
@@ -445,34 +593,420 @@ body.rb-ui .ant-modal-mask {
   background: var(--rb-mask);
 }
 
-/* Confirm dialogs are compact: keep the confirm body's own padding, no footer divider. */
+/* ---------------------------------------------------------------------------
+ * Risk confirmation (Modal.confirm)
+ * ---------------------------------------------------------------------------
+ * Shared language for destructive / risky confirmations: 440px card, 20px radius, elevated
+ * confirm surface, 24px padding, amber outline alert icon inline with the title, 14px body and
+ * 36px action buttons. The layout keeps antd's confirm DOM: `.ant-modal-confirm-paragraph`
+ * becomes `display: contents` so icon + title share the first grid row and the content spans the
+ * full card width underneath (instead of indenting under the title).
+ */
+
+body.rb-ui .ant-modal-confirm {
+  min-width: min(440px, calc(100vw - 32px));
+}
+
+body.rb-ui .ant-modal-confirm .ant-modal-container {
+  border: 1px solid var(--rb-confirm-border);
+  border-radius: 20px;
+  background: var(--rb-confirm-surface);
+  box-shadow: var(--rb-shadow-secondary);
+}
+
 body.rb-ui .ant-modal-confirm .ant-modal-body {
-  padding: 8px 20px 4px;
+  padding: 24px;
+  color: var(--rb-confirm-body);
+}
+
+body.rb-ui .ant-modal-confirm .ant-modal-close {
+  top: 22px;
+  inset-inline-end: 24px;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  color: var(--rb-confirm-close);
+}
+
+body.rb-ui .ant-modal-confirm .ant-modal-close:hover {
+  background: var(--rb-fill-tertiary);
+  color: var(--rb-confirm-title);
+}
+
+body.rb-ui .ant-modal-confirm .ant-modal-close-icon {
+  font-size: 14px;
+}
+
+body.rb-ui .ant-modal-confirm .ant-modal-confirm-body {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  column-gap: 10px;
+  row-gap: 16px;
+  align-items: start;
+}
+
+body.rb-ui .ant-modal-confirm .ant-modal-confirm-body > .anticon,
+body.rb-ui .ant-modal-confirm .ant-modal-confirm-body > .rb-confirm-icon {
+  grid-column: 1;
+  grid-row: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin: 4px 0 0;
+  font-size: 16px;
+  line-height: 1;
+  color: var(--rb-confirm-warning);
+}
+
+body.rb-ui .ant-modal-confirm .ant-modal-confirm-body > .rb-confirm-icon svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+
+body.rb-ui .ant-modal-confirm-error .ant-modal-confirm-body > .anticon {
+  color: var(--rb-error);
+}
+
+body.rb-ui .ant-modal-confirm-success .ant-modal-confirm-body > .anticon {
+  color: var(--rb-success);
+}
+
+body.rb-ui .ant-modal-confirm-info .ant-modal-confirm-body > .anticon {
+  color: var(--rb-info);
+}
+
+body.rb-ui .ant-modal-confirm .ant-modal-confirm-body-no-icon {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+body.rb-ui .ant-modal-confirm .ant-modal-confirm-paragraph {
+  display: contents;
+}
+
+body.rb-ui .ant-modal-confirm .ant-modal-confirm-title {
+  grid-column: 2;
+  grid-row: 1;
+  padding-inline-end: 40px;
+  color: var(--rb-confirm-title);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 24px;
+  letter-spacing: -0.003em;
+}
+
+body.rb-ui .ant-modal-confirm .ant-modal-confirm-body-no-icon .ant-modal-confirm-title {
+  grid-column: 1;
+}
+
+body.rb-ui .ant-modal-confirm .ant-modal-confirm-content {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  margin: 0;
+  max-width: none;
+  color: var(--rb-confirm-body);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+body.rb-ui .ant-modal-confirm .ant-modal-confirm-btns {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+body.rb-ui .ant-modal-confirm .ant-modal-confirm-btns .ant-btn {
+  height: 36px;
+  min-width: 72px;
+  padding: 0 24px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1;
+}
+
+body.rb-ui .ant-modal-confirm .ant-modal-confirm-btns .ant-btn + .ant-btn {
+  margin-inline-start: 0;
+}
+
+/*
+ * Stateful risk confirmations (RiskConfirmDialog) reuse the same card language through the
+ * `.rb-confirm-modal` class on a controlled antd Modal. The header (icon + title) uses the
+ * regular Modal header slot; body copy, optional option rows and the action row mirror the
+ * imperative confirm geometry above.
+ */
+
+body.rb-ui .rb-confirm-modal {
+  min-width: min(440px, calc(100vw - 32px));
+}
+
+body.rb-ui .rb-confirm-modal .ant-modal-container {
+  border: 1px solid var(--rb-confirm-border);
+  border-radius: 20px;
+  background: var(--rb-confirm-surface);
+  box-shadow: var(--rb-shadow-secondary);
+}
+
+body.rb-ui .rb-confirm-modal .ant-modal-header {
+  margin: 0;
+  padding: 24px 60px 0 24px;
+  border-bottom: none;
+  background: transparent;
+}
+
+body.rb-ui .rb-confirm-modal .ant-modal-title {
+  color: var(--rb-confirm-title);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 24px;
+  letter-spacing: -0.003em;
+}
+
+body.rb-ui .rb-confirm-modal .rb-confirm-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+  vertical-align: top;
+}
+
+body.rb-ui .rb-confirm-modal .rb-confirm-heading > .rb-confirm-icon {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--rb-confirm-warning);
+}
+
+body.rb-ui .rb-confirm-modal .rb-confirm-heading > .rb-confirm-icon svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+
+body.rb-ui .rb-confirm-modal .ant-modal-body {
+  padding: 16px 24px 24px;
+}
+
+body.rb-ui .rb-confirm-modal .rb-confirm-content {
+  color: var(--rb-confirm-body);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+body.rb-ui .rb-confirm-modal .rb-confirm-content p {
+  margin: 0;
+}
+
+body.rb-ui .rb-confirm-modal .ant-modal-close {
+  top: 22px;
+  inset-inline-end: 24px;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  color: var(--rb-confirm-close);
+}
+
+body.rb-ui .rb-confirm-modal .ant-modal-close:hover {
+  background: var(--rb-fill-tertiary);
+  color: var(--rb-confirm-title);
+}
+
+body.rb-ui .rb-confirm-modal .ant-modal-close-icon {
+  font-size: 14px;
+}
+
+body.rb-ui .rb-confirm-modal .rb-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+body.rb-ui .rb-confirm-modal .rb-confirm-actions .ant-btn {
+  height: 36px;
+  min-width: 72px;
+  padding: 0 24px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1;
+}
+
+body.rb-ui .rb-confirm-modal .rb-confirm-actions .ant-btn + .ant-btn {
+  margin-inline-start: 0;
+}
+
+/* Optional option rows (checkbox + label + hint) inside stateful confirmations. */
+body.rb-ui .rb-confirm-modal .rb-confirm-options {
+  margin-top: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+body.rb-ui .rb-confirm-modal .rb-confirm-option {
+  display: flex;
+  align-items: flex-start;
+  margin: 0;
+  color: var(--rb-confirm-body);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+body.rb-ui .rb-confirm-modal .rb-confirm-option > .ant-checkbox {
+  align-self: flex-start;
+  margin-top: 3px;
+}
+
+body.rb-ui .rb-confirm-modal .rb-confirm-option__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  line-height: 22px;
+}
+
+body.rb-ui .rb-confirm-modal .rb-confirm-option__title {
+  color: var(--rb-confirm-body);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+body.rb-ui .rb-confirm-modal .rb-confirm-option__hint {
+  color: var(--rb-confirm-close);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+body.rb-ui .rb-confirm-modal .rb-confirm-option__hint--danger {
+  color: var(--rb-error);
+}
+
+body.rb-ui .rb-confirm-modal .rb-confirm-option:has(.ant-checkbox-disabled),
+body.rb-ui .rb-confirm-modal .rb-confirm-option.ant-checkbox-wrapper-disabled {
+  cursor: not-allowed;
+}
+
+body.rb-ui .rb-confirm-modal .rb-confirm-option:has(.ant-checkbox-disabled) .rb-confirm-option__text,
+body.rb-ui .rb-confirm-modal .rb-confirm-option.ant-checkbox-wrapper-disabled .rb-confirm-option__text {
+  opacity: 0.6;
+}
+
+/* ---------------------------------------------------------------------------
+ * Popup action buttons (translucent)
+ * ---------------------------------------------------------------------------
+ * Action controls inside popup windows use soft translucent fills instead of opaque slabs:
+ * default/confirm actions get a neutral translucent pill, danger actions (delete/uninstall) get
+ * an error-tinted translucent fill with a lighter error label, and cancel stays a quiet outlined
+ * translucent button. Applies to regular modals, confirm dialogs, stateful risk confirmations,
+ * popconfirms and drawers.
+ */
+
+body.rb-ui :is(.ant-modal .ant-modal-footer, .ant-modal-confirm .ant-modal-confirm-btns, .rb-confirm-modal .rb-confirm-actions, .ant-popconfirm .ant-popconfirm-buttons, .ant-drawer) .ant-btn.ant-btn-color-default.ant-btn-variant-outlined {
+  border-color: var(--rb-confirm-cancel-border);
+  background: var(--rb-cancel-surface);
+  color: var(--rb-confirm-cancel-text);
+  box-shadow: inset 0 1px 0 var(--rb-cancel-highlight);
+}
+
+body.rb-ui :is(.ant-modal .ant-modal-footer, .ant-modal-confirm .ant-modal-confirm-btns, .rb-confirm-modal .rb-confirm-actions, .ant-popconfirm .ant-popconfirm-buttons, .ant-drawer) .ant-btn.ant-btn-color-default.ant-btn-variant-outlined:not(:disabled):hover {
+  border-color: var(--rb-border-strong);
+  background: var(--rb-cancel-surface-hover);
+  color: var(--rb-confirm-cancel-text);
+  box-shadow: inset 0 1px 0 var(--rb-cancel-highlight);
+}
+
+body.rb-ui :is(.ant-modal .ant-modal-footer, .ant-modal-confirm .ant-modal-confirm-btns, .rb-confirm-modal .rb-confirm-actions, .ant-popconfirm .ant-popconfirm-buttons, .ant-drawer) .ant-btn.ant-btn-color-primary.ant-btn-variant-solid {
+  border-color: var(--rb-action-border);
+  background: var(--rb-action-surface);
+  color: var(--rb-action-fg);
+  box-shadow: inset 0 1px 0 var(--rb-action-highlight);
+}
+
+body.rb-ui :is(.ant-modal .ant-modal-footer, .ant-modal-confirm .ant-modal-confirm-btns, .rb-confirm-modal .rb-confirm-actions, .ant-popconfirm .ant-popconfirm-buttons, .ant-drawer) .ant-btn.ant-btn-color-primary.ant-btn-variant-solid:not(:disabled):hover {
+  border-color: var(--rb-border-strong);
+  background: var(--rb-action-surface-hover);
+  color: var(--rb-action-fg);
+  box-shadow: inset 0 1px 0 var(--rb-action-highlight);
+}
+
+body.rb-ui :is(.ant-modal .ant-modal-footer, .ant-modal-confirm .ant-modal-confirm-btns, .rb-confirm-modal .rb-confirm-actions, .ant-popconfirm .ant-popconfirm-buttons, .ant-drawer) .ant-btn.ant-btn-color-primary.ant-btn-variant-solid:not(:disabled):active {
+  background: var(--rb-action-surface-active);
+}
+
+body.rb-ui :is(.ant-modal .ant-modal-footer, .ant-modal-confirm .ant-modal-confirm-btns, .rb-confirm-modal .rb-confirm-actions, .ant-popconfirm .ant-popconfirm-buttons, .ant-drawer) .ant-btn.ant-btn-color-dangerous.ant-btn-variant-solid,
+body.rb-ui :is(.ant-modal .ant-modal-footer, .ant-modal-confirm .ant-modal-confirm-btns, .rb-confirm-modal .rb-confirm-actions, .ant-popconfirm .ant-popconfirm-buttons, .ant-drawer) .ant-btn.ant-btn-dangerous.ant-btn-variant-solid {
+  border-color: var(--rb-danger-border);
+  background: var(--rb-danger-surface);
+  color: var(--rb-danger-fg);
+  box-shadow: inset 0 1px 0 var(--rb-danger-highlight);
+}
+
+body.rb-ui :is(.ant-modal .ant-modal-footer, .ant-modal-confirm .ant-modal-confirm-btns, .rb-confirm-modal .rb-confirm-actions, .ant-popconfirm .ant-popconfirm-buttons, .ant-drawer) .ant-btn.ant-btn-color-dangerous.ant-btn-variant-solid:not(:disabled):hover,
+body.rb-ui :is(.ant-modal .ant-modal-footer, .ant-modal-confirm .ant-modal-confirm-btns, .rb-confirm-modal .rb-confirm-actions, .ant-popconfirm .ant-popconfirm-buttons, .ant-drawer) .ant-btn.ant-btn-dangerous.ant-btn-variant-solid:not(:disabled):hover {
+  border-color: var(--rb-danger-border);
+  background: var(--rb-danger-surface-hover);
+  color: var(--rb-danger-fg);
+  box-shadow: inset 0 1px 0 var(--rb-danger-highlight);
+}
+
+body.rb-ui :is(.ant-modal .ant-modal-footer, .ant-modal-confirm .ant-modal-confirm-btns, .rb-confirm-modal .rb-confirm-actions, .ant-popconfirm .ant-popconfirm-buttons, .ant-drawer) .ant-btn.ant-btn-color-dangerous.ant-btn-variant-solid:not(:disabled):active,
+body.rb-ui :is(.ant-modal .ant-modal-footer, .ant-modal-confirm .ant-modal-confirm-btns, .rb-confirm-modal .rb-confirm-actions, .ant-popconfirm .ant-popconfirm-buttons, .ant-drawer) .ant-btn.ant-btn-dangerous.ant-btn-variant-solid:not(:disabled):active {
+  background: var(--rb-danger-surface-active);
+}
+
+body.rb-ui :is(.ant-modal .ant-modal-footer, .ant-modal-confirm .ant-modal-confirm-btns, .rb-confirm-modal .rb-confirm-actions, .ant-popconfirm .ant-popconfirm-buttons, .ant-drawer) .ant-btn:disabled {
+  border-color: transparent;
+  background: var(--rb-fill-quaternary);
+  color: var(--rb-text-quaternary);
+  box-shadow: none;
 }
 
 body.rb-ui .ant-drawer .ant-drawer-section,
 body.rb-ui .ant-drawer .ant-drawer-content {
-  background: var(--rb-bg-elevated);
+  background: var(--rb-confirm-surface);
 }
 
 body.rb-ui .ant-drawer .ant-drawer-header {
-  padding: 14px 18px;
-  border-bottom: 1px solid var(--rb-border-secondary);
+  padding: 20px 24px;
+  border-bottom: 1px solid var(--rb-confirm-border);
 }
 
 body.rb-ui .ant-drawer .ant-drawer-title {
-  font-size: 14px;
+  color: var(--rb-confirm-title);
+  font-size: 16px;
   font-weight: 600;
+  line-height: 24px;
 }
 
 body.rb-ui .ant-drawer .ant-drawer-body {
-  padding: 18px;
-  font-size: 12.5px;
+  padding: 18px 24px 24px;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--rb-confirm-body);
 }
 
 body.rb-ui .ant-drawer .ant-drawer-footer {
-  border-top: 1px solid var(--rb-border-secondary);
-  padding: 12px 18px;
+  border-top: 1px solid var(--rb-confirm-border);
+  padding: 16px 24px;
+}
+
+body.rb-ui .ant-drawer .ant-drawer-close {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  color: var(--rb-confirm-close);
+}
+
+body.rb-ui .ant-drawer .ant-drawer-close:hover {
+  background: var(--rb-fill-tertiary);
+  color: var(--rb-confirm-title);
 }
 
 /* ---------------------------------------------------------------------------
@@ -480,28 +1014,29 @@ body.rb-ui .ant-drawer .ant-drawer-footer {
  * ------------------------------------------------------------------------ */
 
 body.rb-ui .ant-message .ant-message-notice {
-  border: 1px solid var(--rb-border-secondary);
-  border-radius: 10px;
-  background: var(--rb-bg-elevated);
+  border: 1px solid var(--rb-confirm-border);
+  border-radius: 14px;
+  background: var(--rb-confirm-surface);
   box-shadow: var(--rb-shadow-secondary);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 body.rb-ui .ant-notification .ant-notification-notice {
-  border: 1px solid var(--rb-border-secondary);
-  border-radius: 12px;
-  background: var(--rb-bg-elevated);
+  border: 1px solid var(--rb-confirm-border);
+  border-radius: 16px;
+  background: var(--rb-confirm-surface);
   box-shadow: var(--rb-shadow-secondary);
 }
 
 body.rb-ui .ant-notification .ant-notification-notice-title {
-  font-size: 13px;
+  color: var(--rb-confirm-title);
+  font-size: 14px;
   font-weight: 600;
 }
 
 body.rb-ui .ant-notification .ant-notification-notice-description {
-  font-size: 12px;
-  color: var(--rb-text-secondary);
+  font-size: 13px;
+  color: var(--rb-confirm-body);
 }
 
 /* ---------------------------------------------------------------------------
@@ -530,43 +1065,54 @@ body.rb-ui .ant-switch.ant-switch-disabled {
   opacity: 0.45;
 }
 
-/* antd v6 renders the checkbox box directly on `.ant-checkbox` (no `.ant-checkbox-inner`). */
-body.rb-ui .ant-checkbox {
+/* antd v6 renders the checkbox box directly on the control element (no `.ant-checkbox-inner`).
+ * Tree nodes use the separate `.ant-tree-checkbox` prefix and get antd's own generated colors,
+ * where the dark theme's white primary fills the box while the checkmark stays white — so tree
+ * checkboxes must share every rule here or the checked state reads as a blank white blob. */
+body.rb-ui .ant-checkbox,
+body.rb-ui .ant-tree-checkbox {
   border-radius: 5px;
   border-color: var(--rb-border);
   background: transparent;
 }
 
-body.rb-ui .ant-checkbox:hover {
+body.rb-ui .ant-checkbox:hover,
+body.rb-ui .ant-tree-checkbox:hover {
   border-color: var(--rb-border-strong);
 }
 
-body.rb-ui .ant-checkbox-checked {
+body.rb-ui .ant-checkbox-checked,
+body.rb-ui .ant-tree-checkbox-checked {
   background: var(--rb-control-on);
   border-color: var(--rb-control-on);
 }
 
-body.rb-ui .ant-checkbox-checked::after {
+body.rb-ui .ant-checkbox-checked::after,
+body.rb-ui .ant-tree-checkbox-checked::after {
   border-color: var(--rb-control-on-fg);
 }
 
 body.rb-ui .ant-checkbox-wrapper:hover .ant-checkbox,
-body.rb-ui .ant-checkbox:hover {
+body.rb-ui .ant-checkbox:hover,
+body.rb-ui .ant-tree-checkbox:hover {
   border-color: var(--rb-border-strong);
 }
 
 body.rb-ui .ant-checkbox-wrapper:hover .ant-checkbox-checked,
-body.rb-ui .ant-checkbox-checked:hover {
+body.rb-ui .ant-checkbox-checked:hover,
+body.rb-ui .ant-tree-checkbox-checked:hover {
   background: var(--rb-control-on-hover);
   border-color: var(--rb-control-on-hover);
 }
 
-body.rb-ui .ant-checkbox-indeterminate {
+body.rb-ui .ant-checkbox-indeterminate,
+body.rb-ui .ant-tree-checkbox-indeterminate {
   background: transparent;
   border-color: var(--rb-border);
 }
 
-body.rb-ui .ant-checkbox-indeterminate::after {
+body.rb-ui .ant-checkbox-indeterminate::after,
+body.rb-ui .ant-tree-checkbox-indeterminate::after {
   background: var(--rb-text-secondary);
 }
 
@@ -1002,14 +1548,14 @@ body.rb-ui .ant-form .ant-form-item-extra {
  * ------------------------------------------------------------------------ */
 
 body.rb-ui .ant-picker-dropdown {
-  border: 1px solid var(--rb-border-secondary);
-  border-radius: 10px;
+  border: 1px solid var(--rb-confirm-border);
+  border-radius: 14px;
   background: var(--rb-popup-bg);
   box-shadow: var(--rb-shadow-secondary);
 }
 
 body.rb-ui .ant-picker-dropdown .ant-picker-panel-container {
-  border-radius: 10px;
+  border-radius: 14px;
   background: transparent;
   box-shadow: none;
 }
@@ -1021,8 +1567,8 @@ body.rb-ui .ant-picker-dropdown .ant-picker-time-panel-container {
 }
 
 body.rb-ui .ant-picker-dropdown .ant-picker-header {
-  border-bottom: 1px solid var(--rb-border-secondary);
-  color: var(--rb-text);
+  border-bottom: 1px solid var(--rb-confirm-border);
+  color: var(--rb-confirm-title);
 }
 
 body.rb-ui .ant-picker-dropdown .ant-picker-cell .ant-picker-cell-inner {

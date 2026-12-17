@@ -1,7 +1,16 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import {
+  RiArrowDownSLine,
   RiArrowRightSLine,
   RiCheckLine,
+  RiCollapseDiagonalLine,
+  RiDeleteBin6Line,
+  RiEditLine,
+  RiExternalLinkLine,
+  RiFileAddLine,
+  RiFileCopyLine,
+  RiFileTextLine,
+  RiFolderAddLine,
   RiFolder3Fill,
   RiFolder3Line,
   RiFolderOpenFill,
@@ -9,13 +18,24 @@ import {
 } from '@remixicon/react'
 import { getFileIcon } from '../../utils/harness/fileIcons'
 import { useTranslation } from '@renderer/i18n'
+import { useMessage } from '@renderer/hooks/useMessage'
 import { harnessApi } from '../../api/harness'
 import {
+  basenameOfPath,
+  isPathAtOrBelow,
   isJavaPackagePath,
   isJavaResourceRoot,
   isJavaSourceRoot,
-  loadPackageChain
+  loadPackageChain,
+  replacePathPrefix,
+  workspaceRelativePath
 } from '../../utils/harness/workspaceTree'
+import {
+  normalizeWorkspaceEntryName,
+  type WorkspaceEntryKind,
+  type WorkspaceEntryOpResult
+} from '@shared/harness/workspace-entry'
+import FileExplorerMenu, { type ExplorerMenuEntry } from './FileExplorerMenu'
 import './file-explorer.css'
 
 export interface FileEntry {
@@ -59,6 +79,23 @@ interface FileExplorerProps {
    * "collapsed content gets collapsed again after refreshing".
    */
   fsEvent?: { nonce: number; paths: string[] } | null
+  /** Explorer file operations (implemented by WorkspacePanel: confirmation, toasts, open-tab sync) */
+  onCreateEntry: (
+    parentPath: string,
+    name: string,
+    kind: WorkspaceEntryKind
+  ) => Promise<WorkspaceEntryOpResult>
+  onRenameEntry: (
+    targetPath: string,
+    newName: string,
+    isDirectory: boolean
+  ) => Promise<WorkspaceEntryOpResult>
+  onDeleteEntry: (
+    targetPath: string,
+    name: string,
+    isDirectory: boolean
+  ) => Promise<WorkspaceEntryOpResult>
+  onRevealEntry: (targetPath: string) => Promise<WorkspaceEntryOpResult>
 }
 
 interface TreeNode extends FileEntry {
@@ -76,6 +113,24 @@ interface TreeNode extends FileEntry {
 interface VisibleRow {
   node: TreeNode
   depth: number
+}
+
+type EditingState =
+  | { mode: 'create'; parentPath: string; kind: WorkspaceEntryKind; value: string }
+  | {
+      mode: 'rename'
+      nodePath: string
+      originalName: string
+      isDirectory: boolean
+      value: string
+    }
+
+type ExplorerMenuTarget = { type: 'root' } | { type: 'node'; node: TreeNode }
+
+interface ExplorerMenuState {
+  x: number
+  y: number
+  target: ExplorerMenuTarget
 }
 
 /** Persistence key for the expanded state (isolated per workspace) */
@@ -101,6 +156,7 @@ function nodeHasPath(node: TreeNode, wanted: string): boolean {
   return node.packageChain?.some((path) => normalizePath(path) === wanted) ?? false
 }
 
+/** Does `candidate` equal `target`, or sit below it when `target` is a directory? */
 /**
  * IntelliJ-style Java package icon: an outlined folder with a dot in the middle.
  * Plain folders use the filled amber icon so packages remain distinguishable at a glance.
@@ -133,12 +189,19 @@ const FileExplorer: React.FC<FileExplorerProps> = ({
   pendingTotal = 0,
   pendingFiles = 0,
   onKeepAllPending,
-  fsEvent
+  fsEvent,
+  onCreateEntry,
+  onRenameEntry,
+  onDeleteEntry,
+  onRevealEntry
 }) => {
   const [rootNodes, setRootNodes] = useState<TreeNode[]>([])
   const [loading, setLoading] = useState(false)
   const [selectedPath, setSelectedPath] = useState<string | null>(activeFilePath ?? null)
+  const [editing, setEditing] = useState<EditingState | null>(null)
+  const [menu, setMenu] = useState<ExplorerMenuState | null>(null)
   const { t } = useTranslation()
+  const { viewMessage } = useMessage()
   /** Current snapshot of the tree: revealPath needs to read/load child nodes level by level without triggering extra renders */
   const rootNodesRef = useRef<TreeNode[]>([])
   rootNodesRef.current = rootNodes
@@ -152,6 +215,11 @@ const FileExplorer: React.FC<FileExplorerProps> = ({
   const saveTimerRef = useRef<number | null>(null)
   /** The tree receives keyboard focus for arrow-key navigation (see handleTreeKeyDown) */
   const scrollRef = useRef<HTMLDivElement>(null)
+  /** Shared input for inline create / rename rows */
+  const editInputRef = useRef<HTMLInputElement | null>(null)
+  /** Guards inline editing against double submits and blur-after-cancel */
+  const submittingRef = useRef(false)
+  const editingCancelledRef = useRef(false)
 
   const fetchDir = useCallback(async (dirPath: string): Promise<FileEntry[]> => {
     return harnessApi.workspace.listDir(dirPath)
@@ -266,28 +334,31 @@ const FileExplorer: React.FC<FileExplorerProps> = ({
    * Key point: **preserve the expanded state** — reload and expand level by level from expandedRef;
    * this is the direct fix for "collapsed content gets collapsed again after refreshing the explorer".
    */
-  const loadRoot = useCallback(() => {
-    if (!workspacePath) return
-    setLoading(true)
-    let cancelled = false
-    listTree(workspacePath)
-      .then(async (nodes) => {
-        await restoreExpanded(nodes, () => cancelled)
-        if (cancelled) return
-        setRootNodes(nodes)
-      })
-      // Previously there was no catch here, so a deleted directory / permission error produced an unhandled rejection and a blank UI
-      .catch((err) => {
-        console.error('Failed to load workspace root:', err)
-        if (!cancelled) setRootNodes([])
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [workspacePath, listTree, restoreExpanded])
+  const loadRoot = useCallback(
+    (showLoading = true) => {
+      if (!workspacePath) return
+      if (showLoading) setLoading(true)
+      let cancelled = false
+      listTree(workspacePath)
+        .then(async (nodes) => {
+          await restoreExpanded(nodes, () => cancelled)
+          if (cancelled) return
+          setRootNodes(nodes)
+        })
+        // Previously there was no catch here, so a deleted directory / permission error produced an unhandled rejection and a blank UI
+        .catch((err) => {
+          console.error('Failed to load workspace root:', err)
+          if (!cancelled) setRootNodes([])
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false)
+        })
+      return () => {
+        cancelled = true
+      }
+    },
+    [workspacePath, listTree, restoreExpanded]
+  )
 
   // Workspace change: first read back this workspace's expanded state, then load the root directory
   useEffect(() => {
@@ -304,6 +375,8 @@ const FileExplorer: React.FC<FileExplorerProps> = ({
     } catch {
       // Treat a parse failure as "everything collapsed"
     }
+    setEditing(null)
+    setMenu(null)
     setSelectedPath(null)
     const cancel = loadRoot()
     return cancel
@@ -537,6 +610,27 @@ const FileExplorer: React.FC<FileExplorerProps> = ({
     return visibleRows.findIndex((row) => normalizePath(row.node.path) === wanted)
   }, [visibleRows, selectedPath])
 
+  /** Where the inline "new entry" draft row appears when creating inside an expanded folder/root */
+  const draftPlacement = useMemo<{ index: number; depth: number } | null>(() => {
+    if (!editing || editing.mode !== 'create') return null
+    const parentNorm = normalizePath(editing.parentPath)
+    if (parentNorm === normalizePath(workspacePath)) {
+      return { index: visibleRows.length, depth: 0 }
+    }
+    const parentIndex = visibleRows.findIndex((row) => normalizePath(row.node.path) === parentNorm)
+    if (parentIndex < 0) return { index: visibleRows.length, depth: 0 }
+    const parentDepth = visibleRows[parentIndex].depth
+    let end = parentIndex
+    for (
+      let index = parentIndex + 1;
+      index < visibleRows.length && visibleRows[index].depth > parentDepth;
+      index += 1
+    ) {
+      end = index
+    }
+    return { index: end + 1, depth: parentDepth + 1 }
+  }, [editing, visibleRows, workspacePath])
+
   const selectRowAt = useCallback(
     (index: number): void => {
       const row = visibleRows[index]
@@ -550,8 +644,418 @@ const FileExplorer: React.FC<FileExplorerProps> = ({
     [visibleRows]
   )
 
-  /** Arrow keys follow IntelliJ's project view: up/down move, right expands, left collapses/parent */
+  /** Keep expanded-folder keys pointing at a renamed directory and its descendants */
+  const remapExpandedPaths = useCallback(
+    (oldPath: string, newPath: string, isDirectory: boolean): void => {
+      if (!isDirectory) return
+      const oldNorm = normalizePath(oldPath)
+      const newNorm = normalizePath(newPath)
+      const next = new Set<string>()
+      for (const key of expandedRef.current) {
+        next.add(normalizePath(replacePathPrefix(key, oldNorm, newNorm, true, window.api.platform)))
+      }
+      expandedRef.current = next
+      persistExpanded()
+    },
+    [persistExpanded]
+  )
+
+  const pruneExpandedPaths = useCallback(
+    (targetPath: string, isDirectory: boolean): void => {
+      const targetNorm = normalizePath(targetPath)
+      const next = new Set<string>()
+      for (const key of expandedRef.current) {
+        if (key === targetNorm) continue
+        if (isDirectory && key.startsWith(`${targetNorm}/`)) continue
+        next.add(key)
+      }
+      expandedRef.current = next
+      persistExpanded()
+    },
+    [persistExpanded]
+  )
+
+  const cancelEditing = useCallback((): void => {
+    editingCancelledRef.current = true
+    submittingRef.current = false
+    setEditing(null)
+  }, [])
+
+  const collapseAll = useCallback((): void => {
+    const clear = (nodes: TreeNode[]): void => {
+      for (const node of nodes) {
+        node.expanded = false
+        if (node.children) clear(node.children)
+      }
+    }
+    clear(rootNodesRef.current)
+    expandedRef.current = new Set()
+    persistExpanded()
+    setRootNodes([...rootNodesRef.current])
+    cancelEditing()
+    setMenu(null)
+  }, [cancelEditing, persistExpanded])
+
+  const ensureExpanded = useCallback(
+    async (node: TreeNode): Promise<boolean> => {
+      if (!node.isDirectory) return false
+      if (!node.loaded) {
+        try {
+          node.children = await listTree(node.path)
+          node.loaded = true
+        } catch (err) {
+          console.error('Failed to expand directory:', err)
+          return false
+        }
+      }
+      if (!node.expanded) {
+        node.expanded = true
+        expandedRef.current.add(normalizePath(node.path))
+        persistExpanded()
+        setRootNodes([...rootNodesRef.current])
+      }
+      return true
+    },
+    [listTree, persistExpanded]
+  )
+
+  const beginCreate = useCallback(
+    async (kind: WorkspaceEntryKind, parentNode: TreeNode | null): Promise<void> => {
+      setMenu(null)
+      if (parentNode) {
+        if (!parentNode.isDirectory) return
+        if (!(await ensureExpanded(parentNode))) return
+      }
+      editingCancelledRef.current = false
+      submittingRef.current = false
+      setEditing({
+        mode: 'create',
+        parentPath: parentNode ? parentNode.path : workspacePath,
+        kind,
+        value: ''
+      })
+    },
+    [ensureExpanded, workspacePath]
+  )
+
+  const beginRename = useCallback((node: TreeNode): void => {
+    setMenu(null)
+    editingCancelledRef.current = false
+    submittingRef.current = false
+    setSelectedPath(node.path)
+    const actualName = basenameOfPath(node.path)
+    setEditing({
+      mode: 'rename',
+      nodePath: node.path,
+      originalName: actualName,
+      isDirectory: node.isDirectory,
+      value: actualName
+    })
+  }, [])
+
+  const focusEditInput = useCallback((): void => {
+    requestAnimationFrame(() => {
+      editInputRef.current?.focus()
+      editInputRef.current?.select()
+    })
+  }, [])
+
+  const commitEditing = useCallback(async (): Promise<void> => {
+    const current = editing
+    if (!current || submittingRef.current) return
+    if (editingCancelledRef.current) {
+      editingCancelledRef.current = false
+      return
+    }
+    const name = normalizeWorkspaceEntryName(current.value)
+    if (!name) {
+      cancelEditing()
+      return
+    }
+    if (current.mode === 'rename' && name === current.originalName) {
+      cancelEditing()
+      return
+    }
+    submittingRef.current = true
+    try {
+      if (current.mode === 'create') {
+        const result = await onCreateEntry(current.parentPath, name, current.kind)
+        if (!result.ok) {
+          focusEditInput()
+          return
+        }
+        editingCancelledRef.current = true
+        setEditing(null)
+        setSelectedPath(result.path)
+        loadRoot(false)
+        if (current.kind === 'file') onOpenFile(result.path, name)
+        return
+      }
+      const result = await onRenameEntry(current.nodePath, name, current.isDirectory)
+      if (!result.ok) {
+        focusEditInput()
+        return
+      }
+      editingCancelledRef.current = true
+      remapExpandedPaths(current.nodePath, result.path, current.isDirectory)
+      setEditing(null)
+      setSelectedPath(result.path)
+      loadRoot(false)
+    } finally {
+      submittingRef.current = false
+    }
+  }, [
+    cancelEditing,
+    editing,
+    focusEditInput,
+    loadRoot,
+    onCreateEntry,
+    onOpenFile,
+    onRenameEntry,
+    remapExpandedPaths
+  ])
+
+  // Focus and select the inline input whenever a create / rename session starts.
+  const editingIdentity = editing
+    ? editing.mode === 'create'
+      ? `create:${editing.parentPath}:${editing.kind}`
+      : `rename:${editing.nodePath}`
+    : null
+  useEffect(() => {
+    if (!editingIdentity) return
+    focusEditInput()
+  }, [editingIdentity, focusEditInput])
+
+  const handleEditKeyDown = (event: React.KeyboardEvent<HTMLInputElement>): void => {
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      event.stopPropagation()
+      void commitEditing()
+      return
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      cancelEditing()
+      return
+    }
+    event.stopPropagation()
+  }
+
+  const handleEditBlur = (): void => {
+    void commitEditing()
+  }
+
+  const requestDelete = useCallback(
+    async (node: TreeNode): Promise<void> => {
+      setMenu(null)
+      if (
+        editing &&
+        editing.mode === 'rename' &&
+        normalizePath(editing.nodePath) === normalizePath(node.path)
+      ) {
+        cancelEditing()
+      }
+      const result = await onDeleteEntry(node.path, node.name, node.isDirectory)
+      if (!result.ok) return
+      pruneExpandedPaths(node.path, node.isDirectory)
+      if (
+        selectedPath &&
+        isPathAtOrBelow(selectedPath, node.path, node.isDirectory, window.api.platform)
+      ) {
+        const parentPath = parentOf(node.path)
+        setSelectedPath(
+          normalizePath(parentPath) === normalizePath(workspacePath) ? null : parentPath
+        )
+      }
+      loadRoot(false)
+    },
+    [
+      cancelEditing,
+      editing,
+      loadRoot,
+      onDeleteEntry,
+      pruneExpandedPaths,
+      selectedPath,
+      workspacePath
+    ]
+  )
+
+  const copyText = useCallback(
+    async (value: string, successMessage: string): Promise<void> => {
+      if (!value) return
+      try {
+        await navigator.clipboard.writeText(value)
+        viewMessage('workspace-explorer-copy', 'success', successMessage)
+      } catch {
+        viewMessage('workspace-explorer-copy', 'error', t('common.action.copyFailed'))
+      }
+    },
+    [t, viewMessage]
+  )
+
+  const openRowMenu = useCallback(
+    (event: React.MouseEvent, node: TreeNode): void => {
+      event.preventDefault()
+      event.stopPropagation()
+      if (editing) cancelEditing()
+      setSelectedPath(node.path)
+      setMenu({ x: event.clientX, y: event.clientY, target: { type: 'node', node } })
+    },
+    [cancelEditing, editing]
+  )
+
+  const openRootMenu = useCallback(
+    (event: React.MouseEvent): void => {
+      event.preventDefault()
+      if (editing) cancelEditing()
+      setMenu({ x: event.clientX, y: event.clientY, target: { type: 'root' } })
+    },
+    [cancelEditing, editing]
+  )
+
+  const closeMenu = useCallback((): void => setMenu(null), [])
+
+  const buildMenuItems = (target: ExplorerMenuTarget): ExplorerMenuEntry[] => {
+    const items: ExplorerMenuEntry[] = []
+    if (target.type === 'node') {
+      const { node } = target
+      if (node.isDirectory) {
+        items.push(
+          {
+            key: 'new-file',
+            label: t('harness.fileExplorer.newFile'),
+            icon: <RiFileAddLine size={14} />,
+            onSelect: () => void beginCreate('file', node)
+          },
+          {
+            key: 'new-folder',
+            label: t('harness.fileExplorer.newFolder'),
+            icon: <RiFolderAddLine size={14} />,
+            onSelect: () => void beginCreate('directory', node)
+          },
+          { type: 'separator', key: 'sep-create' },
+          {
+            key: 'toggle-expanded',
+            label: node.expanded
+              ? t('harness.fileExplorer.collapse')
+              : t('harness.fileExplorer.expand'),
+            icon: node.expanded ? <RiArrowDownSLine size={14} /> : <RiArrowRightSLine size={14} />,
+            onSelect: () => void toggleExpand(node)
+          },
+          { type: 'separator', key: 'sep-entry' }
+        )
+      } else {
+        items.push(
+          {
+            key: 'open',
+            label: t('harness.fileExplorer.open'),
+            icon: <RiFileTextLine size={14} />,
+            hint: 'Enter',
+            onSelect: () => onOpenFile(node.path, node.name)
+          },
+          { type: 'separator', key: 'sep-entry' }
+        )
+      }
+      items.push(
+        {
+          key: 'rename',
+          label: t('harness.fileExplorer.rename'),
+          icon: <RiEditLine size={14} />,
+          hint: 'F2',
+          onSelect: () => beginRename(node)
+        },
+        {
+          key: 'delete',
+          label: t('harness.fileExplorer.delete'),
+          icon: <RiDeleteBin6Line size={14} />,
+          hint: 'Del',
+          danger: true,
+          onSelect: () => void requestDelete(node)
+        },
+        { type: 'separator', key: 'sep-clipboard' },
+        {
+          key: 'copy-path',
+          label: t('harness.fileExplorer.copyPath'),
+          icon: <RiFileCopyLine size={14} />,
+          onSelect: () => void copyText(node.path, t('harness.fileExplorer.copiedPath'))
+        },
+        {
+          key: 'copy-relative-path',
+          label: t('harness.fileExplorer.copyRelativePath'),
+          icon: <RiFileCopyLine size={14} />,
+          onSelect: () =>
+            void copyText(
+              workspaceRelativePath(workspacePath, node.path, window.api.platform),
+              t('harness.fileExplorer.copiedRelativePath')
+            )
+        },
+        {
+          key: 'reveal',
+          label: t('harness.fileExplorer.revealInFileManager'),
+          icon: <RiExternalLinkLine size={14} />,
+          onSelect: () => void onRevealEntry(node.path)
+        }
+      )
+      return items
+    }
+    items.push(
+      {
+        key: 'new-file',
+        label: t('harness.fileExplorer.newFile'),
+        icon: <RiFileAddLine size={14} />,
+        onSelect: () => void beginCreate('file', null)
+      },
+      {
+        key: 'new-folder',
+        label: t('harness.fileExplorer.newFolder'),
+        icon: <RiFolderAddLine size={14} />,
+        onSelect: () => void beginCreate('directory', null)
+      },
+      { type: 'separator', key: 'sep-root' },
+      {
+        key: 'copy-path',
+        label: t('harness.fileExplorer.copyPath'),
+        icon: <RiFileCopyLine size={14} />,
+        onSelect: () => void copyText(workspacePath, t('harness.fileExplorer.copiedPath'))
+      },
+      {
+        key: 'reveal',
+        label: t('harness.fileExplorer.revealInFileManager'),
+        icon: <RiExternalLinkLine size={14} />,
+        onSelect: () => void onRevealEntry(workspacePath)
+      },
+      { type: 'separator', key: 'sep-root-actions' },
+      {
+        key: 'refresh',
+        label: t('harness.fileExplorer.refresh'),
+        icon: <RiRefreshLine size={14} />,
+        onSelect: () => loadRoot()
+      },
+      {
+        key: 'collapse-all',
+        label: t('harness.fileExplorer.collapseAll'),
+        icon: <RiCollapseDiagonalLine size={14} />,
+        onSelect: collapseAll
+      }
+    )
+    return items
+  }
+
+  const openKeyboardMenu = (row: VisibleRow, index: number): void => {
+    const element = scrollRef.current?.querySelector<HTMLElement>(`[data-row-index="${index}"]`)
+    const rect = element?.getBoundingClientRect()
+    setMenu({
+      x: rect ? rect.left + 24 : 24,
+      y: rect ? rect.bottom : 24,
+      target: { type: 'node', node: row.node }
+    })
+  }
+
+  /** Arrow keys follow IntelliJ's project view; F2 / Delete / Menu open the standard row actions */
   const handleTreeKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
+    const targetTag = (event.target as HTMLElement | null)?.tagName
+    if (targetTag === 'INPUT' || targetTag === 'TEXTAREA') return
     if (visibleRows.length === 0) return
     const row = selectedIndex >= 0 ? visibleRows[selectedIndex] : null
     switch (event.key) {
@@ -603,6 +1107,26 @@ const FileExplorer: React.FC<FileExplorerProps> = ({
         event.preventDefault()
         setSelectedPath(row.node.path)
         void toggleExpand(row.node)
+        break
+      case 'F2':
+        if (!row) return
+        event.preventDefault()
+        beginRename(row.node)
+        break
+      case 'Delete':
+        if (!row) return
+        event.preventDefault()
+        void requestDelete(row.node)
+        break
+      case 'ContextMenu':
+        if (!row) return
+        event.preventDefault()
+        openKeyboardMenu(row, selectedIndex)
+        break
+      case 'F10':
+        if (!row || !event.shiftKey) return
+        event.preventDefault()
+        openKeyboardMenu(row, selectedIndex)
         break
       default:
         break
@@ -672,30 +1196,110 @@ const FileExplorer: React.FC<FileExplorerProps> = ({
     return <FolderIcon size={15} style={{ color: folderColor, flexShrink: 0 }} />
   }
 
+  const renderEditInput = (mode: 'create' | 'rename'): React.ReactNode => {
+    const draftKind = editing?.mode === 'create' ? editing.kind : 'file'
+    const placeholder =
+      draftKind === 'directory'
+        ? t('harness.fileExplorer.newFolderPlaceholder')
+        : t('harness.fileExplorer.newFilePlaceholder')
+    return (
+      <input
+        ref={editInputRef}
+        className="rb-tree-input"
+        data-explorer-input={mode}
+        value={editing?.value ?? ''}
+        placeholder={mode === 'create' ? placeholder : undefined}
+        aria-label={mode === 'create' ? placeholder : t('harness.fileExplorer.rename')}
+        spellCheck={false}
+        autoComplete="off"
+        onChange={(event) => {
+          const value = event.target.value
+          setEditing((current) => {
+            if (!current) return current
+            if (current.mode === 'create') return { ...current, value }
+            return { ...current, value }
+          })
+        }}
+        onKeyDown={handleEditKeyDown}
+        onBlur={handleEditBlur}
+        onClick={(event) => event.stopPropagation()}
+        onDoubleClick={(event) => event.stopPropagation()}
+        onMouseDown={(event) => event.stopPropagation()}
+        onContextMenu={(event) => event.stopPropagation()}
+      />
+    )
+  }
+
+  const renderDraftRow = (depth: number): React.ReactNode => {
+    const kind = editing?.mode === 'create' ? editing.kind : 'file'
+    return (
+      <div
+        key="__explorer_draft__"
+        className="rb-file-explorer-row rb-file-explorer-row--editing"
+        data-draft-row="1"
+        role="treeitem"
+        aria-level={depth + 1}
+        style={{ paddingLeft: 6 + depth * 16 }}
+        onClick={(event) => event.stopPropagation()}
+        onMouseDown={(event) => event.stopPropagation()}
+        onContextMenu={(event) => {
+          event.preventDefault()
+          event.stopPropagation()
+        }}
+      >
+        <span className="rb-tree-chevron" style={{ visibility: 'hidden' }}>
+          <RiArrowRightSLine size={14} />
+        </span>
+        {kind === 'directory' ? (
+          <RiFolder3Fill size={15} style={{ color: folderColor, flexShrink: 0 }} />
+        ) : (
+          <RiFileTextLine
+            size={15}
+            style={{ color: isDarkMode ? '#9aa0a6' : '#6e7781', flexShrink: 0 }}
+          />
+        )}
+        {renderEditInput('create')}
+      </div>
+    )
+  }
+
   const renderRow = (row: VisibleRow, index: number): React.ReactNode => {
     const { node, depth } = row
     const isSelected =
       selectedPath !== null && normalizePath(selectedPath) === normalizePath(node.path)
+    const isRenaming =
+      editing?.mode === 'rename' && normalizePath(editing.nodePath) === normalizePath(node.path)
     const pendingCount = !node.isDirectory ? (pendingByPath?.get(node.path) ?? 0) : 0
     const dirPending = node.isDirectory && pendingDirs.has(normalizePath(node.path))
     return (
       <div
         key={node.path}
         data-row-index={index}
+        data-path={node.path}
+        data-kind={node.isDirectory ? 'directory' : 'file'}
         role="treeitem"
         aria-level={depth + 1}
         aria-selected={isSelected}
         aria-expanded={node.isDirectory ? node.expanded : undefined}
-        className={`rb-file-explorer-row${isSelected ? ' is-selected' : ''}`}
+        className={`rb-file-explorer-row${isSelected ? ' is-selected' : ''}${isRenaming ? ' is-editing' : ''}`}
         style={{ paddingLeft: 6 + depth * 16 }}
-        title={node.path}
-        draggable
+        title={isRenaming ? undefined : node.path}
+        draggable={!isRenaming}
         onClick={() => {
+          if (isRenaming) return
           setSelectedPath(node.path)
           scrollRef.current?.focus({ preventScroll: true })
           void toggleExpand(node)
         }}
         onDragStart={(e) => handleDragStart(e, node)}
+        onContextMenu={(event) => {
+          if (isRenaming) {
+            event.preventDefault()
+            event.stopPropagation()
+            return
+          }
+          openRowMenu(event, node)
+        }}
       >
         <span
           className={`rb-tree-chevron${node.expanded ? ' is-open' : ''}`}
@@ -710,42 +1314,60 @@ const FileExplorer: React.FC<FileExplorerProps> = ({
               const { Icon, color } = getFileIcon(node.path, isDarkMode)
               return <Icon size={15} style={{ color, flexShrink: 0 }} />
             })()}
-        <span className="rb-tree-label">{node.name}</span>
-        <div className="flex-1" />
-        {pendingCount > 0 && (
-          <span
-            className="rb-pending-count shrink-0 tabular-nums"
-            style={{
-              fontSize: 10,
-              lineHeight: '14px',
-              padding: '0 4px',
-              borderRadius: 7,
-              color: isDarkMode ? '#9ecf8a' : '#2f6b4f',
-              background: isDarkMode ? 'rgba(120,190,140,0.16)' : 'rgba(70,150,100,0.14)'
-            }}
-          >
-            {pendingCount}
-          </span>
-        )}
-        {dirPending && (
-          <span
-            className="rb-pending-dot shrink-0"
-            style={{
-              width: 6,
-              height: 6,
-              borderRadius: '50%',
-              background: isDarkMode ? '#9ecf8a' : '#4a8f5b'
-            }}
-          />
+        {isRenaming ? (
+          renderEditInput('rename')
+        ) : (
+          <>
+            <span className="rb-tree-label">{node.name}</span>
+            <div className="flex-1" />
+            {pendingCount > 0 && (
+              <span
+                className="rb-pending-count shrink-0 tabular-nums"
+                style={{
+                  fontSize: 10,
+                  lineHeight: '14px',
+                  padding: '0 4px',
+                  borderRadius: 7,
+                  color: isDarkMode ? '#9ecf8a' : '#2f6b4f',
+                  background: isDarkMode ? 'rgba(120,190,140,0.16)' : 'rgba(70,150,100,0.14)'
+                }}
+              >
+                {pendingCount}
+              </span>
+            )}
+            {dirPending && (
+              <span
+                className="rb-pending-dot shrink-0"
+                style={{
+                  width: 6,
+                  height: 6,
+                  borderRadius: '50%',
+                  background: isDarkMode ? '#9ecf8a' : '#4a8f5b'
+                }}
+              />
+            )}
+          </>
         )}
       </div>
     )
   }
 
+  /** Toolbar "new file/folder" target: selected folder, the selected file's parent, or root */
+  const toolbarTargetDirectory = (): TreeNode | null => {
+    if (!selectedPath) return null
+    if (normalizePath(selectedPath) === normalizePath(workspacePath)) return null
+    const node = findNode(selectedPath)
+    if (!node) return null
+    if (node.isDirectory) return node
+    const parentPath = parentOf(node.path)
+    if (normalizePath(parentPath) === normalizePath(workspacePath)) return null
+    const parentNode = findNode(parentPath)
+    return parentNode && parentNode.isDirectory ? parentNode : null
+  }
+
   return (
     <div className="flex flex-col h-full overflow-hidden" style={{ background: colorBgContainer }}>
-      {/* Toolbar: the pinned tab already names the view, so this row shows which folder is open
-          plus the review entry and the refresh action */}
+      {/* Toolbar: workspace folder name, review entry, create / collapse / refresh actions */}
       <div
         className="flex items-center gap-1.5 px-2 shrink-0"
         style={{
@@ -792,9 +1414,49 @@ const FileExplorer: React.FC<FileExplorerProps> = ({
             </button>
           )}
           <button
-            className="flex items-center justify-center w-6 h-6 rounded-md hover:opacity-70 transition-opacity shrink-0"
-            onClick={loadRoot}
+            type="button"
+            className="rb-explorer-tool"
+            data-explorer-action="new-file"
+            onClick={() => void beginCreate('file', toolbarTargetDirectory())}
+            title={t('harness.fileExplorer.newFile')}
+            aria-label={t('harness.fileExplorer.newFile')}
+            style={{ color: colorTextTertiary }}
+          >
+            <RiFileAddLine size={14} />
+          </button>
+          <button
+            type="button"
+            className="rb-explorer-tool"
+            data-explorer-action="new-folder"
+            onClick={() => void beginCreate('directory', toolbarTargetDirectory())}
+            title={t('harness.fileExplorer.newFolder')}
+            aria-label={t('harness.fileExplorer.newFolder')}
+            style={{ color: colorTextTertiary }}
+          >
+            <RiFolderAddLine size={14} />
+          </button>
+          <button
+            type="button"
+            className="rb-explorer-tool"
+            data-explorer-action="collapse-all"
+            onClick={collapseAll}
+            title={t('harness.fileExplorer.collapseAll')}
+            aria-label={t('harness.fileExplorer.collapseAll')}
+            style={{ color: colorTextTertiary }}
+          >
+            <RiCollapseDiagonalLine size={14} />
+          </button>
+          <button
+            type="button"
+            className="rb-explorer-tool"
+            data-explorer-action="refresh"
+            onClick={() => {
+              cancelEditing()
+              setMenu(null)
+              loadRoot()
+            }}
             title={t('harness.fileExplorer.refresh')}
+            aria-label={t('harness.fileExplorer.refresh')}
             style={{ color: colorTextTertiary }}
           >
             <RiRefreshLine size={14} />
@@ -811,8 +1473,6 @@ const FileExplorer: React.FC<FileExplorerProps> = ({
             '--rb-text': colorText,
             '--rb-muted': colorTextTertiary,
             '--rb-hover': isDarkMode ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.055)',
-            '--rb-selection': isDarkMode ? '#4e78cc' : '#3574f0',
-            '--rb-focus': isDarkMode ? '#6f9fe8' : '#3574f0',
             paddingTop: 4,
             paddingBottom: 8,
             overflowX: 'hidden',
@@ -823,19 +1483,39 @@ const FileExplorer: React.FC<FileExplorerProps> = ({
         aria-label={t('harness.fileExplorer.tabTitle')}
         tabIndex={0}
         onKeyDown={handleTreeKeyDown}
+        onContextMenu={openRootMenu}
       >
         {loading ? (
           <p className="text-xs text-center py-6" style={{ color: colorTextTertiary }}>
             {t('harness.fileExplorer.loading')}
           </p>
-        ) : rootNodes.length === 0 ? (
+        ) : rootNodes.length === 0 && !draftPlacement ? (
           <p className="text-xs text-center py-6" style={{ color: colorTextTertiary }}>
             {t('harness.fileExplorer.empty')}
           </p>
         ) : (
-          visibleRows.map((row, index) => renderRow(row, index))
+          <>
+            {visibleRows.map((row, index) => (
+              <React.Fragment key={`${row.node.path}:${index}`}>
+                {draftPlacement?.index === index ? renderDraftRow(draftPlacement.depth) : null}
+                {renderRow(row, index)}
+              </React.Fragment>
+            ))}
+            {draftPlacement && draftPlacement.index >= visibleRows.length
+              ? renderDraftRow(draftPlacement.depth)
+              : null}
+          </>
         )}
       </div>
+      {menu ? (
+        <FileExplorerMenu
+          x={menu.x}
+          y={menu.y}
+          items={buildMenuItems(menu.target)}
+          ariaLabel={t('harness.fileExplorer.menuLabel')}
+          onClose={closeMenu}
+        />
+      ) : null}
     </div>
   )
 }

@@ -54,6 +54,7 @@ import EditorFindBar from './EditorFindBar'
 import ImageCaptionModal from './ImageCaptionModal'
 import { useTranslation, Trans } from '@renderer/i18n'
 import { FIND_OWNER_PROPS, isFindShortcut } from '@renderer/utils/find-shortcut'
+import { formatShortcut, matchesShortcut } from '@renderer/utils/platform'
 import 'katex/dist/katex.min.css'
 import './tiptap-content.css'
 
@@ -371,11 +372,7 @@ const TipTapMarkdownEditor: React.FC<TipTapMarkdownEditorProps> = ({
       },
       handleKeyDown: (_view, event) => {
         // Ctrl/Cmd + K: open the link popup
-        if (
-          (event.metaKey || event.ctrlKey) &&
-          !event.shiftKey &&
-          event.key.toLowerCase() === 'k'
-        ) {
+        if (matchesShortcut(event, { key: 'K', mod: true })) {
           event.preventDefault()
           openLinkPop()
           return true
@@ -579,7 +576,7 @@ const TipTapMarkdownEditor: React.FC<TipTapMarkdownEditorProps> = ({
   useEffect(() => {
     if (readOnly) return
     const handler = (e: KeyboardEvent): void => {
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
+      if (matchesShortcut(e, { key: 'S', mod: true })) {
         e.preventDefault()
         if (sourceMode) {
           onSaveRef.current?.(sourceTextRef.current)
@@ -800,6 +797,8 @@ const EditorToolbar: React.FC<EditorToolbarProps> = ({
   showSourceToggle
 }) => {
   const { t } = useTranslation()
+  const platform = window.api.platform
+  const modShortcut = (key: string): string => formatShortcut(key, { mod: true }, platform)
   const state = useEditorState({
     editor,
     selector: ({ editor: ed }) =>
@@ -932,19 +931,19 @@ const EditorToolbar: React.FC<EditorToolbarProps> = ({
       </Dropdown>
       <div className="tiptap-toolbar-divider" />
       {btn(
-        t('markdown.toolbar.bold'),
+        t('markdown.toolbar.bold', { shortcut: modShortcut('B') }),
         <RiBold size={15} />,
         () => editor.chain().focus().toggleBold().run(),
         state.bold
       )}
       {btn(
-        t('markdown.toolbar.italic'),
+        t('markdown.toolbar.italic', { shortcut: modShortcut('I') }),
         <RiItalic size={15} />,
         () => editor.chain().focus().toggleItalic().run(),
         state.italic
       )}
       {btn(
-        t('markdown.toolbar.underline'),
+        t('markdown.toolbar.underline', { shortcut: modShortcut('U') }),
         <RiUnderline size={15} />,
         () => editor.chain().focus().toggleUnderline().run(),
         state.underline
@@ -968,7 +967,12 @@ const EditorToolbar: React.FC<EditorToolbarProps> = ({
         state.highlight
       )}
       <div className="tiptap-toolbar-divider" />
-      {btn(t('markdown.toolbar.link'), <RiLink size={15} />, onLinkClick, state.link)}
+      {btn(
+        t('markdown.toolbar.link', { shortcut: modShortcut('K') }),
+        <RiLink size={15} />,
+        onLinkClick,
+        state.link
+      )}
       {state.link &&
         btn(t('markdown.toolbar.unlink'), <RiLinkUnlinkM size={15} />, () =>
           editor.chain().focus().extendMarkRange('link').unsetLink().run()
@@ -1116,7 +1120,11 @@ const EditorToolbar: React.FC<EditorToolbarProps> = ({
         editor.chain().focus().setHorizontalRule().run()
       )}
       <div className="tiptap-toolbar-divider" />
-      {btn(t('markdown.toolbar.find'), <RiSearchLine size={15} />, onFind)}
+      {btn(
+        t('markdown.toolbar.find', { shortcut: modShortcut('F') }),
+        <RiSearchLine size={15} />,
+        onFind
+      )}
       {showSourceToggle
         ? btn(
             sourceMode ? t('markdown.toolbar.sourceActive') : t('markdown.toolbar.source'),
@@ -1158,6 +1166,8 @@ const BubbleButtons: React.FC<BubbleButtonsProps> = ({
   onQuote
 }) => {
   const { t } = useTranslation()
+  const platform = window.api.platform
+  const modShortcut = (key: string): string => formatShortcut(key, { mod: true }, platform)
   const state = useEditorState({
     editor,
     selector: ({ editor: ed }) => {
@@ -1366,7 +1376,12 @@ const BubbleButtons: React.FC<BubbleButtonsProps> = ({
         () => editor.chain().focus().toggleHighlight().run(),
         state.highlight
       )}
-      {btn(t('markdown.toolbar.link'), <RiLink size={14} />, onLinkClick, state.link)}
+      {btn(
+        t('markdown.toolbar.link', { shortcut: modShortcut('K') }),
+        <RiLink size={14} />,
+        onLinkClick,
+        state.link
+      )}
       {state.inTable && (
         <>
           <div className="tiptap-toolbar-divider" />

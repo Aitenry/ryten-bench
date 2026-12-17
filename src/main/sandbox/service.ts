@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { sandboxLog } from './log'
@@ -75,6 +75,15 @@ export interface SandboxServiceDeps {
 /** Verdict cache: probe only once per process lifetime */
 type Verdict =
   { backend: SandboxBackendName; enforcement: SandboxEnforcement } | { unavailable: string }
+
+/** Resolve symlinks so Seatbelt rules match the kernel's canonical paths (/tmp → /private/tmp) */
+function canonicalPath(value: string): string {
+  try {
+    return realpathSync(value)
+  } catch {
+    return value
+  }
+}
 
 export class SandboxService {
   private deps: SandboxServiceDeps
@@ -164,7 +173,18 @@ export class SandboxService {
         return linuxLandlockArgv(resolved, launcher, argv)
       }
       case 'macos-seatbelt':
-        return macosSeatbeltArgv(resolved, this.deps.seatbeltPath ?? 'sandbox-exec', argv)
+        return macosSeatbeltArgv(
+          this.platform() === 'darwin'
+            ? {
+                ...resolved,
+                // Seatbelt matches kernel paths: /tmp and /var are symlinks to /private/*
+                workspaceRoot: canonicalPath(resolved.workspaceRoot),
+                ...(resolved.tempRoot ? { tempRoot: canonicalPath(resolved.tempRoot) } : {})
+              }
+            : resolved,
+          this.deps.seatbeltPath ?? 'sandbox-exec',
+          argv
+        )
       default:
         throw new SandboxUnavailableError(policy.mode, `unknown backend ${String(verdict.backend)}`)
     }

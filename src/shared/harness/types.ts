@@ -117,6 +117,15 @@ export type {
   RevertChangeOptions
 } from '../../main/workspace/file-history'
 export type { WorkspaceFsChange } from '../../main/workspace/watcher'
+export type {
+  WorkspaceEntryKind,
+  WorkspaceEntryOpResult,
+  WorkspaceEntryOpFailure,
+  WorkspaceEntryOpSuccess,
+  WorkspaceEntryNameIssue,
+  WorkspaceEntryNameResult,
+  WorkspaceEntryErrorCode
+} from './workspace-entry'
 
 /* ── MCP servers (config / status / tools; shared contract of the Settings → MCP page and tool assembly) ── */
 export type {

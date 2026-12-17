@@ -64,7 +64,31 @@ export interface PtyTerminalManagerOptions {
   idleSweepMs?: number
 }
 
-/** Platform default shell (forced kind; a missing executable makes spawn throw -> spawn-failed) */
+/**
+ * Choose the interactive POSIX shell for the human terminal.
+ *
+ * Honors an existing `$SHELL` (interactive use can follow the user's login shell even when it is
+ * not POSIX, e.g. fish), otherwise falls back to the platform stock shell (zsh on macOS, bash on
+ * other POSIX systems) and finally /bin/sh for minimal environments such as Alpine/BusyBox.
+ */
+export function pickPosixPtyShell(
+  platform: string,
+  envShell: string | null | undefined,
+  exists: (path: string) => boolean = existsSync
+): string {
+  const shell = typeof envShell === 'string' ? envShell.trim() : ''
+  if (shell && exists(shell)) return shell
+  const candidates =
+    platform === 'darwin'
+      ? ['/bin/zsh', '/bin/bash', '/bin/sh']
+      : ['/bin/bash', '/bin/sh', '/usr/bin/bash', '/usr/bin/sh']
+  for (const candidate of candidates) {
+    if (exists(candidate)) return candidate
+  }
+  return '/bin/sh'
+}
+
+/** Platform default shell (explicit kinds map directly; missing executables surface as spawn-failed) */
 export function resolvePtyShell(requested?: PtyShellKind): {
   file: string
   args: string[]
@@ -76,7 +100,7 @@ export function resolvePtyShell(requested?: PtyShellKind): {
     const comspec = process.env.ComSpec || 'cmd.exe'
     return { file: comspec, args: ['/d'], kind: 'cmd' }
   }
-  const shell = process.env.SHELL || '/bin/bash'
+  const shell = pickPosixPtyShell(process.platform, process.env.SHELL)
   return { file: shell, args: ['-i'], kind: 'sh' as PtyShellKind }
 }
 

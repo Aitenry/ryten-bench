@@ -28,6 +28,7 @@ import { join } from 'node:path'
 import logger from 'electron-log'
 import type { StructuredToolInterface } from '../../ai/tools'
 import type { ToolInfo } from '../../plugins/tool-contract'
+import { resolveProcessPath } from '../../platform/shell-path'
 import {
   buildMcpTool,
   DEFAULT_MCP_TOOL_TIMEOUT_MS,
@@ -245,11 +246,13 @@ async function connectServer(config: McpServerConfig): Promise<McpClient> {
       ? new StdioClientTransport({
           command: config.command as string,
           args: config.args ?? [],
-          // Only override env when the user configured it explicitly: by default the host environment
-          // is inherited (npx cannot start without PATH)
-          ...(config.env
-            ? { env: { ...process.env, ...config.env } as Record<string, string> }
-            : {}),
+          // Always pass an explicit env with the resolved GUI PATH: on macOS/Linux desktop
+          // launches the process PATH is minimal, so npx/uvx/Homebrew tools would be invisible.
+          env: {
+            ...process.env,
+            PATH: resolveProcessPath(),
+            ...config.env
+          } as Record<string, string>,
           cwd: config.cwd,
           // stderr goes into a pipe rather than inherit: MCP servers love logging to stderr, and
           // inheriting would pollute the app log

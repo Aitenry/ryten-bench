@@ -12,16 +12,19 @@ import type { WorkspaceRow } from '../../../database/mapper/harness/harness'
 import { isSameFsPath } from '../../../../shared/harness/workshop'
 
 /**
- * The **working directory** of "chat" mode: the mode has no workspace concept, but the model's
- * file tools need a writable root directory (the virtual `/` mounts it), otherwise read/write/edit
- * immediately go out of bounds and the explorer has no root to display.
+ * The **shared working directory** of "chat" mode: the mode has no user workspace concept, but the
+ * model's file tools need a writable root directory (the virtual `/` mounts it), otherwise
+ * read/write/edit immediately go out of bounds and the explorer has no root to display.
  *
  * Directory layout (resolved per OS, no user configuration needed):
  *
  * ```
- * <userData>/chat/            ← chat-mode workspace root (workspace row kind='chat')
- *   └── <session id>/          ← one subdirectory per session; it is that session's working directory
+ * <userData>/chat/            ← the one chat-mode workspace (workspace row kind='chat')
  * ```
+ *
+ * Every chat session shares this single directory. There are no per-session subdirectories: the
+ * files written by the model (or by the user) are visible and operable in every chat session, and
+ * deleting a session never deletes files from this directory.
  *
  * Why under `userData` and not "Documents": the app **deliberately does not auto-create
  * user-visible directories** (the historical "RytenBench workspace" under Documents was rolled
@@ -54,12 +57,6 @@ const CHAT_DIR_NAME = 'chat'
  */
 export function chatWorkspaceRoot(): string {
   return path.join(app.getPath('userData'), CHAT_DIR_NAME)
-}
-
-/** Working directory of a session (topic id; 0 = blank session with no topic yet → use the root directory) */
-export function chatTopicDir(topicId: number): string {
-  const root = chatWorkspaceRoot()
-  return topicId > 0 ? path.join(root, String(topicId)) : root
 }
 
 /** Ensure the directory exists (idempotent; usable as soon as the model/explorer arrives) */
@@ -104,54 +101,6 @@ export async function ensureChatWorkspace(): Promise<WorkspaceRow> {
   }
   logger.info(`[Chat] created chat workspace id=${id} at ${root}`)
   return created
-}
-
-/**
- * Working directory of a session (get (creating if necessary) its subdirectory).
- *
- * The topic id is authoritative rather than the topic title: titles can be changed by the model
- * and may collide, while the directory name must be stable and **already validated** (ids are
- * auto-increment integers that never contain path separators).
- *
- * @param topicId Topic id; ≤0 = no topic yet → returns the root directory itself (a new blank session uses it first)
- */
-export async function ensureChatTopicDir(topicId: number): Promise<string> {
-  const dir = chatTopicDir(topicId)
-  ensureDir(dir)
-  return dir
-}
-
-/**
- * Delete a chat session's directory (cleaned up when the topic is deleted).
- *
- * Two gates, and nothing happens if either fails — this function uses `recursive: true`, so one
- * miscalculated path deletes user directories:
- * ① The target must be a **direct subdirectory of the chat root** (and not the root itself);
- * ② The name must be all digits (topic id).
- */
-export function removeChatTopicDir(topicId: number): boolean {
-  if (!(topicId > 0)) return false
-  const root = path.resolve(chatWorkspaceRoot())
-  const target = path.resolve(chatTopicDir(topicId))
-  if (path.dirname(target) !== root) {
-    logger.warn(`[Chat] Refusing to delete directory that is not a direct child: ${target}`)
-    return false
-  }
-  if (!/^\d+$/.test(path.basename(target))) {
-    logger.warn(`[Chat] Refusing to delete non-topic directory: ${target}`)
-    return false
-  }
-  try {
-    fs.rmSync(target, { recursive: true, force: true })
-    logger.info(`[Chat] removed conversation dir ${target}`)
-    return true
-  } catch (err) {
-    logger.warn(
-      `[Chat] Failed to delete conversation dir (does not affect topic deletion): ${target}`,
-      err
-    )
-    return false
-  }
 }
 
 /**

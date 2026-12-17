@@ -31,39 +31,196 @@ export interface ShellSpec {
   newline: '\n' | '\r\n'
 }
 
+/** Shell kinds supported by the persistent terminal tool surface */
+export const TERMINAL_SHELL_KINDS = ['pwsh', 'cmd', 'sh'] as const
+
+/** POSIX shell dialect; selects launch flags for the `sh` shell kind */
+export type PosixShellFlavor = 'bash' | 'zsh' | 'sh'
+
+/** Concrete POSIX shell executable detected by the session layer */
+export interface PosixShellSpec {
+  command: string
+  flavor: PosixShellFlavor
+}
+
+/** Runtime shell details supplied by the session layer (pure defaults keep the core testable) */
+export interface ShellSpecOptions {
+  /** Detected POSIX shell; null means probing found no usable shell */
+  posixShell?: PosixShellSpec | null
+  /** Windows cmd executable (process.env.ComSpec / cmd.exe by default) */
+  cmdCommand?: string
+}
+
+/** Map of supported POSIX shell executable names to their dialect */
+const POSIX_SHELL_FLAVORS: Readonly<Record<string, PosixShellFlavor>> = {
+  bash: 'bash',
+  zsh: 'zsh',
+  sh: 'sh',
+  dash: 'sh',
+  ash: 'sh',
+  ksh: 'sh',
+  mksh: 'sh'
+}
+
+const DEFAULT_POSIX_SHELL: PosixShellSpec = { command: '/bin/bash', flavor: 'bash' }
+
+/** Dialect of a POSIX shell executable path/name, or null when it is not a supported POSIX shell */
+export function posixShellFlavorForExecutable(executable: string): PosixShellFlavor | null {
+  const trimmed = executable.trim()
+  if (!trimmed) return null
+  const base = trimmed
+    .split(/[\\/]/)
+    .pop()
+    ?.replace(/^-/, '')
+    .toLowerCase()
+  return base ? (POSIX_SHELL_FLAVORS[base] ?? null) : null
+}
+
 /**
- * Choose a shell: on Windows prefer PowerShell 7+ (if installed), otherwise cmd; on POSIX use
- * bash.
+ * Ordered POSIX shell candidates for a platform.
  *
- * `pwshAvailable` is probed by the session layer (one `spawn` of `pwsh -v`); this function only
- * makes the pure decision, which keeps it testable.
+ * A usable `$SHELL` is honored first (non-POSIX shells such as fish are skipped because the
+ * marker protocol requires POSIX syntax), then the platform's stock family (zsh on macOS, bash
+ * elsewhere), and finally sh for minimal systems such as Alpine/BusyBox. The session layer
+ * probes each candidate and uses the first executable that actually runs.
  */
-export function resolveShell(platform: string, pwshAvailable: boolean): ShellSpec {
-  if (platform === 'win32') {
-    if (pwshAvailable) {
-      return {
-        kind: 'pwsh',
-        command: 'pwsh.exe',
-        args: ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', '-'],
-        initCommands: ["function prompt { '' }"],
-        newline: '\r\n'
-      }
+export function posixShellCandidates(platform: string, envShell?: string): PosixShellSpec[] {
+  const candidates: PosixShellSpec[] = []
+  const seen = new Set<string>()
+  const add = (command: string): void => {
+    const trimmed = command.trim()
+    if (!trimmed || seen.has(trimmed)) return
+    const flavor = posixShellFlavorForExecutable(trimmed)
+    if (!flavor) return
+    seen.add(trimmed)
+    candidates.push({ command: trimmed, flavor })
+  }
+  if (envShell) add(envShell)
+  const known =
+    platform === 'darwin'
+      ? [
+          '/bin/zsh',
+          '/bin/bash',
+          '/usr/local/bin/bash',
+          'zsh',
+          'bash',
+          '/bin/sh',
+          '/usr/bin/sh',
+          'sh'
+        ]
+      : [
+          '/bin/bash',
+          '/usr/bin/bash',
+          '/usr/local/bin/bash',
+          'bash',
+          '/bin/zsh',
+          '/usr/bin/zsh',
+          'zsh',
+          '/bin/sh',
+          '/usr/bin/sh',
+          'sh'
+        ]
+  for (const command of known) add(command)
+  return candidates
+}
+
+/** Default shell kind for a platform given whether PowerShell 7+ is installed */
+export function defaultShellKind(platform: string, pwshAvailable: boolean): TerminalShell {
+  if (platform === 'win32') return pwshAvailable ? 'pwsh' : 'cmd'
+  return 'sh'
+}
+
+/**
+ * Concrete executable spec for one shell kind, or null when that kind is not supported on the
+ * platform (pwsh/cmd are Windows-only, sh is POSIX-only). Does not probe availability: the caller
+ * supplies the probe result, which keeps selection pure and testable.
+ */
+export function shellSpecFor(
+  platform: string,
+  kind: TerminalShell,
+  options: ShellSpecOptions = {}
+): ShellSpec | null {
+  if (kind === 'pwsh') {
+    if (platform !== 'win32') return null
+    return {
+      kind: 'pwsh',
+      command: 'pwsh.exe',
+      args: ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', '-'],
+      initCommands: ["function prompt { '' }"],
+      newline: '\r\n'
     }
+  }
+  if (kind === 'cmd') {
+    if (platform !== 'win32') return null
     return {
       kind: 'cmd',
-      command: 'cmd.exe',
+      command: options.cmdCommand?.trim() || 'cmd.exe',
       args: ['/q', '/k'],
       initCommands: ['@echo off', 'prompt $S'],
       newline: '\r\n'
     }
   }
+  if (platform === 'win32') return null
+  const posix = options.posixShell === undefined ? DEFAULT_POSIX_SHELL : options.posixShell
+  if (!posix) return null
+  const args =
+    posix.flavor === 'bash' ? ['--noprofile', '--norc'] : posix.flavor === 'zsh' ? ['-f'] : []
   return {
     kind: 'sh',
-    command: '/bin/bash',
-    args: ['--noprofile', '--norc'],
+    command: posix.command,
+    args,
     initCommands: ["PS1=''"],
     newline: '\n'
   }
+}
+
+/**
+ * Default shell spec: on Windows prefer PowerShell 7+ (if installed), otherwise cmd; on POSIX
+ * use the detected POSIX shell (bash/zsh/sh).
+ *
+ * `pwshAvailable` and `options` come from the session layer probe; this function only makes the
+ * pure decision, which keeps it testable.
+ */
+export function resolveShell(
+  platform: string,
+  pwshAvailable: boolean,
+  options: ShellSpecOptions = {}
+): ShellSpec {
+  const spec = shellSpecFor(platform, defaultShellKind(platform, pwshAvailable), options)
+  if (!spec) throw new Error(`terminal-core: no default shell spec for platform ${platform}`)
+  return spec
+}
+
+/** Result of resolving a model-supplied shell preference */
+export interface ShellSelection {
+  shell: ShellSpec
+  /** Requested kind when it was unavailable and the platform default was substituted */
+  fallbackFrom?: TerminalShell
+}
+
+/**
+ * Resolve a requested shell preference to a concrete spec.
+ *
+ * The model-facing `shell` argument is a preference, not a hard capability: a shell that is
+ * unsupported on this platform or not installed (for example `pwsh` on a Windows machine that
+ * only has Windows PowerShell 5.1 and cmd, or `cmd` on macOS/Linux) falls back to the detected
+ * platform default instead of failing the open. `fallbackFrom` lets the tool layer tell the model
+ * which shell actually started. Returns null only when the platform itself has no usable shell
+ * spec (for example POSIX probing found no shell at all).
+ */
+export function selectTerminalShell(
+  platform: string,
+  requested: TerminalShell | undefined,
+  pwshAvailable: boolean,
+  options: ShellSpecOptions = {}
+): ShellSelection | null {
+  const defaultSpec = shellSpecFor(platform, defaultShellKind(platform, pwshAvailable), options)
+  if (!defaultSpec) return null
+  if (!requested) return { shell: defaultSpec }
+  const requestedSpec =
+    requested === 'pwsh' && !pwshAvailable ? null : shellSpecFor(platform, requested, options)
+  if (requestedSpec) return { shell: requestedSpec }
+  return { shell: defaultSpec, fallbackFrom: requested }
 }
 
 /** Build a command's completion marker (random per round to avoid colliding with command output) */

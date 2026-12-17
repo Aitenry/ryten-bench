@@ -27,6 +27,7 @@ import PluginQuickSwitcher from '@renderer/components/system/PluginQuickSwitcher
 import { openPluginQuickSwitcher } from '@renderer/components/system/pluginQuickSwitcherEvents'
 import { setWindowTitleSource } from '@renderer/window-title'
 import { rememberLoginReturn } from '@renderer/utils/login-return'
+import { formatShortcut } from '@renderer/utils/platform'
 import { useTranslation } from '@renderer/i18n'
 import {
   markStartupContentReady,
@@ -329,13 +330,14 @@ const AppShell: React.FC = () => {
    * Sidebar "More" dropdown: the plugin quick switcher (visible entry point for Ctrl/Cmd+K — the
    * shortcut alone is not discoverable, and plugins have no sidebar slot) + assistant settings.
    */
+  const platform = window.api.platform
   const MORE_QUICK_SWITCH_KEY = '__plugin-quick-switcher__'
   const moreMenuItems: MenuProps['items'] = [
     {
       key: MORE_QUICK_SWITCH_KEY,
       icon: <RiSearchLine size={15} />,
       label: t('shell.quickSwitcher.menuItem'),
-      extra: t('shell.quickSwitcher.shortcut')
+      extra: formatShortcut('K', { mod: true }, platform)
     },
     { type: 'divider' },
     { key: 'agents', icon: <RiAiAgentLine size={15} />, label: t('settings.nav.agents') },
@@ -356,12 +358,10 @@ const AppShell: React.FC = () => {
     '--shell-text-tertiary': token.colorTextTertiary,
     '--shell-hover': token.colorFillQuaternary,
     '--shell-active': token.colorFillTertiary,
-    /* The "click to log in" link color in the account area and the logged-in avatar gradient both
-       use the primary color, following the theme */
-    '--shell-primary': token.colorPrimary
+    /* The "click to log in" link in the account area keeps the blue marker so it reads as a link */
+    '--shell-primary': 'var(--rb-accent-blue)'
   } as React.CSSProperties
 
-  const platform = window.api.platform
   // Windows uses the native system title bar (the custom title strip is no longer rendered);
   // macOS still keeps the custom strip + traffic-light spacing
   const showTitleBar = platform === 'darwin'

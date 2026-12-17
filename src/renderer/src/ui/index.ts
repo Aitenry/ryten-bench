@@ -13,7 +13,14 @@
  * importing the real packages — plugins rely on that contract.
  */
 export * from './components/antd-adapters'
+export { RiskConfirmDialog } from './components/RiskConfirmDialog'
+export type { RiskConfirmDialogProps } from './components/RiskConfirmDialog'
 export { theme, useToken, UiProvider, installUiRootClass } from './theme'
-export { getDesignTokens, buildAntdTheme, DESIGN_TOKEN_KEYS } from './tokens'
+export {
+  getDesignTokens,
+  buildAntdTheme,
+  DESIGN_TOKEN_KEYS,
+  CONFIRM_DIALOG_WIDTH
+} from './tokens'
 export type { DesignTokens, DesignTokenKey, ThemeMode } from './tokens'
 export type * from './types'

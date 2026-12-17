@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, nativeImage, nativeTheme, screen, Tray } from 'electron'
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, screen, Tray } from 'electron'
 import logger from 'electron-log'
 import { join } from 'path'
 import trayIconIco from '../../../resources/tray.ico?asset'
@@ -106,6 +106,41 @@ function buildMenuItems(): MenuItem[] {
     { type: 'separator' },
     { type: 'action', id: 'quit', label: m.tray.quit, danger: true, icon: 'power' }
   ]
+}
+
+/**
+ * Linux: native tray context menu.
+ *
+ * Electron's `right-click` event and `tray.getBounds()` are documented as macOS/Windows only;
+ * Linux StatusNotifierItem / Wayland desktops expect a menu installed with `setContextMenu`.
+ */
+function rebuildLinuxContextMenu(): void {
+  if (!tray || process.platform !== 'linux') return
+  const m = mainMessages()
+  const win = getMainWindow()
+  const visible = !!win && !win.isDestroyed() && win.isVisible()
+  const menu = Menu.buildFromTemplate([
+    {
+      label: visible ? m.tray.hideWindow : m.tray.showWindow,
+      click: () => handleMenuClick('toggle-window')
+    },
+    { type: 'separator' },
+    {
+      label: m.tray.closeToTray,
+      type: 'checkbox',
+      checked: isCloseToTrayEnabled(),
+      click: () => handleMenuClick('toggle-tray')
+    },
+    {
+      label: m.tray.pet,
+      type: 'checkbox',
+      checked: isPetVisible(),
+      click: () => handleMenuClick('toggle-pet')
+    },
+    { type: 'separator' },
+    { label: m.tray.quit, click: () => handleMenuClick('quit') }
+  ])
+  tray.setContextMenu(menu)
 }
 
 /** Menu theme follows the app theme setting (auto follows the system) */
@@ -221,6 +256,10 @@ function sendMenuData(force = false): void {
 /** Pop up the custom menu next to the tray icon */
 export async function showTrayMenu(): Promise<void> {
   if (!tray || !isTrayAvailable()) return
+  if (process.platform === 'linux') {
+    rebuildLinuxContextMenu()
+    return
+  }
   // Already visible / currently opening: ignore, so repeated right clicks do not flicker
   if (menuOpening) return
   if (menuWindow && !menuWindow.isDestroyed() && menuWindow.isVisible()) return
@@ -268,6 +307,7 @@ function handleMenuClick(id: string): void {
       break
     case 'toggle-pet':
       togglePet()
+      if (process.platform === 'linux') rebuildLinuxContextMenu()
       sendMenuData()
       break
     case 'quit':
@@ -294,7 +334,8 @@ export function createTray(): void {
       showMainWindow()
     })
     tray.on('double-click', () => showMainWindow())
-    tray.on('right-click', () => void showTrayMenu())
+    if (process.platform === 'linux') rebuildLinuxContextMenu()
+    else tray.on('right-click', () => void showTrayMenu())
 
     ipcMain.on('tray-menu-click', (_event, id: string) => handleMenuClick(id))
     logger.info('[Tray] System tray created')
@@ -330,6 +371,8 @@ function buildTrayImage(): string | Electron.NativeImage {
     height: 32,
     buffer: nativeImage.createFromPath(tray32Icon).toPNG()
   })
+  // macOS menu-bar icons should follow the system light/dark appearance (template image)
+  if (process.platform === 'darwin') image.setTemplateImage(true)
   return image
 }
 
@@ -342,4 +385,5 @@ export function isTrayAvailable(): boolean {
 export function syncTrayState(): void {
   if (!tray) return
   tray.setToolTip(mainMessages().tray.tooltip)
+  rebuildLinuxContextMenu()
 }
